@@ -824,6 +824,90 @@ async def test_a_second_start_of_a_kept_chat_neither_takes_nor_ends_its_keeper(
     assert client_keeper.holder_of("abc123def456") is first
 
 
+#: The setting's default, spelled out: the number is the contract.
+CONDUCTOR_WINDOW = 600_000
+
+
+class _ConductorStart(_Start):
+    """A start of a Conductor chat on Claude: the one session Crew gives a context window."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._agent = "kirocrew-conductor"
+
+
+@pytest.mark.asyncio
+async def test_a_kept_conductor_chat_started_without_its_window_is_ended_not_adopted(
+    monkeypatch,
+) -> None:
+    # Claude Code reads the window when its session starts, and the adopt handshake
+    # sends the session no envelope: adopting this keeper would hold the chat on
+    # Claude Code's own window through every restart that keeps it.
+    async def _no_attach(*_: Any, **__: Any) -> None:
+        raise AssertionError("a session started without the chat's window must not be attached")
+
+    ended = _one_keeper(monkeypatch, _no_attach)
+    assert await client_keeper.adopt_for(_ConductorStart(), lambda: "s") is None  # type: ignore[arg-type]
+    assert ended == ["its Conductor context window differs from this chat's"]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_conductor_chat_started_with_its_window_is_adopted(monkeypatch) -> None:
+    from kiro_crew.chat_keeper import records
+
+    async def _attach(record: Any, secret: bytes, **_: Any) -> _Process:
+        return _attached(record)
+
+    ended = _one_keeper(monkeypatch, _attach)
+    kept = _record(sandbox="s", conductor_window=CONDUCTOR_WINDOW)
+    monkeypatch.setattr(records, "live_records", lambda: [kept])
+    assert await client_keeper.adopt_for(_ConductorStart(), lambda: "s") is not None  # type: ignore[arg-type]
+    assert ended == []
+
+
+@pytest.mark.asyncio
+async def test_a_kept_chat_started_with_a_window_it_no_longer_gets_is_ended(monkeypatch) -> None:
+    # The setting was turned off, or the chat is no Conductor's: a start of it now
+    # carries no window, and the kept session still compacts against the old one.
+    from kiro_crew.chat_keeper import records
+
+    async def _no_attach(*_: Any, **__: Any) -> None:
+        raise AssertionError("a session started with another window must not be attached")
+
+    ended = _one_keeper(monkeypatch, _no_attach)
+    kept = _record(sandbox="s", conductor_window=CONDUCTOR_WINDOW)
+    monkeypatch.setattr(records, "live_records", lambda: [kept])
+    assert await client_keeper.adopt_for(_Start(), lambda: "s") is None  # type: ignore[arg-type]
+    assert ended == ["its Conductor context window differs from this chat's"]
+
+
+@pytest.mark.asyncio
+async def test_a_session_start_writes_its_conductor_window_into_the_keeper_record(
+    tmp_path, monkeypatch
+) -> None:
+    from dataclasses import replace
+
+    from kiro_crew.chat_keeper import records
+
+    record = replace(_record(sandbox="s"), socket=str(tmp_path / "abc123def456.s"))
+    process = SimpleNamespace(detached=False, record=record)
+    monkeypatch.setattr(client_keeper, "keeper_process", lambda client: process)
+    started = _ConductorStart()
+    started._claude_shipped_restrictions = frozenset()  # type: ignore[attr-defined]
+    await client_keeper.record_session_restrictions(started)  # type: ignore[arg-type]
+    written = records.KeeperRecord.from_json(
+        json.loads((tmp_path / "abc123def456.json").read_text(encoding="utf-8"))
+    )
+    assert written is not None and written.launch["sandbox"] == "s"
+    assert written.launch["conductor_window"] == CONDUCTOR_WINDOW
+    # The record the next gateway reads is the one that lets it adopt the chat.
+    assert client_keeper._recorded_conductor_window(written) == CONDUCTOR_WINDOW
+    worker = _Start()
+    worker._claude_shipped_restrictions = frozenset()  # type: ignore[attr-defined]
+    await client_keeper.record_session_restrictions(worker)  # type: ignore[arg-type]
+    assert process.record.launch["conductor_window"] == 0, "a worker chat is given none"
+
+
 @pytest.mark.asyncio
 async def test_a_hold_ends_with_its_start_and_the_keeper_can_be_adopted_again(
     monkeypatch,

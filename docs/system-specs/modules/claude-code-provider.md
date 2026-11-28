@@ -1641,6 +1641,12 @@ reads, so the window is not in the seed. No other session's envelope carries the
 variable, so a worker chat, a Bot and Claude Code in a terminal keep the window
 their settings name.
 
+A chat kept running across a restart of Kiro Crew is adopted with no `session/new`
+or `session/load`, so no envelope reaches it. Its keeper record holds the window the
+session was started with, and a keeper whose record names another window than a
+start of the chat carries now is not adopted: the chat is started anew at that
+restart, with the window (runtime-ownership.md, "Version skew and refusal").
+
 A Conductor chat is named positively (`is_conductor_session`): the session's agent
 is in `crew_mode.conductor_agents()` (the shipped conductors, the configured
 `agent.crew_mode_agent` and its aliases), and its key is neither a Bot's thread

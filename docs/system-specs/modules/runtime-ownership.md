@@ -1210,6 +1210,20 @@ a new process), when any of these holds:
   the record naming the looser sandbox), and this
   gateway's own launch would compute a different one, so a tightened mode or a leaf
   an update added is never left out of a kept chat;
+- the keeper's session was started with another Conductor context window than a
+  start of the chat carries now. Claude Code reads the window
+  (`session.conductor_context_window`, claude-code-provider.md) when its session
+  starts, from the envelope of `session/new` or `session/load`, and the adopt
+  handshake sends neither, so an adopted session keeps the window of its launch for
+  as long as it is kept. The record's `launch.conductor_window` holds the tokens the
+  session was started with (`client_keeper.record_session_restrictions` writes it
+  beside the shipped rules, 0 for a session given none; a record without the key
+  reads as 0), and `client_keeper.adopt_for` compares it with
+  `claude_conductor_window.conductor_window_tokens` for the starting client. So a
+  Conductor chat whose keeper was launched by a version that sent no window, or
+  before a change of the setting, is started anew at the restart, with the window; a
+  turn it was running then is cut, as on any refusal. Every other chat reads 0 on
+  both sides;
 - the flag is off.
 
 An adopted client also gets what the launching gateway's `launch()` set on its own

@@ -310,6 +310,7 @@ async def adopt_for(
     enabled = await _config_async()
     adopted: KeeperProcess | None = None
     fingerprint: str | None = None
+    window: int | None = None
     for record in mine:
         if adopted is not None or not enabled or record.backend != client.backend:
             await _end_unadopted(
@@ -320,6 +321,13 @@ async def adopt_for(
             fingerprint = await asyncio.to_thread(sandbox)
         if record.launch.get("sandbox") != fingerprint:
             await _end_unadopted(record, "its sandbox differs from this gateway's")
+            continue
+        if window is None:
+            window = await asyncio.to_thread(_conductor_window_now, client)
+        if _recorded_conductor_window(record) != window:
+            # The window rides a launch's session envelope only, and an adopted
+            # session is sent none: the fresh spawn loads the session with it.
+            await _end_unadopted(record, "its Conductor context window differs from this chat's")
             continue
         secret = await asyncio.to_thread(records.read_key, record.instance)
         if secret is None:
@@ -391,14 +399,48 @@ def restore_launch_state(client: AcpClient, record: Any) -> None:
 #: The launch-state key holding the deny and ask rules the session was created with.
 SHIPPED_RESTRICTIONS_KEY = "shipped_restrictions"
 
+#: The launch-state key holding the Conductor context window the session was started
+#: with, in tokens (``acp.claude_conductor_window``); 0 for a session given none.
+CONDUCTOR_WINDOW_KEY = "conductor_window"
+
+
+def _recorded_conductor_window(record: Any) -> int:
+    """The window *record*'s session was started with; 0 when its record names none.
+
+    A record written before the key existed names none, so a Conductor chat kept
+    from then is started afresh once, with the window.
+    """
+    window = record.launch.get(CONDUCTOR_WINDOW_KEY)
+    return window if isinstance(window, int) and not isinstance(window, bool) and window > 0 else 0
+
+
+def _conductor_window_now(client: AcpClient) -> int:
+    """The window a start of *client*'s session carries now; blocking with no config snapshot."""
+    from kiro_crew.acp.claude_conductor_window import conductor_window_tokens
+
+    return conductor_window_tokens(
+        getattr(client, "_agent", None),
+        getattr(client, "_session_key", None),
+        getattr(client, "backend", None),
+    )
+
 
 async def record_session_restrictions(client: AcpClient) -> None:
-    """Write the deny and ask rules *client*'s session shipped into its keeper record.
+    """Write what *client*'s session was started with into its keeper record.
 
-    The session froze them at creation, and only the gateway that created it built
-    them (``_claude_session_meta``). An adopting gateway checks the project's rules
-    against this set, as the creating one does; without it every project rule
-    would read as gained and the kept chat would be stopped.
+    The deny and ask rules: the session froze them at creation, and only the gateway
+    that created it built them (``_claude_session_meta``). An adopting gateway checks
+    the project's rules against this set, as the creating one does; without it every
+    project rule would read as gained and the kept chat would be stopped.
+
+    The Conductor context window (:data:`CONDUCTOR_WINDOW_KEY`): Claude Code reads it
+    when the session starts, so :func:`adopt_for` adopts the keeper only while a
+    start of the chat would carry the same one. An adopted session was just
+    compared with it, so this writes the number its record already holds.
+
+    shortcut: the window is read from config here, right after the session answered,
+    not kept from the envelope that carried it; keep it on the client when an edit
+    of the setting between the two has to be told apart.
     """
     process = keeper_process(client)
     shipped = getattr(client, "_claude_shipped_restrictions", None)
@@ -408,12 +450,15 @@ async def record_session_restrictions(client: AcpClient) -> None:
 
     from kiro_crew.chat_keeper import records
 
-    listed = sorted([kind, rule] for kind, rule in shipped)
-    if process.record.launch.get(SHIPPED_RESTRICTIONS_KEY) == listed:
+    launch = {
+        **process.record.launch,
+        SHIPPED_RESTRICTIONS_KEY: sorted([kind, rule] for kind, rule in shipped),
+        # In memory beside a gateway's config snapshot, as when the envelope read it.
+        CONDUCTOR_WINDOW_KEY: _conductor_window_now(client),
+    }
+    if launch == process.record.launch:
         return
-    record = replace(
-        process.record, launch={**process.record.launch, SHIPPED_RESTRICTIONS_KEY: listed}
-    )
+    record = replace(process.record, launch=launch)
     try:
         await asyncio.to_thread(records.rewrite_record, record)
     except OSError:
