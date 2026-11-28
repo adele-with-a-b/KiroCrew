@@ -82,6 +82,7 @@ import { LINUX_CAPTION_CONTROLS_WIDTH, TRAFFIC_LIGHT_INSET_PX, WIN_CAPTION_OVERL
 import { isEmbeddedPane } from '../lib/embedded'
 import { PANE_ACTIVE_SLOT_TYPE, PANE_SLOT_HINT_PARAM, readPaneSlot, rememberPaneSlot } from '../lib/paneLastSlot'
 import ErrorNotice from './ErrorNotice'
+import RemoteCrewChatList from './RemoteCrewChatList'
 import { errMessage } from '../utils/thunkError'
 import { reportInstanceFailure } from '../utils/instanceFailureReport'
 import { canProbePanePort, panePortUrl, probePanePort, sshForwardCommand, type PanePortProbe } from '../utils/panePortProbe'
@@ -1474,7 +1475,7 @@ export default function InstancesViewport({ macInset = false }: { macInset?: boo
   // not announced readiness (a late `mc-embedded-ready` clears the alarm).
   const activeTimedOut = activeId !== null && !!timedOut[activeId] && !activeReady
   // A non-loopback origin with a remote tab active takes the dedicated card
-  // (below) rather than the loading/error panel, and suppresses the iframe
+  // (below: the crew's chat list) rather than the loading/error panel, and suppresses the iframe
   // mount entirely so the watchdog never arms. `nonLoopbackOrigin` is computed
   // once above (near the watchdog effect).
   const showNonLoopbackCard = nonLoopbackOrigin && activeId !== null
@@ -1587,8 +1588,8 @@ export default function InstancesViewport({ macInset = false }: { macInset?: boo
     >
       {/* On a non-loopback origin the browser refuses the pane frame, so mount
           no iframe at all: a doomed frame would only arm the 15s watchdog and
-          end at a "tunnel looks connected" error. The honest card below says
-          what to do instead. */}
+          end at a "tunnel looks connected" error. The card below lists the
+          crew's chats instead. */}
       {!nonLoopbackOrigin && warmIds.filter(id => !paneForwardPending(warm[id].port)).map(id => (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad is a document-load lifecycle hook: it posts the model handshake once the pane's document exists. Not a user interaction, and nothing here needs a keyboard path — the pane's own SPA owns focus once loaded.
         <iframe
@@ -1704,18 +1705,9 @@ export default function InstancesViewport({ macInset = false }: { macInset?: boo
             variant="strip"
             style={stripInsetStyle}
           />
-          <div className="flex-1 flex items-center justify-center p-6">
-            <div className="max-w-md w-full flex flex-col items-center gap-3 text-center">
-              <AlertTriangle size={28} className="text-[var(--danger)]" />
-              <div className="text-sm font-medium text-text">{nameFor(activeId)}</div>
-              <div className="text-xs text-muted">
-                {i18nT('components.instancesViewport.pane_needs_loopback_origin')}
-              </div>
-              <div className="text-xs text-muted">
-                {i18nT('components.instancesViewport.pane_needs_loopback_origin_how')}
-              </div>
-            </div>
-          </div>
+          {/* The pane cannot load here, so the tab lists the crew's open chats,
+              each opening in the crew window. */}
+          <RemoteCrewChatList instance={activeInst} id={activeId} name={nameFor(activeId)} />
         </div>
       )}
       {showLoading && !showNonLoopbackCard && activeId && (

@@ -58,6 +58,12 @@ export function parseCrewDeepLink(path: string): CrewDeepLink | null {
   return { kind: 'open', crewId, key }
 }
 
+/** The dashboard address that opens the crew's session `key` in the crew window
+ *  (`useCrewAddressLink`), the route `parseCrewDeepLink` reads. */
+export function crewAddressPath(crewId: string, key: string): string {
+  return `/chat?${new URLSearchParams({ crew: crewId, crewSid: key })}`
+}
+
 type Nav = { navigate: (path: string) => void; mayLeave: () => boolean }
 
 const NO_INSTANCES: InstanceView[] = []

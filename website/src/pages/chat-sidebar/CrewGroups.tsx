@@ -39,7 +39,8 @@ const BADGE_CLS: Record<CrewBadge, string> = {
   disabled: 'text-muted',
 }
 
-const badgeLabel = (badge: CrewBadge): string => (
+/** A crew's status word, as its group header says it. */
+export const crewBadgeLabel = (badge: CrewBadge): string => (
   badge === 'online' ? i18nT('pages.chatSidebar.crew_status_online')
     : badge === 'reconnecting' ? i18nT('pages.chatSidebar.crew_status_reconnecting')
       : badge === 'error' ? i18nT('pages.chatSidebar.crew_status_error')
@@ -323,7 +324,7 @@ export function CrewGroupSection({ group, rows, collapsed, onToggle, hideWhenEmp
           {group.badge && (
             <span className={`shrink-0 font-normal ${BADGE_CLS[group.badge]}`}
               data-testid={`crew-group-badge-${group.id}`} data-badge={group.badge}>
-              {badgeLabel(group.badge)}
+              {crewBadgeLabel(group.badge)}
             </span>
           )}
           {/* No count while offline: the cached rows are not a current tally. */}

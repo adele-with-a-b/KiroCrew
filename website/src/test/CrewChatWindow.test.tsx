@@ -724,6 +724,31 @@ describe('CrewChatWindow', () => {
     expect(store.getState().instances.activeId).toBe('cd-1')
   })
 
+  it("off a local address, names the crew's chat list instead of a dashboard the tab cannot show", async () => {
+    // The crew's tab there lists its chats (RemoteCrewChatList), not its dashboard.
+    const realLocation = window.location
+    const url = new URL('https://dash.example.com/chat')
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...realLocation, href: url.href, protocol: url.protocol, hostname: url.hostname, host: url.host, port: url.port, origin: url.origin, pathname: url.pathname, search: '', hash: '' },
+    })
+    onTestFinished(() => { Object.defineProperty(window, 'location', { configurable: true, value: realLocation }) })
+    const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    mocks.crewPeerPost.mockRejectedValue(new ApiError(502, 'peer did not answer', JSON.stringify({ error: 'peer did not answer', code: 'proxy_peer_unreachable' })))
+    const store = createTestStore({
+      instances: { warm: { 'cd-1': { local_port: 1, token: 't' } }, activeId: null, mru: [], unread: {} } as unknown as RootState['instances'],
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={qc}><Provider store={store}><MemoryRouter><Host /></MemoryRouter></Provider></QueryClientProvider>)
+    const box = await screen.findByRole('textbox', { name: 'Message the agent on devbox…' })
+    fireEvent.change(box, { target: { value: 'hello' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    const notice = await screen.findByTestId('crew-window-unreachable')
+    expect(within(notice).queryByRole('button', { name: "Open devbox's dashboard" })).toBeNull()
+    fireEvent.click(within(notice).getByRole('button', { name: 'Chats on devbox' }))
+    expect(store.getState().instances.activeId).toBe('cd-1')
+  })
+
   it('keeps the refused notice for a crew that answered no', async () => {
     const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
     mocks.crewPeerPost.mockRejectedValue(new ApiError(409, 'slot is running', JSON.stringify({ error: 'slot is running' })))
