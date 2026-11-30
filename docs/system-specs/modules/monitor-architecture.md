@@ -173,10 +173,17 @@ default patrol (`is_fixed_patrol_payload` is false: the caller's own
 reads `existing (active-work-ledger)` exactly as it does for the default, so the
 note is `conductor_patrol.OWN_LOOP_NOTE` instead: the loop is the caller's own,
 calls to a second computer's workers (`crew=`) are refused on its wakes, and
-`monitor_update` with `default_patrol=true` gets the default back. The same
-sentence closes the `monitor_start` tool reply for a `work-ledger` watch and the
+`monitor_update` with `default_patrol=true` gets the default back. The note also
+says what that call does not do: it restores the patrol and grants its wakes
+nothing, because `_record_owner_dispatch` first writes the owner-dispatch record
+for a loop only on a turn the owner sent that binds an item or opens a session
+under it, and never on a crewmate's thread. The same
+sentence closes the `monitor_start` tool reply for a `work-ledger` watch, unless
+it would push the directive past its size cap: the tool then leaves it out, so a
+request that fits is never refused for it. It also closes the
 applier's reply when the new loop reads the work ledger or displaced an ACTIVE
-default patrol. The MCP
+default patrol (`model.is_active_default_patrol`, the same test the arm's own
+displacement reads). The MCP
 tool renders all three on every bind reply. A `session_create`
 (`POST /api/session-control/create`, not a dry run) is a dispatch too and runs
 the same `ensure_patrol` on its caller, with the same fields on its reply. A
@@ -192,7 +199,8 @@ arm nothing else, and the repository owner accepted that residual. The armed loo
 exception to create-only: ANY create-only arm of a loop that is not itself a
 default patrol -- the conductor's own `monitor_start` or `monitor_watch`, and
 equally a person's dashboard create or a channel arm -- displaces an ACTIVE
-default patrol (prompt and structured add paths alike) instead
+default patrol (prompt and structured add paths alike, and the authorizer's
+wake-in-flight check, through the one test `model.is_active_default_patrol`) instead
 of answering 409, even while its wake is in flight. That wake is not cancelled:
 its timer is unregistered, not cancelled, so a channel turn issuing the arm runs
 to its end. Its completion is then dropped (its record is gone), and the
@@ -213,11 +221,15 @@ Before anything is removed it reads whether the default could be armed at all
 loop, a held work ledger, not a crew or crewmate thread), so a hand-back that
 cannot finish leaves the loop it found. A crewmate (Bot) thread is refused
 there: the default reaches it only through a dispatch the gateway attests, and
-the refusal names the two steps that work (`autonudge_stop`, then the next
-`work_ledger_record action=bind`). An ACTIVE fixed default is a no-op; a
+the refusal names the steps that work (`autonudge_stop`, then the next
+`work_ledger_record action=bind` or `session_create`). A crew thread never takes
+the default patrol, so its refusal says there is none to hand back to. An ACTIVE
+fixed default is a no-op; a
 structured monitor (`monitor_watch`) and a chat whose app keeps its stopped loop
-as a finish record are refused. A loop a PERSON stopped is refused and kept as
-it is, from any turn: the split is the `_stopped_row_is_replaceable` allowlist
+as a finish record are refused. A loop stopped by anyone but the gateway on its
+own (a person, the app that drives the chat, a reason this version does not
+know) is refused and kept as it is, from any turn, and the refusal names those
+three: the split is the `_stopped_row_is_replaceable` allowlist
 every re-arm uses, and the hand-back stores no marker of its own, so an agent's
 call leaves nothing behind that could later read as an agent's stop. Otherwise
 the session's active prompt loop is removed through the stop implementation its
@@ -225,19 +237,38 @@ own `autonudge_stop` uses (the stale-wake guard included: the wake of a loop tha
 is gone cannot remove the loop armed after it). The loop was read lock-free, so
 the removal carries a still-active precondition the service takes on the live row
 inside the lock hold that removes it: a pause that reached the lock first leaves
-the loop paused and the hand-back refused. Then
+the loop paused and the hand-back refused. A stop the gateway made there (a
+spent bound, a finished subject, a stand-down) is refused as well, and the reply
+says a second call now arms the default, since the arm replaces a loop the
+gateway stopped. On a wake, the wake's own loop must still be there. When a
+person's Stop removed it after the dispatcher's check, during the ledger read
+(the slot then reads empty or holds a stopped row) or while the removal waited
+on the lock (the guard finds the row gone), nothing is armed: a check-in a person
+stopped never comes back by itself, and the refusal says a new request from a
+person is needed. A removal the stop refuses is told in the hand-back's own
+words, chosen by the check that refused it (`_StopRefused.why`), never the
+stop's ("Retry the stop", "Stop it again"). Then
 `conductor_patrol.hand_back` arms the fixed patrol through the same outside,
 create-only arm a bind uses, audited with source `patrol-hand-back`. Remove and
 arm are two steps: when the arm fails after the removal the reply says that no
 loop runs and that the next bind or `session_create` arms the default, and its
 notice opens with `patrol_hand_back.NO_LOOP_NOTICE_PREFIX` ("Default patrol NOT
 armed — no loop runs on this session now") in place of the revision wording
-every other refusal of it keeps, since those leave the loop running. The
+every other refusal of it keeps, since those leave the loop running. When
+another loop was armed between the removal and the arm, the create-only arm
+finds it and arms nothing; that loop runs, so the reply names it and the notice
+opens with `OTHER_LOOP_NOTICE_PREFIX` ("Default patrol NOT armed — another loop
+runs on this session now"). The
 hand-back writes no trust record. The owner-dispatch record is keyed by loop id
 and its only writers are the two dispatch routes, so the new patrol's wakes are
 admitted to `crew=` once the conductor next binds an item or opens a session in
 a turn the owner sent; the reply says so
-(`conductor_patrol.AFTER_HAND_BACK_NOTE`).
+(`conductor_patrol.AFTER_HAND_BACK_NOTE`). The tests that hold "no trust record"
+for the hand-back and the restart below run the code with every writer patched
+to record or raise. The name scans beside them
+(`test_the_new_code_names_no_trust_record_writer`,
+`test_the_hand_back_arm_is_the_arm_without_the_owner_record`) read source text
+only: a writer reached through a renamed helper passes them.
 
 A prompt loop whose turns keep failing stands down: five cycles in a row that
 never got a model session (`session_start_failures`), or five delivered cycles in
@@ -275,7 +306,9 @@ stand-down is first seen, each stand-down after a restart doubles the wait up to
 one short of the threshold that stopped it, so one failed cycle stops it again
 instead of five. A turn that lands clears the streak and the wait starts over at
 the base. The schedule is in memory: after a gateway restart a patrol read back
-stood down waits the base again.
+stood down waits the base again. Each restart is logged at WARNING (the landed
+turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
+the service's `update`, which audits nothing, not the authorizer.
 
 A `work-ledger` watch has its own quiet floor while no worker has reported.
 Every gated loop is delivered anyway after `_MAX_QUIET_STREAK` (10) quiet

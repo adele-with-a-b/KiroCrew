@@ -588,6 +588,18 @@ class NudgeLoop:
     default_patrol: bool = False
 
 
+def is_active_default_patrol(loop: Any) -> bool:
+    """Whether *loop* is the gateway's default patrol, running: the tag and ``active``.
+
+    The one answer to "does an arm displace the default patrol here" (the prompt and
+    structured add paths and the authorizer's wake-in-flight check) and "does this arm
+    take the default patrol's place" (the ``monitor_start`` reply's note). It reads the
+    tag, not the text: whether the row still carries the shipped patrol is
+    ``conductor_patrol.is_fixed_patrol_payload``. ``None`` reads False.
+    """
+    return getattr(loop, "default_patrol", False) is True and bool(getattr(loop, "active", False))
+
+
 def is_structured_monitor_loop(loop: NudgeLoop) -> bool:
     """Distinguish controller records from prompt loops carrying probe state."""
     return getattr(loop, "monitor", None) is not None and not getattr(loop, "gate", False)

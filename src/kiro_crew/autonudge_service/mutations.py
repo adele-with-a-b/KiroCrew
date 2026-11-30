@@ -55,6 +55,7 @@ from kiro_crew.autonudge_service.model import (
     _stopped_row_is_replaceable,
     budget_elapsed,
     cap_reached,
+    is_active_default_patrol,
     is_structured_monitor_loop,
     new_goal_token,
     reason_in,
@@ -356,12 +357,7 @@ async def _add_unserialized(
         # stopped default patrol keeps the ordinary retained-row rules below, so a
         # person's stop of it is still evidence, and one default never displaces
         # another.
-        displaces_default = bool(
-            existing is not None
-            and existing.default_patrol is True
-            and existing.active
-            and not default_patrol
-        )
+        displaces_default = is_active_default_patrol(existing) and not default_patrol
         if existing:
             # Create-only (``replace_existing=False``) refuses ANY existing record:
             # the dashboard REST creates promise a 409 that never discards a retained

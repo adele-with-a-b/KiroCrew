@@ -303,7 +303,10 @@ def test_the_own_loop_note_says_the_cost_and_the_way_back():
     note = conductor_patrol.OWN_LOOP_NOTE
     assert "your own, not the gateway's default patrol" in note
     assert "calls to a second computer's workers (crew=) are refused on its wakes" in note
-    assert note.endswith("call monitor_update with default_patrol=true.")
+    assert "call monitor_update with default_patrol=true." in note
+    # The way back restores the patrol, not a grant to reach a second computer.
+    assert "grants its wakes nothing" in note
+    assert note.endswith("and never on a crewmate's thread.")
 
 
 @pytest.mark.asyncio

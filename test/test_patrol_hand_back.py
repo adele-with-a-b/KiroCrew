@@ -304,6 +304,166 @@ async def test_a_stale_wake_cannot_hand_back_the_loop_that_replaced_its_own(serv
     assert env.trust == []
 
 
+async def _persons_stop(service: AutoNudgeService, loop_id: str) -> None:
+    """A person's Stop of a prompt loop, as the dashboard route makes it: no row is left.
+
+    Through the class, so a test that wrapped this service's ``remove`` is not re-entered.
+    """
+    assert await AutoNudgeService.remove(service, loop_id, stop_reason="dashboard_delete")
+
+
+@pytest.mark.parametrize(
+    "when",
+    ["before-the-directive", "during-the-ledger-read", "while-the-removal-waits"],
+)
+@pytest.mark.asyncio
+async def test_a_wake_whose_loop_a_persons_stop_removed_arms_nothing(
+    service, env, monkeypatch, when
+):
+    """A check-in a person stopped never comes back by itself. The wake of a loop a
+    person's Stop removed may not arm the default patrol in its place, whenever the
+    Stop lands: before the directive is applied (the dispatcher refuses), after the
+    dispatcher's check while the ledger is read, or while the removal waits on the
+    lock (the stale-wake guard finds the row gone)."""
+    own = await _own_loop(service)
+    if when == "before-the-directive":
+        await _persons_stop(service, own.id)
+    elif when == "during-the-ledger-read":
+
+        async def _stop_while_reading(_key: str) -> bool:
+            await _persons_stop(service, own.id)
+            return True
+
+        monkeypatch.setattr(ledger_routes, "holds_ledger", _stop_while_reading)
+    else:
+        remove = service.remove
+
+        async def _stop_lands_first(loop_id: str, **kwargs: Any) -> bool:
+            await _persons_stop(service, loop_id)
+            return await remove(loop_id, **kwargs)
+
+        monkeypatch.setattr(service, "remove", _stop_lands_first)
+
+    result = await _hand_back(producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    assert service.get_by_slot(SLOT) is None, "a loop was armed after a person's Stop"
+    assert "now runs" not in result
+    if when != "before-the-directive":
+        assert result.startswith(patrol_hand_back.NOT_RESTORED)
+        assert "Nothing was armed" in result
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
+async def test_a_wake_cannot_hand_back_a_loop_armed_during_its_ledger_read(
+    service, env, monkeypatch
+):
+    """The dispatcher saw the wake's own loop. While the ledger was read, a person
+    stopped it and armed a new one. The removal's stale-wake guard takes the wake's
+    identity again under the lock, so the new loop is kept and nothing is armed."""
+    own = await _own_loop(service)
+    newer: list[Any] = []
+
+    async def _replace_while_reading(_key: str) -> bool:
+        await _persons_stop(service, own.id)
+        newer.append(await service.add(slot_key=SLOT, message="a person's new loop"))
+        return True
+
+    monkeypatch.setattr(ledger_routes, "holds_ledger", _replace_while_reading)
+
+    result = await _hand_back(producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    assert service.get_by_slot(SLOT) is newer[0] and newer[0].active is True
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "another loop took this session's place" in result
+    assert "Monitor NOT stopped" not in result
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
+async def test_a_stop_the_gateway_made_during_the_wait_names_the_second_call(
+    service, env, monkeypatch
+):
+    """The loop ran out its own bound while the removal waited on the lock. Nothing is
+    removed, and the reply says that a second hand-back now arms the default patrol,
+    which it does."""
+    own = await service.add(slot_key=SLOT, message=OWN_MESSAGE, max_cycles=1)
+    own.cycle_count = 1
+    remove = service.remove
+
+    async def _bound_ends_first(loop_id: str, **kwargs: Any) -> bool:
+        await service.update(loop_id, active=False, stopped_reason="cycle_cap")
+        return await remove(loop_id, **kwargs)
+
+    monkeypatch.setattr(service, "remove", _bound_ends_first)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    assert service.get_by_slot(SLOT) is own and own.active is False
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "the gateway stopped this session's loop on its own" in result
+    assert "Call monitor_update with default_patrol=true again" in result
+
+    monkeypatch.setattr(service, "remove", remove)
+    await _hand_back(producer_is_user_facing=True)
+
+    _assert_default_runs(service, instead_of=own.id)
+
+
+@pytest.mark.parametrize("refused", ["maintenance", "replaced"])
+@pytest.mark.asyncio
+async def test_a_refused_removal_is_told_in_the_hand_backs_words(
+    service, env, monkeypatch, refused
+):
+    """A removal the service never applied (paused for maintenance), or that met a
+    loop a person armed meanwhile, is refused with the hand-back's own opening and its
+    next call, never the stop's ("Retry the stop", "Stop it again")."""
+    own = await _own_loop(service)
+    remove = service.remove
+    newer: list[Any] = []
+
+    async def _refused_removal(loop_id: str, **kwargs: Any) -> bool:
+        if refused == "maintenance":
+            return False  # the write never took the lock
+        await _persons_stop(service, loop_id)
+        newer.append(await service.add(slot_key=SLOT, message="a person's new loop"))
+        return await remove(loop_id, **kwargs)
+
+    monkeypatch.setattr(service, "remove", _refused_removal)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "Retry the stop" not in result and "Stop it again" not in result
+    assert "call monitor_update with default_patrol=true again" in result.lower()
+    if refused == "maintenance":
+        assert service.get_by_slot(SLOT) is own and own.active is True
+        assert "paused for maintenance" in result
+    else:
+        assert service.get_by_slot(SLOT) is newer[0] and newer[0].active is True
+        assert "a new loop replaced yours" in result
+    assert env.trust == []
+
+
+@pytest.mark.parametrize(
+    "reason", [autonudge.AUTONUDGE_STOP_REASON, "a_reason_a_later_version_adds"]
+)
+@pytest.mark.asyncio
+async def test_a_stop_the_gateway_did_not_make_is_named_as_such(service, env, reason):
+    """An app's stop and a reason this version does not know are kept like a person's,
+    and the refusal does not say a person made them."""
+    own = await _own_loop(service)
+    await service.update(own.id, active=False, stopped_reason=reason)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    assert service.get_by_slot(SLOT) is own and own.active is False
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "not by the gateway on its own" in result
+    assert "the app that drives this chat" in result
+    assert env.trust == []
+
+
 @pytest.mark.asyncio
 async def test_a_turn_that_is_not_the_sessions_own_is_refused(service, env):
     """A cron injection, an app-driven turn or a sub-agent sharing the slot carries
@@ -333,19 +493,24 @@ async def test_a_session_with_no_ledger_keeps_its_loop(service, env):
 
 @pytest.mark.parametrize("mode", ["crew", "member"])
 @pytest.mark.asyncio
-async def test_a_crew_or_crewmate_thread_keeps_its_loop_and_is_told_the_other_road(
-    service, env, mode
-):
+async def test_a_crew_or_crewmate_thread_keeps_its_loop_and_is_told_its_road(service, env, mode):
     """The default patrol reaches a crewmate's thread only through a dispatch the
-    gateway can attest, and a hand-back is not one. It is refused before anything is
-    removed, and the refusal names the two steps that do work there."""
+    gateway can attest, and a hand-back is not one; a crew thread never takes it. The
+    hand-back is refused before anything is removed. A crewmate is told the steps
+    that do work there; a crew thread is told there is no default to hand back to."""
     own = await _own_loop(service)
 
     result = await _hand_back(_state(mode=mode), producer_is_user_facing=True)
 
     assert service.get_by_slot(SLOT) is own and own.active is True
     assert result.startswith(patrol_hand_back.NOT_RESTORED)
-    assert "autonudge_stop" in result and "work_ledger_record action=bind" in result
+    assert "left as it is" in result
+    if mode == "member":
+        assert "autonudge_stop" in result
+        assert "work_ledger_record action=bind or session_create" in result
+    else:
+        assert "never runs on this thread" in result
+        assert "work_ledger_record" not in result and "session_create" not in result
     assert env.trust == []
 
 
@@ -411,6 +576,34 @@ async def test_an_arm_that_fails_after_the_removal_says_no_loop_runs(service, en
     notices = _notice_texts(env)
     assert any(patrol_hand_back.NO_LOOP_NOTICE_PREFIX in text for text in notices)
     assert not any("kept its previous instruction" in text for text in notices)
+
+
+@pytest.mark.asyncio
+async def test_a_loop_armed_after_the_removal_is_named_not_denied(service, env, monkeypatch):
+    """Between the removal and the arm, another loop was armed on the session, so the
+    create-only arm finds it and arms nothing. That loop runs: the reply and the
+    notice say so, and never that no loop runs."""
+    own = await _own_loop(service)
+    hand_back = conductor_patrol.hand_back
+    other: list[Any] = []
+
+    async def _another_arm_lands_first(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        other.append(await service.add(slot_key=SLOT, message="a person's new loop"))
+        return await hand_back(*args, **kwargs)
+
+    monkeypatch.setattr(conductor_patrol, "hand_back", _another_arm_lands_first)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    assert service.get_by_slot(SLOT) is other[0] and other[0].active is True
+    assert service.get_by_id(own.id) is None
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert f"Another loop ({other[0].id}) was armed" in result and "it runs now" in result
+    assert "NO loop runs" not in result
+    notices = _notice_texts(env)
+    assert any(patrol_hand_back.OTHER_LOOP_NOTICE_PREFIX in text for text in notices)
+    assert not any(patrol_hand_back.NO_LOOP_NOTICE_PREFIX in text for text in notices)
+    assert env.trust == []
 
 
 @pytest.mark.asyncio
@@ -567,6 +760,9 @@ async def test_an_arm_on_a_session_with_no_default_patrol_adds_nothing(service, 
 def test_the_hand_back_arm_is_the_arm_without_the_owner_record():
     """``conductor_patrol.hand_back`` calls the arm alone. ``ensure_patrol`` is the
     arm plus the owner-dispatch record, and stays with the two dispatch routes."""
+    # shortcut: reads the call names in source text, so a writer reached through a
+    # renamed helper passes it; ``env.trust == []`` in the runtime tests holds the
+    # property. Upgrade to a call-graph check if ``hand_back`` gains a helper.
     tree = ast.parse(Path(conductor_patrol.__file__).read_text(encoding="utf-8"))
     hand_back = next(
         node
