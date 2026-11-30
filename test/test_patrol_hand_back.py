@@ -36,7 +36,10 @@ from kiro_crew import (
 from kiro_crew.autonudge import MANUAL_STOP_REASON, AutoNudgeService
 from kiro_crew.dashboard import patrol_hand_back
 from kiro_crew.dashboard.handlers import work_ledger as ledger_routes
-from kiro_crew.dashboard.session_directive_apply import apply_session_directive
+from kiro_crew.dashboard.session_directive_apply import (
+    REVISION_REFUSAL_NOTICE_PREFIX,
+    apply_session_directive,
+)
 from kiro_crew.mcp_core import _call_tool_inner
 from kiro_crew.mcp_tools import control
 from kiro_crew.monitoring.models import MonitorBudgets
@@ -258,6 +261,35 @@ async def test_a_loop_a_person_stopped_is_never_replaced(service, env, producer)
 
 
 @pytest.mark.asyncio
+async def test_a_pause_that_lands_before_the_removal_keeps_the_loop_paused(
+    service, env, monkeypatch
+):
+    """The hand-back reads the loop running, then removes it. A person's pause that
+    was already waiting on the lock lands between the two. The removal reads the row
+    again inside its own lock hold, so the paused loop stays, paused, and no default
+    patrol is armed over it."""
+    own = await _own_loop(service)
+    remove = service.remove
+
+    async def _pause_lands_first(loop_id: str, **kwargs: Any) -> bool:
+        await service.update(loop_id, active=False)  # the pause route records "manual"
+        return await remove(loop_id, **kwargs)
+
+    monkeypatch.setattr(service, "remove", _pause_lands_first)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    kept = service.get_by_slot(SLOT)
+    assert kept is own, "the paused loop was removed or replaced"
+    assert (kept.active, kept.stopped_reason) == (False, MANUAL_STOP_REASON)
+    assert kept.message == OWN_MESSAGE
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "paused or stopped while the hand-back was waiting" in result
+    assert "left as it is" in result
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
 async def test_a_stale_wake_cannot_hand_back_the_loop_that_replaced_its_own(service, env):
     """A delivered wake can outlive its loop. The wake of a loop that is gone may
     not remove the loop a person armed after it."""
@@ -295,6 +327,8 @@ async def test_a_session_with_no_ledger_keeps_its_loop(service, env):
     assert service.get_by_slot(SLOT) is own and own.active is True
     assert result.startswith(patrol_hand_back.NOT_RESTORED)
     assert "no work ledger" in result
+    # The loop runs on as it was, which is what the revision wording says.
+    assert any(REVISION_REFUSAL_NOTICE_PREFIX in text for text in _notice_texts(env))
 
 
 @pytest.mark.parametrize("mode", ["crew", "member"])
@@ -355,8 +389,9 @@ async def test_with_auto_nudge_off_nothing_is_changed(env, monkeypatch):
 @pytest.mark.asyncio
 async def test_an_arm_that_fails_after_the_removal_says_no_loop_runs(service, env, monkeypatch):
     """The hand-back removes, then arms. When the arm is refused after the removal
-    (here the audit log is down, so the arm is denied unaudited), the reply says that
-    nothing runs and how the default patrol is armed next."""
+    (here the audit log is down, so the arm is denied unaudited), the reply and the
+    notice say that nothing runs, and the reply says how the default patrol is armed
+    next."""
     own = await _own_loop(service)
 
     def _audit_down() -> Any:
@@ -371,6 +406,11 @@ async def test_an_arm_that_fails_after_the_removal_says_no_loop_runs(service, en
     assert f"Your own loop {own.id} was already removed, so NO loop runs" in result
     assert "work_ledger_record action=bind or session_create" in result
     assert env.trust == []
+    # The notice opens with what happened: no loop runs. The revision wording
+    # ("it kept its previous instruction") would say the opposite.
+    notices = _notice_texts(env)
+    assert any(patrol_hand_back.NO_LOOP_NOTICE_PREFIX in text for text in notices)
+    assert not any("kept its previous instruction" in text for text in notices)
 
 
 @pytest.mark.asyncio

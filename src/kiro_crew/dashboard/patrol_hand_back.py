@@ -21,7 +21,10 @@ What the applier does, in order, and why each step is where it is:
    agent's hand-back never leaves a stopped row behind, so there is nothing for an
    agent to forge.
 4. Removes the session's own ACTIVE prompt loop through the one stop implementation
-   an agent's own ``autonudge_stop`` uses, with the same stale-wake guard.
+   an agent's own ``autonudge_stop`` uses, with the same stale-wake guard. The loop
+   was read lock-free in step 3, so the removal goes ahead only while the live row
+   still runs inside the lock hold that removes it: a pause that reached the lock
+   first leaves the loop paused.
 5. Arms the default patrol through ``conductor_patrol.hand_back``: the fixed text,
    watch and bounds, as an outside arm, create-only. No trust record is written.
 
@@ -53,6 +56,11 @@ HAND_BACK_STOP_DETAIL = "handed back to the gateway's default patrol"
 
 _LEFT_ALONE = " Your loop was left as it is."
 
+#: Opens the transcript notice when the arm failed, in place of the revision
+#: wording. A refused revision leaves a loop running with its previous instruction;
+#: a hand-back whose arm failed leaves none, so its notice opens with that.
+NO_LOOP_NOTICE_PREFIX = "⚠️ Default patrol NOT armed — no loop runs on this session now: "
+
 #: ``REASON_*`` token from ``hand_back_refusal`` -> what the caller is told.
 _REFUSALS: dict[str, str] = {
     conductor_patrol.REASON_DISABLED: "auto-nudge is disabled on this host.",
@@ -67,6 +75,13 @@ _REFUSALS: dict[str, str] = {
         "default patrol." + _LEFT_ALONE
     ),
 }
+
+
+class HandBackLeftNoLoop(_outcome._DirectiveDenied):
+    """The arm failed, so no loop runs on the session. The dispatcher opens the
+    notice of a denial that carries ``notice_prefix`` with those words."""
+
+    notice_prefix = NO_LOOP_NOTICE_PREFIX
 
 
 def _denied(text: str) -> Exception:
@@ -130,16 +145,36 @@ async def hand_back_default_patrol(
                 "this chat keeps its stopped loop as a finish record for the app that "
                 "drives it, so its loop cannot be replaced." + _LEFT_ALONE
             )
+        # The loop was read lock-free, so a pause that was already waiting on the
+        # lock lands before the removal. The removal re-reads the row inside its own
+        # lock hold and goes ahead only while the loop still runs.
+        stopped_meanwhile: list[bool] = []
+
+        def _still_active(row: Any) -> bool:
+            if getattr(row, "active", False) is True:
+                return True
+            stopped_meanwhile.append(True)
+            return False
+
         # The one stop implementation, with the wake's own identity: a stale wake
         # cannot end a loop a person armed after it, nor one a person paused.
-        await _monitor._stop_resolved_loop(
-            slot,
-            svc,
-            binding,
-            loop,
-            {"reason": HAND_BACK_STOP_DETAIL},
-            wake_loop_id=wake_loop_id,
-        )
+        try:
+            await _monitor._stop_resolved_loop(
+                slot,
+                svc,
+                binding,
+                loop,
+                {"reason": HAND_BACK_STOP_DETAIL},
+                wake_loop_id=wake_loop_id,
+                precondition=_still_active,
+            )
+        except _outcome._DirectiveDenied:
+            if stopped_meanwhile:
+                raise _denied(
+                    "this session's loop was paused or stopped while the hand-back "
+                    "was waiting, and a hand-back replaces only a loop that runs." + _LEFT_ALONE
+                ) from None
+            raise
         removed = str(loop.id)
     elif loop is not None and not _monitor._system_stopped(loop):
         raise _denied(
@@ -161,8 +196,9 @@ async def hand_back_default_patrol(
             outcome,
             reason,
         )
-        raise _denied(
-            f"the default patrol was not armed ({outcome}: {reason})."
+        raise HandBackLeftNoLoop(
+            NOT_RESTORED
+            + f"the default patrol was not armed ({outcome}: {reason})."
             + (
                 f" Your own loop {removed} was already removed, so NO loop runs on this "
                 "session now: your next work_ledger_record action=bind or session_create "

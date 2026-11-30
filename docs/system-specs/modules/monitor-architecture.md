@@ -222,11 +222,17 @@ every re-arm uses, and the hand-back stores no marker of its own, so an agent's
 call leaves nothing behind that could later read as an agent's stop. Otherwise
 the session's active prompt loop is removed through the stop implementation its
 own `autonudge_stop` uses (the stale-wake guard included: the wake of a loop that
-is gone cannot remove the loop armed after it), and
+is gone cannot remove the loop armed after it). The loop was read lock-free, so
+the removal carries a still-active precondition the service takes on the live row
+inside the lock hold that removes it: a pause that reached the lock first leaves
+the loop paused and the hand-back refused. Then
 `conductor_patrol.hand_back` arms the fixed patrol through the same outside,
 create-only arm a bind uses, audited with source `patrol-hand-back`. Remove and
 arm are two steps: when the arm fails after the removal the reply says that no
-loop runs and that the next bind or `session_create` arms the default. The
+loop runs and that the next bind or `session_create` arms the default, and its
+notice opens with `patrol_hand_back.NO_LOOP_NOTICE_PREFIX` ("Default patrol NOT
+armed — no loop runs on this session now") in place of the revision wording
+every other refusal of it keeps, since those leave the loop running. The
 hand-back writes no trust record. The owner-dispatch record is keyed by loop id
 and its only writers are the two dispatch routes, so the new patrol's wakes are
 admitted to `crew=` once the conductor next binds an item or opens a session in

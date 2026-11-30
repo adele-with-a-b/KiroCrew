@@ -426,7 +426,10 @@ async def apply_session_directive_outcome(
                 slot,
                 kind,
                 reason,
-                prefix=REVISION_REFUSAL_NOTICE_PREFIX,
+                # A denial that left no loop at all names its own opening words
+                # (a hand-back whose arm failed): "kept its previous instruction"
+                # would say the opposite of what happened.
+                prefix=getattr(exc, "notice_prefix", "") or REVISION_REFUSAL_NOTICE_PREFIX,
                 session_key=session_key,
                 producer_is_self_wake=producer_is_self_wake,
                 producer_wake_loop_id=producer_wake_loop_id,
