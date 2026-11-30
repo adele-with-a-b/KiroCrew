@@ -422,6 +422,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     ),
     "_claude_adapter_disk_version": ("annotation", False, "", ""),
     "_claude_compaction_event": ("function", False, "0d6b4eecc1f2", "client_claude_turn"),
+    "_claude_launch_window": ("annotation", False, "", ""),
     "_claude_local_settings_path": ("function", False, "b08d8e6a45bd", "client_seed_ownership"),
     "_claude_session_excludes_local": ("function", False, "a6632a57e602", "client_claude_session"),
     "_claude_session_mcp_servers": ("function", False, "f5423acdeebc", "client_claude_session"),

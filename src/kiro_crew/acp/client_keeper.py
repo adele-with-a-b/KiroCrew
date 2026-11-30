@@ -394,6 +394,9 @@ def restore_launch_state(client: AcpClient, record: Any) -> None:
             if isinstance(pair, list) and len(pair) == 2
         )
         setattr(client, "_claude_shipped_restrictions", restrictions)  # noqa: B010
+    # Read by the usage meter (``claude_usage_window``): the adopted session still
+    # runs with the window it was started with.
+    setattr(client, "_claude_launch_window", _recorded_conductor_window(record))  # noqa: B010
 
 
 #: The launch-state key holding the deny and ask rules the session was created with.

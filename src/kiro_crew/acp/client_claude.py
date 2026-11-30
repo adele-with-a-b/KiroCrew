@@ -46,6 +46,8 @@ class ClaudeAcpClient(AcpClient, serves=ACP_BACKEND_CLAUDE):
     _claude_adapter_disk_version: str
     # Fields first set by a member an owner module defines, declared so the class names them.
     _claude_shipped_restrictions: frozenset[tuple[str, str]]
+    # The Conductor window the session was started with, in tokens; 0 when Crew gave none.
+    _claude_launch_window: int
     _adopted_substitute_model: str
     # The session head (``kiro_crew.claude_session_head``): the one rendered for a
     # new session, the recorded one a restore sends, the one the last request

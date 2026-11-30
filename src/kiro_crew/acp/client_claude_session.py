@@ -858,7 +858,8 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
         options["settings"] = flag
     # A Conductor chat's own context window (``session.conductor_context_window``),
     # in the same two places: every other session keeps Claude Code's own setting.
-    apply_conductor_window(
+    # Kept for the usage meter, which divides by it (``claude_usage_window``).
+    self._claude_launch_window = apply_conductor_window(
         options, getattr(self, "_agent", None), getattr(self, "_session_key", None), self.backend
     )
     # What this envelope ships, recorded as it is built: the session freezes
