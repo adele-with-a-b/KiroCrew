@@ -29,7 +29,8 @@ import { rememberActivePane } from './activePaneMemory'
 import { hasDashboardPane } from '../utils/remoteCrew'
 import { applyNavIntentInMain } from '../utils/navIntent'
 import { appPathname } from './basePath'
-import { routerEntry } from './routeHistoryPosition'
+import { isTrapEntry, routerEntry } from './routeHistoryPosition'
+import { visibleInstanceTabs } from '../components/InstanceTabBar'
 import { closeCrewWindow, crewWindowCalls, openCrewWindow, type CrewWindowTarget } from '../pages/chat/crew-window/crewWindowStore'
 
 /** Hub -> pane: open this session. Carries only the key. */
@@ -233,14 +234,19 @@ export function useCrewAddressLink() {
   // it went below it. Kept until a push truncates it: the leave guard's trap
   // sits above it, and its carry-through can pass it in one pop.
   const marked = useRef<{ idx: number; mark: CrewTabMark } | null>(null)
+  // Whether the entry on screen is the leave guard's trap: a pop off it is the
+  // guard's question, never the person moving onto the chat.
+  const onTrap = useRef(false)
   useEffect(() => {
-    const { idx } = routerEntry()
+    const { idx, state } = routerEntry()
+    onTrap.current = isTrapEntry(state)
     const was = marked.current
     if (!was || idx === null) return
     if (navigationType === 'PUSH' && idx <= was.idx) marked.current = null
     // The chat page's URL writer replaces the entry, which drops the mark.
-    else if (navigationType === 'REPLACE' && idx === was.idx && !readCrewTabMark()) writeCrewTabMark(was.mark)
-  }, [location.key, navigationType])
+    else if (navigationType === 'REPLACE' && idx === was.idx && !readCrewTabMark()
+      && matchPath('/chat/:slug?', appPathname(location.pathname))) writeCrewTabMark(was.mark)
+  }, [location.key, location.pathname, navigationType])
   useEffect(() => {
     if (isEmbeddedPane()) return
     const markedHere = () => {
@@ -253,16 +259,23 @@ export function useCrewAddressLink() {
     const onPop = () => {
       const left = marked.current
       const here = markedHere()
-      const { idx } = routerEntry()
-      const below = left !== null && idx !== null && idx < left.idx
+      const { idx, state } = routerEntry()
+      const offTrap = onTrap.current
+      onTrap.current = isTrapEntry(state)
+      // One step below: the list's own entry. A jump of several steps (the
+      // history menu) lands elsewhere and leaves the tab as it is.
+      const below = left !== null && idx !== null && idx === left.idx - 1
       marked.current = here ?? (below ? null : left)
       // Below it first: the entry under a second tap can carry the first tap's
       // mark, and Back from the second chat still means the list it came from.
       if (below) {
         closeCrewWindow()
         const listed = queryClient.getQueryData<{ instances: InstanceView[] }>(['instances'])?.instances
-        if (listed?.some(i => i.id === left.mark.crew)) dispatch(setActiveId(left.mark.crew))
-      } else if (here) {
+        // A tab still in the switcher, as the pane restore checks.
+        if (visibleInstanceTabs(listed ?? [], store.getState().instances?.warm ?? {}).some(i => i.id === left.mark.crew)) {
+          dispatch(setActiveId(left.mark.crew))
+        }
+      } else if (here && !offTrap) {
         if (store.getState().instances?.activeId != null) dispatch(setActiveId(null))
         openCrewWindow(here.mark.opened)
       }

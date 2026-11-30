@@ -1010,11 +1010,18 @@ what its own edit invalidated, and never reopens anything on the user's behalf.
     window: a `crewTab` field merged beside react-router's own `usr`, `key`
     and `idx`, so the leave guard and the arrows' position store, which read
     only `usr` and `idx`, never see it, and put back when the chat page's URL
-    writer replaces the entry. A pop below that entry (Back from the chat)
-    closes the window and brings that crew's tab forward, while the crew is
-    still listed; a pop onto it (Forward after that Back) brings Local forward
-    and reopens the window. A push from below the entry drops the mark with
-    the entries it truncates. A reload applies no mark: the remembered pane and
+    writer replaces the entry while it is still the chat page. A pop one step
+    below that entry (Back from the chat) closes the window and brings that
+    crew's tab forward, while the crew is still a switcher tab
+    (`visibleInstanceTabs`); a jump of several steps changes nothing. A pop
+    onto it (Forward after that Back) brings Local forward and reopens the
+    window, except a pop off the leave guard's trap, which is the guard's
+    question and leaves the window as it was. A push from below the entry
+    drops the mark with the entries it truncates. Closing the window, by its
+    Close button, by Back or by a sidebar pick, folds a held refused rewind
+    and the changed text of an open Edit & Resend into the saved draft
+    (`recoverIntoDraft`), so the message box shows them when the chat opens
+    again. A reload applies no mark: the remembered pane and
     the stored window show what they showed, and the next pop reads the mark.
     A link with Local forward marks nothing, so Back behaves as before.
 - **Active pane on reload.** `mc-active-pane` in sessionStorage

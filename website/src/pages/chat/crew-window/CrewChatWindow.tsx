@@ -222,6 +222,18 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
     writeCrewDraft(target, next)
     setDraftState(next)
   }, [target])
+  /** A held rewind edit into the ordinary draft, its dictation record with it. */
+  const keepHeldRewind = useCallback(() => {
+    const held = heldRewind.current
+    if (!held.ts || !held.text.trim()) return
+    if (isDictated(rewindVoiceKey)) markDictated(draftVoiceKey)
+    recoverIntoDraft(held.text)
+  }, [rewindVoiceKey, draftVoiceKey, recoverIntoDraft])
+  // A close (the Close button, Back, a sidebar pick) keeps a held rewind in the
+  // saved draft; an open bubble editor's text gets there by `onEditUnmount`.
+  const keepOnClose = useRef(keepHeldRewind)
+  keepOnClose.current = keepHeldRewind
+  useEffect(() => () => keepOnClose.current(), [])
   // A failed send from an earlier mount of this session writes the store;
   // follow it so the reopened composer shows the recovered text.
   useEffect(() => subscribeCrewDraft(target, setDraftState), [target])
@@ -415,13 +427,9 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
       // Busy: refuse, and the bubble keeps its editor open with the text.
       if (!gate.connected || gate.running || gate.actionPending) return false
       // A refused edit this one replaces is kept in the ordinary draft.
-      const held = heldRewind.current
       // Its dictation record moves with it: a refused dictated rewind is still
       // dictated once it lands in the draft.
-      if (held.ts && held.text.trim()) {
-        if (isDictated(crewWindowSlot(instanceId, key) + ':rewind')) markDictated(crewWindowSlot(instanceId, key))
-        recoverIntoDraft(held.text)
-      }
+      keepHeldRewind()
       heldRewind.current = { ts: null, text: '' }
       clearDictated(crewWindowSlot(instanceId, key) + ':rewind')
       setRewindTs(null)
@@ -429,9 +437,11 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
       mutate({ path: slotPath + '/rewind', body: { ts, content: message }, message, rewindTs: ts })
       return true
     },
+    // Words typed into a bubble's editor survive the window closing under it.
+    onEditUnmount: recoverIntoDraft,
     regenerateRow,
     onRegenerate: () => mutate({ path: slotPath + '/regenerate' }),
-  }), [instanceId, key, name, running, actionPending, connected, slotPath, mutate, regenerateRow, recoverIntoDraft])
+  }), [instanceId, key, name, running, actionPending, connected, slotPath, mutate, regenerateRow, recoverIntoDraft, keepHeldRewind])
   const picker = useCrewWindowModelPicker({
     instanceId, slotKey: crewWindowSlot(instanceId, key), slotPath, slot: slotQ.data, caps: capsQ.data, enabled: versionOk, onWritten: settle,
   })

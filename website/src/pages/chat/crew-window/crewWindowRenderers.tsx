@@ -57,6 +57,8 @@ export function createCrewWindowRenderers(o: {
   /** Edit & Resend on a user row: rewind the peer's session to `ts`. */
   /** `false`: not taken now (the peer is busy); the bubble keeps its editor open. */
   onRewind: (ts: string, content: string) => boolean
+  /** An editor's changed text when its row unmounts open (the window closed). */
+  onEditUnmount: (text: string) => void
   /** The reply that offers Regenerate (the newest, on an idle turn), or null. */
   regenerateRow: ChatMessage | null
   onRegenerate: () => void
@@ -91,6 +93,7 @@ export function createCrewWindowRenderers(o: {
           continuesRun={continuesAuthorRun(ctx.messages, ctx.index)}
           messageTs={m.ts || ''}
           onEditResend={(_i, ts, content) => o.onRewind(ts, content)}
+          onEditUnmount={o.onEditUnmount}
           onQuoteMessage={quoteMessageFor(m, ctx, 'user')}
         />,
         true,
