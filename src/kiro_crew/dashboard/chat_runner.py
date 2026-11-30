@@ -157,6 +157,7 @@ from kiro_crew.dashboard.chat_turn.app_agent_binding import (
     _on_app_agent_not_loaded,
     _recover_app_agent_binding,
 )
+from kiro_crew.dashboard.chat_turn.base_load_notice import _notice_base_load
 from kiro_crew.dashboard.chat_turn.crew_log_attribution import (
     PENDING_CHANNEL_ATTR,
     _crew_log_class,
@@ -1369,6 +1370,7 @@ async def _run_chat(
         await _turn_settle_answer(turn)
         # After the reply's last segment and before the turn is saved.
         _finish_harness_notices(turn)
+        await _notice_base_load(turn)
 
         await _turn_ending_chain(turn)
         _note_worker_question(turn)
