@@ -161,6 +161,20 @@ renames its members there. `acp/session_handle.py` keeps only the compatibility 
 `AcpSessionHandle` behaviour goes to the owner whose row names its responsibility, bound in the
 class (`acp/session_handle_class.py`) under that owner's header.
 
+`acp/types.py` keeps the protocol constants, the stop-reason reading, the JSON-RPC
+frames and `AcpPromptStats`; the types below it live in owner modules it re-exports at
+its foot, so `kiro_crew.acp.types` stays the import path for every name they define. It
+re-exports them as plain imports, not through `kiro_crew._facade_mirror`: no test patches
+a name through `kiro_crew.acp.types`, and a mirror facade must have one that does. No
+owner imports it at run time. `TurnUsage` keeps `kiro_crew.acp.types` as its
+`__module__`, which the usage facade's test reads.
+
+| Types owner | Owns |
+|---|---|
+| `acp/types_usage.py` | `TurnUsage`, the usage and billing one finished turn reports, which an `AcpEvent` carries and `AcpPromptStats.to_turn_usage` builds |
+| `acp/types_event.py` | `AcpEvent`, the structured event a harness's stream is read into, and the command its `shell_command` recovers from a tool's params (`_command_from_tool_params`, `_normalize_to_kebab`) |
+| `acp/types_status.py` | the `kirocrew/status` structured-status extension: its vocabulary and `StructuredStatus` |
+
 New module-level code goes to the owner whose row above names its
 responsibility, not to `acp/client.py` or `acp/runtime.py`: stdio framing and
 write bounds to `acp/transport_framing.py`; an `AcpError` subclass, or a
