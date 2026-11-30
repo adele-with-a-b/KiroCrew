@@ -398,18 +398,17 @@ async def _monitor_start(
 def _is_active_default_patrol(svc: Any, binding: str) -> bool:
     """Whether the loop on *binding* is the gateway's default patrol, running.
 
+    The test is the one the arm's own displacement reads (``is_active_default_patrol``).
     It decides one sentence of the arm reply and nothing about the arm, so a store
     that cannot answer reads False instead of failing the arm.
     """
+    from kiro_crew.autonudge_service.model import is_active_default_patrol
+
     try:
         loop = svc.get_by_slot(binding)
     except Exception:  # noqa: BLE001 - a note's read must not fail the arm
         return False
-    return bool(
-        loop is not None
-        and getattr(loop, "default_patrol", False) is True
-        and getattr(loop, "active", False)
-    )
+    return is_active_default_patrol(loop)
 
 
 def _own_loop_note(svc: Any, loop: Any, replaces_default: bool) -> str:

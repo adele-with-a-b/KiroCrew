@@ -42,6 +42,7 @@ from kiro_crew.autonudge_service.model import (
     NudgeLoop,
     _MutationAdmission,
     _stopped_row_is_replaceable,
+    is_active_default_patrol,
     new_goal_token,
     terminal_notification_delivery_matches,
 )
@@ -231,9 +232,7 @@ async def _add_monitor_locked(
             # A structured monitor is never itself a default patrol, so it
             # displaces an ACTIVE one exactly as a prompt arm does
             # (``mutations._add_unserialized``, ``NudgeLoop.default_patrol``).
-            displaces_default = bool(
-                existing is not None and existing.default_patrol is True and existing.active
-            )
+            displaces_default = is_active_default_patrol(existing)
             if existing:
                 # Create-only refuses ANY record unless the caller opted into
                 # ``replace_stopped``, which displaces only SYSTEM-imposed stops

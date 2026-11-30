@@ -42,6 +42,7 @@ from kiro_crew.autonudge_service.model import (
     SERVICE_SHUTTING_DOWN_MESSAGE,
     MonitorCredentialFollowUpFailed,
     MonitorCredentialRollbackFailed,
+    is_active_default_patrol,
 )
 from kiro_crew.autonudge_service.monitor_records import (
     _monitor_update_post_commit,
@@ -1377,11 +1378,7 @@ async def authorize_and_add_nudge(
         # The service lets a non-default arm replace an ACTIVE default patrol even
         # mid-wake (``mutations._add_unserialized``); refusing here first would
         # turn that replacement back into a 409.
-        displaces_default = bool(
-            getattr(existing, "default_patrol", False) is True
-            and getattr(existing, "active", False)
-            and not default_patrol
-        )
+        displaces_default = is_active_default_patrol(existing) and not default_patrol
         if (
             isinstance(existing_monitor, MonitorState)
             and existing_monitor.wake_in_flight

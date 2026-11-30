@@ -182,7 +182,8 @@ sentence closes the `monitor_start` tool reply for a `work-ledger` watch, unless
 it would push the directive past its size cap: the tool then leaves it out, so a
 request that fits is never refused for it. It also closes the
 applier's reply when the new loop reads the work ledger or displaced an ACTIVE
-default patrol. The MCP
+default patrol (`model.is_active_default_patrol`, the same test the arm's own
+displacement reads). The MCP
 tool renders all three on every bind reply. A `session_create`
 (`POST /api/session-control/create`, not a dry run) is a dispatch too and runs
 the same `ensure_patrol` on its caller, with the same fields on its reply. A
@@ -198,7 +199,8 @@ arm nothing else, and the repository owner accepted that residual. The armed loo
 exception to create-only: ANY create-only arm of a loop that is not itself a
 default patrol -- the conductor's own `monitor_start` or `monitor_watch`, and
 equally a person's dashboard create or a channel arm -- displaces an ACTIVE
-default patrol (prompt and structured add paths alike) instead
+default patrol (prompt and structured add paths alike, and the authorizer's
+wake-in-flight check, through the one test `model.is_active_default_patrol`) instead
 of answering 409, even while its wake is in flight. That wake is not cancelled:
 its timer is unregistered, not cancelled, so a channel turn issuing the arm runs
 to its end. Its completion is then dropped (its record is gone), and the
