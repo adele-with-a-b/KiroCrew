@@ -394,6 +394,9 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     from kiro_crew.crew_log.emit_state import (  # noqa: F401
         _subsystem,
     )
+    from kiro_crew.crew_log.emit_tree import (  # noqa: F401
+        _refused_for_another_slot,
+    )
 
 if TYPE_CHECKING:  # names it serves from outside the emitter family, from their homes
     from kiro_crew.constants import (  # noqa: F401

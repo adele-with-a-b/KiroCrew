@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import kiro_crew
-from kiro_crew import ledger_wake, work_ledger, work_ledger_writes
+from kiro_crew import ledger_wake, work_ledger
 from kiro_crew.autonudge import NudgeLoop
 from kiro_crew.config.loader import KiroCrewConfig
 from kiro_crew.dashboard import patrol_seats
@@ -358,7 +358,7 @@ def _close_item(item: str, state: str = "abandoned") -> None:
 def _close_clock(monkeypatch) -> list[str]:
     """The store's clock, frozen: set ``[0]`` before a close to stamp its ``closed_at``."""
     stamp = ["2026-11-25T10:00:00-05:00"]
-    monkeypatch.setattr(work_ledger_writes, "_now_iso", lambda: stamp[0])
+    monkeypatch.setattr(work_ledger, "_now_iso", lambda: stamp[0])
     return stamp
 
 

@@ -983,6 +983,7 @@ from kiro_crew import _facade_mirror  # noqa: E402
 from kiro_crew.work_ledger_plan import (  # noqa: E402, F401
     _A,
     _LEVEL_ABOVE,
+    PERSON_RANK_TEXT,
     _level,
     _open_item,
     _plan_event_text,
@@ -991,6 +992,7 @@ from kiro_crew.work_ledger_plan import (  # noqa: E402, F401
     apply_release_write,
     check_parent,
     count_seated,
+    is_person_rank_text,
     refuse_if_no_seat,
     refuse_unbindable,
     require_plan_change,

@@ -500,11 +500,9 @@ def _run_the_run_turn(monkeypatch, events=(), *, also=None, provider=None, then=
 
     from turn_harness import SlotSpec, TurnScript, run_turn
 
-    from kiro_crew.dashboard import chat_utils_injected_rows
+    from kiro_crew.dashboard import chat_utils
 
-    monkeypatch.setattr(
-        chat_utils_injected_rows, "secrets", SimpleNamespace(token_hex=lambda _n: RUN_ID)
-    )
+    monkeypatch.setattr(chat_utils, "secrets", SimpleNamespace(token_hex=lambda _n: RUN_ID))
     run_kwargs: dict = {}
     addresses: list = []
     seen: dict = {}
@@ -986,16 +984,14 @@ def test_the_consume_seam_keeps_every_note_of_a_claimed_retry(monkeypatch, who):
     from turn_harness import SlotSpec, TurnScript, run_turn
 
     from kiro_crew.acp.types import EVENT_TEXT_CHUNK, AcpEvent
-    from kiro_crew.dashboard import chat_utils_injected_rows
+    from kiro_crew.dashboard import chat_utils
     from kiro_crew.dashboard.recovery_replays import (
         SESSION_NOT_FOUND_CANCELLED_TEXT,
         ReplayFamily,
         replays_of,
     )
 
-    monkeypatch.setattr(
-        chat_utils_injected_rows, "secrets", SimpleNamespace(token_hex=lambda _n: RUN_ID)
-    )
+    monkeypatch.setattr(chat_utils, "secrets", SimpleNamespace(token_hex=lambda _n: RUN_ID))
     action = {"another-worker": _foreign_note, "the-owner": _owner_message, "a-stop": _soft_stop}[
         who
     ]

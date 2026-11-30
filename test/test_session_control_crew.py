@@ -526,7 +526,6 @@ def test_an_unreadable_record_is_never_read_as_empty(env, monkeypatch, fault):
     """A record that is there but cannot be read is not "no record". The restarted
     hub refuses a create before any peer call, stores nothing over the file, answers
     the fence from memory alone, and loads every slot once the file reads again."""
-    from kiro_crew import work_ledger_store
     from kiro_crew.work_ledger_records import MAX_RECORD_BYTES
 
     first = _create(env)
@@ -539,14 +538,14 @@ def test_an_unreadable_record_is_never_read_as_empty(env, monkeypatch, fault):
         padded = {**json.loads(good), "pad": "x" * (MAX_RECORD_BYTES + 1)}
         path.write_text(json.dumps(padded), encoding="utf-8")
     else:
-        real = work_ledger_store.read_bytes_with_retry
+        real = work_ledger.read_bytes_with_retry
 
         def failing(p, **kw):
             if broken["on"] and str(p).endswith(work_ledger.CREW_SESSIONS_FILE):
                 raise OSError(5, "Input/output error")
             return real(p, **kw)
 
-        monkeypatch.setattr(work_ledger_store, "read_bytes_with_retry", failing)
+        monkeypatch.setattr(work_ledger, "read_bytes_with_retry", failing)
     kept = path.read_bytes()
     _restart(env)
     _no_item_names_it(monkeypatch)

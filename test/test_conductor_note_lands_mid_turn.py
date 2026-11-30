@@ -45,7 +45,7 @@ from test_claude_steering_request import (
 from test_peer_note_receipts import _home, _notices, _state  # noqa: F401 -- _home is autouse
 
 from kiro_crew import ledger_wake
-from kiro_crew.acp import client_turn
+from kiro_crew.acp import client as acp_client
 from kiro_crew.acp.types import EVENT_COMPLETE, STOP_REASON_COMPACTION_FAILED, JsonRpcMessage
 from kiro_crew.dashboard import chat_delivery as cd
 from kiro_crew.dashboard import chat_runner, queue_age
@@ -110,7 +110,7 @@ def _steer_rows(slot) -> list[dict]:
 def _fail_compaction(client, wire, monkeypatch) -> None:
     """The adapter goes silent after a failed compaction, past its budget: the
     client ends the turn itself, with no ``end_turn`` (``client_turn``)."""
-    monkeypatch.setattr(client_turn, "_COMPACTION_FAILED_TURN_BUDGET", -1.0)
+    monkeypatch.setattr(acp_client, "_COMPACTION_FAILED_TURN_BUDGET", -1.0)
     client._compaction_failed_at = 0.0
     # Any frame makes the read loop go round once more and see the budget spent.
     wire.inbound.put_nowait(JsonRpcMessage(id=987654, result={}))

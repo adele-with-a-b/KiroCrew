@@ -127,7 +127,7 @@ def audits(monkeypatch) -> list[tuple[str, str]]:
     def record(caller: str, operation: str, outcome: str, *, resources: str = "") -> None:
         lines.append((outcome, resources))
 
-    monkeypatch.setattr(work_ledger_read, "_audit", record)
+    monkeypatch.setattr(routes, "_audit", record)
     return lines
 
 
@@ -259,7 +259,7 @@ async def test_a_refusal_is_not_handed_to_a_read_it_was_not_built_for(
             return None
         return web.json_response({"error": "rebuild first", "code": "cache_dirty"}, status=409)
 
-    monkeypatch.setattr(work_ledger_read, "_refuse_if_dirty", dirty_on_the_second)
+    monkeypatch.setattr(routes, "_refuse_if_dirty", dirty_on_the_second)
     first = await _held_read(builds, arrivals)
     starter = _read()
     await arrivals.reached(2)

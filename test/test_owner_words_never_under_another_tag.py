@@ -29,7 +29,6 @@ from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard import session_deliver
 from kiro_crew.dashboard.chat_delivery import STEER_STEERED, steer_into_running_turn
 from kiro_crew.dashboard.chat_utils import slot_history_key
-from kiro_crew.dashboard.session_control_parts import session_messaging
 
 OWNER = "Q12a go. Q32a go."
 MARK = "0a1b2c3d4e5f6a7b"
@@ -579,9 +578,7 @@ def test_a_steer_that_is_not_the_owners_arrives_without_the_turns_mark():
 def test_the_mark_is_not_in_what_another_session_reads_of_the_chat(_floor_monkeypatch):
     """``session_read_message`` of the chat, and the audit row, never show the turn's mark."""
     audits: list = []
-    _floor_monkeypatch.setattr(
-        session_messaging, "_audit", lambda *a, **kw: audits.append((a, kw)), raising=True
-    )
+    _floor_monkeypatch.setattr(sc, "_audit", lambda *a, **kw: audits.append((a, kw)), raising=True)
     agent = _Agent()
     reads: list = []
 
