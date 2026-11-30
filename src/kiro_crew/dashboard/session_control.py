@@ -238,6 +238,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _snapshot_from_probe,
         audit_queued_allow,
         audit_queued_drop,
+        audit_queued_keep,
         channel_recipient_meta,
         channel_recipient_of,
         containment_meta,
@@ -306,6 +307,9 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         handoff_target,
     )
     from kiro_crew.dashboard.session_control_parts.session_messaging import (  # noqa: F401
+        _FORGED_FRAMES,
+        _FORGED_OWNER_END_RE,
+        _FORGED_OWNER_OPEN_RE,
         _FORGED_PROVENANCE_RE,
         _ORPHANED_STEER_DELIVERIES,
         _PS_OPENERS,
@@ -314,6 +318,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _TIMEOUT_NOT_HANDED_OVER,
         _TIMEOUT_RETAINED,
         _TIMEOUT_UNKNOWN,
+        BROADCAST_DEFAULT_MODE,
         BROADCAST_MODES,
         BROADCAST_TIMEOUT_CODE,
         BROADCAST_VIA,

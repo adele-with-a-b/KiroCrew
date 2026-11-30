@@ -166,8 +166,8 @@ _BASE_REACHED_IMPORTS = frozenset(
 #: included, with its kind, default and annotation, and the return annotation.
 _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     # ``worker_unread`` answers a fourth field, the unconfirmed steers, and a fifth,
-    # the queued part alone.
-    "__init__": ("method", "2bac700b12bd"),
+    # the queued part alone; ``worker_idle_since`` is injected after it, the same way.
+    "__init__": ("method", "30dd8962dca2"),
     "_acquire_mutation_lock": ("method+async", "34bd8c98b4d6"),
     "_add_locked": ("method+async", "71d798975d9e"),
     "_add_monitor_locked": ("method+async", "243682becc96"),
@@ -257,6 +257,9 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     # liveness reads, for the probe's unread-message wake; its answer carries the
     # unconfirmed steers as a fourth field and the queued part alone as a fifth.
     "_worker_unread": ("method", "c472020693c6"),
+    # When a bound worker's chat went idle with nothing of its own to wake it, injected
+    # like the liveness reads, for the probe's ``reason=worker_idle`` wake.
+    "_worker_idle_since": ("method", "410b57f55c1c"),
     # Reads one loop's monitor kind: the startup resume treats a work-ledger
     # watch differently, because its news arrives by a push a restart loses.
     "_observes_work_ledger": ("method", "3a33d55b099b"),
