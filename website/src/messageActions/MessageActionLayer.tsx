@@ -202,13 +202,15 @@ export function MessageActionPopover({ req, reasonRef, onClose }: {
   // never reaches this document; the frame reports Escape itself. A press on a
   // menu, or on the trigger that opens one, is not "outside": that is how the user
   // reaches this action's row again, and the second click on it is what closes
-  // the popover (the layer's toggle), not a reload of the app.
+  // the popover (the layer's toggle), not a reload of the app. Nor is a press on
+  // an "Open <host>" button (`FrameLinkChip`): this popover's own is drawn outside
+  // its box, and closing here would remove it before its click arrives.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCloseRef.current('closed') }
     const onDown = (e: PointerEvent) => {
       const t = e.target
       if (t instanceof Node && (popRef.current?.contains(t) || anchor.contains(t))) return
-      if (t instanceof Element && t.closest('[role="menu"], [aria-haspopup="menu"]')) return
+      if (t instanceof Element && t.closest('[role="menu"], [aria-haspopup="menu"], [data-frame-link-chip]')) return
       onCloseRef.current('closed')
     }
     document.addEventListener('keydown', onKey)

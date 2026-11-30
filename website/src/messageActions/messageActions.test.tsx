@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { FRAME_SANDBOX } from '../appFrame/sandboxFrame'
 import { installFrameWindows, postFrom, sentTo, type Sent } from '../test/LinkPreviewFramesTestUtils'
+import { OPEN_MESSAGE_TYPE } from '../hooks/useFrameOpenLink'
 import { INVOCATION_DEADLINE_MS, MessageActionPopover, READY_TIMEOUT_MS, setMessageActionMintForTest, type CancelReason } from './MessageActionLayer'
 import { messageActionGrantLabel, resolveMessageActions, type ResolvedMessageAction } from './messageActionRegistry'
 import { messageTextFor, readMessageText, truncateUnits } from './messageText'
@@ -224,6 +225,7 @@ describe('MessageActionPopover', () => {
   afterEach(() => {
     setMessageActionMintForTest()
     vi.useRealTimers()
+    Reflect.deleteProperty(navigator, 'userActivation')
   })
 
   async function openFrame(onClose: (r?: CancelReason) => void = vi.fn(), markdown = 'Hello [docs](https://secret.example.com/x)', text: string | null = 'Hello docs') {
@@ -343,6 +345,48 @@ describe('MessageActionPopover', () => {
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.pointerDown(document.body)
     expect(onClose).toHaveBeenCalledWith('closed')
+  })
+
+  const LINK = 'https://notes.example.com/n/1'
+  const linkButton = () => screen.queryByRole('button', { name: 'Open notes.example.com' })
+  /** The app's page asks for a link on a click the dashboard cannot tie to its
+   *  frame, so the "Open <host>" button shows. Closing unmounts the popover, as
+   *  the layer does. */
+  async function openWithLinkButton() {
+    let unmount = () => {}
+    const onClose = vi.fn(() => unmount())
+    const { el, view } = await openFrame(onClose)
+    unmount = view.unmount
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    act(() => postFrom({ type: OPEN_MESSAGE_TYPE, url: LINK }, el.contentWindow))
+    const button = linkButton()
+    if (!button) throw new Error('no Open button')
+    // The button is drawn outside the popover's own box.
+    expect(screen.getByTestId('message-action-popover').contains(button)).toBe(false)
+    return { button, onClose }
+  }
+
+  it('opens the link once for a pointer press on its "Open <host>" button, and stays open', async () => {
+    const { button, onClose } = await openWithLinkButton()
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    fireEvent.click(button)
+    expect(openExternal).toHaveBeenCalledTimes(1)
+    expect(openExternal).toHaveBeenCalledWith(LINK)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByTestId('message-action-popover')).toBeTruthy()
+    expect(linkButton()).toBeNull()
+  })
+
+  it('closes for a press elsewhere while the "Open <host>" button shows, and opens nothing', async () => {
+    const { onClose } = await openWithLinkButton()
+    fireEvent.pointerDown(document.body)
+    expect(onClose).toHaveBeenCalledWith('closed')
+    expect(screen.queryByTestId('message-action-popover')).toBeNull()
+    expect(linkButton()).toBeNull()
+    expect(openExternal).not.toHaveBeenCalled()
   })
 
   it('never grows past the viewport, and says so when the clipboard refuses', async () => {
