@@ -100,6 +100,10 @@ interface UserMessageProps {
   /** Returns `false` when the host could not take the edit right now: the
    *  editor then stays open with the text, so nothing typed is lost. */
   onEditResend?: (index: number, ts: string, newContent: string) => void | boolean
+  /** Called when the row unmounts with its editor open on text the person
+   *  changed (not empty, not the text it opened with), with that text: a host
+   *  that can close under an open editor keeps the words somewhere. */
+  onEditUnmount?: (text: string) => void
   /** Opt-in: a double-click on the read-only bubble opens the editor. Off by
    *  default because the gesture replaces native double-click word selection
    *  on the bubble. The pencil button is the edit path for everyone. Wired
@@ -185,7 +189,7 @@ interface UserMessageProps {
   steerActionRequestFailed?: boolean
 }
 
-const UserMessage = memo(function UserMessage({ content, meta, timestamp, timestampTitle, renderContent, canEdit, messageIndex, messageTs, onEditResend, doubleClickToEdit = false, slotKey, slotTitle, editSkillPicker, sessions, onSessionOpen, mode, pinned, onTogglePin, onReplyInThread, slotRunning, showQueuedSend, continuesRun, hideSteerBadge, tone = 'default', editRequest, onEditConsumed, onQuoteMessage, onJumpToQuote, onSteerAction, steerActionPending, steerActionRefusal, steerActionRequestFailed }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ content, meta, timestamp, timestampTitle, renderContent, canEdit, messageIndex, messageTs, onEditResend, onEditUnmount, doubleClickToEdit = false, slotKey, slotTitle, editSkillPicker, sessions, onSessionOpen, mode, pinned, onTogglePin, onReplyInThread, slotRunning, showQueuedSend, continuesRun, hideSteerBadge, tone = 'default', editRequest, onEditConsumed, onQuoteMessage, onJumpToQuote, onSteerAction, steerActionPending, steerActionRefusal, steerActionRequestFailed }: UserMessageProps) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   const [editing, setEditing] = useState(false)
   const ime = useImeGuard()
@@ -401,6 +405,8 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp, timest
   const seedFrom = useSeedSender(senderKey, slotKey)
   const senderTitle = relay && sessions && onSessionOpen ? sessions.get(relay.senderKey) : undefined
   const unseeded = unseededUserText(content, meta)
+  // The text the editor opened with.
+  const editOpenedWith = useRef('')
   const startEdit = useCallback(() => {
     // Expand any collapsed paste tokens into their original content so the
     // user can actually edit the pasted text. Once edited, the message is
@@ -410,9 +416,17 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp, timest
     const pastes = (meta?.pastes as PasteBlock[] | undefined) || []
     const body = carriedQuote ? stripQuoteBlock(content, carriedQuote) : content
     const initial = pastes.length ? expandPasteTokens(body, pastes) : body
+    editOpenedWith.current = initial
     setDraft(initial)
     setEditing(true)
   }, [content, meta, carriedQuote])
+  // An unmount hands back only words the person changed (`onEditUnmount`),
+  // read as of the last render.
+  const leaveEdit = useRef(() => {})
+  leaveEdit.current = () => {
+    if (editing && draft.trim() && draft !== editOpenedWith.current) onEditUnmount?.(draft)
+  }
+  useEffect(() => () => leaveEdit.current(), [])
 
   // ⌘↑ / Ctrl+Up edit request: fire on the rising edge only, so a
   // re-render that re-delivers the same seq (or a memo-compare miss elsewhere)

@@ -328,7 +328,8 @@ strip.
    running line never guesses "Thinking…". A tap navigates to
    the crew's dashboard address (`crewAddressPath`, §7 "Crew deep link", "On
    the dashboard address"), which brings the local chat page forward and opens that session
-   in the crew window; **New chat** runs `createRemoteChatMutation` (the version
+   in the crew window, and Back from it shows this list again with the window
+   closed; **New chat** runs `createRemoteChatMutation` (the version
    check, then a create on the peer) and opens the new session the same way,
    and is disabled while the crew is not connected. A failed create shows its
    error in an `ErrorNotice` with the agent hand-off under the button, and
@@ -1004,6 +1005,25 @@ what its own edit invalidated, and never reopens anything on the user's behalf.
     goes live once the tunnel is up; known limit: a crew outside the warm set
     stays not connected until the user connects it from its tab. The address
     takes no `sid`: a `sid` beside it is read as a local session, as always.
+    A link that arrives while a crew's tab is forward (a tap in that crew's
+    chat list) marks the entry it opened the window on with that crew and the
+    window: a `crewTab` field merged beside react-router's own `usr`, `key`
+    and `idx`, so the leave guard and the arrows' position store, which read
+    only `usr` and `idx`, never see it, and put back when the chat page's URL
+    writer replaces the entry while it is still the chat page. A pop one step
+    below that entry (Back from the chat) closes the window and brings that
+    crew's tab forward, while the crew is still a switcher tab
+    (`visibleInstanceTabs`); a jump of several steps changes nothing. A pop
+    onto it (Forward after that Back) brings Local forward and reopens the
+    window, except a pop off the leave guard's trap, which is the guard's
+    question and leaves the window as it was. A push from below the entry
+    drops the mark with the entries it truncates. Closing the window, by its
+    Close button, by Back or by a sidebar pick, folds a held refused rewind
+    and the changed text of an open Edit & Resend into the saved draft
+    (`recoverIntoDraft`), so the message box shows them when the chat opens
+    again. A reload applies no mark: the remembered pane and
+    the stored window show what they showed, and the next pop reads the mark.
+    A link with Local forward marks nothing, so Back behaves as before.
 - **Active pane on reload.** `mc-active-pane` in sessionStorage
   (`lib/activePaneMemory.ts`) stores only the crew id, never a port or token.
   Reload keeps it. A new window starts empty and opens on Local. The first
