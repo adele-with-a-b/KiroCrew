@@ -339,8 +339,9 @@ export function MessageActionPopover({ req, reasonRef, onClose }: {
       // the host's Copy and Open buttons always stay on screen.
       style={{ left: pos.left, top: pos.top, width: Math.min(action.width, window.innerWidth - 2 * MARGIN), maxHeight: `calc(100vh - ${2 * MARGIN}px)` }}
     >
-      {/* Host chrome: which app this is, always outside the frame. */}
-      <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border text-[12px] text-muted">
+      {/* Host chrome: which app this is, always outside the frame. With no room
+          above the box, an "Open <host>" button goes below this row, off the X. */}
+      <div data-frame-link-chip-below="" className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border text-[12px] text-muted">
         <AppWindow size={13} className="shrink-0" />
         <span className="truncate min-w-0 flex-1" data-testid="message-action-attribution">
           <span className="text-text font-medium">{displaySafe(action.appLabel)}</span>
