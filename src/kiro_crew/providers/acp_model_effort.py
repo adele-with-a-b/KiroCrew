@@ -8,8 +8,9 @@ Each function here whose first parameter is ``self`` is an ``AcpProvider`` metho
 class binds it by name, so it reads and writes the session's own state on the instance,
 and a patch of the method on the class or on an instance reaches every caller.
 
-Instance fields written: ``_effort_per_model``, ``_effort_unapplied_notice``,
-``_picker_probe_at``, ``_unbound_effort``, ``_unbound_effort_drop_logged``.
+Instance fields written: ``_configured_model``, ``_effort_per_model``,
+``_effort_unapplied_notice``, ``_picker_probe_at``, ``_unbound_effort``,
+``_unbound_effort_drop_logged``.
 
 Instance fields read: ``_client``, ``_effort_defaults``.
 """
@@ -477,7 +478,9 @@ async def _set_effort_config_option(self: AcpProvider, level: str) -> str | None
 
     Serves every member of ``ACP_BACKENDS_EFFORT_VIA_CONFIG_OPTION``. Returns the
     value the session took, or ``None`` when nothing was written, so a caller can
-    tell a level that was applied from one that was skipped.
+    tell a level that was applied from one that was skipped. A written level clears
+    the start's notice (``effort_unapplied_notice``), whichever caller wrote it: a
+    session that took a level does not run at its model's default.
 
     The option id is per backend (``effort_config_option_id``): claude-agent-acp
     ``effort``, codex-acp ``reasoning_effort``, pi-acp ``thought_level``. A wrong id
@@ -523,6 +526,7 @@ async def _set_effort_config_option(self: AcpProvider, level: str) -> str | None
         start = EFFORT_LEVELS.index(target)
     except ValueError:
         await self._client.set_config_option(effort_option, target)
+        self._effort_unapplied_notice = ""
         return target
     ladder = [lvl for lvl in reversed(EFFORT_LEVELS[: start + 1])]
     if advertised:
@@ -538,6 +542,7 @@ async def _set_effort_config_option(self: AcpProvider, level: str) -> str | None
                     self._client._model,
                     candidate,
                 )
+            self._effort_unapplied_notice = ""
             return candidate
         except AcpError as exc:
             if "unknown config option" in str(exc).lower():
@@ -730,6 +735,9 @@ async def set_model(self: AcpProvider, model: str) -> None:
     The effort goes last so it wins over a ``<model>[<effort>]`` pick's own
     level. The target's own override applies as ``reapply_live_effort`` does;
     without one, the level of the model left is pushed live but never stored.
+    The pick becomes the session's configured pin (``_configured_model``), so a
+    later start in this process (``new_conversation``) re-sends this pick, never
+    the one the session was built with.
     """
     overrides = self._effort_per_model
     carried = overrides.get(self._effort_model, "")
@@ -739,8 +747,10 @@ async def set_model(self: AcpProvider, model: str) -> None:
         await switch_launch_model(
             self._client, model, effort=overrides.get(model) or carried or None
         )
+        self._configured_model = model or ""
         return
     await self._client.set_model(model)
+    self._configured_model = model or ""
     try:
         own = overrides.get(self._client._model) or overrides.get(model, "")
         if own or not carried:
@@ -1087,18 +1097,19 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
     )
 
 
-#: The chat notices for a session that started with a reasoning effort set for it
-#: and did not get it. Shown once, on the session's first turn
+#: The chat notices for a session that started with a reasoning effort resolved for
+#: it (picked in the chat, or a default) and did not get it, each naming the ways
+#: out. Shown on the session's first turn, once per chat
 #: (``AcpProvider.effort_unapplied_notice``).
 _EFFORT_NOT_OFFERED_NOTICE = (
-    "ℹ Reasoning effort {level} is set for this chat, but this session does not "
-    "offer that setting for its model, so Crew could not apply it. The chat runs at "
-    "the harness's own default level."
+    "ℹ Crew could not apply reasoning effort {level}: this session does not offer "
+    "that setting for its model. The session runs at the model's default level. To "
+    "use {level}, pick a model for this chat, or start a new conversation."
 )
 _EFFORT_REFUSED_NOTICE = (
-    "ℹ Reasoning effort {level} is set for this chat, but the harness did not take "
-    "it. The chat runs at the harness's own default level. The gateway log names "
-    "the reason."
+    "ℹ Crew could not apply reasoning effort {level}: the session did not accept it. "
+    "The session runs at the model's default level. To use {level}, pick a model "
+    "for this chat, or start a new conversation."
 )
 
 

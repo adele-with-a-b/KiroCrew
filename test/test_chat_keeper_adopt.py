@@ -705,8 +705,11 @@ async def test_an_adopted_session_gets_no_initial_effort_request() -> None:
     assert client_keeper.adopted(client)  # type: ignore[arg-type]
     sent: list[str] = []
 
-    async def _set(level: str) -> None:
+    async def _set(level: str) -> str:
+        # The level the session took, as the real push answers: a None would send
+        # the start down its no-option repair instead of the applied path.
         sent.append(level)
+        return level
 
     provider = SimpleNamespace(
         capabilities=SimpleNamespace(effort_via_config_option=True),
@@ -720,6 +723,7 @@ async def test_an_adopted_session_gets_no_initial_effort_request() -> None:
     client._model = "auto"  # type: ignore[attr-defined]
     await acp_model_effort._apply_initial_effort(provider)  # type: ignore[arg-type]
     assert sent == ["high"], "a session made on a later process gets its level"
+    assert provider._effort_unapplied_notice == "", "the level was applied, so no notice"
 
 
 @pytest.mark.asyncio

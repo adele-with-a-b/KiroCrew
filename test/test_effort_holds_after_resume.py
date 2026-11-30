@@ -25,6 +25,7 @@ from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE
 from kiro_crew.dashboard import chat_runner
 from kiro_crew.effort import EFFORT_LEVELS, model_supports_effort
 from kiro_crew.providers.acp import AcpProvider
+from kiro_crew.providers.acp_model_effort import _EFFORT_NOT_OFFERED_NOTICE
 
 _NAMESPACE = "claude_code"
 _LEVEL = "high"
@@ -159,6 +160,8 @@ async def test_a_session_that_cannot_take_the_level_says_so(monkeypatch, caplog)
     assert [write for write in adapter.writes if write[0] == "effort"] == []
     notice = provider.effort_unapplied_notice
     assert _LEVEL in notice and "could not apply" in notice
+    assert "pick a model for this chat" in notice and "start a new conversation" in notice
+    assert "gateway log" not in notice
     messages = [r.getMessage() for r in caplog.records if r.name == "kiro_crew.providers.acp"]
     assert any("initial effort not applied" in m for m in messages), messages
     assert not any("initial effort applied" in m for m in messages), messages
@@ -180,7 +183,7 @@ async def test_a_refused_pin_leaves_the_session_where_it_ran(monkeypatch):
 def test_the_notice_is_a_row_on_the_sessions_first_turn(monkeypatch):
     rows = []
     monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args))
-    notice = "ℹ Reasoning effort high is set for this chat, but Crew could not apply it."
+    notice = _EFFORT_NOT_OFFERED_NOTICE.format(level=_LEVEL)
 
     chat_runner._notice_steer_upgrade(
         object(), object(), SimpleNamespace(effort_unapplied_notice=notice)
@@ -188,3 +191,146 @@ def test_the_notice_is_a_row_on_the_sessions_first_turn(monkeypatch):
     chat_runner._notice_steer_upgrade(object(), object(), SimpleNamespace())
 
     assert [(row[2], row[3]) for row in rows] == [("notice", notice)]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_chat_shows_the_notice_once(monkeypatch):
+    rows: list[str] = []
+    monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args[3]))
+    slot = SimpleNamespace(_session_notice_marks=[])
+    notices = []
+    # Each session start of a resumed chat with a level and no pin is refused alike.
+    for _ in range(3):
+        provider, adapter = _resumed_session(monkeypatch, pinned=False)
+        provider._client._resolved_model_id = adapter.name
+        await _start_after_load(provider)
+        notices.append(provider.effort_unapplied_notice)
+        chat_runner._notice_steer_upgrade(object(), slot, provider)
+
+    assert notices[0] and len(set(notices)) == 1
+    assert rows == notices[:1]
+    assert len(slot._session_notice_marks) == 1
+
+
+def test_another_level_gets_its_own_notice(monkeypatch):
+    rows: list[str] = []
+    monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args[3]))
+    slot = SimpleNamespace(_session_notice_marks=[])
+    for level in ("high", "high", "low"):
+        notice = _EFFORT_NOT_OFFERED_NOTICE.format(level=level)
+        chat_runner._notice_steer_upgrade(
+            object(), slot, SimpleNamespace(effort_unapplied_notice=notice, session_id="one")
+        )
+
+    assert rows == [_EFFORT_NOT_OFFERED_NOTICE.format(level=level) for level in ("high", "low")]
+
+
+@pytest.mark.asyncio
+async def test_each_conversation_of_a_chat_shows_the_notice(monkeypatch):
+    rows: list[str] = []
+    monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args[3]))
+    slot = SimpleNamespace(_session_notice_marks=[])
+    # The resumed conversation, the new one the notice advised, then that one
+    # resumed again: each start loses the level alike and gets the same text.
+    for conversation in ("first", "second", "second"):
+        provider, adapter = _resumed_session(monkeypatch, pinned=False)
+        provider._client._session_id = conversation
+        provider._client._resolved_model_id = adapter.name
+        await _start_after_load(provider)
+        chat_runner._notice_steer_upgrade(object(), slot, provider)
+    notice = provider.effort_unapplied_notice
+
+    assert notice and rows == [notice, notice]
+
+    # A start that names no conversation cannot be told apart, so it is never hidden.
+    for _ in range(2):
+        chat_runner._notice_steer_upgrade(
+            object(), slot, SimpleNamespace(effort_unapplied_notice=notice, session_id="")
+        )
+
+    assert rows == [notice] * 4
+
+
+def _onto_a_picker_entry(provider: AcpProvider, adapter: _ResumedAdapter) -> None:
+    """The adapter moves the session onto a picker entry, whose effort select is back."""
+    adapter.current = "default"
+    provider._client._store_session_config({"configOptions": adapter.config_options()})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live_write", ["change_effort", "set_model"])
+async def test_a_level_written_live_before_the_first_turn_clears_the_notice(
+    monkeypatch, live_write
+):
+    provider, adapter = _resumed_session(monkeypatch, pinned=False)
+    provider._client._resolved_model_id = adapter.name
+    await _start_after_load(provider)
+    assert _LEVEL in provider.effort_unapplied_notice
+    client = provider._client
+
+    if live_write == "change_effort":
+        _onto_a_picker_entry(provider, adapter)
+        assert await provider.change_effort(_LEVEL)
+    else:
+
+        async def _switch(model: str) -> None:
+            _onto_a_picker_entry(provider, adapter)
+            client._model = model
+
+        monkeypatch.setattr(client, "set_model", _switch)
+        # No level stored for the target: the level of the model left is carried.
+        await provider.set_model(adapter.pin)
+
+    assert adapter.effort == _LEVEL
+    assert provider.effort_unapplied_notice == ""
+
+
+@pytest.mark.asyncio
+async def test_a_live_write_that_lands_nothing_keeps_the_notice(monkeypatch):
+    provider, adapter = _resumed_session(monkeypatch, pinned=False)
+    provider._client._resolved_model_id = adapter.name
+    await _start_after_load(provider)
+    notice = provider.effort_unapplied_notice
+
+    # Still on the transcript's entry: the session offers no effort select.
+    await provider.change_effort(_LEVEL)
+
+    assert adapter.effort == ""
+    assert provider.effort_unapplied_notice == notice
+
+
+@pytest.mark.asyncio
+async def test_a_start_after_a_switch_sends_the_pick_not_the_old_pin(monkeypatch):
+    provider, adapter = _resumed_session(monkeypatch, pinned=True)
+    client = provider._client
+
+    async def _switch(model: str) -> None:
+        client._model = model
+
+    monkeypatch.setattr(client, "set_model", _switch)
+    # An in-place switch to the shorter spelling the push ladder derives from the pin,
+    # with a level of its own.
+    provider._effort_per_model[adapter.name] = _LEVEL
+    await provider.set_model(adapter.name)
+    adapter.writes.clear()
+
+    # What ``new_conversation`` runs once the fresh session is ready.
+    await provider._apply_initial_effort()
+
+    assert ("model", adapter.pin) not in adapter.writes
+    assert client._model == adapter.name
+    assert provider._configured_model == adapter.name
+
+
+@pytest.mark.asyncio
+async def test_a_refused_switch_keeps_the_configured_pin(monkeypatch):
+    provider, adapter = _resumed_session(monkeypatch, pinned=True)
+
+    async def _refuse(model: str) -> None:
+        raise AcpError(f"Invalid value for config option model: {model}")
+
+    monkeypatch.setattr(provider._client, "set_model", _refuse)
+    with pytest.raises(AcpError):
+        await provider.set_model(adapter.name)
+
+    assert provider._configured_model == adapter.pin
