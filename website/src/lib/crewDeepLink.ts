@@ -7,11 +7,12 @@
  *    the native navigate channel (pane switch, connect rule), and
  *    `useDeliverPendingPaneSlot` posts the held key to the crew's pane.
  *    `useCrewAddressLink` reads the same route off the dashboard's own address,
- *    and only opens the crew window.
+ *    and only opens the crew window; Back from a window a crew list's tap
+ *    opened returns to that list.
  *  - Pane: `usePaneOpenSlot` opens a posted key the way a local session link does.
  */
 import { useCallback, useEffect, useRef } from 'react'
-import { matchPath, useLocation, useNavigate } from 'react-router-dom'
+import { matchPath, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, type InstanceView } from '../api/client'
 import { useAppDispatch, useAppSelector, useAppStore } from '../store'
@@ -28,7 +29,8 @@ import { rememberActivePane } from './activePaneMemory'
 import { hasDashboardPane } from '../utils/remoteCrew'
 import { applyNavIntentInMain } from '../utils/navIntent'
 import { appPathname } from './basePath'
-import { crewWindowCalls, openCrewWindow } from '../pages/chat/crew-window/crewWindowStore'
+import { routerEntry } from './routeHistoryPosition'
+import { closeCrewWindow, crewWindowCalls, openCrewWindow, type CrewWindowTarget } from '../pages/chat/crew-window/crewWindowStore'
 
 /** Hub -> pane: open this session. Carries only the key. */
 export const PANE_OPEN_SLOT_TYPE = 'mc-open-slot'
@@ -184,21 +186,90 @@ export function withoutSpentCrewLink(next: URLSearchParams): URLSearchParams {
   return next
 }
 
+/** What a link that left a crew's tab (a tap in `RemoteCrewChatList`) keeps on
+ *  the history entry it opened its window on: that crew, and the window. */
+type CrewTabMark = { crew: string; opened: CrewWindowTarget }
+
+/* Kept beside react-router's own `{ usr, key, idx }`, never inside `usr`: the
+ * leave guard's trap marker and the arrows' position store read only `usr` and
+ * `idx` (`routerEntry`), so this field is invisible to both. */
+type MarkedEntry = { crewTab?: CrewTabMark }
+
+function readCrewTabMark(): CrewTabMark | null {
+  const m = (window.history.state as MarkedEntry | null)?.crewTab
+  return m && typeof m.crew === 'string' && typeof m.opened?.instanceId === 'string' && typeof m.opened.key === 'string'
+    ? m
+    : null
+}
+
+/** Merged into the entry on screen, so its idx, key and router state stay. */
+function writeCrewTabMark(mark: CrewTabMark) {
+  window.history.replaceState({ ...window.history.state, crewTab: mark } satisfies MarkedEntry, '')
+}
+
 /**
  * Hub side, the dashboard's own address: `/chat?crew=<crew id>&crewSid=<key>`
  * (the route the desktop resolver builds) opens that session in the crew window
  * over the local chat page. Unlike the native link it never switches to the
  * crew's pane and never connects, because any web page can open a dashboard
  * address: a crew that is not connected opens the window not connected.
+ *
+ * A link that arrived with a crew's tab forward (a tap in that crew's chat
+ * list) marks its entry, so Back off it brings that tab forward again with the
+ * window closed, and a pop onto it (Forward after that Back) reopens the window
+ * over the local chat page. A reload applies no mark: the remembered pane and
+ * the stored window decide what it shows, and the next pop reads the mark.
  */
 export function useCrewAddressLink() {
   const location = useLocation()
   const navigate = useNavigate()
+  const navigationType = useNavigationType()
   const dispatch = useAppDispatch()
   const store = useAppStore()
   const queryClient = useQueryClient()
   // Bumped only for a link, so the re-run its own replace causes keeps it.
   const seq = useRef(0)
+  // The newest marked entry at or below the one on screen, so a pop knows when
+  // it went below it. Kept until a push truncates it: the leave guard's trap
+  // sits above it, and its carry-through can pass it in one pop.
+  const marked = useRef<{ idx: number; mark: CrewTabMark } | null>(null)
+  useEffect(() => {
+    const { idx } = routerEntry()
+    const was = marked.current
+    if (!was || idx === null) return
+    if (navigationType === 'PUSH' && idx <= was.idx) marked.current = null
+    // The chat page's URL writer replaces the entry, which drops the mark.
+    else if (navigationType === 'REPLACE' && idx === was.idx && !readCrewTabMark()) writeCrewTabMark(was.mark)
+  }, [location.key, navigationType])
+  useEffect(() => {
+    if (isEmbeddedPane()) return
+    const markedHere = () => {
+      const mark = readCrewTabMark()
+      const { idx } = routerEntry()
+      return mark && idx !== null ? { idx, mark } : null
+    }
+    // A reload keeps the entry's state, so a mark it lands on still counts.
+    marked.current = markedHere()
+    const onPop = () => {
+      const left = marked.current
+      const here = markedHere()
+      const { idx } = routerEntry()
+      const below = left !== null && idx !== null && idx < left.idx
+      marked.current = here ?? (below ? null : left)
+      // Below it first: the entry under a second tap can carry the first tap's
+      // mark, and Back from the second chat still means the list it came from.
+      if (below) {
+        closeCrewWindow()
+        const listed = queryClient.getQueryData<{ instances: InstanceView[] }>(['instances'])?.instances
+        if (listed?.some(i => i.id === left.mark.crew)) dispatch(setActiveId(left.mark.crew))
+      } else if (here) {
+        if (store.getState().instances?.activeId != null) dispatch(setActiveId(null))
+        openCrewWindow(here.mark.opened)
+      }
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [dispatch, store, queryClient])
   useEffect(() => {
     // The LIVE address, not this render's: the chat page's URL writer, which
     // copies every other param, may have replaced the entry since the render.
@@ -210,9 +281,11 @@ export function useCrewAddressLink() {
     const mine = ++seq.current
     CREW_LINK_PARAMS.forEach(p => live.searchParams.delete(p))
     navigate(path + live.search + live.hash, { replace: true })
+    const entry = routerEntry().idx
     // The window shows over the local chat page, so the link wins over a
     // remembered crew pane, as the native link does.
     // A crew pane covers the local one: `setActiveId(null)` brings Local forward.
+    const tab = store.getState().instances?.activeId ?? null
     const localCovered = () => (store.getState().instances?.activeId ?? null) !== null
     if (!localCovered()) rememberActivePane(null)
     else dispatch(setActiveId(null))
@@ -233,7 +306,14 @@ export function useCrewAddressLink() {
         if (!inst) refuse(i18nT('store.chatSlice.crew_link_unknown'))
         else if (inst.disabled) refuse(i18nT('store.chatSlice.crew_link_off'))
         else if (!hasDashboardPane(inst)) refuse(i18nT('store.chatSlice.crew_link_no_dashboard'))
-        else openCrewWindow({ instanceId: inst.id, key: link.key })
+        else {
+          const opened = { instanceId: inst.id, key: link.key }
+          openCrewWindow(opened)
+          if (tab !== null && entry !== null && routerEntry().idx === entry) {
+            marked.current = { idx: entry, mark: { crew: tab, opened } }
+            writeCrewTabMark(marked.current.mark)
+          }
+        }
       },
       () => { if (!superseded()) refuse(i18nT('store.chatSlice.crew_link_load_failed')) },
     )

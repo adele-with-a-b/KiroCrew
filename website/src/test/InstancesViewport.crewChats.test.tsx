@@ -5,10 +5,11 @@
  * as before. Spec: docs/system-specs/modules/instances.md, "Non-loopback
  * dashboard origin".
  */
+import { useState, type ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Provider } from 'react-redux'
-import { BrowserRouter } from 'react-router-dom'
+import { BrowserRouter, useNavigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createConnectedTestStore } from './helpers'
 import { ThemeProvider } from '../hooks/useTheme'
@@ -41,10 +42,16 @@ vi.mock('../lib/tunnelOrigin', async importOriginal => {
 })
 
 import InstancesViewport from '../components/InstancesViewport'
-import { NavigationLeaveGuardProvider, usePublishNavigationStake, useRegisterNavigationLeaveGuard } from '../components/NavigationLeaveGuard'
-import { useCrewAddressLink } from '../lib/crewDeepLink'
+import {
+  NavigationBackGuard, NavigationLeaveGuardProvider, usePublishNavigationStake, useRegisterNavigationLeaveGuard,
+} from '../components/NavigationLeaveGuard'
+import { crewAddressPath, useCrewAddressLink } from '../lib/crewDeepLink'
+import {
+  _resetRouteHistoryPositionForTest, getRouteHistoryPosition, isTrapEntry, recordRouteNavigation, routerEntry,
+} from '../lib/routeHistoryPosition'
 import { isEmbeddableLoopbackOrigin } from '../lib/tunnelOrigin'
-import { closeCrewWindow, currentCrewWindow } from '../pages/chat/crew-window/crewWindowStore'
+import { closeCrewWindow, currentCrewWindow, reloadCrewWindowForTest } from '../pages/chat/crew-window/crewWindowStore'
+import { setActiveId } from '../store/instancesSlice'
 
 const NOW = new Date('2026-11-28T15:00:00Z')
 
@@ -73,25 +80,62 @@ function DraftPage({ guard }: { guard: () => boolean }) {
   return null
 }
 
+/** A page that starts a draft only when told, so the leave guard's trap is
+ *  pushed after the tap, whose push is what tells the guard where the top is. */
+function LateDraft({ answer }: { answer: () => boolean }) {
+  const [dirty, setDirty] = useState(false)
+  useRegisterNavigationLeaveGuard(() => !dirty || answer())
+  usePublishNavigationStake(dirty)
+  return <button onClick={() => setDirty(true)}>Start a draft</button>
+}
+
+/** Opens the dashboard address the way the list's tap does, from any tab. */
+function OpenAddress() {
+  const navigate = useNavigate()
+  return <button onClick={() => navigate(crewAddressPath('cd-1', 'k-sourdough'))}>Open the address</button>
+}
+
 /** Mounted under the app's leave-guard provider, as `main.tsx` does; `draftGuard`
- *  puts a page with an unsaved draft under the tab. */
-function mount(warm: Record<string, { port: number; token: string }> = {}, draftGuard?: () => boolean) {
-  window.history.replaceState(null, '', '/chat')
+ *  puts a page with an unsaved draft under the tab. `reload` mounts again on the
+ *  entry the last mount left, its state included, with the store on Local, as
+ *  a page reload does. */
+function mount(
+  warm: Record<string, { port: number; token: string }> = {},
+  draftGuard?: () => boolean,
+  { reload = false, extra }: { reload?: boolean; extra?: ReactNode } = {},
+) {
+  if (!reload) window.history.replaceState(null, '', '/chat')
   const store = createConnectedTestStore({
-    instances: { warm, activeId: 'cd-1', mru: ['cd-1'], unread: {}, ready: {}, host: null },
+    instances: { warm, activeId: reload ? null : 'cd-1', mru: ['cd-1'], unread: {}, ready: {}, host: null },
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={qc}><Provider store={store}><ThemeProvider><BrowserRouter><NavigationLeaveGuardProvider>
       {draftGuard && <DraftPage guard={draftGuard} />}
+      {extra}
       <Shell />
     </NavigationLeaveGuardProvider></BrowserRouter></ThemeProvider></Provider></QueryClientProvider>,
   )
-  return store
+  return Object.assign(store, { qc })
 }
 
 /** Let an open that was (wrongly) started reach the crew window before it is checked. */
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+const SOURDOUGH = { instanceId: 'cd-1', key: 'k-sourdough' }
+/** The mark the address link leaves on the entry it opened the window on. */
+const markOnEntry = () => (window.history.state as { crewTab?: unknown } | null)?.crewTab
+
+/** Tap the chat and wait for its window: the address link marks the entry in
+ *  the same step as it opens the window. */
+async function tapSourdough() {
+  fireEvent.click(await screen.findByText('Sourdough schedule'))
+  await waitFor(() => expect(currentCrewWindow()).toEqual(SOURDOUGH))
+}
+
+/** happy-dom moves the stack in a task and answers in `popstate`. */
+const pressBack = () => act(async () => { window.history.back() })
+const pressForward = () => act(async () => { window.history.forward() })
 
 const offLocalAddress = () => vi.mocked(isEmbeddableLoopbackOrigin).mockReturnValue(false)
 
@@ -201,6 +245,7 @@ describe("a crew's tab off a local address", () => {
     expect(currentCrewWindow()).toBeNull()
     expect(window.history.length).toBe(entries)
     expect(window.location.pathname + window.location.search).toBe('/chat')
+    expect(markOnEntry()).toBeUndefined()
     // The draft, and whatever its page raised, are in the local pane.
     expect(store.getState().instances.activeId).toBeNull()
   })
@@ -244,6 +289,131 @@ describe("a crew's tab off a local address", () => {
     await waitFor(() => expect(screen.getByTestId('remote-crew-chat-status')).toHaveTextContent('Offline'))
     expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
     expect(mocks.instanceChatSlots).not.toHaveBeenCalled()
+  })
+})
+
+describe("Back and Forward over a tap in a crew's chat list", () => {
+  it("Back after a tap shows the crew's list again, with the crew window closed", async () => {
+    offLocalAddress()
+    const store = mount()
+    await tapSourdough()
+    expect(store.getState().instances.activeId).toBeNull()
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    expect(currentCrewWindow()).toBeNull()
+  })
+
+  it('Forward after that Back opens the chat again over the local chat page, and adds no entry', async () => {
+    offLocalAddress()
+    const store = mount()
+    await tapSourdough()
+    const entries = window.history.length
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    await pressForward()
+    await waitFor(() => expect(currentCrewWindow()).toEqual(SOURDOUGH))
+    expect(store.getState().instances.activeId).toBeNull()
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    expect(currentCrewWindow()).toBeNull()
+    expect(window.history.length).toBe(entries)
+  })
+
+  it("Back from a second tap, made after going back to the list from the first chat, shows the list", async () => {
+    offLocalAddress()
+    const store = mount()
+    await tapSourdough()
+    // The window's way back to the crew's tab, then a second chat from the list.
+    act(() => { store.dispatch(setActiveId('cd-1')) })
+    fireEvent.click(screen.getByText('Flour order for December'))
+    await waitFor(() => expect(currentCrewWindow()).toEqual({ instanceId: 'cd-1', key: 'k-flour' }))
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    expect(currentCrewWindow()).toBeNull()
+  })
+
+  it("keeps react-router's own entry state under the mark, so the arrows read the stack as before", async () => {
+    offLocalAddress()
+    const store = mount()
+    const listIdx = routerEntry().idx as number
+    await tapSourdough()
+    expect(markOnEntry()).toEqual({ crew: 'cd-1', opened: SOURDOUGH })
+    expect(window.history.state).toEqual(expect.objectContaining({ idx: listIdx + 1, key: expect.any(String), usr: null }))
+    expect(routerEntry()).toEqual({ idx: listIdx + 1, state: null })
+    expect(isTrapEntry(routerEntry().state)).toBe(false)
+    _resetRouteHistoryPositionForTest()
+    recordRouteNavigation('PUSH')
+    expect(getRouteHistoryPosition()).toEqual({ canGoBack: true, canGoForward: false })
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    recordRouteNavigation('POP')
+    expect(routerEntry().idx).toBe(listIdx)
+    expect(getRouteHistoryPosition().canGoForward).toBe(true)
+    _resetRouteHistoryPositionForTest()
+  })
+
+  it('a draft started over the chat is still asked about by Back, and a yes lands on the crew\'s list', async () => {
+    offLocalAddress()
+    const answer = vi.fn(() => false)
+    const store = mount({}, undefined, { extra: <><NavigationBackGuard /><LateDraft answer={answer} /></> })
+    await tapSourdough()
+    const entries = window.history.length
+    fireEvent.click(screen.getByRole('button', { name: 'Start a draft' }))
+    // The guard's trap: one duplicate entry over the marked one.
+    await waitFor(() => expect(window.history.length).toBe(entries + 1))
+    await pressBack()
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1))
+    expect(currentCrewWindow()).toEqual(SOURDOUGH)
+    expect(store.getState().instances.activeId).toBeNull()
+    answer.mockReturnValue(true)
+    await pressBack()
+    await waitFor(() => expect(store.getState().instances.activeId).toBe('cd-1'))
+    expect(answer).toHaveBeenCalledTimes(2)
+    expect(currentCrewWindow()).toBeNull()
+  })
+
+  it('a reload shows the remembered pane, not the mark, and the next Back and Forward still read the mark', async () => {
+    offLocalAddress()
+    const store = mount()
+    await tapSourdough()
+    // On the chat's entry the window is closed and the crew's tab brought forward.
+    act(() => { closeCrewWindow(); store.dispatch(setActiveId('cd-1')) })
+    await waitFor(() => expect(sessionStorage.getItem('mc-active-pane')).toBe('cd-1'))
+    cleanup()
+    reloadCrewWindowForTest()
+    const again = mount({}, undefined, { reload: true })
+    await waitFor(() => expect(again.getState().instances.activeId).toBe('cd-1'))
+    expect(currentCrewWindow()).toBeNull()
+    await pressBack()
+    await settle()
+    expect(again.getState().instances.activeId).toBe('cd-1')
+    expect(currentCrewWindow()).toBeNull()
+    await pressForward()
+    await waitFor(() => expect(currentCrewWindow()).toEqual(SOURDOUGH))
+    expect(again.getState().instances.activeId).toBeNull()
+  })
+
+  it('Back off a chat whose crew has left the list closes the window and stays on Local', async () => {
+    offLocalAddress()
+    const store = mount()
+    await tapSourdough()
+    store.qc.setQueryData(['instances'], { instances: [], warm_set_cap: 5 })
+    await pressBack()
+    await waitFor(() => expect(currentCrewWindow()).toBeNull())
+    expect(store.getState().instances.activeId).toBeNull()
+  })
+
+  it('leaves no mark for an address link opened with Local forward: Back moves no tab, as before', async () => {
+    const store = mount({ 'cd-1': { port: 7778, token: 'tok' } }, undefined, { extra: <OpenAddress /> })
+    act(() => { store.dispatch(setActiveId(null)) })
+    fireEvent.click(screen.getByRole('button', { name: 'Open the address' }))
+    await waitFor(() => expect(currentCrewWindow()).toEqual(SOURDOUGH))
+    await settle()
+    expect(markOnEntry()).toBeUndefined()
+    await pressBack()
+    await settle()
+    expect(store.getState().instances.activeId).toBeNull()
+    expect(currentCrewWindow()).toEqual(SOURDOUGH)
   })
 })
 
