@@ -3,15 +3,21 @@ import { harnessManagedNoteBackend } from './autoCompact'
 
 describe('harnessManagedNoteBackend', () => {
   it('names the harness while the session follows the global', () => {
-    expect(harnessManagedNoteBackend({ pct: null, agent_pct: null, harness_managed: 'kas' })).toBe('kas')
+    expect(harnessManagedNoteBackend({ pct: null, agent_pct: null, harness_managed: 'kas', threshold_compacts: true })).toBe('kas')
   })
 
-  it('hides the note once the slider sets an override', () => {
-    expect(harnessManagedNoteBackend({ pct: 20, agent_pct: null, harness_managed: 'kas' })).toBeNull()
+  it('hides the note once the slider sets an override a threshold acts on', () => {
+    expect(harnessManagedNoteBackend({ pct: 20, agent_pct: null, harness_managed: 'kas', threshold_compacts: true })).toBeNull()
   })
 
-  it('hides the note when the agent declares a default', () => {
-    expect(harnessManagedNoteBackend({ pct: null, agent_pct: 30, harness_managed: 'kas' })).toBeNull()
+  it('hides the note when the agent declares a default a threshold acts on', () => {
+    expect(harnessManagedNoteBackend({ pct: null, agent_pct: 30, harness_managed: 'kas', threshold_compacts: true })).toBeNull()
+  })
+
+  it('keeps the note with a threshold set where a threshold does not act', () => {
+    expect(harnessManagedNoteBackend({ pct: 20, agent_pct: null, harness_managed: 'claude', threshold_compacts: false })).toBe('claude')
+    expect(harnessManagedNoteBackend({ pct: null, agent_pct: 30, harness_managed: 'claude', threshold_compacts: false })).toBe('claude')
+    expect(harnessManagedNoteBackend({ pct: 20, agent_pct: null, harness_managed: 'kas' })).toBe('kas')
   })
 
   it('shows nothing for a backend Crew compacts', () => {

@@ -377,8 +377,11 @@ ACP_BACKENDS_COMPACT = frozenset(
 #
 # This set makes a decline HONEST: a member is left alone at the global
 # ``session.autocompact_pct`` because the context is bounded anyway. A threshold set
-# for the session or its agent is Crew's to honour, so Crew compacts there through
-# :data:`ACP_BACKENDS_COMPACT`.
+# for the session or its agent is honoured only where the engine advertised the
+# compaction verb Crew sends (``harness_compact_verb_advertised``, KAS alone):
+# there Crew compacts through :data:`ACP_BACKENDS_COMPACT`. On claude such a
+# threshold is declined too, and Claude Code's own window decides
+# (``session_compaction.explicit_threshold_compacts``).
 #
 # KAS is the member. It runs auto-summarization and emits ``summarization_started``
 # / ``summarization_completed``, which ``acp.kas_wire`` maps to a compaction status

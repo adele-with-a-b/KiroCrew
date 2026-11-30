@@ -275,11 +275,30 @@ def _harness_managed_backend(provider: LLMProvider) -> str | None:
     explicit threshold (a per-session override or the agent's declared
     ``autocompact_pct``) asks for that point to move earlier, so there Crew
     compacts a harness that serves ``/compact``
-    (:meth:`CompactionCoordinator.crew_compacts_harness_managed`). Same
-    ``str`` contract as its siblings.
+    (:func:`explicit_threshold_compacts`). Same ``str`` contract as its siblings.
     """
     backend = getattr(provider, "harness_managed_compaction_backend", None)
     return backend if isinstance(backend, str) and backend else None
+
+
+def explicit_threshold_compacts(provider: LLMProvider) -> bool:
+    """Whether Crew compacts this harness-managed backend at an explicit threshold.
+
+    At the global threshold Crew leaves such a backend (KAS, claude) to summarize on
+    its own. An explicit threshold asks for an earlier compaction, which Crew sends
+    only when the backend also serves ``/compact`` and its engine advertised the
+    verb that carries it (``harness_compact_verb_advertised``, KAS alone). Without
+    that verb the session handle would fail every such ``/compact`` at once, each
+    failure repeating an "Auto-compact failed" notice after every cooldown, so the
+    threshold is declined. Only a literal ``True`` counts, so a mocked provider's
+    attribute never reads as advertised. The context popover reads this too, to say
+    whether a threshold set there acts (``threshold_compacts``).
+    """
+    return (
+        _harness_managed_backend(provider) is not None
+        and _compact_unsupported_backend(provider) is None
+        and getattr(provider, "harness_compact_verb_advertised", False) is True
+    )
 
 
 def _compaction_harness_managed(provider: LLMProvider) -> bool:
@@ -715,24 +734,11 @@ class CompactionCoordinator:
     def crew_compacts_harness_managed(self, key: str, provider: LLMProvider) -> bool:
         """Whether Crew compacts a harness-managed backend itself at *key*'s threshold.
 
-        A harness-managed backend (KAS) summarizes on its own, and at the global
-        threshold Crew leaves it to do so. An explicit threshold is a request for
-        an earlier compaction than the harness would choose, so when the backend
-        also serves ``/compact`` and its engine advertised the verb that carries
-        it (``harness_compact_verb_advertised``), Crew sends it at that threshold
-        through the ordinary in-place path. A backend that cannot be handed
-        ``/compact`` has no such path and stays declined. So does an engine that
-        did not advertise the verb: the session handle would fail every such
-        ``/compact`` at once, and each failure would repeat an "Auto-compact
-        failed" notice after every cooldown. Only a literal ``True`` counts, so a
-        mocked provider's attribute never reads as advertised.
+        Only an explicit threshold, and only where :func:`explicit_threshold_compacts`
+        says the backend can be handed ``/compact``; Crew then sends it at that
+        threshold through the ordinary in-place path.
         """
-        return (
-            _harness_managed_backend(provider) is not None
-            and _compact_unsupported_backend(provider) is None
-            and self.autocompact_pct_is_explicit(key)
-            and getattr(provider, "harness_compact_verb_advertised", False) is True
-        )
+        return explicit_threshold_compacts(provider) and self.autocompact_pct_is_explicit(key)
 
     def _compaction_gate_decision(self, key: str, provider: LLMProvider, pct: float) -> str | None:
         """Return the first compaction gate decline, in lifecycle order.

@@ -186,6 +186,32 @@ class TestAutocompactEndpoint:
             async with TestClient(TestServer(_make_app(state))) as client:
                 data = await (await client.get("/api/chat/slots/test/autocompact")).json()
         assert data["harness_managed"] == "kas"
+        # No engine has listed its verbs yet, so nothing says a threshold acts.
+        assert data["threshold_compacts"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("backend", "advertised", "expected"),
+        [("kas", True, True), ("kas", False, False), ("claude", True, False)],
+    )
+    async def test_get_says_whether_a_threshold_compacts_the_live_session(
+        self, backend: str, advertised: bool, expected: bool
+    ) -> None:
+        """The gate's own answer, from a real session provider: a threshold compacts
+        sooner only on a KAS engine that listed the verb. claude has no such verb, so
+        even a handle that says True leaves it compacting at its own window."""
+        from kiro_crew.acp.session_provider import AcpSessionProvider
+
+        provider = object.__new__(AcpSessionProvider)
+        provider._runtime = SimpleNamespace(acp_backend=backend)
+        provider._handle = SimpleNamespace(_kas_compact_advertised=lambda: advertised)
+        slot = _ChatSlot("test")
+        state = _mock_state(slot)
+        state.sessions.get_provider.return_value = provider
+        async with TestClient(TestServer(_make_app(state))) as client:
+            data = await (await client.get("/api/chat/slots/test/autocompact")).json()
+        assert data["harness_managed"] == backend
+        assert data["threshold_compacts"] is expected
 
     @pytest.mark.asyncio
     async def test_post_sets_slot_and_live_session(self) -> None:

@@ -7,12 +7,12 @@ import { agentSwitchErrorNotice } from '../../utils/agentSwitchFeedback'
 import { clearSlotWriteFailure, reportSlotWriteFailure } from '../slotWriteFailure'
 
 /* The harness that compacts this session on its own, when the popover should
-   say so and that a threshold set here compacts sooner: only while the session
-   follows the global. An override or an agent default is an explicit threshold,
-   and the gate compacts a harness-managed backend at it. */
-export function harnessManagedNoteBackend(ac: { pct: number | null; agent_pct?: number | null; harness_managed?: string | null } | null): string | null {
+   say so. Where the server says an explicit threshold (an override or an agent
+   default) makes Crew compact sooner (`threshold_compacts`), the note goes once
+   one is set. Elsewhere a threshold changes nothing, so the note stays. */
+export function harnessManagedNoteBackend(ac: { pct: number | null; agent_pct?: number | null; harness_managed?: string | null; threshold_compacts?: boolean } | null): string | null {
   if (!ac || !ac.harness_managed) return null
-  if (ac.pct != null || ac.agent_pct != null) return null
+  if (ac.threshold_compacts === true && (ac.pct != null || ac.agent_pct != null)) return null
   return ac.harness_managed
 }
 

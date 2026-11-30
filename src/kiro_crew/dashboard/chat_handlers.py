@@ -386,6 +386,7 @@ from kiro_crew.dashboard.chat_api.slot_settings import (  # noqa: F401
     _slot_agent_autocompact_fields,
     _slot_harness_managed_backend,
     _slot_next_agent_autocompact_default,
+    _slot_threshold_compacts,
     _turn_timeout_body_value,
     _turn_timeout_payload,
     api_chat_slot_autocompact,
