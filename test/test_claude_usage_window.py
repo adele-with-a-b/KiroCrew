@@ -6,8 +6,7 @@ session against (300000 for a chat under a user ``autoCompactWindow`` of 300000,
 600000 for a Conductor chat), then, from the end of a turn on, the model's own
 1000000 for a session whose saved usage totals hold an id that begins like the
 answering model's. Taken as the window, the last one makes the meter show under
-half the real fill and ``autocompact_pct`` name a count the session compacts
-before.
+half the real fill.
 
 Invariant: on the claude backend the window is the smallest ``size`` the session
 reported for its model, and never above the window Crew started the session with;
@@ -23,23 +22,22 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from kiro_crew.acp import client_keeper
+from kiro_crew.acp import claude_conductor_window, client_keeper
 from kiro_crew.acp.client import AcpClient
 from kiro_crew.acp.session_handle import AcpSessionHandle
 from kiro_crew.acp.types import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS, JsonRpcMessage
+from kiro_crew.config.sections_session import CONDUCTOR_CONTEXT_WINDOW_DEFAULT as CONDUCTOR_WINDOW
 
 #: The placeholder and the model's own window: the two wrong numbers, one value.
 MODEL_WINDOW = 1_000_000
 #: The window a chat's process runs with under a user ``autoCompactWindow`` of 300000.
 RUNS_WITH = 300_000
-#: ``session.conductor_context_window``'s default.
-CONDUCTOR_WINDOW = 600_000
 CONDUCTOR = "kirocrew-conductor"
 WORKER = "kirocrew-worker"
 CHAT = "dashboard:chat-7"
 
 
-def _usage(used: int, size: int) -> JsonRpcMessage:
+def _usage(used: int, size: int | float) -> JsonRpcMessage:
     return JsonRpcMessage(
         method="session/update",
         params={
@@ -93,14 +91,24 @@ def test_a_new_session_and_a_model_switch_start_again(tmp_path, start_again):
     assert _report(client, 100_000, MODEL_WINDOW) == (MODEL_WINDOW, 10.0)
 
 
-def test_a_conductor_chat_is_held_to_the_window_it_was_started_with(tmp_path):
+@pytest.fixture
+def setting_at_default(monkeypatch):
+    """``session.conductor_context_window`` at its default, whatever config is in reach."""
+    monkeypatch.setattr(
+        claude_conductor_window,
+        "configured_conductor_window",
+        lambda config=None: CONDUCTOR_WINDOW,
+    )
+
+
+def test_a_conductor_chat_is_held_to_the_window_it_was_started_with(tmp_path, setting_at_default):
     client = _client(tmp_path, CONDUCTOR)
     client._claude_session_meta()
     # A session that never sends Claude Code's own answer: its first number is the wrong one.
     assert _report(client, 483_989, MODEL_WINDOW) == (CONDUCTOR_WINDOW, 80.7)
 
 
-def test_a_window_reported_under_the_one_crew_sent_is_the_window(tmp_path):
+def test_a_window_reported_under_the_one_crew_sent_is_the_window(tmp_path, setting_at_default):
     client = _client(tmp_path, CONDUCTOR)
     client._claude_session_meta()
     assert _report(client, 175_000, 350_000) == (350_000, 50.0)
@@ -130,6 +138,17 @@ def test_every_other_backend_takes_the_size_as_sent(tmp_path):
     assert _report(client, 100_000, 200_000) == (200_000, 50.0)
     assert _report(client, 100_000, MODEL_WINDOW) == (MODEL_WINDOW, 10.0)
     assert client.last_prompt_stats.context_window_reported_min == 0
+
+
+def test_a_size_under_one_token_is_taken_as_sent_and_keeps_the_window(tmp_path):
+    # Above 0, so it passes the callers' ``size > 0``; as a whole count it is 0, which
+    # the meter would divide by.
+    client = _client(tmp_path)
+    _report(client, 150_000, RUNS_WITH)
+    client._track_usage_update(_usage(1, 0.5))
+    assert client.last_prompt_stats.context_pct == 200.0
+    assert client.last_prompt_stats.context_window_reported_min == RUNS_WITH
+    assert _report(client, 240_000, MODEL_WINDOW) == (RUNS_WITH, 80.0)
 
 
 @pytest.mark.parametrize(

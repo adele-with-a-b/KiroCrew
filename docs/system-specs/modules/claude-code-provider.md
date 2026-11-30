@@ -1680,6 +1680,19 @@ context cap reads the same setting for its 400K line
 context cap"). Contract tests: `test_claude_conductor_window.py`,
 `test_conductor_context_cap.py`.
 
+It is a label from Crew's own session record, not a credential: it names the agent
+template the session runs, not who started it. Any chat able to create a session
+(`session_create`, a sub-agent spawn) can create one that runs `kirocrew-conductor`, and
+that session carries the name. A gate that reads it stops a worker from acting as a
+Conductor by mistake, not a chat that sets out to; a signal of who created the session,
+from the same record, is the known next step. Every process the child starts (a Bash
+command, a nested `claude`, a hook) inherits it, and a command can set it for what it
+starts, so a reader that acts on it must take it from the chat's own `claude` and tell a
+subagent's hook call apart (`agent_id`) itself. A chat the chat keeper adopts keeps
+the envelope its child started with, so a child started before this variable existed
+carries none until its session restarts.
+Contract tests: `test_claude_session_agent_env.py`.
+
 ### The window a Claude chat's meter divides by
 
 Every other backend's `usage_update.size` is taken as the session's window.
@@ -1691,8 +1704,8 @@ turn on, the model's own window (`contextWindow` of the turn's `modelUsage` entr
 whose id begins like the answering model's id), which ignores the compaction
 window. The third replaces the second only in a session whose saved usage totals
 hold such an id, and then for the rest of that session's life, restarts included.
-A chat that compacts at 300000 then reports 1000000: its meter shows under a third
-of the real fill, and `autocompact_pct` names a count the session never reaches.
+A chat that compacts at 300000 then reports 1000000: its meter and the logged warning
+show under a third of the real fill.
 
 So on the claude backend the window is the smallest `size` the session reported
 for its model (`acp.claude_usage_window.usage_window`, called by
@@ -1719,20 +1732,14 @@ threshold precedence"). The slider still stores and sends its value.
 
 Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
 is already on the third number, reads that number until its next session, because
-Crew holds no window for it. Contract tests: `test_claude_usage_window.py`.
-
-It is a label from Crew's own session record, not a credential: it names the agent
-template the session runs, not who started it. Any chat able to create a session
-(`session_create`, a sub-agent spawn) can create one that runs `kirocrew-conductor`, and
-that session carries the name. A gate that reads it stops a worker from acting as a
-Conductor by mistake, not a chat that sets out to; a signal of who created the session,
-from the same record, is the known next step. Every process the child starts (a Bash
-command, a nested `claude`, a hook) inherits it, and a command can set it for what it
-starts, so a reader that acts on it must take it from the chat's own `claude` and tell a
-subagent's hook call apart (`agent_id`) itself. A chat the chat keeper adopts keeps
-the envelope its child started with, so a child started before this variable existed
-carries none until its session restarts.
-Contract tests: `test_claude_session_agent_env.py`.
+Crew holds no window for it. After a model switch the adapter seeds the window
+from its process-wide cache of the model's own window, so a chat that is not a
+Conductor can read that window again for the rest of that session. The adapter
+picks the `modelUsage` entry whose id shares the longest beginning with the
+answering model's id, so a session whose saved totals hold a bare id of a
+smaller-window model and none of the answering model's reports that model's
+window, and `acp.claude_usage_window` then keeps it for the session's life.
+Contract tests: `test_claude_usage_window.py`.
 
 ### `/clear` is answered by the dashboard
 
