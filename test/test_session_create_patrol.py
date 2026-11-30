@@ -53,6 +53,13 @@ class _Svc:
             slot_key=kw["slot_key"],
             watch=kw.get("watch", ""),
             active=True,
+            # What the default patrol is recognised by (``is_fixed_patrol_payload``).
+            message=kw.get("message", ""),
+            gate=kw.get("gate", False),
+            default_patrol=kw.get("default_patrol", False),
+            monitor=SimpleNamespace(
+                kind=kw.get("watch", ""), wake_instructions="", outcome=None, stopped_reason=""
+            ),
         )
         self.loops[kw["slot_key"]] = loop
         return loop
@@ -164,8 +171,48 @@ def test_an_active_loop_is_left_alone(tmp_path, svc, ledger):
 
     assert status == 200, body
     assert body["patrol"] == conductor_patrol.EXISTING
+    # The loop is the caller's own, so the reply says what that costs.
+    assert body["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
     assert svc.added == []
     assert svc.loops["chat-1"] is live
+
+
+def _default_patrol(message: str = conductor_patrol.PATROL_MESSAGE) -> SimpleNamespace:
+    """The gateway's default patrol as the store holds it, running."""
+    return SimpleNamespace(
+        id="default",
+        slot_key="chat-1",
+        active=True,
+        watch="work-ledger",
+        message=message,
+        gate=True,
+        default_patrol=True,
+        monitor=SimpleNamespace(
+            kind="work-ledger", wake_instructions="", outcome=None, stopped_reason=""
+        ),
+    )
+
+
+def test_the_default_patrol_carries_no_own_loop_note(tmp_path, svc, ledger):
+    svc.loops["chat-1"] = _default_patrol()
+    status, body, _state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.EXISTING
+    assert body["patrol_reason"] == conductor_patrol.REASON_ACTIVE_LEDGER
+    assert "patrol_note" not in body
+
+
+def test_a_default_patrol_the_caller_revised_reads_as_its_own_loop(tmp_path, svc, ledger):
+    """``monitor_update`` on the default keeps its tag and changes its text. Such a
+    loop is not the fixed patrol, so its wakes lose ``crew=`` and the reply says so."""
+    svc.loops["chat-1"] = _default_patrol(message="my own text for the patrol")
+    status, body, _state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.EXISTING
+    assert body["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
+    assert conductor_patrol.HAND_BACK_CALL in body["patrol_note"]
 
 
 @pytest.mark.parametrize("mode", ["member", "crew"])
@@ -249,6 +296,14 @@ def test_a_dry_run_arms_nothing(tmp_path, svc, ledger):
                 "patrol_note": conductor_patrol.ARM_YOURSELF_NOTE,
             },
             f" patrol=refused (outside-arm-refused). {conductor_patrol.ARM_YOURSELF_NOTE}",
+        ),
+        (
+            {
+                "patrol": "existing",
+                "patrol_reason": "active-work-ledger",
+                "patrol_note": conductor_patrol.OWN_LOOP_NOTE,
+            },
+            f" patrol=existing (active-work-ledger). {conductor_patrol.OWN_LOOP_NOTE}",
         ),
         ({}, f" patrol=unknown. {conductor_patrol.ARM_YOURSELF_NOTE}"),
     ],

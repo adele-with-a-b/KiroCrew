@@ -240,46 +240,62 @@ def monitor_start(name: str, args: dict[str, Any]) -> str:
     # none. Without any disclosure the ack promises a plain re-injection "every
     # {interval}s", which for a gated loop is untrue, and this whole change
     # exists because a cadence change nobody could see had no effect.
-    return _emit_directive(
-        "monitor_start",
-        payload,
-        (
-            "Monitor loop requested on this session: "
-            + (
-                f"observing {gated.target} every {interval_secs}s and "
-                "re-injecting the message only when the tick needs you -- "
-                f"{screen_phrase()}, and a raised wake lands up to about "
-                "one interval after the tick that saw it"
-                + (f" and the {max_cycles} cap counts delivered turns" if max_cycles else "")
-                if gated is not None
-                else f"the message will re-inject every {interval_secs}s"
-            )
-            + " (user messages defer a due "
-            "fire to their turn's end without restarting the countdown)"
-            + (f", stopping after {max_cycles} cycles" if max_cycles else ", with NO cycle cap")
-            + (
-                f", runtime budget {max_runtime_secs}s (awake time while the gateway "
-                "runs; a restart counts the time since created_ts on the wall clock)"
-                if max_runtime_secs
-                else ""
-            )
-            + ". Reply with one line saying the watch was requested, then end your "
-            "turn. Arming happens when this turn's result is "
-            "processed, so this ack cannot confirm it; the outcome is reported "
-            'as a transcript notice on this session — "Automation loop armed: '
-            'loop <id> … next wake …" or "Automation loop NOT armed: <reason> '
-            "[status N]\" — and the applier's own result replaces this text in "
-            "the transcript. If the notice says NOT armed, read the reason "
-            "before trying again. Only a live dashboard/Slack/Discord/Webex "
-            "session can host a loop. Once live state meets the exit condition, send "
-            "ONE final report, then monitor_stop (or autonudge_stop) in a later "
-            "step; a spent bound is "
-            "a backstop, "
-            "not a finish. From dashboard, Slack, or Discord, use monitor_update "
-            "if the instruction goes stale; on Webex, stop this loop and create "
-            "a new finite one instead."
-        ),
+    ack = (
+        "Monitor loop requested on this session: "
+        + (
+            f"observing {gated.target} every {interval_secs}s and "
+            "re-injecting the message only when the tick needs you -- "
+            f"{screen_phrase()}, and a raised wake lands up to about "
+            "one interval after the tick that saw it"
+            + (f" and the {max_cycles} cap counts delivered turns" if max_cycles else "")
+            if gated is not None
+            else f"the message will re-inject every {interval_secs}s"
+        )
+        + " (user messages defer a due "
+        "fire to their turn's end without restarting the countdown)"
+        + (f", stopping after {max_cycles} cycles" if max_cycles else ", with NO cycle cap")
+        + (
+            f", runtime budget {max_runtime_secs}s (awake time while the gateway "
+            "runs; a restart counts the time since created_ts on the wall clock)"
+            if max_runtime_secs
+            else ""
+        )
+        + ". Reply with one line saying the watch was requested, then end your "
+        "turn. Arming happens when this turn's result is "
+        "processed, so this ack cannot confirm it; the outcome is reported "
+        'as a transcript notice on this session — "Automation loop armed: '
+        'loop <id> … next wake …" or "Automation loop NOT armed: <reason> '
+        "[status N]\" — and the applier's own result replaces this text in "
+        "the transcript. If the notice says NOT armed, read the reason "
+        "before trying again. Only a live dashboard/Slack/Discord/Webex "
+        "session can host a loop. Once live state meets the exit condition, send "
+        "ONE final report, then monitor_stop (or autonudge_stop) in a later "
+        "step; a spent bound is "
+        "a backstop, "
+        "not a finish. From dashboard, Slack, or Discord, use monitor_update "
+        "if the instruction goes stale; on Webex, stop this loop and create "
+        "a new finite one instead."
     )
+    return _emit_directive("monitor_start", payload, ack + _own_patrol_note(watch, payload, ack))
+
+
+def _own_patrol_note(watch: str, payload: dict[str, Any], ack: str) -> str:
+    """What the ack adds for a loop that reads the work ledger in the default patrol's place.
+
+    The ack is the one text the model reads in the arming turn, so what its own
+    patrol costs is said here as well as on the applier's result. The ack shares the
+    directive's size cap with the message, so the note is left out when it would
+    turn a request that fits into a refusal; the applier's result still carries it.
+    """
+    if watch != "work-ledger":
+        return ""
+    from kiro_crew import session_directive
+    from kiro_crew.conductor_patrol import OWN_LOOP_NOTE
+
+    note = f" {OWN_LOOP_NOTE}"
+    if session_directive.is_refusal(session_directive.encode("monitor_start", payload, ack + note)):
+        return ""
+    return note
 
 
 def _monitor_context_refusal(
@@ -710,6 +726,36 @@ def monitor_stop(name: str, args: dict[str, Any]) -> str:
     )
 
 
+def _hand_back_default_patrol(args: dict[str, Any]) -> str:
+    """The ``default_patrol`` form of ``monitor_update``: hand the loop back, change nothing else.
+
+    Alone on purpose: the default patrol takes no text, cadence or bound from the
+    caller, so a field beside it would be either dropped without a word or applied
+    to a loop that is about to be removed. The decision is the applier's, at the
+    turn boundary (``dashboard/patrol_hand_back.py``); this only emits the request.
+    """
+    if args.get("default_patrol") is not True:
+        return (
+            "monitor_update: default_patrol only takes true, which hands your own "
+            "loop back to the gateway's default patrol. Omit it to revise your loop."
+        )
+    others = sorted(k for k, v in args.items() if k != "default_patrol" and v is not None)
+    if others:
+        return (
+            "monitor_update: pass default_patrol=true alone. The default patrol takes "
+            f"no field from you, so nothing was changed (also passed: {', '.join(others)})."
+        )
+    return _emit_directive(
+        "monitor_update",
+        {"default_patrol": True},
+        "Hand-back to the gateway's default patrol requested for this session. It is "
+        "decided when this turn's result is processed, so this ack cannot confirm it: "
+        'the outcome is reported as a transcript notice on this session, "Automation '
+        'loop armed: default patrol <id> ..." or a notice that says why not. Reply '
+        "with one line saying the hand-back was requested, then end your turn.",
+    )
+
+
 def monitor_update(name: str, args: dict[str, Any]) -> str:
     args = validate_tool_args(args, MONITOR_UPDATE_SCHEMA)
     # STRICT resolution via the shared gate, same rationale as
@@ -731,6 +777,8 @@ def monitor_update(name: str, args: dict[str, Any]) -> str:
             "monitor_update only works from within a dashboard, Slack, or "
             f"Discord session (current session_key={sk!r}).",
         )
+    if args.get("default_patrol") is not None:
+        return _hand_back_default_patrol(args)
     patch: dict[str, Any] = {}
     if args.get("message") is not None:
         new_message = str(args["message"]).strip()

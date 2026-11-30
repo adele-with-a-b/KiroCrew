@@ -1244,6 +1244,11 @@ async def _reconcile_forever(self: AutoNudgeService) -> None:
             self._reconcile_once()
         except Exception:  # noqa: BLE001 - one bad pass must not kill the backstop
             logger.exception("AutoNudge: reconciler pass failed")
+        # The same beat restarts a default patrol that stood down for failing turns
+        # while its ledger still has open items. Detached, and it never raises.
+        from kiro_crew import patrol_standdown_retry
+
+        patrol_standdown_retry.schedule_pass(self)
 
 
 def _reconcile_once(self: AutoNudgeService) -> None:

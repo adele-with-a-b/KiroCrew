@@ -938,6 +938,18 @@ def schemas(*, names_only: bool = False) -> list[dict[str, Any]]:
                             "loop's current subject alone"
                         ),
                     },
+                    "default_patrol": {
+                        "type": "boolean",
+                        "description": (
+                            "Pass true, alone, to hand YOUR OWN loop back to the "
+                            "gateway's default work-ledger patrol: your loop is "
+                            "removed and the default patrol is armed in its place "
+                            "with the gateway's own text. Use it when a dispatch "
+                            "reply says the loop on your session is your own. Needs "
+                            "a work ledger; a loop a person stopped is never "
+                            "replaced"
+                        ),
+                    },
                 },
             },
         },

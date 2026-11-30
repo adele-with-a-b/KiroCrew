@@ -617,5 +617,9 @@ MONITOR_UPDATE_SCHEMA = ToolSchema(
         # is the only way a conductor that armed a plain timer reaches the gate without
         # tearing its loop down and losing its cycle count.
         _MONITOR_WATCH_FIELD,
+        # The hand-back: ``true`` replaces the session's own loop with the gateway's
+        # default patrol (``dashboard/patrol_hand_back.py``). It carries no text, so
+        # the tool refuses it beside any other field.
+        FieldSpec("default_patrol", bool),
     ],
 )

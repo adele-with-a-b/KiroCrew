@@ -285,6 +285,8 @@ async def _monitor_start(
         # does not read. Decide again with the log, read off the event loop, so a loop
         # that is gated after all takes no cap, as its ack and schema say.
         max_cycles = await _default_cycle_cap(args, binding, max_cycles)
+    # Read before the arm: whether this arm takes the gateway's default patrol's place.
+    replaces_default = _is_active_default_patrol(svc, binding)
     loop, error, status = await authorize_and_add_nudge(
         svc=svc,
         state=state,
@@ -372,8 +374,42 @@ async def _monitor_start(
         + ". Reply with one line saying the watch is armed, then end your turn — the "
         "loop wakes you. When live state shows the exit condition is met, "
         "send ONE final report, then call monitor_stop (or autonudge_stop) in a "
-        "later step."
+        "later step." + _own_loop_note(svc, loop, replaces_default)
     )
+
+
+def _is_active_default_patrol(svc: Any, binding: str) -> bool:
+    """Whether the loop on *binding* is the gateway's default patrol, running.
+
+    It decides one sentence of the arm reply and nothing about the arm, so a store
+    that cannot answer reads False instead of failing the arm.
+    """
+    try:
+        loop = svc.get_by_slot(binding)
+    except Exception:  # noqa: BLE001 - a note's read must not fail the arm
+        return False
+    return bool(
+        loop is not None
+        and getattr(loop, "default_patrol", False) is True
+        and getattr(loop, "active", False)
+    )
+
+
+def _own_loop_note(svc: Any, loop: Any, replaces_default: bool) -> str:
+    """What the arm reply adds when the new loop stands where the default patrol stands.
+
+    That is a loop that replaced the gateway's default patrol, or one that reads the
+    work ledger as that patrol would. The agent's own loop is not the fixed patrol,
+    so calls to a second computer's workers are refused on its wakes; the arm is the
+    moment that changes, so the arm reply says it and names the way back.
+    """
+    from kiro_crew.conductor_patrol import OWN_LOOP_NOTE
+
+    try:
+        stands_in = bool(svc._observes_work_ledger(loop))
+    except Exception:  # noqa: BLE001 - a store read must not fail a committed arm
+        stands_in = False
+    return f" {OWN_LOOP_NOTE}" if replaces_default or stands_in else ""
 
 
 async def _monitor_watch(
@@ -958,6 +994,7 @@ async def _stop_resolved_loop(
     args: dict[str, Any],
     *,
     wake_loop_id: str = "",
+    precondition: Any = None,
 ) -> str:
     """Stop the loop bound to this session, whatever shape it holds.
 
@@ -976,6 +1013,12 @@ async def _stop_resolved_loop(
     armed; only the WARNING stop line in ``gateway.log`` says why it went (the
     agent's own explanation rides along on the removal path only). Callers that
     need a retained terminal record must be watching a structured monitor.
+
+    *precondition* (``row -> bool``) is one more test the live row of a legacy loop
+    must pass inside the lock hold that writes it, after the stale-wake guard's own.
+    A caller that read the loop lock-free and acts on what it read (a hand-back
+    replaces only a loop that runs) passes it, so a pause that took the lock first
+    is seen. A row that fails it is left as it is and the stop is refused.
     """
     from kiro_crew.autonudge import is_structured_monitor_loop
 
@@ -1029,14 +1072,20 @@ async def _stop_resolved_loop(
         absent_outcome.append("replaced" if replaced else "gone")
 
     on_absent = guard.on_absent if guard is not None else _mark_absent
+
+    def _guard_then_precondition(row: Any) -> bool:
+        # The guard first, so the refusal it records is the one reported.
+        return (guard is None or guard(row)) and bool(precondition(row))
+
+    admits: Any = guard if precondition is None else _guard_then_precondition
     if _keeps_stopped_loop(slot, binding):
         update_kwargs: dict[str, Any] = {
             "active": False,
             "stopped_reason": AUTONUDGE_STOP_REASON,
             "on_absent": on_absent,
         }
-        if guard is not None:
-            update_kwargs["precondition"] = guard
+        if admits is not None:
+            update_kwargs["precondition"] = admits
         applied = await svc.update(loop_id, **update_kwargs) is not None
     else:
         # The removal leaves no row, so the agent's own reason travels in the WARNING
@@ -1046,8 +1095,8 @@ async def _stop_resolved_loop(
             "stop_detail": reason,
             "on_absent": on_absent,
         }
-        if guard is not None:
-            remove_kwargs["precondition"] = guard
+        if admits is not None:
+            remove_kwargs["precondition"] = admits
         applied = bool(await svc.remove(loop_id, **remove_kwargs))
     if guard is not None:
         guard.raise_unless_stopped(applied)

@@ -59,7 +59,13 @@ class _Svc:
             slot_key=kw["slot_key"],
             watch=kw.get("watch", ""),
             active=True,
+            # What the default patrol is recognised by (``is_fixed_patrol_payload``).
+            message=kw.get("message", ""),
+            gate=kw.get("gate", False),
             default_patrol=kw.get("default_patrol", False),
+            monitor=SimpleNamespace(
+                kind=kw.get("watch", ""), wake_instructions="", outcome=None, stopped_reason=""
+            ),
         )
         self.loops[kw["slot_key"]] = loop
         return loop
@@ -246,9 +252,58 @@ async def test_an_active_loop_is_left_alone(svc, conductor):
 
     assert body["patrol"] == conductor_patrol.EXISTING
     assert body["patrol_reason"] == "active-work-ledger"
-    assert "patrol_note" not in body
+    # The loop is the conductor's own, so the reply says what that costs.
+    assert body["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
     assert svc.added == []
     assert svc.loops[slot] is live
+
+
+async def _bind_another(conductor: str, worker: str) -> dict[str, Any]:
+    created = await _record(
+        conductor,
+        {"action": "create", "title": "another", "acceptance": {"kind": "human_approval"}},
+    )
+    _SLOTS[worker] = _Slot(created_by=conductor)
+    return await _record(
+        conductor,
+        {
+            "action": "bind",
+            "item_id": created["item"]["item_id"],
+            "worker_session_key": worker,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_default_patrol_carries_no_note_until_the_conductor_revises_it(svc, conductor):
+    """The second bind finds the default patrol the first one armed and says nothing
+    more. A patrol whose text the conductor changed is not the fixed patrol: its
+    wakes lose ``crew=``, and the next bind says so and names the way back."""
+    first = await _bind_one(conductor)
+    assert first["patrol"] == conductor_patrol.ARMED
+    assert "patrol_note" not in first
+
+    second = await _bind_another(conductor, "chat-r-worker-2")
+    assert second["patrol"] == conductor_patrol.EXISTING
+    assert second["patrol_reason"] == "active-work-ledger"
+    assert "patrol_note" not in second
+
+    patrol = svc.loops[_slot_of(conductor)]
+    assert patrol.default_patrol is True
+    patrol.message = "my own text for the patrol"
+
+    third = await _bind_another(conductor, "chat-r-worker-3")
+    assert third["patrol"] == conductor_patrol.EXISTING
+    assert third["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
+    assert conductor_patrol.HAND_BACK_CALL in third["patrol_note"]
+    assert len(svc.added) == 1, "a bind never arms over a running loop"
+
+
+def test_the_own_loop_note_says_the_cost_and_the_way_back():
+    note = conductor_patrol.OWN_LOOP_NOTE
+    assert "your own, not the gateway's default patrol" in note
+    assert "calls to a second computer's workers (crew=) are refused on its wakes" in note
+    assert note.endswith("call monitor_update with default_patrol=true.")
 
 
 @pytest.mark.asyncio
@@ -315,6 +370,7 @@ async def test_real_store_admits_a_default_over_a_finished_own_loop(tmp_path):
     [
         ("armed", "replaced-system-stopped", None),
         ("existing", "active-work-ledger", None),
+        ("existing", "active-work-ledger", conductor_patrol.OWN_LOOP_NOTE),
         ("refused", "user-stopped", conductor_patrol.ARM_YOURSELF_NOTE),
         ("unsupported", "autonudge-disabled", conductor_patrol.ARM_YOURSELF_NOTE),
     ],

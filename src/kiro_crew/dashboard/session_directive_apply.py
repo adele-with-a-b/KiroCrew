@@ -331,6 +331,18 @@ async def apply_session_directive_outcome(
                 self_arm_ok=self_arm_ok,
                 producer_is_channel=producer_is_channel,
             )
+        elif kind == "monitor_update" and args.get("default_patrol") is True:
+            # The hand-back form: the session's own loop goes, the gateway's default
+            # patrol comes back. Function-local, like every import here.
+            from kiro_crew.dashboard import patrol_hand_back
+
+            result = await patrol_hand_back.hand_back_default_patrol(
+                state,
+                slot,
+                session_key,
+                own_turn=self_arm_ok,
+                wake_loop_id=producer_wake_loop_id if producer_is_self_wake else "",
+            )
         elif kind == "monitor_update":
             result = await _monitor_update(
                 state,
@@ -414,7 +426,10 @@ async def apply_session_directive_outcome(
                 slot,
                 kind,
                 reason,
-                prefix=REVISION_REFUSAL_NOTICE_PREFIX,
+                # A denial that left no loop at all names its own opening words
+                # (a hand-back whose arm failed): "kept its previous instruction"
+                # would say the opposite of what happened.
+                prefix=getattr(exc, "notice_prefix", "") or REVISION_REFUSAL_NOTICE_PREFIX,
                 session_key=session_key,
                 producer_is_self_wake=producer_is_self_wake,
                 producer_wake_loop_id=producer_wake_loop_id,
@@ -480,8 +495,10 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _STOP_NOT_APPLIED,
         _binding,
         _default_cycle_cap,
+        _is_active_default_patrol,
         _keeps_stopped_loop,
         _no_loop_message,
+        _own_loop_note,
         _StaleWakeStopGuard,
         _stop_resolved_loop,
         _structured_binding,
