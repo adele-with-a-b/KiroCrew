@@ -1707,6 +1707,16 @@ already on the third number never sends the second again. The percent, the token
 text, the saved snapshot and the usage rows all read the one stats object, so they
 move together; the conductor context cap works in tokens and is unchanged.
 
+The auto-compact threshold in the meter's popover does not move the point Claude
+Code compacts at. claude is in `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, so the
+turn-end gate leaves the session to Claude Code at the global threshold, and its
+engine advertises no compaction verb (`harness_compact_verb_advertised` answers for
+KAS alone), so an override or an agent default is declined as well
+(`session_compaction.explicit_threshold_compacts`). The popover's GET answers
+`threshold_compacts: false` for such a chat, and its note says that a threshold set
+there does not change that, with or without one set (session.md, "Compaction
+threshold precedence"). The slider still stores and sends its value.
+
 Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
 is already on the third number, reads that number until its next session, because
 Crew holds no window for it. Contract tests: `test_claude_usage_window.py`.

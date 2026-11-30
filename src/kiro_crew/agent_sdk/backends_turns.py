@@ -377,8 +377,11 @@ ACP_BACKENDS_COMPACT = frozenset(
 #
 # This set makes a decline HONEST: a member is left alone at the global
 # ``session.autocompact_pct`` because the context is bounded anyway. A threshold set
-# for the session or its agent is Crew's to honour, so Crew compacts there through
-# :data:`ACP_BACKENDS_COMPACT`.
+# for the session or its agent is honoured only where the engine advertised the
+# compaction verb Crew sends (``harness_compact_verb_advertised``, KAS alone):
+# there Crew compacts through :data:`ACP_BACKENDS_COMPACT`. On claude such a
+# threshold is declined too, and Claude Code's own window decides
+# (``session_compaction.explicit_threshold_compacts``).
 #
 # KAS is the member. It runs auto-summarization and emits ``summarization_started``
 # / ``summarization_completed``, which ``acp.kas_wire`` maps to a compaction status
@@ -417,6 +420,22 @@ ACP_BACKENDS_COMPACT = frozenset(
 # kiro-cli is not a member: no capture shows it compacting on its own, and its
 # ``/compact`` is served through ``ACP_BACKENDS_COMPACT``.
 ACP_BACKENDS_HARNESS_MANAGED_COMPACTION = frozenset({ACP_BACKEND_KAS, ACP_BACKEND_CLAUDE})
+
+# Members of :data:`ACP_BACKENDS_HARNESS_MANAGED_COMPACTION` whose engine may list a
+# compaction verb Crew sends, so a threshold set for the session can make Crew
+# compact sooner. The answer for a running session is its own
+# ``harness_compact_verb_advertised``; this set answers before one runs (the context
+# popover after a restart, a reset or the idle timeout): a member's threshold is
+# unknown until its engine answers ``initialize``, a non-member's never acts.
+#
+# KAS is the member: its engine lists ``_kiro/session/compact`` in ``initialize``'s
+# ``_meta.kiro.extensionMethods`` (LIVE on KAS 0.66.43,
+# ``test/fixtures/acp_frames/kas/compact-live.jsonl``).
+#
+# claude is not a member: Crew sends Claude Code no threshold, and its own window
+# decides. kiro-cli is not a member: it is not harness-managed, so Crew compacts it
+# at any threshold through ``ACP_BACKENDS_COMPACT``.
+ACP_BACKENDS_HARNESS_COMPACT_VERB = frozenset({ACP_BACKEND_KAS})
 
 # Backends whose FULL context is answered by recycling the session, because no
 # compaction reaches them from either side.

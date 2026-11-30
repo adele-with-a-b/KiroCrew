@@ -424,7 +424,7 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                       formatValue={v => fmtPercent(v / 100)}
                       aria-label={i18nT('components.chatInput.auto_compact_threshold')}
                     />
-                    {autoCompact.pct != null ? (
+                    {autoCompact.pct != null && (
                       <Btn
                         className="mt-1 px-0 py-0 border-none text-[10px] text-muted underline hover:text-text hover:bg-transparent"
                         onClick={() => pushAutoCompact(null)}
@@ -434,11 +434,14 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                           ? <span><Trans i18nKey="components.chatInput.reset_to_agent_default" values={{ pct: Math.round(autoCompact.agent_pct) }} components={{ agent: agentName }} /></span>
                           : i18nT('components.chatInput.reset_to_global', { pct: Math.round(autoCompact.global_pct) })}
                       </Btn>
-                    ) : harnessManagedNote ? (
+                    )}
+                    {harnessManagedNote ? (
                       <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
-                        {i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })}
+                        {autoCompact.threshold_compacts === false
+                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessManagedNote.toUpperCase() })
+                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })}
                       </div>
-                    ) : (
+                    ) : autoCompact.pct == null && (
                       <div className="mt-1 text-[10px] text-muted" title={agentDefaultSource}>
                         {autoCompact.agent_pct != null
                           ? <Trans i18nKey="components.chatInput.following_agent_default" values={{ pct: Math.round(autoCompact.agent_pct) }} components={{ agent: agentName }} />

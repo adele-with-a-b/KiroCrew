@@ -81,12 +81,14 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
     if denied is not None:
         return denied
     if request.method == "GET":
+        harness_managed = await _slot_harness_managed_backend(state, slot)
         return web.json_response(
             {
                 "pct": slot.autocompact_pct,
                 "global_pct": published_autocompact_pct(),
                 **await _slot_agent_autocompact_fields(state, slot),
-                "harness_managed": await _slot_harness_managed_backend(state, slot),
+                "harness_managed": harness_managed,
+                "threshold_compacts": _slot_threshold_compacts(state, slot, harness_managed),
                 "min": AUTOCOMPACT_PCT_MIN,
                 "max": AUTOCOMPACT_PCT_MAX,
             }
@@ -269,14 +271,13 @@ async def _slot_agent_autocompact_fields(state: DashboardState, slot: Any) -> di
 async def _slot_harness_managed_backend(state: DashboardState, slot: Any) -> str | None:
     """Backend id when *slot*'s session compacts on its own, else ``None``.
 
-    A backend in ``ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`` (KAS) runs its own
-    summarization, and at the global threshold the turn-end gate declines
-    Crew's ``/compact`` for it, so while the session follows the global the
-    popover says it compacts on its own and that a threshold compacts sooner.
-    An override or an agent default is honoured, and the popover hides the
-    note then. The live session's provider answers when one exists; otherwise
-    the answer is for the backend the slot's next session starts on, chosen by
-    the same member-aware selector a new session uses.
+    A backend in ``ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`` (KAS, claude) runs
+    its own summarization, and at the global threshold the turn-end gate
+    declines Crew's ``/compact`` for it, so the popover says it compacts on its
+    own; whether a threshold set there acts is :func:`_slot_threshold_compacts`.
+    The live session's provider answers when one exists; otherwise the answer
+    is for the backend the slot's next session starts on, chosen by the same
+    member-aware selector a new session uses.
     """
     from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_MANAGED_COMPACTION
     from kiro_crew.members import select_provider_backend
@@ -310,6 +311,32 @@ async def _slot_harness_managed_backend(state: DashboardState, slot: Any) -> str
     if isinstance(backend, str) and backend in ACP_BACKENDS_HARNESS_MANAGED_COMPACTION:
         return backend
     return None
+
+
+def _slot_threshold_compacts(
+    state: DashboardState, slot: Any, harness_managed: str | None
+) -> bool | None:
+    """Whether a threshold set in the popover makes Crew compact *slot*'s session.
+
+    The turn-end gate's own capability answer for a harness-managed backend
+    (:func:`~kiro_crew.session_compaction.explicit_threshold_compacts`), read off
+    the live provider: True on a KAS session whose engine advertised the compaction
+    verb, False on claude, which compacts at its own window whatever is set here.
+    With no live session (before the first message, after a restart, a reset or the
+    idle timeout) no engine has answered yet: ``None`` (unknown) for
+    *harness_managed*, the backend the next session starts on, when it is in
+    ``ACP_BACKENDS_HARNESS_COMPACT_VERB``, else False.
+    """
+    from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_VERB
+    from kiro_crew.session_compaction import explicit_threshold_compacts
+
+    get_provider = getattr(state.sessions, "get_provider", None)
+    provider = get_provider(effective_session_key(slot)) if callable(get_provider) else None
+    if provider is not None:
+        return explicit_threshold_compacts(provider)
+    if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_VERB:
+        return None
+    return False
 
 
 def _slot_next_agent_autocompact_default(session_key: str, slot: Any) -> tuple[str, float] | None:

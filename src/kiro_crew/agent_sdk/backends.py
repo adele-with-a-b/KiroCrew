@@ -149,6 +149,9 @@ with no row here.
        sent again after one)
    * - ``ACP_BACKENDS_HARNESS_MANAGED_COMPACTION``
      - semantic question (whether a skipped autocompact is answered by the harness)
+   * - ``ACP_BACKENDS_HARNESS_COMPACT_VERB``
+     - pre-session registry query (whether a threshold set for a chat with no live
+       session may act once its engine answers ``initialize``)
    * - ``ACP_BACKENDS_CONTEXT_RECYCLE``
      - semantic question (whether a full context is answered by recycling)
    * - ``ACP_BACKENDS_INTERNAL_SANDBOX``
@@ -1500,6 +1503,7 @@ from kiro_crew.agent_sdk.backends_turns import (  # noqa: E402,F401 - re-exporte
     ACP_BACKENDS_COMPACTION_REPORTED,
     ACP_BACKENDS_COMPACTION_SUMMARY,
     ACP_BACKENDS_CONTEXT_RECYCLE,
+    ACP_BACKENDS_HARNESS_COMPACT_VERB,
     ACP_BACKENDS_HARNESS_MANAGED_COMPACTION,
     ACP_BACKENDS_HARNESS_NOTICES,
     ACP_BACKENDS_HARNESS_OWNED_SLASH_COMMANDS,

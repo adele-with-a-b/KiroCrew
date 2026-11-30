@@ -821,7 +821,7 @@ describe('ChatInput context-usage popover', () => {
   it('on KAS following the global, says KAS compacts on its own instead of claiming the global threshold', async () => {
     // KAS ignores the global session.autocompact_pct (#33224): the popover must
     // not say the chat follows it.
-    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'kas', min: 5, max: 90 })
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'kas', threshold_compacts: true, min: 5, max: 90 })
     renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
     fireEvent.click(screen.getByLabelText('Context usage'))
     expect(await screen.findByText('Auto-compact at')).toBeInTheDocument()
@@ -831,8 +831,51 @@ describe('ChatInput context-usage popover', () => {
       .toBe('This chat runs on KAS, which compacts on its own. Set a threshold here to compact sooner.')
   })
 
+  it('on claude following the global, says a threshold set here does not change when it compacts', async () => {
+    // A threshold is declined on claude (no compaction verb), so the note must not invite one.
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'claude', threshold_compacts: false, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    expect(await screen.findByText('Set by CLAUDE')).toBeInTheDocument()
+    expect(screen.queryByText(/Following global/)).toBeNull()
+    expect(screen.getByTestId('autocompact-harness-managed-note').textContent)
+      .toBe('This chat runs on CLAUDE, which compacts on its own. A threshold set here does not change that.')
+  })
+
+  it('on claude with a threshold set, keeps the reset link and shows the note under it', async () => {
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: 50, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'claude', threshold_compacts: false, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    const reset = await screen.findByText('Reset to global (70%)')
+    const note = screen.getByTestId('autocompact-harness-managed-note')
+    expect(note.textContent).toBe('This chat runs on CLAUDE, which compacts on its own. A threshold set here does not change that.')
+    expect(reset.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText('Set by CLAUDE')).toBeInTheDocument()
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '50')
+  })
+
   it('on KAS with an explicit threshold, shows that threshold and the reset link as today', async () => {
-    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: 50, global_pct: 70, harness_managed: 'kas', min: 5, max: 90 })
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: 50, global_pct: 70, harness_managed: 'kas', threshold_compacts: true, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    expect(await screen.findByText('Reset to global (70%)')).toBeInTheDocument()
+    expect(screen.getAllByText('50%').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Set by KAS')).toBeNull()
+    expect(screen.queryByTestId('autocompact-harness-managed-note')).toBeNull()
+  })
+
+  it('on KAS with no live session (threshold_compacts null), says what it said before the field', async () => {
+    // Idle, restarted or reset: no engine has listed its verbs, so nothing says a threshold is ignored.
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'kas', threshold_compacts: null, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    expect(await screen.findByText('Set by KAS')).toBeInTheDocument()
+    expect(screen.getByTestId('autocompact-harness-managed-note').textContent)
+      .toBe('This chat runs on KAS, which compacts on its own. Set a threshold here to compact sooner.')
+  })
+
+  it('on KAS with no live session and a threshold set, shows that threshold and the reset link as before', async () => {
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: 50, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'kas', threshold_compacts: null, min: 5, max: 90 })
     renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
     fireEvent.click(screen.getByLabelText('Context usage'))
     expect(await screen.findByText('Reset to global (70%)')).toBeInTheDocument()

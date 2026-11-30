@@ -434,6 +434,8 @@ X_FEATURE_SETS: dict[str, frozenset[str] | None] = {
     "ACP_BACKENDS_OPEN_EXTERNAL_URL": None,
     # KAS 0.66.70: summarization_* sent on its own once a turn crosses the threshold.
     "ACP_BACKENDS_HARNESS_MANAGED_COMPACTION": None,
+    # KAS 0.66.43: initialize lists _kiro/session/compact, the verb a threshold rides.
+    "ACP_BACKENDS_HARNESS_COMPACT_VERB": None,
     # Every member: kiro-cli and KAS credits, claude/opencode/goose prompt-result tokens.
     "ACP_BACKENDS_REPORT_USAGE": None,
     # Strands CLI 0.2.3: the -32603 a disposed backend answers, then a load in a
