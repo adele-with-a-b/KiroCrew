@@ -368,11 +368,14 @@ export function crewGroupsFor(
  *   those are tracked properties, and subscribing a sidebar to fetch-status
  *   churn re-renders it on every background refetch — one of which landing
  *   mid-rename cancels the edit.
+ * @param options.folders `false` for a caller that draws no folders: no
+ *   `api/chat/folders` read is made, and `folders` / `folderFailures` stay empty.
  */
 export function useInstanceSessions(
   enabled: boolean,
   instances: readonly InstanceView[] = [],
   instancesUnanswered = false,
+  { folders = true }: { folders?: boolean } = {},
 ): InstanceSessions {
   // Every crew that runs a dashboard, connected or not: the observer is what keeps
   // a disconnected crew's last answer in the cache. Only connected ones FETCH.
@@ -477,7 +480,7 @@ export function useInstanceSessions(
     return { folders: out.size === 0 ? NO_FOLDERS : out, folderFailures: failures.size === 0 ? NO_FAILURES : failures }
   }, [listed])
   const folderReads = useQueries({
-    queries: listed.map(inst => ({
+    queries: (folders ? listed : []).map(inst => ({
       queryKey: ['instance-folders', inst.id],
       queryFn: () => api.crewPeerGet(inst.id, 'api/chat/folders') as Promise<unknown>,
       enabled: enabled && isConnected(inst),

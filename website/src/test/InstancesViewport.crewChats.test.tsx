@@ -97,6 +97,8 @@ const offLocalAddress = () => vi.mocked(isEmbeddableLoopbackOrigin).mockReturnVa
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // A test below makes the create fail; no later test inherits that.
+  mocks.crewPeerPost.mockReset()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   closeCrewWindow()
@@ -131,6 +133,22 @@ describe("a crew's tab off a local address", () => {
     expect(mocks.instanceChatSlots).toHaveBeenCalledWith('cd-1')
   })
 
+  it('reads no folder tree: the list draws no folders', async () => {
+    offLocalAddress()
+    mount()
+    await screen.findByText('Sourdough schedule')
+    expect(mocks.crewPeerGet).not.toHaveBeenCalledWith('cd-1', 'api/chat/folders')
+  })
+
+  it('says why when the list read fails with no rows, and shows no count', async () => {
+    offLocalAddress()
+    mocks.instanceChatSlots.mockRejectedValue(new Error('crew did not answer'))
+    mount()
+    expect(await screen.findByText('Sessions from Studio Mac are unavailable right now.')).toBeTruthy()
+    expect(screen.getByText('crew did not answer')).toBeTruthy()
+    expect(screen.getByTestId('remote-crew-chat-status').textContent).toBe('')
+  })
+
   it('opens a tapped chat in the crew window over the local chat page, through the dashboard address', async () => {
     offLocalAddress()
     const store = mount()
@@ -153,6 +171,20 @@ describe("a crew's tab off a local address", () => {
     await waitFor(() => expect(currentCrewWindow()).toEqual({ instanceId: 'cd-1', key: 'k-new' }))
     expect(mocks.crewPeerPost).toHaveBeenCalledTimes(1)
     expect(mocks.crewPeerPost).toHaveBeenCalledWith('cd-1', 'api/chat/slots', expect.objectContaining({ memory_mode: expect.any(String) }))
+  })
+
+  it('shows why a New chat create failed, and opens nothing', async () => {
+    offLocalAddress()
+    mocks.instancesCapabilities.mockResolvedValue({ version_match: true })
+    mocks.crewPeerPost.mockRejectedValue(new Error('crew refused the new chat'))
+    mount()
+    const newChat = await screen.findByRole('button', { name: 'New chat' })
+    await waitFor(() => expect(newChat).toBeEnabled())
+    fireEvent.click(newChat)
+    expect(await screen.findByTestId('remote-crew-new-chat-error')).toHaveTextContent('crew refused the new chat')
+    expect(mocks.crewPeerPost).toHaveBeenCalledTimes(1)
+    expect(currentCrewWindow()).toBeNull()
+    expect(window.location.pathname + window.location.search).toBe('/chat')
   })
 
   // The local page under the tab is hidden, not unmounted: opening a chat
@@ -219,6 +251,7 @@ describe("a crew's tab on a local address", () => {
   it('still loads the pane and lists nothing', async () => {
     mount({ 'cd-1': { port: 7778, token: 'tok' } })
     await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
+    expect(document.querySelector('iframe')?.getAttribute('src')).toBe('http://localhost:7778/?token=tok')
     expect(screen.queryByTestId('remote-crew-chat-list')).toBeNull()
     expect(mocks.instanceChatSlots).not.toHaveBeenCalled()
   })

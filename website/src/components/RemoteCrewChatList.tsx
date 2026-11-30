@@ -49,7 +49,8 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   const stakeNow = useNavigationStakeNow()
   const dispatch = useAppDispatch()
   const instances = useMemo(() => (instance ? [instance] : []), [instance])
-  const sessions = useInstanceSessions(true, instances, !instance)
+  // The list draws no folders, so the crew's folder tree is not read.
+  const sessions = useInstanceSessions(true, instances, !instance, { folders: false })
   const rows = useMemo(
     () => (sessions.rows as unknown as Slot[]).slice().sort((a, b) => compareBySort(a, b, 'date-desc')),
     [sessions.rows],
@@ -68,11 +69,12 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   const [createError, setCreateError] = useState('')
   // New chat asks before it creates, so "keep my draft" creates nothing on the
   // crew. A yes with work at stake covers the open after the create
-  // (`useNavigationStakeNow`); with nothing at stake nobody was asked, and the
-  // open asks the live guard, since a draft can start while the create runs.
+  // (`useNavigationStakeNow`), which then carries `leaveGranted`; with nothing
+  // at stake nobody was asked, and the open asks the live guard, since a draft
+  // can start while the create runs.
   const leaveAgreed = useRef(false)
   const openCreated = useCallback((crewId: string, key: string) => {
-    if (leaveAgreed.current) navigate(crewAddressPath(crewId, key))
+    if (leaveAgreed.current) navigate(crewAddressPath(crewId, key), { state: { leaveGranted: true } })
     else openChat(crewId, key)
   }, [navigate, openChat])
   const { createRemoteChatMutation } = useSessionCreate({
@@ -81,8 +83,10 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   })
   const startNewChat = () => {
     if (createRemoteChatMutation.isPending) return
-    leaveAgreed.current = stakeNow()
+    // The stake is read before the ask, and kept only once the ask allows.
+    const atStake = stakeNow()
     if (!mayLeave()) { dispatch(setActiveId(null)); return }
+    leaveAgreed.current = atStake
     createRemoteChatMutation.mutate(id)
   }
 
@@ -114,11 +118,12 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   const crewWindow = useCrewWindow()
   const scope = `crew:${id}`
 
+  const readFailed = sessions.failed.length > 0 && rows.length === 0
   const status = !connected && badge
     ? crewBadgeLabel(badge)
     : sessions.loading && rows.length === 0
       ? i18nT('pages.chatSidebar.checking')
-      : sessions.failed.length > 0 && rows.length === 0 ? '' : i18nT('pages.chatSidebar.crew_group_chats', { count: rows.length })
+      : readFailed ? '' : i18nT('pages.chatSidebar.crew_group_chats', { count: rows.length })
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto" data-testid="remote-crew-chat-list">
