@@ -81,13 +81,14 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
     if denied is not None:
         return denied
     if request.method == "GET":
+        harness_managed = await _slot_harness_managed_backend(state, slot)
         return web.json_response(
             {
                 "pct": slot.autocompact_pct,
                 "global_pct": published_autocompact_pct(),
                 **await _slot_agent_autocompact_fields(state, slot),
-                "harness_managed": await _slot_harness_managed_backend(state, slot),
-                "threshold_compacts": _slot_threshold_compacts(state, slot),
+                "harness_managed": harness_managed,
+                "threshold_compacts": _slot_threshold_compacts(state, slot, harness_managed),
                 "min": AUTOCOMPACT_PCT_MIN,
                 "max": AUTOCOMPACT_PCT_MAX,
             }
@@ -312,22 +313,30 @@ async def _slot_harness_managed_backend(state: DashboardState, slot: Any) -> str
     return None
 
 
-def _slot_threshold_compacts(state: DashboardState, slot: Any) -> bool:
+def _slot_threshold_compacts(
+    state: DashboardState, slot: Any, harness_managed: str | None
+) -> bool | None:
     """Whether a threshold set in the popover makes Crew compact *slot*'s session.
 
     The turn-end gate's own capability answer for a harness-managed backend
     (:func:`~kiro_crew.session_compaction.explicit_threshold_compacts`), read off
     the live provider: True on a KAS session whose engine advertised the compaction
     verb, False on claude, which compacts at its own window whatever is set here.
+    With no live session (before the first message, after a restart, a reset or the
+    idle timeout) no engine has answered yet: ``None`` (unknown) for
+    *harness_managed*, the backend the next session starts on, when it is in
+    ``ACP_BACKENDS_HARNESS_COMPACT_VERB``, else False.
     """
+    from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_VERB
     from kiro_crew.session_compaction import explicit_threshold_compacts
 
     get_provider = getattr(state.sessions, "get_provider", None)
     provider = get_provider(effective_session_key(slot)) if callable(get_provider) else None
-    # shortcut: with no live session no engine has advertised a verb yet, so this is
-    # False until one starts, and a KAS chat's popover says the threshold does not act
-    # until then; answer from the backend's own record if that gap matters.
-    return provider is not None and explicit_threshold_compacts(provider)
+    if provider is not None:
+        return explicit_threshold_compacts(provider)
+    if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_VERB:
+        return None
+    return False
 
 
 def _slot_next_agent_autocompact_default(session_key: str, slot: Any) -> tuple[str, float] | None:

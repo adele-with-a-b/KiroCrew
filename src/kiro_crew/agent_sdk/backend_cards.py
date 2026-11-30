@@ -696,6 +696,12 @@ OFF_CARD_SETS: Mapping[str, str] = {
         "it recycles a session that did not need it -- and neither is an absent "
         "feature a card could mark"
     ),
+    "ACP_BACKENDS_HARNESS_COMPACT_VERB": (
+        "what the context popover says about a threshold before the chat's session "
+        "runs. The running session answers for itself, and a wrong membership is a "
+        "defect, not an absent feature a card could mark: a note that a threshold "
+        "acts where it cannot, or does not where it may"
+    ),
     "ACP_BACKENDS_EFFORT_FROM_ADVERTISED_OPTION": (
         "which fact answers whether a session takes an effort level -- the option the "
         "harness advertised, or Crew's model registry. The card already reports whether "

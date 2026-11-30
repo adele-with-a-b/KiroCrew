@@ -437,9 +437,9 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                     )}
                     {harnessManagedNote ? (
                       <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
-                        {autoCompact.threshold_compacts === true
-                          ? i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })
-                          : i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessManagedNote.toUpperCase() })}
+                        {autoCompact.threshold_compacts === false
+                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessManagedNote.toUpperCase() })
+                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })}
                       </div>
                     ) : autoCompact.pct == null && (
                       <div className="mt-1 text-[10px] text-muted" title={agentDefaultSource}>

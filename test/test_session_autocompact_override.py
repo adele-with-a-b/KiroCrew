@@ -173,21 +173,25 @@ class TestAutocompactEndpoint:
         assert data["harness_managed"] is None
 
     @pytest.mark.asyncio
-    async def test_get_without_a_live_session_asks_the_backend_selector(self) -> None:
+    @pytest.mark.parametrize(("backend", "expected"), [("kas", None), ("claude", False)])
+    async def test_get_without_a_live_session_asks_the_backend_selector(
+        self, backend: str, expected: bool | None
+    ) -> None:
         """No live session: the answer is for the backend the next session
-        starts on, from the same selector a new session uses."""
+        starts on, from the same selector a new session uses. Before an idle,
+        restarted or reset KAS chat's next turn no engine has listed its verbs, so
+        whether a threshold acts is unknown (None); on claude it never does."""
         slot = _ChatSlot("test")
         state = _mock_state(slot)
         state.sessions.get_provider.return_value = None
         with patch(
             "kiro_crew.members.select_provider_backend",
-            return_value="kas",
+            return_value=backend,
         ):
             async with TestClient(TestServer(_make_app(state))) as client:
                 data = await (await client.get("/api/chat/slots/test/autocompact")).json()
-        assert data["harness_managed"] == "kas"
-        # No engine has listed its verbs yet, so nothing says a threshold acts.
-        assert data["threshold_compacts"] is False
+        assert data["harness_managed"] == backend
+        assert data["threshold_compacts"] is expected
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

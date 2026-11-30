@@ -125,10 +125,12 @@ export function createChatSlotSettingsEndpoints({ get, post, put, j, jfetch: fet
      *  `agent_pct` when the session's agent declares one, else `global_pct`).
      *  `harness_managed` names the backend when the session compacts on its
      *  own (KAS, claude); there the global threshold is left to the backend.
-     *  `threshold_compacts` is true only where an override or agent default
-     *  makes Crew compact sooner (a KAS engine that serves the verb). */
+     *  `threshold_compacts` is true where an override or agent default makes
+     *  Crew compact sooner (a KAS engine that serves the verb), false where it
+     *  never does (claude), and null with no live session on a backend whose
+     *  engine may serve the verb: unknown until the engine answers. */
     chatSlotAutocompact: (slot: string) =>
-      fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact').then(j) as Promise<{ pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; threshold_compacts?: boolean; min: number; max: number }>,
+      fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact').then(j) as Promise<{ pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; threshold_compacts?: boolean | null; min: number; max: number }>,
     /** Set (number) or clear (null) this slot's auto-compact threshold override. */
     setChatSlotAutocompact: (slot: string, pct: number | null) =>
       post('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact', { pct }).then(j) as Promise<{ ok?: boolean; pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null }>,
