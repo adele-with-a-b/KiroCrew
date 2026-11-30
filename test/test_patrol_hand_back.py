@@ -7,7 +7,9 @@ the real loop store and the real arm authorizer, and pin:
 
 * the call works from a turn a person sent AND from the loop's own wake, so a
   conductor can make it with nobody at the keyboard;
-* a loop a person stopped is never replaced or restarted by it;
+* a loop a person stopped is never replaced or restarted by it, nor by a wake's
+  ``monitor_start`` / ``monitor_watch``, even when the person's Delete lands while the
+  arm awaits (the wake's check is taken again under the lock that writes the arm);
 * a hand-back that cannot end with the default patrol running leaves the loop it
   found (no ledger, a crew or crewmate thread, a turn that is not the session's own);
 * no trust record is written, so who may use ``crew=`` is unchanged;
@@ -35,6 +37,7 @@ from kiro_crew import (
 )
 from kiro_crew.autonudge import MANUAL_STOP_REASON, AutoNudgeService
 from kiro_crew.dashboard import patrol_hand_back
+from kiro_crew.dashboard import session_directive_apply as sda
 from kiro_crew.dashboard.handlers import work_ledger as ledger_routes
 from kiro_crew.dashboard.session_directive_apply import (
     REVISION_REFUSAL_NOTICE_PREFIX,
@@ -450,8 +453,9 @@ async def test_a_refused_removal_is_told_in_the_hand_backs_words(
 )
 @pytest.mark.asyncio
 async def test_a_stop_the_gateway_did_not_make_is_named_as_such(service, env, reason):
-    """An app's stop and a reason this version does not know are kept like a person's,
-    and the refusal does not say a person made them."""
+    """This chat's own stop, kept for its app, and a reason this version does not know
+    are kept like a person's, and the refusal does not say a person made them. Nor does
+    it say the app made the first: this chat's own ``autonudge_stop`` wrote it."""
     own = await _own_loop(service)
     await service.update(own.id, active=False, stopped_reason=reason)
 
@@ -460,7 +464,8 @@ async def test_a_stop_the_gateway_did_not_make_is_named_as_such(service, env, re
     assert service.get_by_slot(SLOT) is own and own.active is False
     assert result.startswith(patrol_hand_back.NOT_RESTORED)
     assert "not by the gateway on its own" in result
-    assert "the app that drives this chat" in result
+    assert "this chat's own stop was kept for the app that drives it" in result
+    assert "the app that drives this chat stopped it" not in result
     assert env.trust == []
 
 
@@ -778,4 +783,247 @@ def test_the_hand_back_arm_is_the_arm_without_the_owner_record():
     keywords = {
         kw.arg for node in ast.walk(hand_back) if isinstance(node, ast.Call) for kw in node.keywords
     }
-    assert keywords == {"has_ledger", "source"}
+    # ``precondition`` is a wake's check of the slot's row, run under the add's lock; it
+    # grants nothing. No ``attested_caller``: a hand-back attests no caller.
+    assert keywords == {"has_ledger", "source", "precondition"}
+
+
+# ── a wake's arm, re-checked under the lock that writes it ─────────────────
+#
+# A wake's check that the loop which delivered it is still there runs lock-free, and
+# the arm then awaits (the ledger read, the authorizer's audit and trust writes)
+# before the service adds. ``_WakeArmGuard`` carries that check to the service's
+# ``add`` / ``add_monitor``, which takes it on the slot's live row inside the lock
+# hold that writes. These tests land a person's act in that window by running it on
+# the real service just before the add takes the lock. Every await is a direct
+# coroutine on the in-memory service; nothing sleeps or reads a clock to order it.
+
+_GONE = "the loop that delivered this wake was stopped or removed"
+
+_ARGS: dict[str, dict[str, Any]] = {
+    "monitor_start": {
+        "message": "check",
+        "idle_secs": 86400,
+        "max_runtime_secs": 600,
+        "gate": False,
+    },
+    "monitor_watch": {
+        "kind": "github_pull_request",
+        "target": "https://github.com/a/b/pull/1",
+        "objective": "review_ready",
+        "cadence_secs": 300,
+        "max_runtime_secs": 600,
+        "max_agent_turns": 4,
+        "max_tokens": 10000,
+        "max_provider_errors": 2,
+    },
+}
+
+#: The service write each arming directive ends in.
+_ADD = {"monitor_start": "add", "monitor_watch": "add_monitor"}
+
+
+async def _gateway_stopped_own_loop(service: AutoNudgeService) -> Any:
+    """The session's own loop, stopped by its own cycle cap: a stop an arm replaces."""
+    own = await service.add(slot_key=SLOT, message=OWN_MESSAGE, max_cycles=1)
+    own.cycle_count = 1
+    await service.update(own.id, active=False, stopped_reason=autonudge.CYCLE_CAP_REASON)
+    return own
+
+
+def _before(service: AutoNudgeService, monkeypatch, methods: tuple[str, ...], change) -> list:
+    """Run *change* once, just before the first of *methods* takes the service lock.
+
+    *change* is a person's act on the loop store (a Delete, a resume). It runs on the
+    real service, unpatched, so it takes the lock first. Returns what it returned, so a
+    test can tell it ran.
+    """
+    ran: list[Any] = []
+
+    def _wrap(real: Any) -> Any:
+        async def _change_lands_first(*args: Any, **kwargs: Any) -> Any:
+            if not ran:
+                ran.append(await change())
+            return await real(*args, **kwargs)
+
+        return _change_lands_first
+
+    for method in methods:
+        monkeypatch.setattr(service, method, _wrap(getattr(service, method)))
+    return ran
+
+
+def _persons_delete(service: AutoNudgeService, loop_id: str) -> Any:
+    async def _delete() -> bool:
+        return await AutoNudgeService.remove(service, loop_id, stop_reason="dashboard_delete")
+
+    return _delete
+
+
+async def _arm(kind: str, **producer: Any) -> str:
+    state = _state()
+    return await apply_session_directive(
+        state, state.get_slot(SLOT), SESSION, kind, dict(_ARGS[kind]), **producer
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writes", [("add",), ("add", "remove")], ids=["at-the-arm", "first"])
+async def test_a_delete_during_the_arm_hands_nothing_back(service, env, monkeypatch, writes):
+    """The wake of a loop its own cap stopped. Nothing is removed on this road: the arm
+    replaces the row. A person's Delete of that loop reaches the lock before the
+    hand-back's first write (``first`` also wraps a removal, should one be added)."""
+    own = await _gateway_stopped_own_loop(service)
+    deleted = _before(service, monkeypatch, writes, _persons_delete(service, own.id))
+
+    result = await _hand_back(producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    assert deleted == [True]
+    armed = service.get_by_slot(SLOT)
+    assert armed is None, f"armed {armed and armed.id} after a person's Delete: {result}"
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert "Nothing was armed" in result and "request from a person" in result
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
+async def test_a_wake_of_a_gateway_stopped_loop_still_hands_back(service, env):
+    own = await _gateway_stopped_own_loop(service)
+
+    result = await _hand_back(producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    _assert_default_runs(service, instead_of=own.id)
+    assert "The gateway's default patrol now runs on this session" in result
+
+
+@pytest.mark.asyncio
+async def test_a_persons_hand_back_passes_no_wake_check(service, env, monkeypatch):
+    """A person's own request: the Delete meanwhile leaves an empty slot, and the
+    default patrol is armed there, as before."""
+    own = await _gateway_stopped_own_loop(service)
+    deleted = _before(service, monkeypatch, ("add",), _persons_delete(service, own.id))
+
+    await _hand_back(producer_is_user_facing=True)
+
+    assert deleted == [True]
+    _assert_default_runs(service, instead_of=own.id)
+
+
+@pytest.mark.asyncio
+async def test_a_wake_that_names_no_loop_hands_nothing_back(service, env):
+    """Every wake fence keys on the loop id, so a wake without one is refused instead
+    of running as a person's turn."""
+    own = await _own_loop(service)
+
+    result = await _hand_back(producer_is_self_wake=True)
+
+    assert patrol_hand_back.WAKE_NAMES_NO_LOOP in result
+    assert result.startswith(patrol_hand_back.NOT_RESTORED)
+    assert service.get_by_slot(SLOT) is own and own.active is True
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(_ADD))
+async def test_a_delete_during_a_wakes_arm_arms_nothing(service, env, monkeypatch, kind):
+    """The lock-free check admits the wake (its loop's own cap stopped it). A person's
+    Delete of that loop reaches the lock before the add: nothing is armed in its place,
+    and the reply is the early check's refusal."""
+    own = await _gateway_stopped_own_loop(service)
+    deleted = _before(service, monkeypatch, (_ADD[kind],), _persons_delete(service, own.id))
+
+    result = await _arm(kind, producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    assert deleted == [True]
+    armed = service.get_by_slot(SLOT)
+    assert armed is None, f"armed {armed and armed.id} after a person's Delete: {result}"
+    assert _GONE in result and "A new user request is required" in result
+    assert env.trust == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(_ADD))
+async def test_a_wake_of_a_gateway_stopped_loop_still_arms(service, env, kind):
+    own = await _gateway_stopped_own_loop(service)
+
+    result = await _arm(kind, producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    armed = service.get_by_slot(SLOT)
+    assert armed is not None and armed.active is True and armed.id != own.id, result
+    assert service.get_by_id(own.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(_ADD))
+async def test_a_persons_arm_passes_no_wake_check(service, env, monkeypatch, kind):
+    own = await _gateway_stopped_own_loop(service)
+    deleted = _before(service, monkeypatch, (_ADD[kind],), _persons_delete(service, own.id))
+
+    result = await _arm(kind, producer_is_user_facing=True)
+
+    assert deleted == [True]
+    armed = service.get_by_slot(SLOT)
+    assert armed is not None and armed.active is True and armed.id != own.id, result
+
+
+@pytest.mark.asyncio
+async def test_the_tombstone_stop_keeps_the_callers_precondition(service, env, monkeypatch):
+    """On a chat whose app keeps its stopped loop, the stop deactivates the row instead
+    of removing it. A caller's precondition that refuses the live row leaves it running."""
+    own = await _own_loop(service)
+    monkeypatch.setattr(sda, "_keeps_stopped_loop", lambda *_a: True)
+    seen: list[str] = []
+
+    def _refuses(row: Any) -> bool:
+        seen.append(row.id)
+        return False
+
+    with pytest.raises(sda._StopRefused):
+        await sda._stop_resolved_loop(
+            _state().get_slot(SLOT), service, SLOT, own, {}, precondition=_refuses
+        )
+
+    assert seen == [own.id]
+    assert service.get_by_id(own.id) is own and own.active is True
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_own_loop_is_named_as_resumed(service, env, monkeypatch):
+    """Nothing was removed (the gateway had stopped the loop), and a person resumed it
+    before the arm's write: the create-only arm meets it running. It is the session's
+    own loop, resumed, not another one."""
+    own = await _gateway_stopped_own_loop(service)
+
+    async def _resume() -> Any:
+        return await AutoNudgeService.update(service, own.id, active=True, fresh_run=True)
+
+    resumed = _before(service, monkeypatch, ("add",), _resume)
+
+    result = await _hand_back(producer_is_self_wake=True, producer_wake_loop_id=own.id)
+
+    assert resumed == [own]
+    assert service.get_by_slot(SLOT) is own and own.active is True
+    assert f"Your loop ({own.id}) was resumed and runs now" in result
+    assert "Another loop" not in result
+    assert not any(patrol_hand_back.OTHER_LOOP_NOTICE_PREFIX in t for t in _notice_texts(env))
+
+
+@pytest.mark.asyncio
+async def test_the_thread_text_follows_the_slot_the_refusal_read(service, env):
+    """The refusal read a crew slot; the turn's own slot object says crewmate. The text
+    is the crew thread's, from the row the refusal came from."""
+    await _own_loop(service)
+    state = _state(mode="crew")
+    turn_slot = SimpleNamespace(**{**vars(state.get_slot(SLOT)), "mode": "member"})
+
+    result = await apply_session_directive(
+        state,
+        turn_slot,
+        SESSION,
+        "monitor_update",
+        dict(HAND_BACK),
+        producer_is_user_facing=True,
+    )
+
+    assert "never runs on this thread" in result
+    assert "a dispatch it can attest" not in result

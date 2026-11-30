@@ -77,8 +77,11 @@ def _refuse_stale_wake_arm(
 
     A wake that names no loop id (a caller outside the fire path) falls back to
     the session's bound row, which answers the same three ways.
+
+    This check is lock-free, and the arm awaits after it, so the arm carries the
+    same check to the service's add as a :class:`_WakeArmGuard`.
     """
-    from kiro_crew.autonudge import _stopped_row_is_replaceable, get_instance
+    from kiro_crew.autonudge import get_instance
 
     svc = get_instance()
     if svc is None:
@@ -97,18 +100,65 @@ def _refuse_stale_wake_arm(
                 "Monitor NOT changed: the loop that delivered this wake is no longer "
                 "this session's monitor; a new user request is required."
             )
+    refusal = _stale_wake_arm_refusal(row)
+    if refusal:
+        raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[refusal])
+
+
+#: ``_stale_wake_arm_refusal`` -> what a wake's refused arm is told.
+_STALE_WAKE_ARM_REFUSALS: dict[str, str] = {
+    "gone": (
+        "Monitor NOT armed: the loop that delivered this wake was stopped or "
+        "removed, so this turn may not start a replacement. A new user request "
+        "is required."
+    ),
+    "person": (
+        "Monitor NOT armed: the loop that delivered this wake was stopped by a "
+        "person and is retained, so this turn may not start a replacement. A new "
+        "user request is required."
+    ),
+}
+
+
+def _stale_wake_arm_refusal(row: Any) -> str:
+    """Why a wake whose loop reads *row* may not arm: ``"gone"``, ``"person"`` or ``""``."""
+    from kiro_crew.autonudge import _stopped_row_is_replaceable
+
     if row is None:
-        raise _DirectiveDenied(
-            "Monitor NOT armed: the loop that delivered this wake was stopped or "
-            "removed, so this turn may not start a replacement. A new user request "
-            "is required."
-        )
+        return "gone"
     if not getattr(row, "active", False) and not _stopped_row_is_replaceable(row):
-        raise _DirectiveDenied(
-            "Monitor NOT armed: the loop that delivered this wake was stopped by a "
-            "person and is retained, so this turn may not start a replacement. A new "
-            "user request is required."
-        )
+        return "person"
+    return ""
+
+
+class _WakeArmGuard:
+    """Re-take a wake's arm check on the slot's row inside the lock hold that writes it.
+
+    ``_refuse_stale_wake_arm`` and the hand-back's fence answer lock-free, and the arm
+    then awaits (a session-log read, the authorizer's audit and trust writes) before
+    the service adds. The service calls this on the slot's live row (``None`` for an
+    empty slot) inside that hold, so a person's Stop or Delete that landed during
+    those awaits leaves nothing armed. It admits what the early check admits: the
+    wake's own loop, still this slot's row, active or stopped by the gateway where a
+    replace is allowed. A wake that names no loop takes the slot's row, as the early
+    check does. It is a check on the row, not a grant: the arm's own rules still run.
+    """
+
+    def __init__(self, wake_loop_id: str) -> None:
+        self._wake_loop_id = wake_loop_id
+        #: ``""`` until the check fails; then ``"gone"`` or ``"person"``.
+        self.refusal = ""
+
+    def __call__(self, row: Any) -> bool:
+        if self._wake_loop_id and getattr(row, "id", "") != self._wake_loop_id:
+            row = None
+        self.refusal = _stale_wake_arm_refusal(row)
+        return not self.refusal
+
+    def raise_refusal(self) -> None:
+        """Refuse the arm in the early check's words, when the check under the lock failed."""
+        if self.refusal:
+            raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[self.refusal])
 
 
 def _refuse_stale_wake_stop(session_key: str, wake_loop_id: str) -> None:
@@ -275,6 +325,7 @@ async def _monitor_start(
     slot: Any = None,
     self_arm_ok: bool = False,
     producer_is_channel: bool,
+    wake_guard: _WakeArmGuard | None = None,
 ) -> str:
     from kiro_crew.autonudge import get_instance
     from kiro_crew.autonudge_authz import authorize_and_add_nudge
@@ -349,8 +400,12 @@ async def _monitor_start(
             if producer_is_channel
             else MonitorCreationSurface.DASHBOARD
         ),
+        # On a wake, the early stale-wake check again, under the lock that writes.
+        precondition=wake_guard,
     )
     if error is not None:
+        if wake_guard is not None:
+            wake_guard.raise_refusal()
         # The authorizer already audited its own refusal; the wrapper's record
         # for THIS directive must agree (denied), not overwrite it as success.
         # The status rides along so the reader can tell a 409 refusal (mode,
@@ -436,6 +491,7 @@ async def _monitor_watch(
     slot: Any = None,
     self_arm_ok: bool = False,
     producer_is_channel: bool,
+    wake_guard: _WakeArmGuard | None = None,
 ) -> str:
     from kiro_crew.autonudge import get_instance
     from kiro_crew.autonudge_authz import authorize_and_add_nudge
@@ -489,8 +545,11 @@ async def _monitor_watch(
             if producer_is_channel
             else MonitorCreationSurface.DASHBOARD
         ),
+        precondition=wake_guard,
     )
     if error is not None:
+        if wake_guard is not None:
+            wake_guard.raise_refusal()
         raise _DirectiveDenied(f"Failed to start structured monitor: {error} [status {status}]")
     if loop is None:
         raise _DirectiveDenied(
@@ -1030,14 +1089,13 @@ async def _stop_resolved_loop(
     agent's own explanation rides along on the removal path only). Callers that
     need a retained terminal record must be watching a structured monitor.
 
-    *precondition* (``row -> bool``) is one more test the live row of a removed legacy
-    loop must pass inside the lock hold that removes it, after the stale-wake guard's
-    own. A caller that read the loop lock-free and acts on what it read (a hand-back
-    replaces only a loop that runs) passes it, so a pause that took the lock first
-    is seen. A row that fails it is left as it is and the stop is refused. The
-    tombstone write takes the guard alone: the one caller that passes a precondition
-    refuses a chat whose app keeps its stopped loop before it stops anything
-    (``patrol_hand_back``). Every refusal of a legacy stop is a :class:`_StopRefused`.
+    *precondition* (``row -> bool``) is one more test the live row of a legacy loop
+    must pass inside the lock hold that writes it, after the stale-wake guard's own,
+    on both writes (the removal and the tombstone). A caller that read the loop
+    lock-free and acts on what it read (a hand-back replaces only a loop that runs)
+    passes it, so a pause that took the lock first is seen. A row that fails it is
+    left as it is and the stop is refused. Every refusal of a legacy stop is a
+    :class:`_StopRefused`.
     """
     from kiro_crew.autonudge import is_structured_monitor_loop
 
@@ -1103,8 +1161,8 @@ async def _stop_resolved_loop(
             "stopped_reason": AUTONUDGE_STOP_REASON,
             "on_absent": on_absent,
         }
-        if guard is not None:
-            update_kwargs["precondition"] = guard
+        if admits is not None:
+            update_kwargs["precondition"] = admits
         applied = await svc.update(loop_id, **update_kwargs) is not None
     else:
         # The removal leaves no row, so the agent's own reason travels in the WARNING

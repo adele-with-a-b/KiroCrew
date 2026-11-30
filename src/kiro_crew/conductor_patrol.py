@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -418,17 +419,28 @@ def hand_back_refusal(state: Any, conductor_key: str, *, has_ledger: bool) -> st
     return None
 
 
-async def hand_back(state: Any, conductor_key: str, *, has_ledger: bool) -> tuple[str, str]:
+async def hand_back(
+    state: Any,
+    conductor_key: str,
+    *,
+    has_ledger: bool,
+    precondition: Callable[[Any], bool] | None = None,
+) -> tuple[str, str]:
     """Arm the default patrol for a session that handed its own loop back.
 
     :func:`_ensure_patrol` and nothing more: the same fixed text, watch and bounds,
     through the same authorizer, as an outside arm, create-only. It attests no
     caller and writes NO owner-dispatch record, so a hand-back never decides what
     the patrol's wakes may do; the two dispatch routes stay the only writers of
-    that record (:func:`ensure_patrol`).
+    that record (:func:`ensure_patrol`). *precondition* is a wake's check of the
+    slot's row, handed to the service's add (``authorize_and_add_nudge``).
     """
     return await _ensure_patrol(
-        state, conductor_key, has_ledger=has_ledger, source="patrol-hand-back"
+        state,
+        conductor_key,
+        has_ledger=has_ledger,
+        source="patrol-hand-back",
+        precondition=precondition,
     )
 
 
@@ -498,6 +510,7 @@ async def _ensure_patrol(
     has_ledger: bool = True,
     source: str = "work-ledger-bind",
     attested_caller: str = "",
+    precondition: Callable[[Any], bool] | None = None,
 ) -> tuple[str, str]:
     """Leave the conductor's slot with a work-ledger patrol, or say why not.
 
@@ -584,6 +597,7 @@ async def _ensure_patrol(
                 if is_channel_key(slot)
                 else MonitorCreationSurface.DASHBOARD
             ),
+            precondition=precondition,
         )
     except Exception:  # noqa: BLE001 - the bind already committed
         logger.warning("conductor patrol arm failed for %s", conductor_key, exc_info=True)

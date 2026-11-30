@@ -29,7 +29,11 @@ What the applier does, in order, and why each step is where it is:
    or while the removal waited on the lock) ends the hand-back with nothing armed,
    because a check-in a person stopped never comes back by itself.
 5. Arms the default patrol through ``conductor_patrol.hand_back``: the fixed text,
-   watch and bounds, as an outside arm, create-only. No trust record is written.
+   watch and bounds, as an outside arm, create-only. No trust record is written. On a
+   wake whose loop the gateway stopped, step 4 removed nothing and the arm itself
+   replaces that row, so the arm carries the wake's identity to the service's add
+   (``_monitor._WakeArmGuard``), which takes it under the lock that writes: a person's
+   Delete or pause during the arm's awaits leaves nothing armed.
 
 What the new patrol's wakes may do is not decided here. The owner-dispatch record is
 keyed by loop id, the new patrol is a new loop, and the record's two writers are the
@@ -109,6 +113,14 @@ _WAKE_LOOP_GONE = (
     "could remove it, so this turn may not arm a loop in its place: a check-in a "
     "person stopped never comes back by itself. Nothing was armed. A new request from "
     "a person in this chat is needed to arm the default patrol."
+)
+
+#: Refuses a wake that does not name the loop that delivered it. Every wake fence here
+#: keys on that id, so without it the hand-back could not tell the loop is still there.
+WAKE_NAMES_NO_LOOP = (
+    "this wake does not name the loop that delivered it, so the hand-back cannot check "
+    "that loop is still this session's. Nothing was removed or armed. A new request from "
+    "a person in this chat is needed."
 )
 
 #: ``_StopRefused.why`` -> what the caller is told when the removal was refused.
@@ -191,7 +203,8 @@ async def hand_back_default_patrol(
     has_ledger = await holds_ledger(conductor_key)
     refusal = conductor_patrol.hand_back_refusal(state, conductor_key, has_ledger=has_ledger)
     if refusal == conductor_patrol.REASON_OUTSIDE_ARM:
-        raise _denied(_outside_arm_refusal(slot))
+        # The mode the refusal read: the same slot row, read with no await between.
+        raise _denied(_outside_arm_refusal(state.get_slot(binding)))
     if refusal is not None:
         raise _denied(_REFUSALS.get(refusal, f"the default patrol cannot be armed ({refusal})."))
 
@@ -266,12 +279,24 @@ async def hand_back_default_patrol(
     elif loop is not None and not _monitor._system_stopped(loop):
         raise _denied(
             "this session's loop is stopped, and not by the gateway on its own: a person "
-            "paused or stopped it, the app that drives this chat stopped it, or its "
-            "reason is one this version does not know. A hand-back never restarts or "
-            "replaces such a stop. A person can resume or clear it from the goal popover."
+            "paused or stopped it, this chat's own stop was kept for the app that drives "
+            "it, or its reason is one this version does not know. A hand-back never "
+            "restarts or replaces such a stop. A person can resume or clear it from the "
+            "goal popover."
         )
 
-    outcome, reason = await conductor_patrol.hand_back(state, conductor_key, has_ledger=True)
+    # On a wake whose loop the gateway stopped, nothing was removed: the arm itself
+    # replaces that row, so it takes the wake's identity again under the lock that
+    # writes. A Delete or a pause that landed after the read above arms nothing. After
+    # a removal the slot is empty and the create-only arm refuses whatever came since.
+    wake_guard = _monitor._WakeArmGuard(wake_loop_id) if wake_loop_id and not removed else None
+    outcome, reason = await conductor_patrol.hand_back(
+        state, conductor_key, has_ledger=True, precondition=wake_guard
+    )
+    if wake_guard is not None and wake_guard.refusal:
+        raise _denied(
+            _WAKE_LOOP_GONE if wake_guard.refusal == "gone" else _PERSON_STOPPED_MEANWHILE
+        )
     armed = svc.get_by_slot(binding)
     if (
         armed is None
@@ -286,6 +311,13 @@ async def hand_back_default_patrol(
         )
         not_armed = NOT_RESTORED + f"the default patrol was not armed ({outcome}: {reason})."
         if armed is not None and getattr(armed, "active", False) is True:
+            if not removed and armed.id == getattr(loop, "id", None):
+                # Nothing was removed, so the loop that runs is the stopped one read
+                # above: it was resumed while the arm waited, and runs as it did before.
+                raise _outcome._DirectiveDenied(
+                    not_armed + f" Your loop ({armed.id}) was resumed and runs now. To hand "
+                    "it back, call monitor_update with default_patrol=true again."
+                )
             # Another loop was armed between the removal and this read: it runs.
             raise HandBackLeftOtherLoop(
                 not_armed

@@ -181,6 +181,10 @@ SERVICE_SHUTTING_DOWN_MESSAGE = (
     "The gateway is restarting, so this was not applied. Try again once it is back."
 )
 
+#: The conflict an add raises when its caller's ``precondition`` refuses the slot's row
+#: under the lock. The caller's own check knows why, and says it in its own words.
+ARM_PRECONDITION_REFUSED = "the session's automation changed before this arm was written"
+
 
 class NudgeAdmissionReason(str, Enum):
     """The typed causes an admission refusal can expose at a caller boundary."""

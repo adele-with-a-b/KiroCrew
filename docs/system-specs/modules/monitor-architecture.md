@@ -227,8 +227,9 @@ the default patrol, so its refusal says there is none to hand back to. An ACTIVE
 fixed default is a no-op; a
 structured monitor (`monitor_watch`) and a chat whose app keeps its stopped loop
 as a finish record are refused. A loop stopped by anyone but the gateway on its
-own (a person, the app that drives the chat, a reason this version does not
-know) is refused and kept as it is, from any turn, and the refusal names those
+own (a person, this chat's own stop kept for the app that drives it, a reason
+this version does not know) is refused and kept as it is, from any turn, and the
+refusal names those
 three: the split is the `_stopped_row_is_replaceable` allowlist
 every re-arm uses, and the hand-back stores no marker of its own, so an agent's
 call leaves nothing behind that could later read as an agent's stop. Otherwise
@@ -242,10 +243,17 @@ spent bound, a finished subject, a stand-down) is refused as well, and the reply
 says a second call now arms the default, since the arm replaces a loop the
 gateway stopped. On a wake, the wake's own loop must still be there. When a
 person's Stop removed it after the dispatcher's check, during the ledger read
-(the slot then reads empty or holds a stopped row) or while the removal waited
-on the lock (the guard finds the row gone), nothing is armed: a check-in a person
-stopped never comes back by itself, and the refusal says a new request from a
-person is needed. A removal the stop refuses is told in the hand-back's own
+(the slot then reads empty or holds a stopped row), while the removal waited
+on the lock (the guard finds the row gone) or, for a loop the gateway stopped,
+which nothing removes because the arm itself replaces it, while the arm waited
+(the arm hands the wake's identity to the service's add as its `precondition`, a
+`_WakeArmGuard` the add takes on the slot's row inside the lock hold that
+writes), nothing is armed: a check-in a person stopped never comes back by
+itself, and the refusal says a new request from a person is needed. A wake that
+names no loop is refused before anything is read
+(`patrol_hand_back.WAKE_NAMES_NO_LOOP`), since every one of these fences keys on
+that id. A person's turn passes no precondition. A removal the stop refuses is
+told in the hand-back's own
 words, chosen by the check that refused it (`_StopRefused.why`), never the
 stop's ("Retry the stop", "Stop it again"). Then
 `conductor_patrol.hand_back` arms the fixed patrol through the same outside,
@@ -258,7 +266,10 @@ every other refusal of it keeps, since those leave the loop running. When
 another loop was armed between the removal and the arm, the create-only arm
 finds it and arms nothing; that loop runs, so the reply names it and the notice
 opens with `OTHER_LOOP_NOTICE_PREFIX` ("Default patrol NOT armed — another loop
-runs on this session now"). The
+runs on this session now"). When nothing was removed and the loop that runs is
+the one the hand-back read, resumed while the arm waited, the reply says "Your
+loop (...) was resumed and runs now" under the revision wording, since it runs
+as before. The
 hand-back writes no trust record. The owner-dispatch record is keyed by loop id
 and its only writers are the two dispatch routes, so the new patrol's wakes are
 admitted to `crew=` once the conductor next binds an item or opens a session in
@@ -708,7 +719,14 @@ a user's Stop, including the prompt-loop path that removes its row, so the wake
 carries its loop id and an arm it issues is refused when that row is gone or
 was stopped by a person (a retained `USER_STOP`, a manual pause); a row that is
 active or that its own cycle cap or runtime budget deactivated admits the arm.
-The wake cannot revive a stopped loop except one its own bound deactivated, by
+That check is read lock-free (`_refuse_stale_wake_arm`), and the arm awaits
+after it (the default cycle cap's session-log read, the authorizer's audit and
+trust writes), so a wake's `monitor_start` and `monitor_watch` hand the same
+check to the service's `add` / `add_monitor` as its `precondition`
+(`_WakeArmGuard`), which takes it on the slot's row inside the lock hold that
+writes the arm: a Stop or Delete that lands during those awaits leaves nothing
+armed, and the reply is the early check's own refusal. The authorizer only hands
+it through; a person's turn passes none. The wake cannot revive a stopped loop except one its own bound deactivated, by
 raising that bound. Existing update, stop, terminal and repair-budget rules
 still apply.
 
