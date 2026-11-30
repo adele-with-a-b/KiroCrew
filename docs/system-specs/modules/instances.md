@@ -311,13 +311,18 @@ strip.
    (`RemoteCrewChatList`), keeping the `InstanceTabBar` strip as the escape
    hatch back to Local: a heading with the crew's name over its chat count (its
    status word while it is not connected, "Checking…" while the first read is
-   out, no count over a failed read with no rows), one **New chat** row, the crew's live sessions as Sessions-list rows
-   (`SessionRow` through `peerRowView`, newest activity first), and one notice
+   out, no count over a failed read with no rows), one **New chat** row, the
+   crew's live sessions as Sessions-list rows (`SessionRow` through
+   `peerRowView`, newest activity first), and one notice
    line saying only chats show here and the rest of that crew opens on this
    dashboard's local address. The rows come from `useInstanceSessions` for that
    one crew, the same `['instance-slots', id]` read the sidebar's crew group
    makes (owner-only `GET /api/instances/{id}/chat-slots`, whose field allowlist
-   carries no message preview, so a row has no latest line). A busy row reads
+   carries no message preview, so a row has no latest line). The list makes no
+   folder read: it draws no folders, so it passes the hook `{ folders: false }`
+   and the crew's `api/chat/folders` tree is never fetched for it. A failed list
+   read shows an `ErrorNotice` naming the crew, with the read's error text and
+   the agent hand-off. A busy row reads
    **Working…** (`pages.chatSidebar.crew_row_working`), as every peer row in the
    Sessions list does: a peer row has no live status detail to name, so its
    running line never guesses "Thinking…". A tap navigates to
@@ -325,7 +330,9 @@ strip.
    the dashboard address"), which brings the local chat page forward and opens that session
    in the crew window; **New chat** runs `createRemoteChatMutation` (the version
    check, then a create on the peer) and opens the new session the same way,
-   and is disabled while the crew is not connected. Both leave the local page
+   and is disabled while the crew is not connected. A failed create shows its
+   error in an `ErrorNotice` with the agent hand-off under the button, and
+   opens nothing. Both leave the local page
    under the tab, which is hidden, not unmounted, so both ask that page's leave
    guard first (`NavigationLeaveGuard`): a tap asks as it navigates
    (`useAskingNavigate`), and **New chat** asks before it creates, so a refusal
