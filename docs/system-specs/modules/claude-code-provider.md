@@ -1625,9 +1625,9 @@ one does (`_load_session_with_harness_state` maps it through `_source_agent`).
 
 ### A Conductor chat's context window
 
-Claude Code compacts a session on its own against its auto-compact window and
-reports that window as the `size` of every `usage_update`, so the context meter
-reads a percent of it. It compacts some way under the window: in
+Claude Code compacts a session on its own against its auto-compact window, and
+the context meter reads a percent of that window ("The window a Claude chat's
+meter divides by", below). It compacts some way under the window: in
 `acp_frames/claude/auto-compaction-live.jsonl`, with the window at 100000, it
 compacted at readings of 39880 and 45306. The window comes from Claude Code's own settings
 (`autoCompactWindow`), which every session on the host shares.
@@ -1679,6 +1679,37 @@ context cap reads the same setting for its 400K line
 ([context-management](../../architecture/context-management.md), "The conductor
 context cap"). Contract tests: `test_claude_conductor_window.py`,
 `test_conductor_context_cap.py`.
+
+### The window a Claude chat's meter divides by
+
+Every other backend's `usage_update.size` is taken as the session's window.
+claude-agent-acp sends three numbers as `size` inside one session (read in 0.109.0
+over Claude Code 2.1.331): a placeholder of 1000000 until Claude Code answers; then
+Claude Code's own answer (`getContextUsage().rawMaxTokens`), the window it compacts
+the session against, which is the one the process runs with; and, from the end of a
+turn on, the model's own window (`contextWindow` of the turn's `modelUsage` entry
+whose id begins like the answering model's id), which ignores the compaction
+window. The third replaces the second only in a session whose saved usage totals
+hold such an id, and then for the rest of that session's life, restarts included.
+A chat that compacts at 300000 then reports 1000000: its meter shows under a third
+of the real fill, and `autocompact_pct` names a count the session never reaches.
+
+So on the claude backend the window is the smallest `size` the session reported
+for its model (`acp.claude_usage_window.usage_window`, called by
+`AcpClient._track_usage_update` and by the shared-runtime twin in
+`session_handle_updates`), kept on `AcpPromptStats.context_window_reported_min`:
+carried from turn to turn and across a compaction, dropped with the session
+(`reset_context_state`) and at a model switch (`rebase_to_window`). A Conductor chat
+is also held to the window Crew started it with: `_claude_session_meta` keeps what
+`apply_conductor_window` sent on `_claude_launch_window`, and an adopted chat gets
+it from its keeper record (`client_keeper.restore_launch_state`), since an adapter
+already on the third number never sends the second again. The percent, the token
+text, the saved snapshot and the usage rows all read the one stats object, so they
+move together; the conductor context cap works in tokens and is unchanged.
+
+Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
+is already on the third number, reads that number until its next session, because
+Crew holds no window for it. Contract tests: `test_claude_usage_window.py`.
 
 It is a label from Crew's own session record, not a credential: it names the agent
 template the session runs, not who started it. Any chat able to create a session

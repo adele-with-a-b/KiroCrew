@@ -36,6 +36,7 @@ from kiro_crew.acp._dispatch import (
     parse_usage_update,
     redact_text,
 )
+from kiro_crew.acp.claude_usage_window import usage_window
 from kiro_crew.acp.client_timeouts import _POST_COMPACTION_METADATA_GRACE_SECS, _READ_TIMEOUT
 from kiro_crew.acp.stale_compaction import consume_stale_compaction_status
 from kiro_crew.acp.transport_errors import (
@@ -78,6 +79,14 @@ def _track_usage_update(self: AcpClient, msg: JsonRpcMessage) -> None:
         # chokepoint used by AcpSessionHandle._handle_update too.
         used, size = parse_usage_update(update)
         if used is not None and size and size > 0:
+            # The window the session runs with: ``size`` as sent, except on the
+            # claude backend, whose ``size`` can be the model's own window.
+            size = usage_window(
+                self.last_prompt_stats,
+                self.backend,
+                size,
+                getattr(self, "_claude_launch_window", 0),
+            )
             self.last_prompt_stats.context_pct = round((used / size) * 100, 1)
             # Keep the raw counts so the dashboard token text uses the real
             # served window (size) instead of re-deriving it from the model id.

@@ -1563,6 +1563,8 @@ class AcpPromptStats:
     # registry-derived window never clobbers real served counts. Defaults False
     # and re-inits per turn, carried across turns alongside the counts.
     context_tokens_from_usage: bool = False
+    # The smallest ``size`` this session reported for its model (``acp.claude_usage_window``).
+    context_window_reported_min: int = 0
     # Per-turn billing credits summed from kiro's _kiro.dev/metadata
     # meteringUsage (unit="credit"). 0 for providers that bill in tokens.
     credits: float = 0.0
@@ -1634,6 +1636,7 @@ class AcpPromptStats:
             context_used_tokens=self.context_used_tokens,
             context_window_tokens=self.context_window_tokens,
             context_tokens_from_usage=self.context_tokens_from_usage,
+            context_window_reported_min=self.context_window_reported_min,
             context_pct_unknown=self.context_pct_unknown,
             cost_session_usd=self.cost_session_usd,
             cost_baseline_sid=self.cost_baseline_sid,
@@ -1665,6 +1668,7 @@ class AcpPromptStats:
         self.context_used_tokens = 0
         self.context_window_tokens = 0
         self.context_tokens_from_usage = False
+        self.context_window_reported_min = 0
         self.context_pct_unknown = False
         # The adapter's cumulative cost counter belongs to the OLD session; the
         # fresh session/new starts it at zero, so a kept baseline would
@@ -1955,6 +1959,7 @@ class AcpPromptStats:
         until the next turn's telemetry re-derives real numbers.
         """
         self.context_tokens_from_usage = False
+        self.context_window_reported_min = 0
         if window_tokens and window_tokens > 0:
             self.context_window_tokens = int(window_tokens)
             if self.context_used_tokens > 0:

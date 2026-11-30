@@ -35,6 +35,7 @@ from kiro_crew.acp._dispatch import (
     release_tool_call_provenance,
     scoped_tool_cache_key,
 )
+from kiro_crew.acp.claude_usage_window import usage_window
 from kiro_crew.acp.codex_subagent_wire import SUBAGENT_LIFECYCLE_UPDATES
 from kiro_crew.acp.liveness import (
     INTERACTIVE_NONE,
@@ -371,6 +372,9 @@ def _handle_update_frame(self: AcpSessionHandle, msg: JsonRpcMessage) -> list[Ac
         if used is not None and size:
             try:
                 if size > 0:
+                    # The same window rule as ``AcpClient._track_usage_update``; a
+                    # shared runtime's session is started with no window of Crew's.
+                    size = usage_window(self.last_prompt_stats, self._runtime.acp_backend, size)
                     self.last_prompt_stats.context_pct = round((used / size) * 100, 1)
                     self.last_prompt_stats.context_used_tokens = int(used)
                     self.last_prompt_stats.context_window_tokens = int(size)

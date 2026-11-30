@@ -2,8 +2,8 @@
 
 Claude Code compacts a session on its own against its auto-compact window (some
 way under it: ``acp_frames/claude/auto-compaction-live.jsonl`` compacts at 45306
-used of 100000), and reports that window as the ``size`` of every
-``usage_update``, so Crew's context meter reads a percent of it. The window
+used of 100000), and Crew's context meter reads a percent of that window
+(``acp.claude_usage_window``: the adapter's ``size`` is not always it). The window
 comes from Claude Code's own settings (``autoCompactWindow``), which every
 session on the host shares. ``session.conductor_context_window`` gives a
 Conductor chat its own number, and nothing else: a worker chat, a Bot and
