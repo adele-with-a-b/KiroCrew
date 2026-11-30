@@ -1817,6 +1817,9 @@ to this kind would store content no reader can parse.
   above that layer, read from the frame and its ancestors, and sits just outside
   the layer's top right corner, or in the corner inside when there is no room
   above: it is never drawn under the frame that asked.
+  A layer that closes on a press outside its own box does not count a press on
+  the button (`[data-frame-link-chip]`) as outside: the message-action popover
+  stays open for it, so the button is still there when its click arrives.
   It has no timer, so a slow reader does not lose it. It goes on the next click
   or key elsewhere, on a scroll or resize, or on Escape. So a page that focuses its own frame cannot open a link on a click
   made in the dashboard or in another frame. Each web link gets its resolved URL
