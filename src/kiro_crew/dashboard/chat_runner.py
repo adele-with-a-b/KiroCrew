@@ -1197,6 +1197,7 @@ async def _run_chat(
             # A usage_update moves the counts without an event of its own, so
             # each event is the chance to show it while the turn runs.
             _broadcast_live_context(turn)
+            await _notice_base_load(turn)
             if turn._agent_cancel_owed:
                 await _send_owed_agent_cancel(turn, client, event)
             if _ask_the_owed_cancel_answered(turn, event):
@@ -1369,8 +1370,8 @@ async def _run_chat(
 
         await _turn_settle_answer(turn)
         # After the reply's last segment and before the turn is saved.
-        _finish_harness_notices(turn)
         await _notice_base_load(turn)
+        _finish_harness_notices(turn)
 
         await _turn_ending_chain(turn)
         _note_worker_question(turn)
@@ -1522,6 +1523,7 @@ async def _run_chat(
         slot._git_repo_touch_overflow = False
         await _turn_record_outcome(turn)
         # A notice still held here is one an early exit left behind.
+        await _notice_base_load(turn)
         _finish_harness_notices(turn)
         # So is text held after a quiet end: an early exit keeps it too.
         _keep_text_after_quiet_end(turn)
