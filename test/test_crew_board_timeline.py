@@ -17,7 +17,6 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 from kiro_crew import work_ledger as wl
-from kiro_crew import work_ledger_store, work_ledger_writes
 from kiro_crew.dashboard.handlers import crew_board_timeline as timeline
 
 CONDUCTOR = "chat-1-conductor"
@@ -45,9 +44,9 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch) -> Iterator[_Clock]:
     c = _Clock()
-    # Each module's own binding: the store stamps events, the writes stamp closed_at.
-    monkeypatch.setattr(work_ledger_store, "_now_iso", c.stamp)
-    monkeypatch.setattr(work_ledger_writes, "_now_iso", c.stamp)
+    # Through the facade, so every owner's binding moves: the store stamps events, the
+    # writes stamp closed_at.
+    monkeypatch.setattr(wl, "_now_iso", c.stamp)
     monkeypatch.setattr(timeline, "_now", lambda: NOW)
     yield c
 
