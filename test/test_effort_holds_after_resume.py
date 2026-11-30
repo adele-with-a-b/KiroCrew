@@ -219,10 +219,36 @@ def test_another_level_gets_its_own_notice(monkeypatch):
     for level in ("high", "high", "low"):
         notice = _EFFORT_NOT_OFFERED_NOTICE.format(level=level)
         chat_runner._notice_steer_upgrade(
-            object(), slot, SimpleNamespace(effort_unapplied_notice=notice)
+            object(), slot, SimpleNamespace(effort_unapplied_notice=notice, session_id="one")
         )
 
     assert rows == [_EFFORT_NOT_OFFERED_NOTICE.format(level=level) for level in ("high", "low")]
+
+
+@pytest.mark.asyncio
+async def test_each_conversation_of_a_chat_shows_the_notice(monkeypatch):
+    rows: list[str] = []
+    monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args[3]))
+    slot = SimpleNamespace(_session_notice_marks=[])
+    # The resumed conversation, the new one the notice advised, then that one
+    # resumed again: each start loses the level alike and gets the same text.
+    for conversation in ("first", "second", "second"):
+        provider, adapter = _resumed_session(monkeypatch, pinned=False)
+        provider._client._session_id = conversation
+        provider._client._resolved_model_id = adapter.name
+        await _start_after_load(provider)
+        chat_runner._notice_steer_upgrade(object(), slot, provider)
+    notice = provider.effort_unapplied_notice
+
+    assert notice and rows == [notice, notice]
+
+    # A start that names no conversation cannot be told apart, so it is never hidden.
+    for _ in range(2):
+        chat_runner._notice_steer_upgrade(
+            object(), slot, SimpleNamespace(effort_unapplied_notice=notice, session_id="")
+        )
+
+    assert rows == [notice] * 4
 
 
 def _onto_a_picker_entry(provider: AcpProvider, adapter: _ResumedAdapter) -> None:

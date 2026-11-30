@@ -873,8 +873,9 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
     permission request. One more on a session whose adapter release has a known
     problem a newer release fixes (``KNOWN_LIMITATIONS``). One more on a session
     that has a reasoning effort set for it and started without it, naming the level;
-    a resumed chat starts every session that way, so a chat shows each text of that
-    one once (``_session_notice_is_new``)."""
+    a resumed conversation starts every session that way, so each conversation shows
+    each text of that one once (``_session_notice_is_new``, keyed by its session id).
+    A start with no session id cannot tell conversations apart and shows it each time."""
     for name in (
         "steer_upgrade_notice",
         "agent_prompt_upgrade_notice",
@@ -892,8 +893,10 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
             continue
         if name == "telemetry_unconfirmed_notice" and not _telemetry_notice_is_new(slot, notice):
             continue
-        if name == "effort_unapplied_notice" and not _session_notice_is_new(slot, notice):
-            continue
+        if name == "effort_unapplied_notice":
+            conversation = str(getattr(client, "session_id", "") or "")
+            if conversation and not _session_notice_is_new(slot, notice, conversation):
+                continue
         append_and_surface(state, slot, "notice", _redact_display_text(notice), "msg msg-info")
 
 
