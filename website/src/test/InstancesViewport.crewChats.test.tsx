@@ -6,7 +6,7 @@
  * dashboard origin".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Provider } from 'react-redux'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -41,6 +41,7 @@ vi.mock('../lib/tunnelOrigin', async importOriginal => {
 })
 
 import InstancesViewport from '../components/InstancesViewport'
+import { NavigationLeaveGuardProvider, usePublishNavigationStake, useRegisterNavigationLeaveGuard } from '../components/NavigationLeaveGuard'
 import { useCrewAddressLink } from '../lib/crewDeepLink'
 import { isEmbeddableLoopbackOrigin } from '../lib/tunnelOrigin'
 import { closeCrewWindow, currentCrewWindow } from '../pages/chat/crew-window/crewWindowStore'
@@ -65,17 +66,32 @@ function Shell() {
   return <InstancesViewport />
 }
 
-function mount(warm: Record<string, { port: number; token: string }> = {}) {
+/** The local page under the crew's tab (hidden, still mounted), holding a draft. */
+function DraftPage({ guard }: { guard: () => boolean }) {
+  useRegisterNavigationLeaveGuard(guard)
+  usePublishNavigationStake(true)
+  return null
+}
+
+/** Mounted under the app's leave-guard provider, as `main.tsx` does; `draftGuard`
+ *  puts a page with an unsaved draft under the tab. */
+function mount(warm: Record<string, { port: number; token: string }> = {}, draftGuard?: () => boolean) {
   window.history.replaceState(null, '', '/chat')
   const store = createConnectedTestStore({
     instances: { warm, activeId: 'cd-1', mru: ['cd-1'], unread: {}, ready: {}, host: null },
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
-    <QueryClientProvider client={qc}><Provider store={store}><ThemeProvider><BrowserRouter><Shell /></BrowserRouter></ThemeProvider></Provider></QueryClientProvider>,
+    <QueryClientProvider client={qc}><Provider store={store}><ThemeProvider><BrowserRouter><NavigationLeaveGuardProvider>
+      {draftGuard && <DraftPage guard={draftGuard} />}
+      <Shell />
+    </NavigationLeaveGuardProvider></BrowserRouter></ThemeProvider></Provider></QueryClientProvider>,
   )
   return store
 }
+
+/** Let an open that was (wrongly) started reach the crew window before it is checked. */
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 
 const offLocalAddress = () => vi.mocked(isEmbeddableLoopbackOrigin).mockReturnValue(false)
 
@@ -135,7 +151,56 @@ describe("a crew's tab off a local address", () => {
     await waitFor(() => expect(newChat).toBeEnabled())
     fireEvent.click(newChat)
     await waitFor(() => expect(currentCrewWindow()).toEqual({ instanceId: 'cd-1', key: 'k-new' }))
+    expect(mocks.crewPeerPost).toHaveBeenCalledTimes(1)
     expect(mocks.crewPeerPost).toHaveBeenCalledWith('cd-1', 'api/chat/slots', expect.objectContaining({ memory_mode: expect.any(String) }))
+  })
+
+  // The local page under the tab is hidden, not unmounted: opening a chat
+  // navigates away from it, so the page is asked first, as on every in-app exit.
+  it('asks the page under the tab before a tap leaves it, and a refusal opens nothing and shows that page', async () => {
+    offLocalAddress()
+    const keepDraft = vi.fn(() => false)
+    const store = mount({}, keepDraft)
+    const row = await screen.findByText('Sourdough schedule')
+    const entries = window.history.length
+    fireEvent.click(row)
+    await settle()
+    expect(keepDraft).toHaveBeenCalledTimes(1)
+    expect(currentCrewWindow()).toBeNull()
+    expect(window.history.length).toBe(entries)
+    expect(window.location.pathname + window.location.search).toBe('/chat')
+    // The draft, and whatever its page raised, are in the local pane.
+    expect(store.getState().instances.activeId).toBeNull()
+  })
+
+  it('asks before New chat creates, so a refusal creates no chat on the crew', async () => {
+    offLocalAddress()
+    mocks.instancesCapabilities.mockResolvedValue({ version_match: true })
+    mocks.crewPeerPost.mockResolvedValue({ key: 'k-new' })
+    const keepDraft = vi.fn(() => false)
+    const store = mount({}, keepDraft)
+    const newChat = await screen.findByRole('button', { name: 'New chat' })
+    await waitFor(() => expect(newChat).toBeEnabled())
+    fireEvent.click(newChat)
+    await settle()
+    expect(keepDraft).toHaveBeenCalledTimes(1)
+    expect(mocks.instancesCapabilities).not.toHaveBeenCalled()
+    expect(mocks.crewPeerPost).not.toHaveBeenCalled()
+    expect(currentCrewWindow()).toBeNull()
+    expect(store.getState().instances.activeId).toBeNull()
+  })
+
+  it('asks once for New chat: a yes at the press covers the open after the create', async () => {
+    offLocalAddress()
+    mocks.instancesCapabilities.mockResolvedValue({ version_match: true })
+    mocks.crewPeerPost.mockResolvedValue({ key: 'k-new' })
+    const discardDraft = vi.fn(() => true)
+    mount({}, discardDraft)
+    const newChat = await screen.findByRole('button', { name: 'New chat' })
+    await waitFor(() => expect(newChat).toBeEnabled())
+    fireEvent.click(newChat)
+    await waitFor(() => expect(currentCrewWindow()).toEqual({ instanceId: 'cd-1', key: 'k-new' }))
+    expect(discardDraft).toHaveBeenCalledTimes(1)
   })
 
   it('says the crew is offline and offers no New chat while it is not connected', async () => {

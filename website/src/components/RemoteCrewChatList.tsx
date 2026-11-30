@@ -20,6 +20,7 @@ import { i18nT } from '../i18n/t'
 import { fmtList } from '../i18n/format'
 import { crewAddressPath } from '../lib/crewDeepLink'
 import { useAppDispatch } from '../store'
+import { setActiveId } from '../store/instancesSlice'
 import { isTouchDevice } from '../utils/isTouchDevice'
 import { compareBySort } from '../pages/chat/sessionOrder'
 import { useCrewWindow } from '../pages/chat/crew-window/crewWindowStore'
@@ -29,6 +30,7 @@ import { peerRowView, type RowShell } from '../pages/chat-sidebar/rows'
 import { SessionRow } from '../pages/chat-sidebar/SessionRow'
 import type { Slot } from '../pages/chat-sidebar/types'
 import ErrorNotice from './ErrorNotice'
+import { useAskingNavigate, useMayLeaveForNavigation, useNavigationStakeNow } from './NavigationLeaveGuard'
 import { Btn } from './ui'
 
 type RowActions = ComponentProps<typeof SessionRow>['actions']
@@ -42,6 +44,9 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   name: string
 }) {
   const navigate = useNavigate()
+  const askingNavigate = useAskingNavigate()
+  const mayLeave = useMayLeaveForNavigation()
+  const stakeNow = useNavigationStakeNow()
   const dispatch = useAppDispatch()
   const instances = useMemo(() => (instance ? [instance] : []), [instance])
   const sessions = useInstanceSessions(true, instances, !instance)
@@ -53,13 +58,33 @@ export default function RemoteCrewChatList({ instance, id, name }: {
   const badge = instance?.disabled ? 'disabled' : crewBadge(instance?.status?.state)
 
   // A tap, and a chat just made here, open through the dashboard address: it
-  // brings the local chat page forward and opens the crew window over it.
-  const openChat = useCallback((crewId: string, key: string) => navigate(crewAddressPath(crewId, key)), [navigate])
+  // brings the local chat page forward and opens the crew window over it. That
+  // leaves the local page under this tab (hidden, still mounted), so the page
+  // is asked first. A refusal brings Local forward, as the native link does:
+  // the draft, and the prompt its page raised, are in the hidden local pane.
+  const openChat = useCallback((crewId: string, key: string) => {
+    if (!askingNavigate(crewAddressPath(crewId, key))) dispatch(setActiveId(null))
+  }, [askingNavigate, dispatch])
   const [createError, setCreateError] = useState('')
+  // New chat asks before it creates, so "keep my draft" creates nothing on the
+  // crew. A yes with work at stake covers the open after the create
+  // (`useNavigationStakeNow`); with nothing at stake nobody was asked, and the
+  // open asks the live guard, since a draft can start while the create runs.
+  const leaveAgreed = useRef(false)
+  const openCreated = useCallback((crewId: string, key: string) => {
+    if (leaveAgreed.current) navigate(crewAddressPath(crewId, key))
+    else openChat(crewId, key)
+  }, [navigate, openChat])
   const { createRemoteChatMutation } = useSessionCreate({
     setNewChatError: ignore, dispatch, mode: undefined, onOpenSlotInNewTab: undefined, onSelectSlot: undefined,
-    setRemoteCrewError: setCreateError, setNewChatMenuOpen: ignore, onOpenPeerSession: openChat,
+    setRemoteCrewError: setCreateError, setNewChatMenuOpen: ignore, onOpenPeerSession: openCreated,
   })
+  const startNewChat = () => {
+    if (createRemoteChatMutation.isPending) return
+    leaveAgreed.current = stakeNow()
+    if (!mayLeave()) { dispatch(setActiveId(null)); return }
+    createRemoteChatMutation.mutate(id)
+  }
 
   // A peer row offers no rename, close, pin, drag or menu (SessionRow withholds
   // them for `peerId`), so only its open is wired.
@@ -93,7 +118,7 @@ export default function RemoteCrewChatList({ instance, id, name }: {
     ? crewBadgeLabel(badge)
     : sessions.loading && rows.length === 0
       ? i18nT('pages.chatSidebar.checking')
-      : i18nT('pages.chatSidebar.crew_group_chats', { count: rows.length })
+      : sessions.failed.length > 0 && rows.length === 0 ? '' : i18nT('pages.chatSidebar.crew_group_chats', { count: rows.length })
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto" data-testid="remote-crew-chat-list">
@@ -110,7 +135,7 @@ export default function RemoteCrewChatList({ instance, id, name }: {
           className="w-full justify-start gap-3 px-3 py-3 rounded-xl text-[14px]"
           disabled={!connected}
           busy={createRemoteChatMutation.isPending}
-          onClick={() => { if (!createRemoteChatMutation.isPending) createRemoteChatMutation.mutate(id) }}
+          onClick={startNewChat}
           data-testid="remote-crew-new-chat"
         >
           <span aria-hidden className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-accent text-accent-fg">
