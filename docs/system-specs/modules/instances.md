@@ -306,10 +306,40 @@ strip.
    (`src/kiro_crew/dashboard/server.py`), including the deliberate `[::1]`
    omission. On any other origin (a reverse proxy or tunnel hostname, `[::1]`,
    https `*.localhost`) the browser's CSP would refuse the frame, so the pane
-   mounts **no iframe and arms no load watchdog**; it renders an explanatory card
-   up front (keeping the `InstanceTabBar` strip as the escape hatch back to
-   Local) instead of the misleading 15s "tunnel looks connected" timeout. The
-   same-origin pane carrier that would lift this restriction is out of scope.
+   mounts **no iframe and arms no load watchdog**. Instead of the misleading 15s
+   "tunnel looks connected" timeout the tab lists that crew's open chats
+   (`RemoteCrewChatList`), keeping the `InstanceTabBar` strip as the escape
+   hatch back to Local: a heading with the crew's name over its chat count (its
+   status word while it is not connected, "Checking…" while the first read is
+   out, no count over a failed read with no rows), one **New chat** row, the crew's live sessions as Sessions-list rows
+   (`SessionRow` through `peerRowView`, newest activity first), and one notice
+   line saying only chats show here and the rest of that crew opens on this
+   dashboard's local address. The rows come from `useInstanceSessions` for that
+   one crew, the same `['instance-slots', id]` read the sidebar's crew group
+   makes (owner-only `GET /api/instances/{id}/chat-slots`, whose field allowlist
+   carries no message preview, so a row has no latest line). A busy row reads
+   **Working…** (`pages.chatSidebar.crew_row_working`), as every peer row in the
+   Sessions list does: a peer row has no live status detail to name, so its
+   running line never guesses "Thinking…". A tap navigates to
+   the crew's dashboard address (`crewAddressPath`, §7 "Crew deep link", "On
+   the dashboard address"), which brings the local chat page forward and opens that session
+   in the crew window; **New chat** runs `createRemoteChatMutation` (the version
+   check, then a create on the peer) and opens the new session the same way,
+   and is disabled while the crew is not connected. Both leave the local page
+   under the tab, which is hidden, not unmounted, so both ask that page's leave
+   guard first (`NavigationLeaveGuard`): a tap asks as it navigates
+   (`useAskingNavigate`), and **New chat** asks before it creates, so a refusal
+   creates nothing on the crew. A refusal opens nothing and brings Local
+   forward, where the draft and its page's own prompt are. A yes at the **New
+   chat** press with work at stake covers the open after the create; with
+   nothing at stake then, that open asks the live guard, and a refusal there
+   leaves the new session listed in the tab, unopened. None of it checks the "Chat
+   on a crew" preview: the preview gates the sidebar's way in, and without the
+   list this tab is a dead end. On such an origin the crew window's button to
+   the crew's tab names that list (`pages.chat.crewWindow.crew_chats`) rather
+   than the crew's dashboard, and still switches to the tab, reconnecting it.
+   Closed and older sessions of the crew are not listed. The same-origin pane
+   carrier that would show the crew's full dashboard here is out of scope.
 2. **Warm set.** Up to `warm_set_cap` most-recently-used instances
    stay warm: iframe mounted (hide-not-unmount, so switching never reloads or
    re-runs the token handshake) with a live tunnel and WebSocket. The default
@@ -912,10 +942,11 @@ what its own edit invalidated, and never reopens anything on the user's behalf.
   characters, the hint store's limit. The resolver rebuilds it as
   `/chat?crew=<id>&crewSid=<key>`, with no `sid`, so an older hub never opens a
   same-named local session; a `crew` that is not an id becomes the value-free
-  `/chat?crewError=1`. The hub reads the route only from the native navigate
-  channel, never from its URL, and matches the id against a crew list read
+  `/chat?crewError=1`. The hub runs the link (pane switch, connect rule) only
+  from the native navigate channel, and matches the id against a crew list read
   fresh for the link (not the cached `['instances']`, which can still say
-  `connected` for a tunnel that died while the window was hidden). The newest
+  `connected` for a tunnel that died while the window was hidden). The same
+  route on the dashboard's own address only opens the crew window (below). The newest
   native link wins: a crew link whose read answers after a later link arrived,
   or after the user switched panes, is dropped silently. A link that arrives
   before a reloading window has restored its remembered pane wins over that
@@ -942,6 +973,30 @@ what its own edit invalidated, and never reopens anything on the user's behalf.
     switches there. Known limit: a dead forwarder the gateway has not noticed yet
     still reads `connected`, so the key reaches the pane on screen, which a tab
     click would show just as broken.
+  - **On the dashboard address.** `/chat?crew=<crew id>&crewSid=<key>` (and
+    `/chat/<slug>?…`) typed or linked into the hub's own address opens that
+    session in the crew window over the local chat page, the window the
+    sidebar's crew rows open (`useCrewAddressLink`). It runs in the hub only,
+    never in a pane, a popout or an `/embed/` frame (the embedded chat keeps its
+    own `?crew=&key=`), on every new address entry that carries the route. It
+    drops `crew`, `crewSid` and `crewError` from the live address at once (the
+    chat page's URL writer copies every other param, so a reload never re-reads
+    them; it copies the router's committed search, which can still hold the
+    route while the replace's transition is pending, so it leaves out each of
+    the three the live address no longer carries, `withoutSpentCrewLink`),
+    forgets a remembered pane and brings the local crew forward, then
+    checks the id against the shared `['instances']` list: a malformed link, an
+    unknown id, a crew turned off, a crew with no dashboard pane or a list that
+    failed to load raises the same message as the native link and opens nothing.
+    A link whose list read answers after a newer address link arrived, after
+    the user picked or opened a session or closed the window, or while a crew
+    pane is in front or another page is shown, opens nothing and shows nothing.
+    It has no connect rule: it never switches to the crew's pane and never
+    starts a tunnel, because any web page can open a dashboard address. A crew
+    that is not connected opens the window in its not-connected state, which
+    goes live once the tunnel is up; known limit: a crew outside the warm set
+    stays not connected until the user connects it from its tab. The address
+    takes no `sid`: a `sid` beside it is read as a local session, as always.
 - **Active pane on reload.** `mc-active-pane` in sessionStorage
   (`lib/activePaneMemory.ts`) stores only the crew id, never a port or token.
   Reload keeps it. A new window starts empty and opens on Local. The first
@@ -1517,7 +1572,7 @@ whose current variable parts are all charset-bound literals.
 | Settings → Remote Crew shows the opt-in card | `instances.enabled` is false. Set it and restart. |
 | Enabled but the panel says "not active" | The flag was set after the gateway started; the SSH manager is created at startup only. Restart. |
 | "Pop out to window" in a crew's pane says the desktop app can't open it | Expected in the desktop app. The pane runs on the crew's tunnel port, so its pop-out URL is never the window's own origin, and the desktop window-open handler (`website/electron/external-scheme.js`, same-origin only) would send it, without its token, to the system browser. The pane knows its hub is the desktop app from the host model's `electron` field (`isDesktopAppPane` in `website/src/lib/hostRelay.ts`), so the pop-out controller refuses before calling `window.open` and says why. A pane whose hub is a browser still opens its own window. |
-| Iframe is blank or black | On a loopback dashboard origin, the pane's embedded SPA never announced readiness within 15s, so the error panel with **Retry** appears (Retry force-reloads even an identical src). An iframe reports no load error to its parent, so this watchdog is the only signal. On a non-loopback origin the CSP `frame-src` refuses the frame outright, so no iframe is mounted and no watchdog runs: the pane shows the "needs a local dashboard" card (see §4 step 1), and Retry would not help — open the dashboard on a loopback origin instead. |
+| Iframe is blank or black | On a loopback dashboard origin, the pane's embedded SPA never announced readiness within 15s, so the error panel with **Retry** appears (Retry force-reloads even an identical src). An iframe reports no load error to its parent, so this watchdog is the only signal. On a non-loopback origin the CSP `frame-src` refuses the frame outright, so no iframe is mounted and no watchdog runs: the tab lists the crew's open chats instead (see §4 step 1), each opening in the crew window, and Retry would not help — for the crew's full dashboard, open this dashboard on a loopback origin. |
 | Connect fails with `ssh tunnel transport drop (… check this instance's ssh_host)` | The ssh child died before the forward ever came up, which is how a proxy answers for a host that no longer exists under that name (rebuilt, renamed, decommissioned). Fix `ssh_host` in the instance's settings. A drop on a tunnel that was up does not carry this hint — that host was reachable. |
 | Token mint fails with `exited 127` / `kirocrew binary not found` | The remote's `kirocrew` is in none of the candidate paths (§12.1). The stderr names the override: set the instance's `remote_bin` to its path in `~/` form. |
 | The pane says the crew's token could not be confirmed or re-minted, while the top pill reads connected | The SSH forward is up but the remote gateway does not answer for the token, and a fresh mint failed too. Start the remote gateway (see the `Could not reach gateway on port N` row), or use **Diagnose**. |

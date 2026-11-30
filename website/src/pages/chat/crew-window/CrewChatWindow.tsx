@@ -55,6 +55,7 @@ import { useMessageQuote } from '../../../chat-core/composer/useMessageQuote'
 import type { MessageQuote } from '../../../chat-core/composer/messageQuote'
 import { clearDictated, isDictated, markDictated, noteComposerEdit, takeDictated, wantsDictationNote, withDictationNote } from '../../../chat-core/composer/dictationProvenance'
 import { loadChatConfig } from '../ChatSettings'
+import { isEmbeddableLoopbackOrigin } from '../../../lib/tunnelOrigin'
 
 interface PeerApproval { origin?: string; request_id?: string; request_mid?: string }
 interface PeerSlot extends PeerModelFields, PeerAgentModeFields {
@@ -114,6 +115,16 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
   const instancesQ = useQuery({ queryKey: ['instances'], queryFn: () => api.listInstances() })
   const name = instancesQ.data?.instances.find(i => i.id === instanceId)?.name || instanceId
   const { selectInstance } = useSelectInstance(instancesQ.data?.instances ?? NO_INSTANCES)
+  // The way to the crew's own tab, which reconnects it. On an address that cannot
+  // embed the crew's pane that tab lists the crew's chats instead of its
+  // dashboard (RemoteCrewChatList), so the button names the list.
+  const crewTabButton = (
+    <Btn onClick={() => selectInstance(instanceId)}>
+      {isEmbeddableLoopbackOrigin(window.location.protocol, window.location.hostname)
+        ? i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })
+        : i18nT('pages.chat.crewWindow.crew_chats', { name })}
+    </Btn>
+  )
   // A tunnel that is down answers `version: ""`, which reads as a mismatch;
   // re-ask until the versions match so a reconnect unlocks the window.
   const capsQ = useQuery({
@@ -551,7 +562,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               testId="crew-window-unreachable"
               message={i18nT('pages.chat.crewWindow.unreachable', { name })}
               onDismiss={() => action.reset()}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {action.error && !isUnreachable(action.error) && (
@@ -559,7 +570,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               title={i18nT('pages.chat.crewWindow.action_failed', { name })}
               message={errMessage(action.error)}
               onDismiss={() => action.reset()}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {/* No hand-off: the composer below may hold an unsent draft. */}
@@ -568,7 +579,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               title={i18nT('pages.chat.crewWindow.action_failed', { name })}
               message={errMessage(picker.error)}
               onDismiss={picker.clearError}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {/* No hand-off: same draft. The peer refused an agent or approval-mode change. */}

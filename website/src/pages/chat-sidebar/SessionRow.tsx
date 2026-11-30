@@ -987,7 +987,9 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
         key: 'running',
         when: isRunning && (!monitorOwnsRunning || s.running),
         build: () => {
-          const text = slotStatusText(statusDetail, compacting, simplifiedToolNames, uiLang)
+          // A peer row carries no live status detail (its turn runs on the crew), so
+          // it says only that the chat is working rather than guessing "Thinking…".
+          const text = peerId ? i18nT('pages.chatSidebar.crew_row_working') : slotStatusText(statusDetail, compacting, simplifiedToolNames, uiLang)
           // `title` because this is the one status text that is unbounded — a tool
           // phase can name a long command — and the line truncates. The gutter
           // glyph used to carry that tooltip, so it has to move with it, or a

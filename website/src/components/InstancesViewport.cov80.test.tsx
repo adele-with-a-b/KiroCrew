@@ -33,8 +33,13 @@ vi.mock('../api/client', () => ({
     connectInstance: vi.fn().mockResolvedValue({ state: 'connected', local_port: 7778, token: 'tok' }),
     disconnectInstance: vi.fn().mockResolvedValue({}),
     refreshInstanceToken: vi.fn().mockResolvedValue({ state: 'connected', local_port: 7778, token: 'tok2' }),
+    // The crew's chat list off a local address reads its sessions and folders.
+    instanceChatSlots: vi.fn().mockResolvedValue([]),
+    crewPeerGet: vi.fn().mockResolvedValue([]),
   },
 }))
+
+const chatList = () => document.querySelector('[data-testid="remote-crew-chat-list"]')
 import { api } from '../api/client'
 
 const ORIGIN = 'http://127.0.0.1:7778'
@@ -283,6 +288,7 @@ describe('InstancesViewport origin embeddability', () => {
         host: url.host,
         port: url.port,
         origin: url.origin,
+        pathname: url.pathname,
       },
     })
   }
@@ -296,7 +302,7 @@ describe('InstancesViewport origin embeddability', () => {
     Object.defineProperty(window, 'location', { configurable: true, value: realLocation })
   })
 
-  it('mounts no pane iframe on a non-loopback origin and shows the honest card', async () => {
+  it("mounts no pane iframe on a non-loopback origin and lists the crew's chats instead", async () => {
     // A dashboard served on a reverse proxy / tunnel origin: the browser's CSP
     // frame-src refuses the loopback pane, so mounting it would only arm the 15s
     // watchdog and end at a misleading "the tunnel looks connected" error.
@@ -304,9 +310,7 @@ describe('InstancesViewport origin embeddability', () => {
     const store = warmStore()
     renderWithProviders(<InstancesViewport />, { store })
 
-    await waitFor(() =>
-      expect(document.body.textContent).toContain('This pane needs a local dashboard address'),
-    )
+    await waitFor(() => expect(chatList()).not.toBeNull())
     // No doomed iframe, no timeout-error card.
     expect(document.querySelector('iframe')).toBeNull()
     expect(document.querySelector('[data-testid="instances-viewport-timeout-error"]')).toBeNull()
@@ -318,7 +322,7 @@ describe('InstancesViewport origin embeddability', () => {
     renderWithProviders(<InstancesViewport />, { store })
 
     await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
-    expect(document.body.textContent).not.toContain('This pane needs a local dashboard address')
+    expect(chatList()).toBeNull()
   })
 
   it('keeps the pane src on http even under an https loopback parent (plain-http forwarded port)', async () => {
@@ -337,20 +341,18 @@ describe('InstancesViewport origin embeddability', () => {
     expect(iframe.getAttribute('src')).toMatch(/^http:\/\/localhost:7778\/\?token=/)
   })
 
-  it('shows the honest card for the loopback origins the CSP does not admit (::1, https *.localhost)', async () => {
+  it("lists the crew's chats for the loopback origins the CSP does not admit (::1, https *.localhost)", async () => {
     for (const href of ['https://kirocrew.localhost:7778/', 'http://[::1]:7778/']) {
       setLocation(href)
       const store = warmStore()
       const { unmount } = renderWithProviders(<InstancesViewport />, { store })
-      await waitFor(() =>
-        expect(document.body.textContent).toContain('This pane needs a local dashboard address'),
-      )
+      await waitFor(() => expect(chatList()).not.toBeNull())
       expect(document.querySelector('iframe')).toBeNull()
       unmount()
     }
   })
 
-  it('shows the card (not a blank window) when a remote tab is active but nothing is warm yet', async () => {
+  it('shows the chat list (not a blank window) when a remote tab is active but nothing is warm yet', async () => {
     // Regression: clicking a remote crew sets activeId before the connect
     // mutation populates `warm` (useSelectInstance dispatches setActiveId then
     // mutates). On a non-loopback origin that leaves warmIds empty with the
@@ -369,10 +371,8 @@ describe('InstancesViewport origin embeddability', () => {
     })
     renderWithProviders(<InstancesViewport />, { store })
 
-    await waitFor(() =>
-      expect(document.body.textContent).toContain('This pane needs a local dashboard address'),
-    )
-    // The card renders (viewport did not take the empty-warm `return null`
+    await waitFor(() => expect(chatList()).not.toBeNull())
+    // The list renders (viewport did not take the empty-warm `return null`
     // path that blanked the window), with no doomed iframe mounted.
     expect(document.querySelector('iframe')).toBeNull()
   })

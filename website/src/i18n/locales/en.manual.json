@@ -2772,8 +2772,8 @@
       "connection_error": "Connection error",
       "disconnected": "Disconnected",
       "pane_failed_to_load": "Pane failed to load",
-      "pane_needs_loopback_origin": "This pane needs a local dashboard address",
-      "pane_needs_loopback_origin_how": "Remote crew panes embed only when the dashboard is open on localhost. Open the dashboard there to use this pane.",
+      "crew_chats_title": "Chats on {{name}}",
+      "crew_chats_only_here": "Only chats show here. For the rest of {{name}}, use this dashboard on the computer it is installed on, at its local address.",
       "pane_port_unreachable": "This browser cannot reach port {{port}}. Most likely the browser and the gateway are different machines: forward that port too ({{command}}), or open the dashboard on the gateway host. If they are the same machine, the crew's dashboard may be restarting; retry."
     },
     "instanceTabBar": {
@@ -6703,6 +6703,7 @@
         "running_on_header": "On {{name}}",
         "unreachable": "Couldn't reach {{name}}. Try again once it is back online.",
         "open_crew_dashboard": "Open {{name}}'s dashboard",
+        "crew_chats": "Chats on {{name}}",
         "approval_elsewhere": "The agent on {{name}} is waiting for an approval this window cannot answer. Answer it on the crew's own dashboard.",
         "yolo_elsewhere": "YOLO covers every session on {{name}}. Change it on the crew's own dashboard.",
         "mode_unknown": "Couldn't read the approval mode on {{name}}. Trying again…",

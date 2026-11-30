@@ -8158,6 +8158,7 @@
       "crew_group_empty": "No open sessions",
       "crew_row_open_here": "Click to open here",
       "crew_row_offline": "Not connected right now",
+      "crew_row_working": "Working…",
       "crew_group_chats_one": "{{count}} chat",
       "crew_group_chats_other": "{{count}} chats",
       "crew_attention_approval_one": "{{count}} approval",

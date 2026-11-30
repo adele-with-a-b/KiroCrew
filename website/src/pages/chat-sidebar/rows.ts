@@ -1080,6 +1080,22 @@ function rowView(slot: Slot, placement: RowPlacement, scene: RowScene, model: Vi
   }
 }
 
+const NO_LOCAL_SCENE: RowScene['local'] = {
+  recentRank: new Map(), subagentCounts: {}, subagentApprovalCounts: {}, poppedOut: new Set(), digits: null,
+  renaming: { key: null, scope: null, value: '' }, revealFlash: null, nativeDragKey: null,
+}
+const NO_LOCAL_MODEL: ViewModel = {
+  pinned: new Set(), pinnedRank: new Map(), unread: new Set(), isRunning: makeIsRunning(new Set()),
+  searchRanks: null, drawnIndex: new Map(),
+}
+
+/** A peer row's view on a surface that holds no sidebar state of its own (a crew's
+ *  tab off a local address, `RemoteCrewChatList`): nothing pinned, renamed, dragged
+ *  or filtered. Through `rowView`, so the origin rules are the sidebar's. */
+export function peerRowView(slot: Slot, placement: RowPlacement, crewWindow: RowScene['crewWindow'], shell: RowShell): SessionRowView {
+  return rowView(slot, placement, { activeSlot: null, crewWindow, crewParent: null, shell, local: NO_LOCAL_SCENE, drag: null }, NO_LOCAL_MODEL)
+}
+
 /** The page a LOCAL row's session lives on when the chat page does not render its
  *  surface, else null; a peer row opens as a window instead. A row's click goes
  *  there rather than switching the pane (`SessionRowView.opensElsewhere`). */
