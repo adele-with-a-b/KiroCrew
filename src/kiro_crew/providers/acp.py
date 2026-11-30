@@ -324,6 +324,9 @@ class AcpProvider(LLMProvider):
         self._effort_defaults = effort_defaults
         # The spelling the factory keyed ``effort_per_model`` under.
         self._configured_model: str = model or ""
+        # The chat notice of a start that resolved a level and could not write it
+        # (``_apply_initial_effort``); empty when the level was applied or none is set.
+        self._effort_unapplied_notice: str = ""
         # MCP Tool Search toggle (kiro-cli backend only). None = caller did not
         # specify (e.g. claude_code factory), so leave the overlay untouched.
         # True/False = write the kiro settings overlay deterministically so the
@@ -570,6 +573,14 @@ class AcpProvider(LLMProvider):
         ``auto`` it asked for, because its folder's settings file is not Crew's,
         else ``""``. Recorded when the settings seed ran."""
         notice = getattr(self._client, "claude_mode_pinned_notice", "")
+        return notice if isinstance(notice, str) else ""
+
+    @property
+    def effort_unapplied_notice(self) -> str:
+        """The notice when this session started with a reasoning effort set for it
+        and Crew could not apply it, so it runs at the harness's own level, else
+        ``""``. Recorded when the start pushed the level (``_apply_initial_effort``)."""
+        notice = getattr(self, "_effort_unapplied_notice", "")
         return notice if isinstance(notice, str) else ""
 
     @property

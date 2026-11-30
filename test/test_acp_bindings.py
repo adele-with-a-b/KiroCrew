@@ -68,7 +68,9 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_reclaim_work_dir": ("function", True, "b60c5fea256e", "acp_lifecycle"),
     "_recover_effort_overlay": ("function", True, "b60c5fea256e", "acp_cli_overlay"),
     "_resolve_effort": ("function", False, "f21e39ec5ffb", "acp_model_effort"),
-    "_set_effort_config_option": ("function", True, "b9de7871fd78", "acp_model_effort"),
+    # Returns the value the session took (``str | None``): the start reads it to
+    # report a level it could not write.
+    "_set_effort_config_option": ("function", True, "09f4df5e2337", "acp_model_effort"),
     "_start_kiro_runtime": ("function", True, "b60c5fea256e", "acp_runtime_start"),
     "_start_kiro_runtime_impl": ("function", True, "bb38224e64f4", "acp_runtime_start"),
     "_to_llm_event": ("staticmethod", False, "9400e81ecdfb", "acp_turns"),
@@ -107,6 +109,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "detach_for_gateway_exit": ("function", True, "a6632a57e602", "acp"),
     "discard_unanswered_prompt": ("function", True, "a6632a57e602", "acp"),
     "disown_work_dir": ("function", False, "b60c5fea256e", "acp_lifecycle"),
+    "effort_unapplied_notice": ("property", False, "bb418bb7ece8", "acp"),
     "exit_code": ("property", False, "8dc15be1dfda", "acp"),
     "fast_mode_enabled": ("function", False, "16180c63d5e6", "acp_model_effort"),
     "fast_mode_unavailable": ("function", False, "f21e39ec5ffb", "acp_model_effort"),

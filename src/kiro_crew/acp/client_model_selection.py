@@ -692,6 +692,40 @@ async def _push_model_config_option(self: AcpClient, model_id: str, *, strict: b
     return ""
 
 
+async def push_pin_as_configured(client: AcpClient, pin: str) -> bool:
+    """Send *pin* in the spelling it was configured in; True when the session moved to it.
+
+    For a session whose start recorded a shorter spelling of its pin, one of the
+    ladder's own fallbacks (``_model_config_candidates``), and came out without
+    an option the pin's own entry carries. A resumed claude session is the case:
+    its adapter lists the model name its transcript holds as an entry of its own,
+    with none of the options of a picker entry, and the start-up fold lands the
+    pin on that entry. Sent as configured, the adapter resolves the pin onto a
+    picker entry and the options come back.
+
+    The ladder still decides: the configured spelling goes first and a refusal
+    falls back to the shorter ones, so a session that cannot take it stays on
+    the spelling it ran and this answers False. Not a method: only the effort
+    start (``providers.acp_model_effort``) calls it, with the pin the provider
+    was built with: a fold replaces the client's own copy with the shorter one.
+    """
+    running = client._model
+    # An advisory belongs to the request that emitted it (see set_model).
+    client._last_substitution_model = None
+    sent = await client._push_model_config_option(pin, strict=False)
+    if not sent or sent == running:
+        return False
+    client.model_pin_refused = ""
+    client._model = sent
+    client._resolved_model_id = client._last_substitution_model or sent
+    logger.info(
+        "ACP model: %s re-sent as configured, was running as %s",
+        redact_log_via_context(sent),
+        redact_log_via_context(running),
+    )
+    return True
+
+
 async def _ensure_served_default(self: AcpClient) -> None:
     """Move an inheriting session off a backend default it cannot run.
 
