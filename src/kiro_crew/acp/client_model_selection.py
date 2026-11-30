@@ -707,7 +707,8 @@ async def push_pin_as_configured(client: AcpClient, pin: str) -> bool:
     falls back to the shorter ones, so a session that cannot take it stays on
     the spelling it ran and this answers False. Not a method: only the effort
     start (``providers.acp_model_effort``) calls it, with the pin the provider
-    was built with: a fold replaces the client's own copy with the shorter one.
+    was built with or last switched to: a fold replaces the client's own copy
+    with the shorter one.
     """
     running = client._model
     # An advisory belongs to the request that emitted it (see set_model).

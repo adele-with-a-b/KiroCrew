@@ -872,7 +872,9 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
     session whose spec declares ``"tools": []``, which Crew enforces only at the
     permission request. One more on a session whose adapter release has a known
     problem a newer release fixes (``KNOWN_LIMITATIONS``). One more on a session
-    that has a reasoning effort set for it and started without it, naming the level."""
+    that has a reasoning effort set for it and started without it, naming the level;
+    a resumed chat starts every session that way, so a chat shows each text of that
+    one once (``_session_notice_is_new``)."""
     for name in (
         "steer_upgrade_notice",
         "agent_prompt_upgrade_notice",
@@ -889,6 +891,8 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
         if not (isinstance(notice, str) and notice):
             continue
         if name == "telemetry_unconfirmed_notice" and not _telemetry_notice_is_new(slot, notice):
+            continue
+        if name == "effort_unapplied_notice" and not _session_notice_is_new(slot, notice):
             continue
         append_and_surface(state, slot, "notice", _redact_display_text(notice), "msg msg-info")
 
