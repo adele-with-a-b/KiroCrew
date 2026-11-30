@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kiro_crew.agent_discovery import served_provider_label
-from kiro_crew.agent_files import is_kirocrew_default_agent
-from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE, ACP_BACKENDS_KIRO_FAMILY
+from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS, ACP_BACKEND_KIRO
 from kiro_crew.agent_sdk.drivers.acp import (
     crew_loads_spec_steering,
+    inherits_default_resources,
     provider_label_for_backend,
     reads_project_agents_md,
 )
@@ -23,6 +23,7 @@ from kiro_crew.dashboard.session_notice_marks import _session_notice_is_new
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.chat_runner import logger
+    from kiro_crew.dashboard.chat_turn.builtin_tools_notice import _SPEC_NOTICE_TIMEOUT_SECS
     from kiro_crew.dashboard.chat_turn.deny_chokepoints import _redact_display_text
     from kiro_crew.dashboard.chat_turn.session_events import (
         MAX_HELD_HARNESS_NOTICES,
@@ -45,19 +46,45 @@ def _is_harness(label: str | None, backends: frozenset[str]) -> bool:
     return bool(label) and any(provider_label_for_backend(b) == label for b in backends)
 
 
-def _loaded_names(label: str | None, agent: str) -> list[str]:
-    """The instruction files, relative to its folder, that the harness behind *label* loads.
+def _crew_load_keeps_agents_md(project: str, session_key: str) -> bool:
+    """Whether Crew's steering load, once it ran for this chat, keeps *project*'s
+    ``AGENTS.md``: the chat has not switched it off (``steering_off_for``), the loader
+    admits its target (``steering_target_admissible``) and its inclusion rule keeps
+    the body (``every_session_body``). Blocking; reads that file alone."""
+    from kiro_crew.context_assembly.agent_spec import steering_target_admissible
+    from kiro_crew.folder_steering import every_session_body
+    from kiro_crew.steering_off import steering_off_for
 
-    ``AGENTS.md`` reaches the Kiro family (KAS loads it natively, kiro-cli through its
-    default resources), codex (``reads_project_agents_md``) and, for no agent or the
-    Kiro Crew default agent, a harness Crew's steering load serves
-    (``crew_loads_spec_steering``, the steering plan's ``_loads_through_crew``). Claude
-    Code alone reads its memory files. A harness named in none of these gets no file.
+    root = Path(project).expanduser()
+    target = (root / "AGENTS.md").resolve()
+    if str(target) in steering_off_for(session_key):
+        return False
+    if not steering_target_admissible(target, base=root):
+        return False
+    return every_session_body(target.read_text(encoding="utf-8", errors="replace")) is not None
+
+
+def _loaded_names(
+    project: str, label: str | None, session_key: str, *, crew_load_sent: bool
+) -> list[str]:
+    """The instruction files, relative to *project*, that the harness behind *label* loads.
+
+    ``AGENTS.md`` reaches KAS (natively) and codex (``reads_project_agents_md``);
+    kiro-cli only while *project* inherits its default resources
+    (``inherits_default_resources``); a harness Crew's steering load serves
+    (``crew_loads_spec_steering``) only when this turn's prompt carried that load
+    (*crew_load_sent*) and the load keeps the file for this chat. Claude Code alone
+    reads its memory files. Any other harness gets no file. Blocking.
     """
     names: list[str] = []
-    crew_loads = crew_loads_spec_steering(label) and (not agent or is_kirocrew_default_agent(agent))
-    if _is_harness(label, ACP_BACKENDS_KIRO_FAMILY) or reads_project_agents_md(label) or crew_loads:
+    if _is_harness(label, frozenset({ACP_BACKEND_KAS})) or reads_project_agents_md(label):
         names.append("AGENTS.md")
+    elif _is_harness(label, frozenset({ACP_BACKEND_KIRO})):
+        if inherits_default_resources(project):
+            names.append("AGENTS.md")
+    elif crew_load_sent and crew_loads_spec_steering(label):
+        if _crew_load_keeps_agents_md(project, session_key):
+            names.append("AGENTS.md")
     if _is_harness(label, frozenset({ACP_BACKEND_CLAUDE})):
         names.extend(_CLAUDE_MEMORY_FILES)
     return names
@@ -110,6 +137,26 @@ def _instruction_files(project: str, names: list[str]) -> list[tuple[str, int]]:
     return found
 
 
+def _files_behind(
+    project: str, label: str | None, session_key: str, over: float, *, crew_load_sent: bool
+) -> list[tuple[str, int]]:
+    """The instruction files this chat's harness loads from *project*, when together
+    they can hold the *over* tokens its first reading sits above the threshold, at the
+    context breakdown's own ratio (``CHARS_PER_TOKEN``); ``[]`` when they cannot.
+    Blocking.
+
+    shortcut: a file's bytes stand in for its characters (the same for ASCII, more for
+    other text); upgrade if a file's character count is ever read.
+    """
+    from kiro_crew.crew_log.projection import CHARS_PER_TOKEN
+
+    names = _loaded_names(project, label, session_key, crew_load_sent=crew_load_sent)
+    files = _instruction_files(project, names)
+    if sum(size for _name, size in files) < over * CHARS_PER_TOKEN:
+        return []
+    return files
+
+
 def _base_load_notice(used: int, window: int, files: list[tuple[str, int]]) -> str:
     """The notice line for a conversation whose first reading was *used* of *window*
     tokens, with *files* the instruction files its harness loads; ``""`` with none."""
@@ -146,8 +193,11 @@ async def _notice_base_load(turn: "_ChatTurn") -> None:
     (``effective_autocompact_pct``): a conversation that starts there gets no room back
     from compacting, which keeps the folder's instructions. A resumed conversation, or a
     first prompt that replays earlier turns, starts with more than its instructions,
-    so it is not judged. The row is held while a reply segment is open, like a harness
-    notice (``_release_harness_notices``). No window or no reading: no row yet.
+    so it is not judged. The row shows only when the files the harness loads can hold
+    what sits above the threshold (``_files_behind``): a large first message is freed
+    by compacting. The read waits as long as the sibling spec notice's does
+    (``_SPEC_NOTICE_TIMEOUT_SECS``). The row is held while a reply segment is open, like
+    a harness notice (``_release_harness_notices``). No window or no reading: no row yet.
     Best-effort: a failed read renders no row rather than failing the turn.
     """
     if turn._base_load_judged:
@@ -165,15 +215,24 @@ async def _notice_base_load(turn: "_ChatTurn") -> None:
         if not (isinstance(window, int) and isinstance(used, int) and window > 0 and used > 0):
             return
         turn._base_load_judged = True
-        if used * 100 < turn.state.sessions.effective_autocompact_pct(turn.session_key) * window:
+        pct = turn.state.sessions.effective_autocompact_pct(turn.session_key)
+        if used * 100 < pct * window:
             return
         project = getattr(turn.client, "cwd", "")
-        names = _loaded_names(
-            served_provider_label(turn.client), turn.kiro_agent or turn.slot.agent or ""
-        )
-        if not (isinstance(project, str) and project and names):
+        if not (isinstance(project, str) and project):
             return
-        files = await asyncio.to_thread(_instruction_files, project, names)
+        files = await asyncio.wait_for(
+            asyncio.to_thread(
+                _files_behind,
+                project,
+                served_provider_label(turn.client),
+                turn.session_key,
+                used - pct * window / 100,
+                # The ``[Steering resources]`` block Crew's steering load writes.
+                crew_load_sent="steering" in (turn.slot_ctx_blocks or {}),
+            ),
+            _SPEC_NOTICE_TIMEOUT_SECS,
+        )
     except Exception:  # noqa: BLE001 - an informational row must never fail a turn
         logger.debug("base load notice could not be read for %s", turn.slot.key, exc_info=True)
         return

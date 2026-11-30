@@ -3,13 +3,15 @@ past the chat's compaction threshold (``chat_turn.base_load_notice``)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from turn_harness import Raise, ScriptedProvider, TurnScript, run_turn
+from turn_harness import Do, Raise, ScriptedProvider, TurnScript, run_turn
 
+from kiro_crew import steering_off
 from kiro_crew.acp.types import EVENT_COMPLETE, EVENT_TEXT_CHUNK, STOP_REASON_END_TURN, AcpEvent
 from kiro_crew.config.sections_defaults import DEFAULT_AUTOCOMPACT_PCT
 from kiro_crew.dashboard import chat_runner
@@ -228,30 +230,116 @@ async def test_a_harness_named_nowhere_gets_no_row(rows, loaded_folder):
 
 
 @pytest.mark.asyncio
-async def test_claude_gets_agents_md_only_through_crews_load_for_the_default_agent(
+async def test_kiro_cli_names_agents_md_only_while_the_folder_inherits_its_defaults(
     rows, loaded_folder
 ):
-    await chat_runner._notice_base_load(
-        _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), agent="my-agent")
+    settings = loaded_folder / ".kiro" / "settings"
+    settings.mkdir(parents=True)
+    (settings / "cli.json").write_text(
+        json.dumps({"chat.disableInheritingDefaultResources": True}), encoding="utf-8"
     )
+
+    await chat_runner._notice_base_load(_turn(_provider(loaded_folder, _LOADED, label=_KIRO)))
+
     assert rows == []
 
-    await chat_runner._notice_base_load(
-        _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE, conversation="c2"))
-    )
+
+# The ``[Steering resources]`` block Crew's own steering load (Claude Code) writes.
+_STEERING_SENT = {"steering": 481_200, "your_message": 40}
+
+
+@pytest.mark.asyncio
+async def test_claude_gets_agents_md_when_crews_load_sends_it(rows, loaded_folder):
+    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+
+    await chat_runner._notice_base_load(turn)
+
     assert rows == [_LOADED_NOTICE]
+
+
+@pytest.mark.asyncio
+async def test_claude_is_not_told_about_agents_md_its_prompt_did_not_carry(rows, loaded_folder):
+    # A custom agent, a member chat, the project group off or no Crew spec: no block.
+    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks={"your_message": 40})
+
+    await chat_runner._notice_base_load(turn)
+
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_claude_is_not_told_about_agents_md_the_chat_switched_off(
+    rows, loaded_folder, monkeypatch
+):
+    off = frozenset({str((loaded_folder / "AGENTS.md").resolve())})
+    monkeypatch.setattr(steering_off, "steering_off_for", lambda key: off if key else frozenset())
+    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+
+    await chat_runner._notice_base_load(turn)
+
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_claude_is_not_told_about_agents_md_the_load_does_not_admit(rows, tmp_path):
+    # A link out of the folder: the loader's trust base is the folder itself.
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    elsewhere.mkdir()
+    (elsewhere / "AGENTS.md").write_bytes(b"x" * _FILE_BYTES)
+    (project / "AGENTS.md").symlink_to(elsewhere / "AGENTS.md")
+    turn = _turn(_provider(project, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+
+    await chat_runner._notice_base_load(turn)
+
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_claude_is_not_told_about_agents_md_the_load_withholds(rows, tmp_path):
+    (tmp_path / "AGENTS.md").write_bytes(b"---\ninclusion: manual\n---\n" + b"x" * _FILE_BYTES)
+    turn = _turn(_provider(tmp_path, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+
+    await chat_runner._notice_base_load(turn)
+
+    assert rows == []
+
+
+# ── only when the files can hold what sits above the threshold ────────────────
+
+#: At 70% of 300,000, 266,664 sits 56,664 tokens over: 226,656 bytes at 4 per token.
+_OVER_BYTES = 226_656
+
+
+@pytest.mark.asyncio
+async def test_a_huge_first_message_does_not_blame_a_small_file(rows, tmp_path):
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * 2_048)
+
+    await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED)))
+
+    assert rows == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size, shown", [(_OVER_BYTES, True), (_OVER_BYTES - 1, False)])
+async def test_a_file_that_holds_what_sits_over_the_threshold_is_named(rows, tmp_path, size, shown):
+    (tmp_path / "AGENTS.md").write_bytes(b"x" * size)
+
+    await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED)))
+
+    assert len(rows) == (1 if shown else 0)
 
 
 @pytest.mark.asyncio
 async def test_a_claude_memory_file_that_only_imports_counts_the_imported_one(rows, tmp_path):
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "rules.md").write_bytes(b"y" * 12_345)
+    (tmp_path / "docs" / "rules.md").write_bytes(b"y" * _FILE_BYTES)
     (tmp_path / "CLAUDE.md").write_text("@docs/rules.md\n\n", encoding="utf-8")
 
     await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED, label=_CLAUDE)))
 
     assert len(rows) == 1
-    assert "instruction file docs/rules.md (12,345 bytes) is part" in rows[0]
+    assert "instruction file docs/rules.md (481,155 bytes) is part" in rows[0]
 
 
 @pytest.mark.asyncio
@@ -314,3 +402,34 @@ async def test_the_row_lands_as_the_first_reading_arrives(loaded_folder):
         ("notice", _LOADED_NOTICE),
         ("assistant", "Looking at the build."),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_reading_that_comes_only_after_the_last_event_is_judged_at_the_end(
+    loaded_folder,
+):
+    provider = type("_LateProvider", (_Provider,), {"project": str(loaded_folder)})
+
+    def reading_arrives(_ctx: Any) -> None:
+        provider.reading = (_LOADED, _WINDOW)
+
+    record = await run_turn(
+        TurnScript(
+            events=[AcpEvent(kind=EVENT_TEXT_CHUNK, text="Done."), Do(reading_arrives)],
+            provider=provider,
+        )
+    )
+
+    assert _LOADED_NOTICE in [row["content"] for row in record.rows("notice")]
+
+
+@pytest.mark.asyncio
+async def test_a_first_turn_that_raises_before_any_event_still_shows_the_row(loaded_folder):
+    record = await run_turn(
+        TurnScript(
+            events=[Raise(RuntimeError("the backend went away"))],
+            provider=_loaded_provider(loaded_folder),
+        )
+    )
+
+    assert _LOADED_NOTICE in [row["content"] for row in record.rows("notice")]
