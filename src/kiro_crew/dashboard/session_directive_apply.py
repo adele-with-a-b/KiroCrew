@@ -501,6 +501,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _own_loop_note,
         _StaleWakeStopGuard,
         _stop_resolved_loop,
+        _StopRefused,
         _structured_binding,
         _structured_monitor_update,
         _structured_stop_reason,

@@ -376,8 +376,8 @@ async def test_a_pause_over_a_stand_down_holds_against_the_retry(
 
 @pytest.mark.asyncio
 async def test_a_pause_that_lands_during_the_ledger_read_wins(svc, _nosleep, monkeypatch):
-    """The ledger read leaves the event loop. A stop recorded meanwhile is read again
-    before the write, and again under the lock as the update's precondition."""
+    """The ledger read leaves the event loop. A stop recorded meanwhile is seen by the
+    read again before the write (the lock's own check is the next test's)."""
     patrol = await _with(svc, _patrol())
     armed = _record_arms(svc, monkeypatch)
 
@@ -386,6 +386,31 @@ async def test_a_pause_that_lands_during_the_ledger_read_wins(svc, _nosleep, mon
         return True
 
     monkeypatch.setattr(firing, "_ledger_has_open_items", _read_while_a_person_pauses)
+    await _pass(svc, T0)
+
+    assert await _pass(svc, T0 + BASE) == []
+
+    assert (patrol.active, patrol.stopped_reason) == (False, MANUAL_STOP_REASON)
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_pause_that_reaches_the_lock_before_the_restart_wins(svc, _nosleep, monkeypatch):
+    """Every lock-free read says the patrol is stood down; a person's pause then takes
+    the lock first. Only the precondition the restart hands the service sees it, on
+    the live row inside the lock hold that would resume it."""
+    patrol = await _with(svc, _patrol())
+    _open_items(monkeypatch)
+    armed = _record_arms(svc, monkeypatch)
+    update = svc.update
+
+    async def _pause_lands_first(loop_id: str, **kwargs: Any) -> NudgeLoop | None:
+        if kwargs.get("active") is True:
+            await update(loop_id, active=False)  # the pause route records "manual"
+        return await update(loop_id, **kwargs)
+
+    monkeypatch.setattr(svc, "update", _pause_lands_first)
     await _pass(svc, T0)
 
     assert await _pass(svc, T0 + BASE) == []
@@ -637,6 +662,9 @@ def _names_used(path: str) -> set[str]:
 def test_the_new_code_names_no_trust_record_writer(module):
     """Who may use ``crew=`` does not widen: neither new module can write the owner
     record, attest a caller or pass a self-arm mark, because it names none of them."""
+    # shortcut: a scan of names in source text, so a writer reached through a renamed
+    # helper passes it; the runtime pins (writers patched to raise or record) hold the
+    # property. Upgrade to a call-graph check if a module gains such a helper.
     used = _names_used(module.__file__)
     assert "is_fixed_patrol_payload" in used, "the scan reads the module's names"
     assert used & _TRUST_WRITERS == set()

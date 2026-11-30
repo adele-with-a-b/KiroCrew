@@ -175,11 +175,17 @@ HAND_BACK_CALL = "monitor_update with default_patrol=true"
 #: (:func:`is_fixed_patrol_payload`), so the remote-dispatch routes refuse ``crew=``
 #: on its wakes. The outcome line alone cannot say that: a bind answers
 #: ``patrol=existing (active-work-ledger)`` for the default patrol and for the
-#: caller's own loop alike.
+#: caller's own loop alike. The hand-back restores the patrol and nothing more: the
+#: owner-dispatch record is keyed by loop id, :func:`_record_owner_dispatch` first
+#: writes it for a loop only on a turn the owner sent, and
+#: ``autonudge_selfarm.record_owner_patrol`` adds nothing to a crewmate thread's grant.
 OWN_LOOP_NOTE = (
     "The loop on your session is your own, not the gateway's default patrol, so "
     "calls to a second computer's workers (crew=) are refused on its wakes. To get "
-    f"the default patrol back, call {HAND_BACK_CALL}."
+    f"the default patrol back, call {HAND_BACK_CALL}. That restores the patrol but "
+    "grants its wakes nothing: their leave to call a second computer's workers is "
+    "first written when a turn the owner sent binds an item or opens a session while "
+    "the default patrol runs, and never on a crewmate's thread."
 )
 
 #: Ends the hand-back reply. The owner-dispatch record is keyed by loop id and the

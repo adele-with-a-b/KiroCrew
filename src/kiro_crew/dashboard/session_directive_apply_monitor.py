@@ -151,6 +151,21 @@ _STOP_NOT_APPLIED = (
 )
 
 
+class _StopRefused(_DirectiveDenied):
+    """A legacy loop's stop refused at the write, with the check that refused it.
+
+    The text is the stop's own. ``why`` names the check: ``"person"`` (a person paused
+    or stopped the wake's loop), ``"current"`` (another loop is the session's now, on
+    a wake), ``"replaced"`` (the same, on a person's turn) or ``"not-applied"`` (the
+    write never took the lock, or the caller's precondition refused). A caller that is
+    not a stop (the patrol hand-back) says what happened in its own words from it.
+    """
+
+    def __init__(self, text: str, why: str) -> None:
+        super().__init__(text)
+        self.why = why
+
+
 class _StaleWakeStopGuard:
     """Re-take a stale-wake stop's identity and retention decision under the write lock.
 
@@ -188,7 +203,7 @@ class _StaleWakeStopGuard:
             self.raise_refusal()
         if self.gone:
             return
-        raise _DirectiveDenied(_STOP_NOT_APPLIED)
+        raise _StopRefused(_STOP_NOT_APPLIED, "not-applied")
 
     def __call__(self, row: Any) -> bool:
         from kiro_crew.autonudge import _stopped_row_is_replaceable
@@ -210,15 +225,17 @@ class _StaleWakeStopGuard:
     def raise_refusal(self) -> None:
         """Refuse the stop for the check that failed. Callers raise only when one did."""
         if self.refusal == "person":
-            raise _DirectiveDenied(
+            raise _StopRefused(
                 "Monitor NOT stopped: the loop that delivered this wake was paused or "
                 "stopped by a person and is retained, so this turn may not remove it. "
-                "A new user request is required."
+                "A new user request is required.",
+                "person",
             )
-        raise _DirectiveDenied(
+        raise _StopRefused(
             "Monitor NOT stopped: the loop that delivered this wake is no longer "
             "this session's monitor, so this turn may not stop the loop that "
-            "replaced it. A new user request is required."
+            "replaced it. A new user request is required.",
+            "current",
         )
 
 
@@ -1014,11 +1031,14 @@ async def _stop_resolved_loop(
     agent's own explanation rides along on the removal path only). Callers that
     need a retained terminal record must be watching a structured monitor.
 
-    *precondition* (``row -> bool``) is one more test the live row of a legacy loop
-    must pass inside the lock hold that writes it, after the stale-wake guard's own.
-    A caller that read the loop lock-free and acts on what it read (a hand-back
+    *precondition* (``row -> bool``) is one more test the live row of a removed legacy
+    loop must pass inside the lock hold that removes it, after the stale-wake guard's
+    own. A caller that read the loop lock-free and acts on what it read (a hand-back
     replaces only a loop that runs) passes it, so a pause that took the lock first
-    is seen. A row that fails it is left as it is and the stop is refused.
+    is seen. A row that fails it is left as it is and the stop is refused. The
+    tombstone write takes the guard alone: the one caller that passes a precondition
+    refuses a chat whose app keeps its stopped loop before it stops anything
+    (``patrol_hand_back``). Every refusal of a legacy stop is a :class:`_StopRefused`.
     """
     from kiro_crew.autonudge import is_structured_monitor_loop
 
@@ -1084,8 +1104,8 @@ async def _stop_resolved_loop(
             "stopped_reason": AUTONUDGE_STOP_REASON,
             "on_absent": on_absent,
         }
-        if admits is not None:
-            update_kwargs["precondition"] = admits
+        if guard is not None:
+            update_kwargs["precondition"] = guard
         applied = await svc.update(loop_id, **update_kwargs) is not None
     else:
         # The removal leaves no row, so the agent's own reason travels in the WARNING
@@ -1102,12 +1122,13 @@ async def _stop_resolved_loop(
         guard.raise_unless_stopped(applied)
     elif not applied and absent_outcome != ["gone"]:
         if absent_outcome == ["replaced"]:
-            raise _DirectiveDenied(
+            raise _StopRefused(
                 "Monitor NOT stopped: this session's monitor was replaced by a new "
                 "loop while the stop was waiting, and the new loop is still running. "
-                "Stop it again to end the new loop."
+                "Stop it again to end the new loop.",
+                "replaced",
             )
-        raise _DirectiveDenied(_STOP_NOT_APPLIED)
+        raise _StopRefused(_STOP_NOT_APPLIED, "not-applied")
     return (
         f"Auto-nudge loop {loop_id} stopped on this session"
         + (f" (reason: {reason})" if reason else "")
