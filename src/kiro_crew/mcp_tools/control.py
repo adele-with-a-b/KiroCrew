@@ -752,7 +752,9 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _arming_preflight_refusal,
         _compact_monitor_inspection,
         _finished_watch,
+        _hand_back_default_patrol,
         _monitor_context_refusal,
+        _own_patrol_note,
         _parsed_pull_request_target,
         _retained_loop_refusal,
     )

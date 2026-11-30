@@ -43,6 +43,7 @@ from kiro_crew.autonudge import (
 )
 from kiro_crew.autonudge_service import firing, subject_reads
 from kiro_crew.autonudge_service.model import CYCLE_CAP_REASON, RUNTIME_BUDGET_REASON
+from kiro_crew.dashboard import patrol_hand_back
 from kiro_crew.monitoring.models import MonitorState
 from kiro_crew.testing.wait import await_until
 
@@ -632,9 +633,10 @@ def _names_used(path: str) -> set[str]:
     return used
 
 
-def test_the_new_code_names_no_trust_record_writer():
-    """Who may use ``crew=`` does not widen: the retry cannot write the owner record,
-    attest a caller or pass a self-arm mark, because it names none of them."""
-    used = _names_used(retry.__file__)
+@pytest.mark.parametrize("module", [retry, patrol_hand_back], ids=["retry", "hand-back"])
+def test_the_new_code_names_no_trust_record_writer(module):
+    """Who may use ``crew=`` does not widen: neither new module can write the owner
+    record, attest a caller or pass a self-arm mark, because it names none of them."""
+    used = _names_used(module.__file__)
     assert "is_fixed_patrol_payload" in used, "the scan reads the module's names"
     assert used & _TRUST_WRITERS == set()

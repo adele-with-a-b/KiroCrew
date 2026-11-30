@@ -14,7 +14,9 @@ ledger nobody read. Two pieces close the gap:
   stacked; a loop a person stopped is kept and the arm is refused with
   ``user-stopped``. A refusal is logged at WARNING and never fails the bind; the shutdown refusal a dispatch racing the gateway's teardown meets is logged at DEBUG instead.
   The loop is tagged ``default_patrol``: the conductor's own later
-  ``monitor_start`` replaces it rather than meeting a 409.
+  ``monitor_start`` replaces it rather than meeting a 409. A conductor that runs
+  its own loop is told so on every dispatch reply (:data:`OWN_LOOP_NOTE`), and
+  hands it back with one call (:func:`hand_back`).
 * :func:`has_active_patrol` -- read by ``work_ledger_read`` to flag each open
   item ``unpatrolled`` while the conductor holds no active ``work-ledger`` watch,
   so the next turn sees it.
@@ -164,6 +166,31 @@ NO_LEDGER_NOTE = (
     "session_read_message, or watches the one PR you wait on."
 )
 
+#: The one call that hands a session's own loop back to the gateway's default patrol
+#: (``dashboard/patrol_hand_back.py``), as the replies below spell it.
+HAND_BACK_CALL = "monitor_update with default_patrol=true"
+
+#: Rides a dispatch reply and the ``monitor_start`` reply while the loop reading the
+#: caller's ledger is one the caller armed itself. Such a loop is not the fixed patrol
+#: (:func:`is_fixed_patrol_payload`), so the remote-dispatch routes refuse ``crew=``
+#: on its wakes. The outcome line alone cannot say that: a bind answers
+#: ``patrol=existing (active-work-ledger)`` for the default patrol and for the
+#: caller's own loop alike.
+OWN_LOOP_NOTE = (
+    "The loop on your session is your own, not the gateway's default patrol, so "
+    "calls to a second computer's workers (crew=) are refused on its wakes. To get "
+    f"the default patrol back, call {HAND_BACK_CALL}."
+)
+
+#: Ends the hand-back reply. The owner-dispatch record is keyed by loop id and the
+#: default patrol armed by a hand-back is a new loop, so what its wakes may do waits
+#: on the same thing a first default patrol's wakes wait on.
+AFTER_HAND_BACK_NOTE = (
+    "Its wakes may call a second computer's workers (crew=) once the owner has sent "
+    "a turn in which you bind an item or open a session, where the operator allows "
+    "patrol wakes to."
+)
+
 #: Outcomes :func:`ensure_patrol` returns, surfaced on the bind reply as ``patrol``.
 ARMED = "armed"
 EXISTING = "existing"
@@ -175,7 +202,8 @@ def reply_line(resp: dict[str, Any]) -> str:
     """The patrol outcome a dispatch reply ends with, always present.
 
     A dispatch route answers ``patrol``, ``patrol_reason`` and, when no
-    work-ledger watch is active afterwards, ``patrol_note``. A reply missing
+    work-ledger watch is active afterwards or the active one is the caller's own
+    loop, ``patrol_note``. A reply missing
     ``patrol`` reads ``unknown`` with the arm-yourself note, so a dispatch never
     looks patrolled when nothing says it is.
     """
@@ -322,16 +350,80 @@ REASON_NO_LEDGER = "no-ledger"
 def patrol_note(
     state: Any, conductor_key: str, reason: str, *, has_ledger: bool = True
 ) -> str | None:
-    """The note a dispatch reply carries, or ``None`` when the caller is patrolled.
+    """The note a dispatch reply carries, or ``None`` when there is nothing to say.
 
-    With a ledger, patrolled means an active work-ledger watch. Without one, any
-    active loop is the patrol: it watches the session or PR the caller opened.
+    With a ledger, patrolled means an active work-ledger watch; when that watch is
+    the caller's own loop and not the default patrol, the reply says so
+    (:data:`OWN_LOOP_NOTE`). Without a ledger, any active loop is the patrol: it
+    watches the session or PR the caller opened.
     """
     if not has_ledger:
         return None if reason in (REASON_ACTIVE_LEDGER, REASON_ACTIVE_OTHER) else NO_LEDGER_NOTE
     if has_active_patrol(state, conductor_key):
-        return None
+        return OWN_LOOP_NOTE if runs_own_loop(state, conductor_key) else None
     return ARM_YOURSELF_NOTE
+
+
+def runs_own_loop(state: Any, conductor_key: str) -> bool:
+    """Whether the conductor's slot holds an ACTIVE loop that is not the default patrol.
+
+    The reading the fire path takes before it marks a wake as a patrol wake
+    (:func:`is_fixed_patrol_payload`), so the note and the refusal it explains cannot
+    disagree. No loop, a stopped loop and an unreadable store all read False.
+    """
+    _svc, loop, _slot = _loop_on(state, conductor_key)
+    if loop is None or getattr(loop, "active", False) is not True:
+        return False
+    return not is_fixed_patrol_payload(loop)
+
+
+def hand_back_refusal(state: Any, conductor_key: str, *, has_ledger: bool) -> str | None:
+    """Why a hand-back to the default patrol would arm nothing, or ``None``.
+
+    Read BEFORE the caller's own loop is removed, so a hand-back that cannot end
+    with the default patrol running leaves the loop it found. The reasons are the
+    ``REASON_*`` tokens :func:`ensure_patrol` answers for the same states.
+
+    A crew or crewmate (``member``) slot is refused here: the default patrol reaches
+    a crewmate's thread only through a dispatch route that attests its caller
+    (:func:`attested_caller_slot`), and a hand-back is not one.
+    """
+    from kiro_crew.autonudge import get_instance
+    from kiro_crew.autonudge_authz import _EXTERNAL_ARM_REFUSED_MODES, loop_hosting_refusal
+
+    if get_instance() is None:
+        return REASON_DISABLED
+    slot = nudge_slot_for(state, conductor_key)
+    if slot is None:
+        return REASON_CANNOT_HOST
+    if not has_ledger:
+        return REASON_NO_LEDGER
+    try:
+        current = state.get_slot(slot)
+    except Exception:  # noqa: BLE001 - a slot-table read must not fail the caller
+        current = None
+    if current is None:
+        # A channel session: no slot row to read, and no crew or member mode.
+        return None
+    if str(getattr(current, "mode", "") or "") in _EXTERNAL_ARM_REFUSED_MODES:
+        return REASON_OUTSIDE_ARM
+    if loop_hosting_refusal(current):
+        return REASON_CANNOT_HOST
+    return None
+
+
+async def hand_back(state: Any, conductor_key: str, *, has_ledger: bool) -> tuple[str, str]:
+    """Arm the default patrol for a session that handed its own loop back.
+
+    :func:`_ensure_patrol` and nothing more: the same fixed text, watch and bounds,
+    through the same authorizer, as an outside arm, create-only. It attests no
+    caller and writes NO owner-dispatch record, so a hand-back never decides what
+    the patrol's wakes may do; the two dispatch routes stay the only writers of
+    that record (:func:`ensure_patrol`).
+    """
+    return await _ensure_patrol(
+        state, conductor_key, has_ledger=has_ledger, source="patrol-hand-back"
+    )
 
 
 def _refusal_reason(state: Any, slot: str, status: object) -> str:

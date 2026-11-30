@@ -71,10 +71,15 @@ class _Svc:
             slot_key=kw["slot_key"],
             idle_secs=kw["idle_secs"],
             max_cycles=kw["max_cycles"],
-            monitor=None,
-            gate=kw.get("gate", False),
             watch=kw.get("watch", ""),
             active=True,
+            # What the default patrol is recognised by (``is_fixed_patrol_payload``).
+            message=kw.get("message", ""),
+            gate=kw.get("gate", False),
+            default_patrol=kw.get("default_patrol", False),
+            monitor=SimpleNamespace(
+                kind=kw.get("watch", ""), wake_instructions="", outcome=None, stopped_reason=""
+            ),
         )
         self.loops[kw["slot_key"]] = loop
         return loop
