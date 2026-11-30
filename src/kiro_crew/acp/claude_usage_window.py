@@ -13,8 +13,8 @@ session (read in 0.109.0 over Claude Code 2.1.331):
    which ignores the compaction window. A session whose saved usage totals hold
    such an id reports this one for the rest of its life.
 
-So a session that compacts at 300000 can report 1000000, and a meter and a
-compaction threshold that divide by it never reach their marks. The window the
+So a session that compacts at 300000 can report 1000000, and a meter that divides
+by it shows under a third of the real fill. The window the
 process runs with is never the larger of two numbers it reported, so the
 smallest ``size`` the session has reported for its current model is the one
 kept (``AcpPromptStats.context_window_reported_min``; dropped with the session
@@ -46,9 +46,10 @@ def usage_window(
     *size* as sent for every backend but Claude's. There: the smallest of *size*,
     the smallest ``size`` *stats*' session reported before (which this call
     updates) and *launch_window*, the window Crew started the session with (0 when
-    it gave none).
+    it gave none). A *size* under one token is returned as sent: no window is 0
+    tokens, and the callers divide by what this returns.
     """
-    if not is_claude_backend_name(backend):
+    if not is_claude_backend_name(backend) or int(size) == 0:
         return size
     held = stats.context_window_reported_min
     reported = min(held, int(size)) if held > 0 else int(size)
