@@ -169,9 +169,11 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     # the queued part alone; ``worker_idle_since`` is injected after it, the same way.
     "__init__": ("method", "30dd8962dca2"),
     "_acquire_mutation_lock": ("method+async", "34bd8c98b4d6"),
-    "_add_locked": ("method+async", "71d798975d9e"),
-    "_add_monitor_locked": ("method+async", "243682becc96"),
-    "_add_unserialized": ("method+async", "71d798975d9e"),
+    # The five add members take ``precondition``, a caller's check of the slot's row
+    # re-taken under the lock that writes, as ``update`` and ``remove`` take theirs.
+    "_add_locked": ("method+async", "7d65fd036a06"),
+    "_add_monitor_locked": ("method+async", "65cdc353c8e3"),
+    "_add_unserialized": ("method+async", "7d65fd036a06"),
     "_admit_mutation": ("method", "f52a8c13366d"),
     "_append_judge_labels": ("method", "05f9e694d3d7"),
     "_apply_monitor_budget_stop": ("method", "c05b26fec956"),
@@ -268,8 +270,8 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     "_write_quarantine_sidecar": ("method", "35d06f40fb45"),
     "_write_quarantine_sidecar_locked": ("method", "35d06f40fb45"),
     "_write_state": ("method", "b02c548f23ec"),
-    "add": ("method+async", "85b1ff9d88ec"),
-    "add_monitor": ("method+async", "2593800210c1"),
+    "add": ("method+async", "e226fbb0b9c2"),
+    "add_monitor": ("method+async", "2f78facae480"),
     "apply_monitor_probe": ("method+async", "7e318e77ec64"),
     "clear_terminal_monitor": ("method+async", "82db71923663"),
     "commit_monitor_replacement": ("method", "f7956b1e6531"),

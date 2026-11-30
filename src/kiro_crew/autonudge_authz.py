@@ -1096,6 +1096,11 @@ async def authorize_and_add_nudge(
     #: it admits nothing but the fixed default patrol on that caller's own member
     #: thread (``admits_member_default_patrol``).
     attested_caller_slot_key: str = "",
+    #: A wake's check of the slot's row, handed to the service's add unchanged and run
+    #: there under its lock (``mutations.add``). It admits nothing: every rule here
+    #: runs as before, and a refusal is the service's 409 conflict. ``None`` for every
+    #: caller but a wake's arm, and then the add's kwargs are what they were.
+    precondition: Callable[[Any], bool] | None = None,
 ) -> tuple[Any | None, str | None, int]:
     """Validate + authorize + arm a nudge loop; return ``(loop, error, status)``.
 
@@ -1603,6 +1608,8 @@ async def authorize_and_add_nudge(
                 # Conditional, like ``self_armed``: the contract tests compare this
                 # dict by equality, so every other caller's kwargs stay as they were.
                 add_kwargs["default_patrol"] = True
+            if precondition is not None:
+                add_kwargs["precondition"] = precondition
             loop = await svc.add(
                 **add_kwargs,
             )
@@ -1634,6 +1641,8 @@ async def authorize_and_add_nudge(
                 add_monitor_kwargs["expected_existing_config_generation"] = (
                     expected_existing_config_generation
                 )
+            if precondition is not None:
+                add_monitor_kwargs["precondition"] = precondition
             loop = await svc.add_monitor(
                 **add_monitor_kwargs,
             )

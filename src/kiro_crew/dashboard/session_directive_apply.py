@@ -57,6 +57,7 @@ from kiro_crew.dashboard.session_directive_apply_monitor import (
     _monitor_watch,
     _refuse_stale_wake_arm,
     _refuse_stale_wake_stop,
+    _WakeArmGuard,
 )
 from kiro_crew.dashboard.session_directive_apply_outcome import (
     _ARMING_DIRECTIVES,
@@ -291,7 +292,9 @@ async def apply_session_directive_outcome(
     # awake, so the re-arm or revision it issues from inside that cycle is its
     # own act -- with one exception, ``_refuse_stale_wake_arm``: a delivered
     # wake can outlive a person's Stop, and that stale turn must not create a
-    # replacement automation. Reviving a loop a person stopped needs a new user
+    # replacement automation. That check is lock-free and the arm awaits after it,
+    # so the arm carries it to the service's add as a ``_WakeArmGuard``, taken
+    # again under the lock that writes. Reviving a loop a person stopped needs a new user
     # request; a wake may revive a loop its own cycle cap or runtime budget
     # deactivated, by raising that bound (``_monitor_update``).
     # Everything else -- a cron injection, an app-driven turn, a
@@ -301,6 +304,8 @@ async def apply_session_directive_outcome(
     # ``reset_conversation`` admits a wake only through
     # ``_refuse_unvouched_wake_reset``.
     self_arm_ok = bool(producer_is_user_facing or producer_is_self_wake)
+    # A person's turn passes none: only a wake's arm is checked against its own loop.
+    wake_guard = _WakeArmGuard(producer_wake_loop_id) if producer_is_self_wake else None
     try:
         if producer_is_self_wake and kind in _ARMING_DIRECTIVES:
             _refuse_stale_wake_arm(session_key, producer_wake_loop_id)
@@ -321,6 +326,7 @@ async def apply_session_directive_outcome(
                 slot=slot,
                 self_arm_ok=self_arm_ok,
                 producer_is_channel=producer_is_channel,
+                wake_guard=wake_guard,
             )
         elif kind == "monitor_watch":
             result = await _monitor_watch(
@@ -330,12 +336,19 @@ async def apply_session_directive_outcome(
                 slot=slot,
                 self_arm_ok=self_arm_ok,
                 producer_is_channel=producer_is_channel,
+                wake_guard=wake_guard,
             )
         elif kind == "monitor_update" and args.get("default_patrol") is True:
             # The hand-back form: the session's own loop goes, the gateway's default
             # patrol comes back. Function-local, like every import here.
             from kiro_crew.dashboard import patrol_hand_back
 
+            if producer_is_self_wake and not producer_wake_loop_id:
+                # Every wake fence in the hand-back keys on the loop id, so a wake
+                # without one would run there as a person's turn.
+                raise _DirectiveDenied(
+                    patrol_hand_back.NOT_RESTORED + patrol_hand_back.WAKE_NAMES_NO_LOOP
+                )
             result = await patrol_hand_back.hand_back_default_patrol(
                 state,
                 slot,
@@ -492,6 +505,7 @@ from typing import TYPE_CHECKING  # noqa: E402
 
 if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and IDEs
     from kiro_crew.dashboard.session_directive_apply_monitor import (  # noqa: F401
+        _STALE_WAKE_ARM_REFUSALS,
         _STOP_NOT_APPLIED,
         _binding,
         _default_cycle_cap,
@@ -499,6 +513,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _keeps_stopped_loop,
         _no_loop_message,
         _own_loop_note,
+        _stale_wake_arm_refusal,
         _StaleWakeStopGuard,
         _stop_resolved_loop,
         _StopRefused,
