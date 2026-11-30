@@ -871,7 +871,8 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
     instead of the Auto it asked for, naming the ways back. One more on a codex
     session whose spec declares ``"tools": []``, which Crew enforces only at the
     permission request. One more on a session whose adapter release has a known
-    problem a newer release fixes (``KNOWN_LIMITATIONS``)."""
+    problem a newer release fixes (``KNOWN_LIMITATIONS``). One more on a session
+    that has a reasoning effort set for it and started without it, naming the level."""
     for name in (
         "steer_upgrade_notice",
         "agent_prompt_upgrade_notice",
@@ -882,6 +883,7 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
         "kiro_cli_model_notice",
         "mode_pinned_notice",
         "zero_tool_ban_notice",
+        "effort_unapplied_notice",
     ):
         notice = getattr(client, name, "")
         if not (isinstance(notice, str) and notice):
