@@ -49,7 +49,9 @@ type Place = {
  * frame in a floating layer: one step above that layer in the stacking order, and
  * just outside its top right corner, so it covers neither the link that was
  * clicked nor the layer's own controls. With no room above the layer it falls back
- * to the corner inside, where it is at least on top.
+ * to the corner inside, where it is at least on top: below the layer's header row
+ * when the layer marks one (`data-frame-link-chip-below`), so the header's own
+ * controls, such as its close button, stay pressable.
  */
 function placeOf(frame: HTMLIFrameElement, chipHeight: number = CHIP_HEIGHT): Place {
   const layer = layerOf(frame)
@@ -62,8 +64,10 @@ function placeOf(frame: HTMLIFrameElement, chipHeight: number = CHIP_HEIGHT): Pl
       zIndex: Math.min(layer.z + 1, MAX_Z),
     }
   }
+  const header = layer?.el.querySelector<HTMLElement>('[data-frame-link-chip-below]')
+  const inner = header ? header.getBoundingClientRect().bottom : rect.top
   return {
-    top: Math.max(8, Math.min(rect.top + 8, window.innerHeight - 48)),
+    top: Math.max(8, Math.min(inner + 8, window.innerHeight - 48)),
     right: keepRight(window.innerWidth - rect.right + 8),
     zIndex: layer ? Math.min(layer.z + 1, MAX_Z) : PAGE_Z,
   }
