@@ -1279,6 +1279,7 @@ _GUARDED_CONSTRUCT_HOMES: dict[str, tuple[str, ...]] = {
     r"\b\w*redact\w*\(": (
         _RUNNER_HOME,
         "dashboard/chat_turn/acp_recovery.py",
+        "dashboard/chat_turn/base_load_notice.py",
         "dashboard/chat_turn/builtin_tools_notice.py",
         "dashboard/chat_turn/deny_chokepoints.py",
         "dashboard/chat_turn/drained_rows.py",

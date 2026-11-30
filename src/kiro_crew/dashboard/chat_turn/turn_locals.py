@@ -147,6 +147,8 @@ class _ChatTurn:
     # The last mid-turn context reading broadcast, as (used, window), and when.
     _live_context_reading: "tuple[int, int] | None"
     _live_context_at: "float"
+    # Whether this turn already judged its conversation's first reading (``base_load_notice``).
+    _base_load_judged: "bool"
     _crew_log_actor: "str"
     _crew_log_error: "str"
     _crew_log_sid: "str"
@@ -460,6 +462,7 @@ class _ChatTurn:
         # No mid-turn context reading sent yet (``turn_stats._broadcast_live_context``).
         self._live_context_reading = None
         self._live_context_at = float("-inf")
+        self._base_load_judged = False
         self._drained_subagent_notices = []
         self._held_harness_notices = []
         self._held_harness_notices_dropped = 0
