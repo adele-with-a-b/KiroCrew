@@ -210,6 +210,25 @@ of those two reasons (off a reading that still said running) records `manual` in
 place of the stand-down reason, so the loop stays stopped; every other reason in
 `_KEPT_STOP_REASONS` is kept under such a pause.
 
+A conductor whose only turns were its patrol's wakes gets no such turn, so a
+stood-down DEFAULT patrol also comes back without one
+(`patrol_standdown_retry`, run from the reconciler's beat after its own pass).
+It restarts only a loop stopped for one of the two failure reasons that still
+carries the fixed default patrol byte for byte (`is_fixed_patrol_payload`), and
+only while its ledger has open items, read at the moment of the restart; an
+unreadable ledger restarts nothing. A person's pause (which records `manual`
+even over a stand-down), a spent cap or runtime budget, a finished subject, and
+every loop an agent wrote or revised are left stopped. The restart is the same
+`update(active=True)` under the stand-down precondition, so the row keeps its
+id; no loop is armed and no trust record is written. It does not spin while the
+outage lasts: the first restart waits `RETRY_BASE_SECS` (900) after the
+stand-down is first seen, each stand-down after a restart doubles the wait up to
+`RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
+one short of the threshold that stopped it, so one failed cycle stops it again
+instead of five. A turn that lands clears the streak and the wait starts over at
+the base. The schedule is in memory: after a gateway restart a patrol read back
+stood down waits the base again.
+
 A `work-ledger` watch has its own quiet floor while no worker has reported.
 Every gated loop is delivered anyway after `_MAX_QUIET_STREAK` (10) quiet
 ticks. For this kind that turn is the goal-conductor skill's active check of
