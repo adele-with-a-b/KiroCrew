@@ -168,9 +168,8 @@ def _base_load_notice(used: int, window: int, files: list[tuple[str, int]]) -> s
     return (
         f"ℹ This chat started with {used:,} of its {window:,} tokens already used, before "
         f"any work. This folder's instruction {'file' if one else 'files'} {listed} "
-        f"{'is' if one else 'are'} part of every turn's context, and compacting cannot "
-        "free that space, so the chat will soon run out of room. To fix it, open the "
-        f"chat outside this folder, or shorten {'that file' if one else 'those files'}."
+        f"{'is' if one else 'are'} loaded on every turn. If this chat runs short of room, "
+        f"open it outside this folder, or shorten {'that file' if one else 'those files'}."
     )
 
 
@@ -190,10 +189,9 @@ async def _notice_base_load(turn: "_ChatTurn") -> None:
     gets it. The first measured pair the turn reads (``context_used_tokens`` and
     ``context_window_tokens``, what the live meter reads on each event) is judged once
     (``_base_load_judged``) against the threshold the turn-end compaction check uses
-    (``effective_autocompact_pct``): a conversation that starts there gets no room back
-    from compacting, which keeps the folder's instructions. A resumed conversation, or a
-    first prompt that replays earlier turns, starts with more than its instructions,
-    so it is not judged. The row shows only when the files the harness loads can hold
+    (``effective_autocompact_pct``); compacting keeps the folder's instructions. A resumed
+    conversation, or a first prompt that replays earlier turns, starts with more than its
+    instructions, so it is not judged. The row shows only when the files the harness loads can hold
     what sits above the threshold (``_files_behind``): a large first message is freed
     by compacting. The read waits as long as the sibling spec notice's does
     (``_SPEC_NOTICE_TIMEOUT_SECS``). The row is held while a reply segment is open, like

@@ -23,9 +23,9 @@ _KIRO, _CLAUDE, _CODEX = "acp", "claude_code", "codex"
 
 _LOADED_NOTICE = (
     "ℹ This chat started with 266,664 of its 300,000 tokens already used, before any "
-    "work. This folder's instruction file AGENTS.md (481,155 bytes) is part of every "
-    "turn's context, and compacting cannot free that space, so the chat will soon run "
-    "out of room. To fix it, open the chat outside this folder, or shorten that file."
+    "work. This folder's instruction file AGENTS.md (481,155 bytes) is loaded on every "
+    "turn. If this chat runs short of room, open it outside this folder, or shorten "
+    "that file."
 )
 
 
@@ -91,6 +91,12 @@ def _turn(
         _held_harness_notices=[],
         _held_harness_notices_dropped=0,
     )
+
+
+@pytest.fixture(autouse=True)
+def _own_kiro_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # kiro-cli's user-level settings, which decide inheritance, come from KIRO_HOME.
+    monkeypatch.setenv("KIRO_HOME", str(tmp_path))
 
 
 @pytest.fixture
@@ -331,6 +337,20 @@ async def test_a_file_that_holds_what_sits_over_the_threshold_is_named(rows, tmp
 
 
 @pytest.mark.asyncio
+async def test_a_large_file_beside_a_bigger_first_message_claims_nothing_compacting_frees(
+    rows, loaded_folder
+):
+    # About 200,000 of the 266,664 tokens are the paste, which compacting frees. The file
+    # still holds what sits over the threshold, so the row shows, and claims nothing.
+    turn = _turn(_provider(loaded_folder, _LOADED), blocks={"your_message": 800_000})
+
+    await chat_runner._notice_base_load(turn)
+
+    assert len(rows) == 1
+    assert "compact" not in rows[0] and "run out" not in rows[0]
+
+
+@pytest.mark.asyncio
 async def test_a_claude_memory_file_that_only_imports_counts_the_imported_one(rows, tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "rules.md").write_bytes(b"y" * _FILE_BYTES)
@@ -339,7 +359,7 @@ async def test_a_claude_memory_file_that_only_imports_counts_the_imported_one(ro
     await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED, label=_CLAUDE)))
 
     assert len(rows) == 1
-    assert "instruction file docs/rules.md (481,155 bytes) is part" in rows[0]
+    assert "instruction file docs/rules.md (481,155 bytes) is loaded" in rows[0]
 
 
 @pytest.mark.asyncio
@@ -354,9 +374,9 @@ async def test_each_file_is_named_once_with_its_size(rows, loaded_folder):
     assert len(rows) == 1
     assert (
         "instruction files AGENTS.md (481,155 bytes) and .claude/CLAUDE.md (2,048 bytes) "
-        "are part of every turn's context" in rows[0]
+        "are loaded on every turn. If this chat runs short of room, open it outside this "
+        "folder, or shorten those files." in rows[0]
     )
-    assert rows[0].endswith("or shorten those files.")
 
 
 # ── a real dashboard turn ─────────────────────────────────────────────────────
