@@ -131,6 +131,7 @@ class TestTheOwnersOwnPickComesBack:
             assert not _old_dir(home).exists()
             store = home / kept_grants.KEPT_GRANTS_LEAF
             assert not (store / kept_trust_carry.CARRY_LEAF).exists()
+            assert not (store / kept_trust_carry.READ_LEAF).exists()
             assert (store / kept_trust_carry.MARK_FILE).is_file()
         finally:
             await _settle(state)
@@ -289,11 +290,18 @@ class TestOneShot:
 
         with patch("kiro_crew.sel.sel") as audit:
             second = await _start(home)
-        assert second.get_slot(KEY)._trust is False
-        assert second._notification_log == []
-        assert not _old_dir(home).exists()
-        [line] = _carry_audits(audit, "removed_unread")
-        assert (line["outcome"], line["resources"]) == ("disabled", "reason:already_carried")
+        try:
+            assert second.get_slot(KEY)._trust is False
+            # Never silence: it may be what a start that died, or a step back to the
+            # earlier build, left of the person's own picks.
+            assert len(_failure_notes(second)) == 1
+            assert not _old_dir(home).exists()
+            [line] = _carry_audits(audit, "removed_unread")
+            assert (line["outcome"], line["resources"]) == ("disabled", "reason:already_started")
+            # Said once: nothing is owed to the start after it.
+            assert not (home / kept_grants.KEPT_GRANTS_LEAF / kept_trust_carry.NOTE_FILE).exists()
+        finally:
+            await _settle(second)
 
     @pytest.mark.asyncio
     async def test_a_mark_that_cannot_be_written_restores_nothing_and_says_so(
@@ -311,21 +319,251 @@ class TestOneShot:
             await _settle(state)
 
     @pytest.mark.asyncio
-    async def test_an_old_directory_left_inside_the_store_is_removed_unread(
+    async def test_an_old_directory_a_start_began_to_read_is_removed_unread(
         self, home: Path
     ) -> None:
-        # A start that died between the move and the restore left it there.
+        # A start that died between its read and the end of the restore left it there.
         first = await _start(home)
         await _settle(first)
         _plant(home, _entry(KEY, "trust"))
         store = home / kept_grants.KEPT_GRANTS_LEAF
-        os.rename(_old_dir(home), store / kept_trust_carry.CARRY_LEAF)
+        os.rename(_old_dir(home), store / kept_trust_carry.READ_LEAF)
 
         state = await _start(home)
         try:
             assert state.get_slot(KEY)._trust is False
             assert len(_failure_notes(state)) == 1
-            assert not (store / kept_trust_carry.CARRY_LEAF).exists()
+            assert not (store / kept_trust_carry.READ_LEAF).exists()
+        finally:
+            await _settle(state)
+
+
+def _start_without_the_dashboard() -> None:
+    """A new process image that starts agents with no dashboard: only the gate runs."""
+    kept_trust_carry._reset_for_tests()
+    kept_grants._reset_for_tests()
+    kept_trust_carry.gate()
+
+
+def _store(home: Path) -> Path:
+    return home / kept_grants.KEPT_GRANTS_LEAF
+
+
+class TestTheGateRunsBeforeAnyAgent:
+    """No start of this build leaves the old directory where an agent can write it."""
+
+    @pytest.mark.asyncio
+    async def test_a_record_planted_after_a_start_without_the_dashboard_is_never_read(
+        self, home: Path
+    ) -> None:
+        _start_without_the_dashboard()
+        assert (_store(home) / kept_trust_carry.MARK_FILE).is_file()
+        # An agent of that start writes the old directory, as the earlier build would.
+        _plant(home, _entry(KEY, "trust"))
+
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not _old_dir(home).exists()
+        finally:
+            await _settle(state)
+
+    @pytest.mark.asyncio
+    async def test_the_persons_picks_moved_in_by_such_a_start_come_back_at_the_next_one(
+        self, home: Path
+    ) -> None:
+        _open_second_chat(home)
+        _plant(home, _entry(KEY, "trust"))
+        _start_without_the_dashboard()
+        assert not _old_dir(home).exists()
+        assert (_store(home) / kept_trust_carry.CARRY_LEAF).is_dir()
+        # An agent of that start plants a pick for another chat.
+        _plant(home, _entry(OTHER, "trust"))
+
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is True
+            assert state.get_slot(OTHER)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not _old_dir(home).exists()
+        finally:
+            await _settle(state)
+
+    @pytest.mark.asyncio
+    async def test_a_stop_the_person_chose_between_those_starts_ends_the_moved_modes(
+        self, home: Path
+    ) -> None:
+        _plant(home, _entry(KEY, "trust"))
+        _start_without_the_dashboard()
+        assert kept_grants.mark_user_stop("cli")
+        # The next start has no dashboard either, and uses the stop's mark up.
+        _start_without_the_dashboard()
+        assert kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+
+        state = await _start(home)
+        assert state.get_slot(KEY)._trust is False
+        assert state._notification_log == []
+        assert not (_store(home) / kept_trust_carry.CARRY_LEAF).exists()
+
+    @pytest.mark.asyncio
+    async def test_a_start_whose_mark_failed_still_stops_the_next_start_reading(
+        self, home: Path
+    ) -> None:
+        with patch("kiro_crew.kept_trust_carry.atomic_write", side_effect=OSError("disk full")):
+            first = await _start(home)
+        assert _failure_notes(first) == []
+        _plant(home, _entry(KEY, "trust"))
+
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not _old_dir(home).exists()
+        finally:
+            await _settle(state)
+
+    @pytest.mark.asyncio
+    async def test_a_mark_whose_sync_the_disk_refuses_carries_nothing(self, home: Path) -> None:
+        def refuse(path, *, best_effort: bool = False) -> None:
+            if not best_effort:
+                raise OSError(5, "Input/output error")
+
+        _plant(home, _entry(KEY, "trust"))
+        with patch("kiro_crew.kept_trust_carry.fsync_dir", side_effect=refuse):
+            state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not _old_dir(home).exists()
+            assert not (_store(home) / kept_trust_carry.CARRY_LEAF).exists()
+        finally:
+            await _settle(state)
+
+    def test_every_agent_session_spawn_passes_the_gate(self, home: Path) -> None:
+        from types import SimpleNamespace
+
+        from kiro_crew.acp import client_spawn_env
+
+        class _Stop(Exception):
+            pass
+
+        _plant(home, _entry(KEY, "trust"))
+        kept_trust_carry._reset_for_tests()
+        with patch.object(client_spawn_env, "ensure_directory", side_effect=_Stop):
+            with pytest.raises(_Stop):
+                client_spawn_env._prepare_spawn_workspace(SimpleNamespace(_work_dir=home / "w"))
+        # Marked and moved before the session's first step.
+        assert (_store(home) / kept_trust_carry.MARK_FILE).is_file()
+        assert not _old_dir(home).exists()
+
+    def test_the_gateway_and_the_agent_commands_pass_the_gate_first(self) -> None:
+        import inspect
+
+        from kiro_crew import cli
+
+        source = inspect.getsource(cli.main)
+        call = "kept_trust_carry.gate()"
+        # The gateway: under its single-instance lock, before its loop starts.
+        locked = source.index("_gw_lock = GatewayLock(")
+        started = source.index("asyncio.run(_gateway(")
+        assert locked < source.index(call, locked) < started
+        # chat, run, consolidate and eval: before the first agent work of the command.
+        jailed = source.index("_jail_reexec_gate(args.command")
+        guard = source.rindex("if args.command in _JAILED_COMMANDS:", 0, jailed)
+        assert guard < source.index(call, guard) < jailed
+
+
+class TestAStartThatDiesSaysSoAtTheNextOne:
+    @pytest.mark.asyncio
+    async def test_the_old_directory_stays_until_the_restore_has_returned(self, home: Path) -> None:
+        _plant(home, _entry(KEY, "trust"))
+        with patch(
+            "kiro_crew.dashboard.chat_trust_restart.restore_or_report",
+            side_effect=RuntimeError("the start died here"),
+        ):
+            try:
+                await _start(home)
+            except Exception:  # noqa: BLE001 - the start is meant to die
+                pass
+        assert (_store(home) / kept_trust_carry.READ_LEAF).is_dir()
+
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not (_store(home) / kept_trust_carry.READ_LEAF).exists()
+        finally:
+            await _settle(state)
+
+    @pytest.mark.asyncio
+    async def test_it_stays_while_the_signed_record_does_not_hold_the_carried_chat(
+        self, home: Path
+    ) -> None:
+        _plant(home, _entry(KEY, "trust"))
+        with patch("kiro_crew.kept_grants.write_record"), patch("kiro_crew.sel.sel") as audit:
+            first = await _start(home)
+        try:
+            assert first.get_slot(KEY)._trust is True
+            assert (_store(home) / kept_trust_carry.READ_LEAF).is_dir()
+            [line] = _carry_audits(audit, "not_retired")
+            assert line["resources"] == "reason:record_not_written"
+        finally:
+            await _settle(first)
+
+    @pytest.mark.asyncio
+    async def test_a_home_with_no_picks_gets_no_note_at_its_second_start(self, home: Path) -> None:
+        # The earlier build always left its directory, empty when no chat held a mode.
+        _old_dir(home).mkdir(mode=0o700)
+        first = await _start(home)
+        assert first._notification_log == []
+        assert sorted(p.name for p in _store(home).iterdir()) == [kept_trust_carry.MARK_FILE]
+
+        second = await _start(home)
+        assert second._notification_log == []
+
+
+class TestADirectoryOrFileSwappedIn:
+    @requires_symlinks
+    @pytest.mark.asyncio
+    async def test_a_link_put_in_its_place_after_the_check_is_refused(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _plant(home, _entry(KEY, "trust"))
+        planted = home / "planted"
+        planted.mkdir(mode=0o700)
+        (planted / "chats.json").write_text(
+            json.dumps({"version": 2, "chats": [_entry(KEY)]}), encoding="utf-8"
+        )
+        (planted / "chats.json").chmod(0o600)
+        real_rename = os.rename
+
+        def swap_then_rename(src, dst, *args, **kwargs):
+            if Path(src) == _old_dir(home) and Path(dst).name == kept_trust_carry.CARRY_LEAF:
+                real_rename(src, home / "aside")
+                os.symlink(planted, src)
+            return real_rename(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(os, "rename", swap_then_rename)
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
+            assert not (_store(home) / kept_trust_carry.CARRY_LEAF).is_symlink()
+            assert not (_store(home) / kept_trust_carry.READ_LEAF).is_symlink()
+        finally:
+            await _settle(state)
+
+    @pytest.mark.skipif(not hasattr(os, "link"), reason="no hard links here")
+    @pytest.mark.asyncio
+    async def test_a_record_with_a_second_name_is_refused(self, home: Path) -> None:
+        record = _plant(home, _entry(KEY, "trust"))
+        os.link(record, home / "second-name.json")
+
+        state = await _start(home)
+        try:
+            assert state.get_slot(KEY)._trust is False
+            assert len(_failure_notes(state)) == 1
         finally:
             await _settle(state)
 
