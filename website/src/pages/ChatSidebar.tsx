@@ -126,6 +126,14 @@ import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
 export { SIDEBAR_MIN, SIDEBAR_MAX } from './chat/sidebarWidth'
+// A crew's chat list on an address that cannot embed its pane
+// (components/RemoteCrewChatList) draws this list's own rows and starts a chat
+// the way this list does: it takes the owners' names from here.
+export { useSessionCreate } from './chat-sidebar/create'
+export { CrewOfflineContext, crewBadgeLabel } from './chat-sidebar/CrewGroups'
+export { peerRowView, type RowShell } from './chat-sidebar/rows'
+export { SessionRow } from './chat-sidebar/SessionRow'
+export type { Slot } from './chat-sidebar/types'
 
 /**
  * The Sessions sidebar: composes the owners under ./chat-sidebar/ (state, projections,
