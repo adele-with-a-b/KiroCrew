@@ -262,10 +262,15 @@ export class FrameHost {
     const token = this.cancelShow(frame)
     const asked = extra?.trigger === 'click' || extra?.trigger === 'tap'
     if (asked) frame.clickPendingUntil = performance.now() + READY_TIMEOUT_MS
+    // A hover's show ends a click's note: the card is no longer that click's.
+    // A pinned card's show is its step, which keeps it.
+    else if (!frame.pinned) this.clickPins.delete(frame)
+    // Set before the wait, so a move of the label meanwhile (`moveAnchor`) is
+    // where the card is placed and what the show says.
+    frame.anchor = anchor
     const ok = await frame.ready
     if (this.showTokens.get(frame) === token) frame.clickPendingUntil = 0
     if (!ok || !frame.el.isConnected || this.showTokens.get(frame) !== token) return false
-    frame.anchor = anchor
     frame.toldPlacement = null
     if (!frame.overlay) {
       frame.moved = false
@@ -286,8 +291,17 @@ export class FrameHost {
     const trigger = extra?.trigger ? { trigger: extra.trigger } : {}
     frame.toldPlacement = frame.overlay ? null : frame.placement
     const placement = frame.toldPlacement ? { placement: frame.toldPlacement } : {}
-    this.post(frame, { type: 'show', invocation: frame.invocation, ...link, rect: anchor, theme: this.opts.theme(), ...(modifiers ? { modifiers } : {}), ...trigger, ...placement })
+    this.post(frame, { type: 'show', invocation: frame.invocation, ...link, rect: frame.anchor ?? anchor, theme: this.opts.theme(), ...(modifiers ? { modifiers } : {}), ...trigger, ...placement })
     return true
+  }
+
+  /** The label of the provider's latest show moved before its card opened (a
+   *  click kept through a scroll that moves it, `LinkPreviewLayer`): the card
+   *  opens beside where the label is now, a show still waiting for its frame
+   *  included. A card on screen, or an overlay, is left where it is. */
+  moveAnchor(key: string, anchor: AnchorRect): void {
+    const frame = this.hover.get(key)
+    if (frame && !frame.visible && !frame.overlay) frame.anchor = anchor
   }
 
   leave(key: string): void {

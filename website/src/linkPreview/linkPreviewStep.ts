@@ -80,7 +80,7 @@ const rectOf = (el: HTMLElement): AnchorRect => {
 
 /** Whether `el` is wholly inside the box of every scroller it is in (the same
  *  scrollers `scrollRangeToCenter` moves) and the window. */
-function wholeInView(el: HTMLElement): boolean {
+export function wholeInView(el: HTMLElement): boolean {
   const r = el.getBoundingClientRect()
   if (r.top < 0 || r.bottom > window.innerHeight) return false
   for (let p = el.parentElement; p; p = p.parentElement) {

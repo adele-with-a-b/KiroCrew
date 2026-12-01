@@ -5286,8 +5286,11 @@ The boundary:
   earlier hover names the earlier show and the dashboard drops it. Dismissal
   (leave, Escape, blur, or a scroll that moves a hovered link before its card is
   open; a click's or tap's show is kept through such a scroll in card mode for
-  `READY_TIMEOUT_MS` from the click, never for an overlay) retires the current
-  invocation too, and a ready card
+  `READY_TIMEOUT_MS` from the click, never once its frame is an overlay (after
+  its first `regions`), and its card opens beside the link where the scroll put
+  it (`moveAnchor`); a link the scroll took out of view ends it there, and past
+  that timeout with no card up the next scroll that moves the link ends it)
+  retires the current invocation too, and a ready card
   that was not yet visible is still sent `hide`, so a late `open` never shows a
   dismissed card. A card's `openPanelTab`, `openSessionControl` and `jump` need `hasGesture` on its
   frame (live activation, focus in that iframe), with one exception: a show the
@@ -5301,8 +5304,8 @@ The boundary:
   the next show clear it (`cancelShow`), and so does `pin { pinned: true }`,
   which takes the frame out of their reach. A card pinned while that grant still
   names its show, which then asks `answering` `enter` while pinned, is the mode's
-  pin (`clickPins`): when the app unpins it, with no `leave` or dismissal of its
-  provider since and no newer hover frame of that provider, it goes back to the
+  pin (`clickPins`): when the app unpins it, with no `leave`, dismissal or hover
+  show of its provider since and no newer hover frame of that provider, it goes back to the
   hover slot as the clicked card again, noted again for a second mode ask: a
   scroll leaves it, whether or not it moves its link, and it closes as a clicked
   card. Any other unpinned card stays detached and goes on the next scroll.
