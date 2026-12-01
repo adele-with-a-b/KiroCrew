@@ -286,6 +286,19 @@ describe('FrameHost: a clicked card the app pinned for the answering mode', () =
     expect(sentTo(frame.el).some((m) => m.type === 'hide')).toBe(false)
   })
 
+  it('back in the hover, a second mode ask on the same card counts as the first', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    pin(frame, true)
+    enter(frame)
+    pin(frame, false)
+    pin(frame, true)
+    enter(frame)
+    pin(frame, false)
+    expect(host.isShown(KEY)).toBe(true)
+    expect(host.hasUnpinnedDetached()).toBe(false)
+  })
+
   const asBefore: [string, (frame: PreviewFrame) => Promise<void>][] = [
     ['the person pinned and unpinned it: no mode was asked', async (f) => { await showOpen(f, 'click'); pin(f, true) }],
     ['a hover showed it', async (f) => { await showOpen(f, 'hover'); pin(f, true); enter(f) }],

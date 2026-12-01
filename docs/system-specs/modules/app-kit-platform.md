@@ -5285,7 +5285,8 @@ The boundary:
   invocation (there are no card controls on `ctx`), so a late completion for an
   earlier hover names the earlier show and the dashboard drops it. Dismissal
   (leave, Escape, blur, or a scroll that moves a hovered link before its card is
-  open; a click's or tap's show is kept through such a scroll) retires the current
+  open; a click's or tap's show is kept through such a scroll in card mode for
+  `READY_TIMEOUT_MS` from the click, never for an overlay) retires the current
   invocation too, and a ready card
   that was not yet visible is still sent `hide`, so a late `open` never shows a
   dismissed card. A card's `openPanelTab`, `openSessionControl` and `jump` need `hasGesture` on its
@@ -5302,8 +5303,9 @@ The boundary:
   names its show, which then asks `answering` `enter` while pinned, is the mode's
   pin (`clickPins`): when the app unpins it, with no `leave` or dismissal of its
   provider since and no newer hover frame of that provider, it goes back to the
-  hover slot as the clicked card again, so a scroll that leaves its link in place
-  leaves it. Any other unpinned card stays detached and goes on the next scroll.
+  hover slot as the clicked card again, noted again for a second mode ask: a
+  scroll leaves it, whether or not it moves its link, and it closes as a clicked
+  card. Any other unpinned card stays detached and goes on the next scroll.
   Hover shows get none, `jump` and the link bridge keep the
   gesture rule, and every scope check (own tab, chat on screen, `sessionKey`)
   still runs. The bound counts from the show, which on a cold frame waits for

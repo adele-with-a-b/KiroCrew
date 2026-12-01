@@ -7,7 +7,7 @@ import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { hasTextPatterns, resetTextPatternsForTest, setTextPatternWorkerFactoryForTest } from './textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from './textPatternScan'
 import { readFrameMessage } from './linkPreviewProtocol'
-import { CLICK_GRANT_MS } from './linkPreviewFrames'
+import { CLICK_GRANT_MS, READY_TIMEOUT_MS } from './linkPreviewFrames'
 import { onLinkPreviewNav, type LinkPreviewNav } from './linkPreviewNav'
 import { setAnswersPage } from './answering/answersPage'
 import { framesIn, fromFrame, installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
@@ -692,6 +692,44 @@ describe('link-preview cards: a clicked card and a scroll', () => {
     fromFrame(frame, 'open')
     expect(frame.style.visibility).toBe('visible')
     expect(closes(frame)).toEqual(['leave', 'hide:click'])
+  })
+
+  it('a clicked overlay that drew a window is told the scroll that moves its span, as before', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    fromFrame(frame, 'regions', { rects: [{ left: 0, top: 0, width: 100, height: 100 }] })
+    scrollChat(span)
+    expect(closes(frame)).toEqual(['hide:scroll'])
+  })
+
+  /** A hover on a second span, `[R5]`, past its delay: what every frame was shown. */
+  async function hoverAnother() {
+    const { container } = render(<MarkdownRenderer textPreviews content="and [R5] too" previewSlot={SLOT} messageTs={TS} previewMid={MID} />)
+    await settle()
+    fireEvent.pointerOver(container.querySelector('[data-link-preview-text]') as HTMLElement)
+    await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    return framesIn().flatMap((f) => shows(f).map((m) => `${m.trigger}:${m.text}`))
+  }
+
+  it('a click no card came for by the ready timeout ends on a scroll that moves its span: hover works again', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    expect(shows(frame).map((m) => m.trigger)).toEqual(['click'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS) })
+    scrollChat(span)
+    expect(await hoverAnother()).toContain('hover:[R5]')
+  })
+
+  it('a clicked overlay whose window the app closed ends on a scroll that moves its span: hover works again', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    fromFrame(frame, 'regions', { rects: [{ left: 0, top: 0, width: 100, height: 100 }] })
+    fromFrame(frame, 'regions', { rects: [] })
+    scrollChat(span)
+    expect(await hoverAnother()).toContain('hover:[R5]')
   })
 
   for (const [when, wait] of [['still in its delay', 0], ['waiting for its frame', 400]] as const) {

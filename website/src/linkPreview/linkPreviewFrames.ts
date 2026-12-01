@@ -199,9 +199,10 @@ export class FrameHost {
   private readonly showTokens = new Map<PreviewFrame, number>()
   /** A card's step still settling, by frame: ending it answers it `replaced`. */
   private readonly steps = new Map<PreviewFrame, () => void>()
-  /** Cards pinned during their click's or tap's show, while that click is still
-   *  the latest of their provider (no `leave` or dismissal since): true once the
-   *  card asked for the answering mode while pinned, so the pin was the mode's. */
+  /** Cards pinned during their click's or tap's show, or back in the hover from
+   *  such a pin, while that click is still the latest of their provider (no
+   *  `leave` or dismissal since): true once the card asked for the answering
+   *  mode while pinned, so the pin was the mode's. */
   private readonly clickPins = new Map<PreviewFrame, boolean>()
 
   constructor(opts: FrameHostOptions, root: HTMLElement = document.body) {
@@ -342,6 +343,11 @@ export class FrameHost {
   drawsNoRegions(key: string): boolean {
     const frame = this.hover.get(key)
     return Boolean(frame?.overlay && !frame.regions.length)
+  }
+
+  /** The provider's hover frame is an overlay: it draws its own windows. */
+  isOverlay(key: string): boolean {
+    return Boolean(this.hover.get(key)?.overlay)
   }
 
   /** The provider's card-mode hover card is on screen. */
@@ -825,11 +831,13 @@ export class FrameHost {
           // answering mode, and unpins it now the mode was refused or ended: it is
           // that click's card again, not one of an earlier hover, unless a newer
           // hover or click of its provider holds the slot. A card the person
-          // pinned and unpinned asked for no mode and stays detached.
+          // pinned and unpinned asked for no mode and stays detached. Back, it is
+          // noted again, so a second mode ask on it counts as the first did.
           const at = this.detached.indexOf(frame)
           if (forMode && at >= 0 && !this.hover.has(frame.key)) {
             this.detached.splice(at, 1)
             this.hover.set(frame.key, frame)
+            this.clickPins.set(frame, false)
             this.changed()
           }
         }

@@ -1472,7 +1472,10 @@ Two ways to draw:
   it is, and the module gets `leave` on the first pointer move outside the card
   and the link. A scroll that moves the link before a hover's card is open (its
   show still in the hover delay, or its frame still loading) cancels that show;
-  a show a click or tap made is not cancelled.
+  a show a click or tap made is not cancelled while its card is on its way: in
+  card mode, and for up to 10 s from the click (the frame's ready timeout). A
+  click whose card is not open by then ends on such a scroll, and an overlay is
+  told `hide('scroll')` as before.
 - **Overlay mode**, for a provider that keeps windows of its own (pinned cards, a
   dock, a settings dialog). Its first `ctx.setRegions` makes the frame cover the
   viewport, clipped to the rects it reports; outside them the page stays
@@ -1740,7 +1743,9 @@ open the app's card:
   refused or ends is the clicked card again, unless another span was hovered or
   clicked, or the card dismissed, meanwhile: it stays on a scroll and closes as
   above. A card pinned and unpinned without asking for the mode closes on the next
-  scroll, as before. A hover card behaves as before. On touch, where nothing hovers, a tap on the span calls it
+  scroll, as before, and so does one pinned after its click's open grant was spent
+  (it opened a tab or a session control first). A card back from a sent answer
+  stays too: send `card.close()` then if it is done. A hover card behaves as before. On touch, where nothing hovers, a tap on the span calls it
   at once, and the card stays until the next tap (on the span again, or anywhere
   else in the dashboard), which closes it the same way; a tap on a link
   still follows the link. The span carries no owner: the host re-derives it from the
