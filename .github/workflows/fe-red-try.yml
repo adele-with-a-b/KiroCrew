@@ -1,0 +1,129 @@
+# Throwaway. Lives only on the branch ci/move-0.14.0-fe and is never merged.
+# Runs vitest on the frontend test files that were red on the measuring branch, so a
+# fix can be tried in minutes. Installs the frontend the way the Frontend Tests job
+# of ci.yml does (checkout, node 24, npm ci in website/).
+name: fe-red-try
+
+on:
+  push:
+    branches: ["ci/move-0.14.0-fe"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fe-red-try-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  # The release the fork's difference is measured against (the diff-scoped i18n gates read it).
+  I18N_BASE_REF: 648afb54173c4e2bd8f066bb548ce274b27c9e0b
+
+jobs:
+  red:
+    name: Red files (vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the base commit
+        run: git fetch --depth=1 origin "$I18N_BASE_REF"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests (the red files only)
+        working-directory: website
+        env:
+          DEBUG_PRINT_LIMIT: "3000"
+        run: |
+          npx vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/fe-red.json" \
+            src/components/commandPalette/settingsKeywords.test.ts \
+            src/components/crew/CrewApprovalCards.test.tsx \
+            src/components/crew/MateWorkerPrompts.test.tsx \
+            src/i18n/contextSidecar.test.ts \
+            src/i18n/deadKeys.test.ts \
+            src/i18n/style/bnStyle.test.ts \
+            src/i18n/style/deStyle.test.ts \
+            src/i18n/style/frStyle.test.ts \
+            src/i18n/style/hiStyle.test.ts \
+            src/i18n/style/koStyle.test.ts \
+            src/i18n/style/ptStyle.test.ts \
+            src/i18n/style/ruStyle.test.ts \
+            src/i18n/style/zhStyle.test.ts \
+            src/pages/AppDetailPage.owners.test.tsx \
+            src/pages/chat/command-center/ConductorModeCrewPanel.run.test.tsx \
+            src/pages/chat/page/crewModeSwitch.test.tsx \
+            src/test/AppDetailPageCoverage.test.tsx \
+            src/test/ChatPage.pageOwners.test.ts \
+            src/test/ChatSidebar.needsYouGroup.test.tsx \
+            src/test/ChatSidebar.ownerComposition.test.ts \
+            src/test/ChatSidebar.rowMemo.test.tsx \
+            src/test/TurnBlock.jumpReveal.test.tsx \
+            src/test/appSessionKeys.messageBox.test.tsx \
+            src/test/appSessionKeys.test.tsx \
+            src/test/editorOpenerParity.test.ts \
+            src/test/escapeListeners.inventory.test.ts \
+            src/test/reasoningBurst.contract.test.tsx \
+            src/test/slotLastTs.readers.test.ts \
+            src/test/statusRowsGo.test.ts \
+            src/test/streamNoopSetState.test.tsx
+      - name: Red list (one block per failed test)
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            let red = 0, files = 0;
+            for (const f of r.testResults) {
+              const bad = f.assertionResults.filter((a) => a.status === "failed");
+              if (!bad.length && f.status !== "failed") continue;
+              files++;
+              console.log("=== " + f.name.replace(/^.*\/website\//, "") + " (" + bad.length + " red)" + (f.message ? " :: " + f.message.slice(0, 600) : ""));
+              for (const a of bad) {
+                red++;
+                console.log("--- " + a.fullName);
+                console.log((a.failureMessages || []).join("\n").slice(0, 1800));
+              }
+            }
+            console.log("TOTAL red tests: " + red + " in " + files + " files; passed " + r.numPassedTests + "; failed " + r.numFailedTests);
+          ' "$RUNNER_TEMP/fe-red.json"
+      - name: Keep the result file
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fe-red-json
+          path: ${{ runner.temp }}/fe-red.json
+          retention-days: 3
+
+  gates:
+    name: Type check and i18n check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the base commit
+        run: git fetch --depth=1 origin "$I18N_BASE_REF"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci --no-audit --no-fund
+      - name: Type check
+        working-directory: website
+        run: npx tsc -p tsconfig.app.json
+      - name: i18n check
+        if: always()
+        working-directory: website
+        run: npm run i18n:check
+      - name: Lint
+        if: always()
+        working-directory: website
+        run: npm run lint
