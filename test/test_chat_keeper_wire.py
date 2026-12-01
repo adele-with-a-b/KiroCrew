@@ -354,3 +354,29 @@ def test_a_finished_tool_call_is_forgotten_and_the_cache_is_bounded(monkeypatch)
         and "C9" in keeper.tool_calls
         and "C0" not in keeper.tool_calls
     )
+
+
+def test_the_welcome_counts_the_open_requests_by_method_and_carries_no_payload() -> None:
+    # What the adopting gateway logs of a running chat: method names and counts.
+    keeper = _keeper()
+    secret = "a private file path in a chat"
+    keeper._track_stdout(
+        1, _line({"id": 7, "method": "session/request_permission", "params": {"t": secret}})
+    )
+    keeper._track_stdout(2, _line({"id": 8, "method": "session/request_permission"}))
+    keeper._track_stdout(3, _line({"id": 9, "method": "fs/read_text_file", "params": [secret]}))
+    keeper._track_stdout(4, _line({"id": 10, "method": "m" * 65}))
+    body = keeper.state()
+    assert body["open_agent_methods"] == {
+        "session/request_permission": 2,
+        "fs/read_text_file": 1,
+        "?": 1,
+    }
+    state = AttachState.from_json(body)
+    assert state.open_agent_methods == body["open_agent_methods"]
+    assert secret not in json.dumps(state.open_agent_methods)
+    # A welcome's names are judged at the gateway too; an older keeper sends none.
+    odd = {**body, "open_agent_methods": {"has a space": 1, "ok/name": True, "fs/x": 2}}
+    assert AttachState.from_json(odd).open_agent_methods == {"fs/x": 2}
+    del body["open_agent_methods"]
+    assert AttachState.from_json(body).open_agent_methods == {}

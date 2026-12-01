@@ -23,8 +23,9 @@ off, is ended here, so no second adapter runs its session. Design:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from kiro_crew.chat_keeper.records import KeeperRecord
@@ -306,12 +307,45 @@ async def _start_once(
     from kiro_crew.dashboard import restart_receipt
 
     # Before the watch, so the receipt row lands above the continuing turn's rows.
-    await restart_receipt.note_kept(state, slot, getattr(_keeper_of(provider), "state", None))
+    attach = getattr(_keeper_of(provider), "state", None)
+    await restart_receipt.note_kept(state, slot, attach)
+    if attach is not None and restart_receipt.turn_ran_on(slot, attach):
+        _say_adopted_turn(record, attach, client)
     _watch_agent_turns(state, slot, provider, cfg)
     kick = getattr(client, "_maybe_start_idle_reader", None)
     if callable(kick):
         kick()
     return True
+
+
+@contextlib.contextmanager
+def _info_reaches_log(named: logging.Logger) -> Iterator[None]:
+    """Let *named*'s INFO records through while inside: the gateway log keeps WARNING."""
+    level = named.level
+    if not named.isEnabledFor(logging.INFO):
+        named.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        named.setLevel(level)
+
+
+def _say_adopted_turn(record: KeeperRecord, attach: Any, client: Any) -> None:
+    """Log what the adopt knows of a chat whose turn ran on: counts, ids and names only."""
+    methods = getattr(attach, "open_agent_methods", None) or {}
+    ack = int(getattr(attach, "last_ack", 0))
+    with _info_reaches_log(logger):
+        logger.info(
+            "chat keeper %s: adopted %s with its turn running: detach ack at seq %d, "
+            "%d line(s) after it, %d open agent request(s) (%s), tool call known open: %s",
+            record.instance,
+            record.session_key,
+            ack,
+            int(getattr(attach, "seq", ack)) - ack,
+            int(getattr(attach, "open_agent_requests", 0)),
+            ", ".join(f"{name} x{count}" for name, count in sorted(methods.items())) or "-",
+            "yes" if getattr(client, "_tool_dispatched", False) is True else "no",
+        )
 
 
 async def _start_here(
@@ -335,26 +369,23 @@ async def _start_here(
     # default; its words are kept here so a start that did not attach names them.
     said = _StartReasons()
     start_logger = logging.getLogger("kiro_crew.dashboard.chat_runner")
-    level = start_logger.level
     start_logger.addHandler(said)
-    if not start_logger.isEnabledFor(logging.INFO):
-        start_logger.setLevel(logging.INFO)
     try:
-        await _eager_spawn(
-            state,
-            slot,
-            allow_resume=allow_resume,
-            start_priority=StartPriority.FOREGROUND,
-            on_ended=lambda exc: failures.append(exc) if exc is not None else None,
-            debounce=0.0,
-        )
+        with _info_reaches_log(start_logger):
+            await _eager_spawn(
+                state,
+                slot,
+                allow_resume=allow_resume,
+                start_priority=StartPriority.FOREGROUND,
+                on_ended=lambda exc: failures.append(exc) if exc is not None else None,
+                debounce=0.0,
+            )
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         failures.append(exc)
     finally:
         start_logger.removeHandler(said)
-        start_logger.setLevel(level)
     session_key = effective_session_key(slot)
     provider = state.sessions.get_provider(session_key)
     if not _serves(provider, record) and keeper.holder_of(record.instance) is not None:

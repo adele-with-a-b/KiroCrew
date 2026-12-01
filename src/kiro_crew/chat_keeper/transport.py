@@ -17,6 +17,7 @@ import collections
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import time
@@ -71,6 +72,21 @@ def _gap_count(value: object) -> int:
     return value
 
 
+#: A method name the log may show: an ACP protocol name, or the keeper's "?".
+_METHOD_NAME = re.compile(r"\?|[A-Za-z0-9_./-]{1,64}")
+
+
+def _method_counts(value: object) -> dict[str, int]:
+    """The open requests counted by method, protocol-shaped names only; {} when absent."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        name: count
+        for name, count in list(value.items())[:16]
+        if isinstance(name, str) and _METHOD_NAME.fullmatch(name) and _gap_count(count) > 0
+    }
+
+
 @dataclass(frozen=True)
 class AttachState:
     """The keeper's own report, sent inside its authenticated welcome."""
@@ -94,6 +110,8 @@ class AttachState:
     #: Open permission requests that waited through that gap, and the longest wait.
     permission_waits: int = 0
     permission_wait_secs: float = 0.0
+    #: The open requests counted by method; empty from a keeper too old to say.
+    open_agent_methods: dict[str, int] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, body: object) -> "AttachState":
@@ -122,6 +140,7 @@ class AttachState:
                 seq=int(body["seq"]),
                 gap=bool(body["gap"]),
                 open_agent_requests=int(body["open_agent_requests"]),
+                open_agent_methods=_method_counts(body.get("open_agent_methods")),
                 session_answers={str(k): str(v) for k, v in dict(answers).items()},
                 session_updates={
                     str(sid): {str(k): str(v) for k, v in dict(kinds).items()}

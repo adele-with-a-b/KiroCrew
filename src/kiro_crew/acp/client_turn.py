@@ -20,10 +20,10 @@ Instance fields written: ``_active_run_id``, ``_active_tool_calls``,
 ``_tool_call_tool_name``, ``_tool_call_unclassified``, ``_tool_dispatched``, ``_turn_done``,
 ``last_prompt_stats``.
 
-Instance fields read: ``_agent_accepts_image``, ``_batch_window``, ``_buffer``,
-``_copilot_ambiguous_mcp_calls``, ``_copilot_unmatched_titles``, ``_engine_fallback``,
-``_last_activity``, ``_liveness_oracle``, ``_permission_gate_events``, ``_pid``,
-``_process``, ``_sel_settled_tool_calls``, ``_sent_images``, ``_session_id``,
+Instance fields read: ``_agent_accepts_image``, ``_agent_turn_serial``, ``_batch_window``,
+``_buffer``, ``_copilot_ambiguous_mcp_calls``, ``_copilot_unmatched_titles``,
+``_engine_fallback``, ``_last_activity``, ``_liveness_oracle``, ``_permission_gate_events``,
+``_pid``, ``_process``, ``_sel_settled_tool_calls``, ``_sent_images``, ``_session_id``,
 ``_session_key``, ``_steer_turn``, ``_turn_lock``.
 """
 
@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, AsyncGenerator, AsyncIterator, Callable
 from kiro_crew import steer_refusal
 from kiro_crew.acp import (
     batch_guard,
+    client_keeper,
     disposed_session,
     harness_notices,
     launch_tuning,
@@ -412,6 +413,15 @@ async def _prompt_loop(
         self._codex_compaction_pending = False
         deadline = time.monotonic() + timeout
         consecutive_empty = 0
+        # The first turn read on a session adopted from its chat keeper: the replay
+        # started it, so this gateway may have seen neither its text nor its tool
+        # call, and a silence no cutoff below applies to is said once.
+        adopted_turn = (
+            req_id == _AGENT_STARTED_REQUEST_ID
+            and self._agent_turn_serial == 1
+            and client_keeper.adopted(self)
+        )
+        silence_said = False
         last_data_ts = time.monotonic()
         # Consumer park accounting (mirrors AcpSessionHandle._dispatch_events):
         # the interval between this generator's yield and its resume is
@@ -609,6 +619,27 @@ async def _prompt_loop(
                                 evidence,
                             )
                             return
+                if (
+                    adopted_turn
+                    and not silence_said
+                    and not self._stale_eligible
+                    and not self._tool_dispatched
+                    and self._compaction_failed_at is None
+                    and time.monotonic() - last_seen > _STALE_TURN_TIMEOUT
+                ):
+                    # Log only. The liveness oracle is not consulted: a sample would
+                    # move the baseline the stale cutoff reads if text streams later.
+                    silence_said = True
+                    logger.warning(
+                        "Adopted turn for req %d on session %s made no step for %.0fs and "
+                        "no cutoff applies: %d text chunk(s) since the adopt, no tool call "
+                        "known open, liveness not consulted, agent process %s",
+                        req_id,
+                        self._session_key,
+                        time.monotonic() - last_seen,
+                        self.last_prompt_stats.text_chunks,
+                        "alive" if self._is_process_alive() else "gone",
+                    )
                 # Tool-stall watchdog: a tool was dispatched but NOTHING has
                 # come back (no result, no progress, no permission) for the
                 # stall window.  This is the silent-hang case where

@@ -666,6 +666,7 @@ class Keeper:
             "seq": self.seq,
             "gap": self.gap,
             "open_agent_requests": len(self.open_agent_requests),
+            "open_agent_methods": self._open_methods(),
             "session_answers": {
                 sid: line.decode("utf-8", "replace") for sid, line in self.session_answers.items()
             },
@@ -675,6 +676,18 @@ class Keeper:
             },
             **self._gap_report(),
         }
+
+    def _open_methods(self) -> dict[str, int]:
+        """The open adapter requests counted by method, for the adopting gateway's log.
+
+        Bounded so the welcome stays small: 16 names at most, and a name past 64
+        characters counts as "?".
+        """
+        counts: collections.Counter[str] = collections.Counter()
+        for _, line in self.open_agent_requests.values():
+            method = (_parse_line(line) or {}).get("method")
+            counts[method if isinstance(method, str) and len(method) <= 64 else "?"] += 1
+        return dict(counts.most_common(16))
 
     def _gap_report(self) -> dict[str, Any]:
         """How long no gateway was attached, and the turn and approvals that went on in it.

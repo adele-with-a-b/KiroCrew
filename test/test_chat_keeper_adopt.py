@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import logging
 import weakref
 from types import SimpleNamespace
 from typing import Any
@@ -1178,3 +1179,68 @@ async def test_the_pass_disarms_the_prefetch_ttl_the_holding_start_arms_last(mon
     await await_until(asyncio.ensure_future(asyncio.wait({ttl})), what="the TTL's cancel")
     assert ttl.cancelled(), "the TTL the page armed after registering is cancelled"
     assert armed == {}, "and the chat is no unclaimed pre-warm"
+
+
+class _GatewayLog(logging.Handler):
+    """Stands for the gateway log's file handler: no level of its own, on ``kiro_crew``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(record)
+
+
+async def _adopt_logging(monkeypatch, attach: AttachState) -> list[logging.LogRecord]:
+    """Adopt one kept chat whose keeper reported *attach*; what reached the gateway log."""
+    from kiro_crew.dashboard import chat_keeper_adopt, chat_runner
+
+    holder = _Start()
+    holder._process = _Process(attach)
+    provider = SimpleNamespace(_client=holder)
+    monkeypatch.setattr(chat_runner, "_armed_prefetches", {})
+    monkeypatch.setattr(chat_runner, "effective_session_key", lambda slot: "dashboard:chat-1")
+    monkeypatch.setattr(chat_runner, "_watch_agent_turns", lambda *a: None)
+    state = SimpleNamespace(sessions=SimpleNamespace(get_provider=lambda key: provider))
+    slot = SimpleNamespace(running=False, _eager_spawn_task=None, _prefetch_ttl_task=None)
+    gate = logging.getLogger("kiro_crew")
+    log = _GatewayLog()
+    level = gate.level
+    gate.setLevel(logging.WARNING)  # what a gateway keeps by default
+    gate.addHandler(log)
+    try:
+        assert await chat_keeper_adopt._adopt_one(state, slot, SimpleNamespace(), _record())
+    finally:
+        gate.removeHandler(log)
+        gate.setLevel(level)
+    assert chat_keeper_adopt.logger.level == logging.NOTSET, "the raise is undone"
+    return [line for line in log.lines if line.name == chat_keeper_adopt.logger.name]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_adopted_with_its_turn_running_says_what_the_adopt_knows(
+    monkeypatch,
+) -> None:
+    secret = "a chat title or a message"
+    attach = _state(
+        detached_secs=4.0,
+        turn_at_detach=True,
+        open_agent_requests=3,
+        open_agent_methods={"session/request_permission": 2, "fs/read_text_file": 1, secret: 1},
+    )
+    lines = await _adopt_logging(monkeypatch, attach)
+    assert [line.levelno for line in lines] == [logging.INFO]
+    text = lines[0].getMessage()
+    assert text == (
+        "chat keeper abc123def456: adopted dashboard:chat-1 with its turn running: detach "
+        "ack at seq 3, 6 line(s) after it, 3 open agent request(s) (fs/read_text_file x1, "
+        "session/request_permission x2), tool call known open: no"
+    )
+    assert secret not in text and SID not in text and "plan" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_chat_adopted_idle_logs_no_adopt_state(monkeypatch) -> None:
+    attach = _state(detached_secs=4.0, turn_at_detach=False, last_ack=9)
+    assert await _adopt_logging(monkeypatch, attach) == []
