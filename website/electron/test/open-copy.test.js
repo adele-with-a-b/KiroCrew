@@ -152,6 +152,7 @@ test("a refresh tag, a base, a script and a frame break-out in the page all stay
   try {
     const page = "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=file:///ws/mock.html\">"
       + "<base href=\"https://example.invalid/\" target=\"_top\">"
+      // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- a hostile page as test data, never rendered
       + "<p title=\"a&quot;b\">x</p>\"></iframe><script>parent.location='https://example.invalid/'</script>"
       + "<iframe srcdoc=\"&lt;script&gt;\"></iframe>";
     assert.deepStrictEqual(await openCopy(h.deps, "a&b.html", Buffer.from(page)), { ok: true });

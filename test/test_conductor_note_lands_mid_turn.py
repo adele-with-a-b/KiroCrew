@@ -69,9 +69,9 @@ HELD = {2, 4, 5, 6}
 
 
 @pytest.fixture(autouse=True)
-def _peer_steers_on(monkeypatch):
+def _peer_steers_on(_floor_monkeypatch):
     """The live case: claude takes another session's steer only with the key on."""
-    monkeypatch.setattr(
+    _floor_monkeypatch.setattr(
         cd.live, "snapshot", lambda: MagicMock(agent=MagicMock(peer_steer_loss_recovery=True))
     )
 

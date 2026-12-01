@@ -16,7 +16,7 @@ The failures are faked frames with made-up names. Reuses the two-conductor fixtu
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -77,7 +77,7 @@ def a_second_per_stamp(monkeypatch):
     here the clock says so, whichever second the host is in. It starts at the host's
     own second, so no report reads as stale.
     """
-    start = datetime.now().astimezone().replace(microsecond=0)
+    start = datetime.now(timezone.utc).astimezone().replace(microsecond=0)
     ticks = iter(range(100_000))
 
     def _tick() -> str:

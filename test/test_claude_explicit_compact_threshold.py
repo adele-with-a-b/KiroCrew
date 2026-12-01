@@ -49,10 +49,10 @@ def cfg() -> KiroCrewConfig:
 
 
 @pytest.fixture(autouse=True)
-def _claude_branch(monkeypatch) -> None:
+def _claude_branch(_floor_monkeypatch) -> None:
     """Route the doubles through the claude branch of ``_compact_session``, as a real
     claude ``AcpProvider`` is routed."""
-    monkeypatch.setattr("kiro_crew.session._is_claude_backend", lambda p: True)
+    _floor_monkeypatch.setattr("kiro_crew.session._is_claude_backend", lambda p: True)
 
 
 class _Claude:

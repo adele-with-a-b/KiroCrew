@@ -48,8 +48,8 @@ _STREAK_FIELD = {
 
 
 @pytest.fixture(autouse=True)
-def _enable(monkeypatch):
-    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+def _enable(_floor_monkeypatch):
+    _floor_monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
 
 
 @pytest.fixture(autouse=True)

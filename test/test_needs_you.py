@@ -24,8 +24,8 @@ def _stamp(at: float) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _frozen(monkeypatch: pytest.MonkeyPatch) -> None:
-    ManualClock(NOW).install(monkeypatch, slot_projection)
+def _frozen(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
+    ManualClock(NOW).install(_floor_monkeypatch, slot_projection)
 
 
 @pytest.fixture
@@ -314,13 +314,14 @@ def test_a_long_row_before_the_reply_keeps_the_summary_memoized():
         _reply("[Q1a] Keep the log?", NOW - 60),
     )
     context = slot_row_memo.RowMemoContext(redaction=("stamp",), links=None)
-    token = slot_row_memo.ROW_MEMO.set(context)
+    previous = slot_row_memo.ROW_MEMO.get()
+    slot_row_memo.ROW_MEMO.set(context)
     try:
         assert slot.to_dict()["needs_you"]["kinds"] == ["labelled"]
         assert slot._row_summary_memo is not None
         assert slot.to_dict()["needs_you"]["kinds"] == ["labelled"]
     finally:
-        slot_row_memo.ROW_MEMO.reset(token)
+        slot_row_memo.ROW_MEMO.set(previous)
     assert context.counts["summary_hit"] == 1
 
 

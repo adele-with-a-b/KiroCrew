@@ -137,9 +137,9 @@ _INIT = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "agen
 
 
 @pytest.fixture(autouse=True)
-def _a_keeper_process(monkeypatch):
+def _a_keeper_process(_floor_monkeypatch):
     # The stand-in process stands for a KeeperProcess wherever the module asks.
-    monkeypatch.setattr(client_keeper, "keeper_process", lambda client: client._process)
+    _floor_monkeypatch.setattr(client_keeper, "keeper_process", lambda client: client._process)
 
 
 @pytest.mark.asyncio
@@ -831,8 +831,8 @@ def _one_keeper(monkeypatch, attach: Any) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
-def _no_holds(monkeypatch):
-    monkeypatch.setattr(client_keeper, "_HOLDS", {})
+def _no_holds(_floor_monkeypatch):
+    _floor_monkeypatch.setattr(client_keeper, "_HOLDS", {})
 
 
 @pytest.mark.asyncio

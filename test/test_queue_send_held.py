@@ -560,11 +560,12 @@ def _boot_chain(tmp_path, monkeypatch, gated: tuple[str, ...]):
 
 
 async def _boot_drain(slot, state) -> bool:
-    token = cr._RESTORED_DRAIN_IDS.set({slot.key: frozenset({"r1", "r2"})})
+    previous = cr._RESTORED_DRAIN_IDS.get()
+    cr._RESTORED_DRAIN_IDS.set({slot.key: frozenset({"r1", "r2"})})
     try:
         return await cr._start_next_queued_turn(state, slot)
     finally:
-        cr._RESTORED_DRAIN_IDS.reset(token)
+        cr._RESTORED_DRAIN_IDS.set(previous)
 
 
 async def _finish(task) -> None:

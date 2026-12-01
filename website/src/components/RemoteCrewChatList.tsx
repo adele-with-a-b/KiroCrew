@@ -115,7 +115,7 @@ export default function RemoteCrewChatList({ instance, id, name }: {
     defaultAgent: '', installedAgents: [], memoryRows: [], tagById: {}, paletteColors, boost, boostFor,
     recentTintCount: 0, showUnreadDot: false, manualReorderOff: true,
     dragInFlight: false, activeDraggedKey: null, activeDraggedPinnedIndex: -1, activeDraggedDrawnIndex: -1,
-    manualSort: false, guideOnRowControl: false,
+    manualSort: false, guideOnRowControl: undefined,
   }), [gatewayConnected, isMobile, compactSessionCards, colorMode, paletteColors, boost, boostFor])
   const crewWindow = useCrewWindow()
   const scope = `crew:${id}`

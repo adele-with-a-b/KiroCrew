@@ -94,9 +94,9 @@ def _turn(
 
 
 @pytest.fixture(autouse=True)
-def _own_kiro_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _own_kiro_home(_floor_monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # kiro-cli's user-level settings, which decide inheritance, come from KIRO_HOME.
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path))
+    _floor_monkeypatch.setenv("KIRO_HOME", str(tmp_path))
 
 
 @pytest.fixture

@@ -41,6 +41,7 @@ beforeEach(() => {
   mode = new AnsweringMode({
     granted: (key) => granted.has(key),
     appTitle: (key) => (key === KEY ? 'Answer Cards' : 'Other'),
+    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- a test's own frame in jsdom
     post: (frame, msg) => frame.el.contentWindow?.postMessage({ [APP_FRAME_TAG]: 1, ...msg }, '*'),
   })
   stop = mode.start()
