@@ -163,6 +163,7 @@ async def _record_conductor_write(
     attested_caller: str = "",
     code_channel: bool = False,
     caller_sk: str = "",
+    dispatch_turn: Any = None,
 ) -> web.Response:
     """Probe, commit and record one conductor-owned write on *key*'s board.
 
@@ -490,7 +491,7 @@ async def _record_conductor_write(
             # person's stop, and a refusal does not undo the bind
             # (``conductor_patrol`` module docstring).
             patrol, reason = await conductor_patrol.ensure_patrol(
-                state, key, attested_caller=attested_caller
+                state, key, attested_caller=attested_caller, turn=dispatch_turn
             )
             payload["patrol"] = patrol
             payload["patrol_reason"] = reason
@@ -538,6 +539,9 @@ async def api_work_ledger_record(request: web.Request) -> web.Response:
     if refusal is not None:
         return refusal
     assert key is not None
+    # The turn this write came in on, read before the body and the store are: a
+    # bind's owner-dispatch record is written for that turn or not at all.
+    dispatch_turn = conductor_patrol.dispatching_turn(request.app["state"], key)
 
     body, bad = await _json_object(request)
     if bad is not None:
@@ -600,6 +604,7 @@ async def api_work_ledger_record(request: web.Request) -> web.Response:
         caller_sk=request.headers.get("X-Session-Key", ""),
         dispatch=dispatch,
         attested_caller=attested,
+        dispatch_turn=dispatch_turn,
     )
     if action == "decide" and resp.status == 200:
         resp = await _forward_remote_decide(state, key, cleaned, resp)

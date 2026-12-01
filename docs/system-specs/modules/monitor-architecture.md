@@ -183,8 +183,9 @@ calls to a second computer's workers (`crew=`) are refused on its wakes, and
 `monitor_update` with `default_patrol=true` gets the default back. The note also
 says what that call does not do: it restores the patrol and grants its wakes
 nothing, because `_record_owner_dispatch` first writes the owner-dispatch record
-for a loop only on a turn the owner sent that binds an item or opens a session
-under it, and never on a crewmate's thread. The same
+for a loop only on a turn the owner sent that binds an item, opens a session (here
+or on another crew) or makes another `crew=` call under it, and never on a
+crewmate's thread. The same
 sentence closes the `monitor_start` tool reply for a `work-ledger` watch, unless
 it would push the directive past its size cap: the tool then leaves it out, so a
 request that fits is never refused for it. It also closes the
@@ -277,8 +278,11 @@ runs on this session now"). When nothing was removed and the loop that runs is
 the one the hand-back read, resumed while the arm waited, the reply says "Your
 loop (...) was resumed and runs now" under the revision wording, since it runs
 as before. The
-hand-back writes no trust record. The owner-dispatch record is keyed by loop id
-and its only writers are the two dispatch routes, so the new patrol's wakes are
+hand-back writes no trust record and carries none over. The owner-dispatch record
+is keyed by loop id and its only writers are the dispatch routes (a bind, a create
+here or on another crew, and a `crew=` call an owner's turn made); only their
+`ensure_patrol` moves a grant to the loop that replaces a system-stopped fixed
+patrol ([session-control](session-control.md), rule 8). So the new patrol's wakes are
 admitted to `crew=` once the conductor next binds an item or opens a session in
 a turn the owner sent; the reply says so
 (`conductor_patrol.AFTER_HAND_BACK_NOTE`). The tests that hold "no trust record"

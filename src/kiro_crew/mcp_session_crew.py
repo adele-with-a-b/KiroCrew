@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from kiro_crew import mcp_model_wait, steer_refusal
+from kiro_crew.conductor_patrol import reply_line
 from kiro_crew.mcp_tools.dashboard_client import DashboardError
 from kiro_crew.mcp_tools.table import ToolContext
 from kiro_crew.platform import redact_via_context as redact
@@ -215,6 +216,8 @@ def run_crew_create(args: dict[str, Any], ctx: ToolContext) -> str:
         f"\U0001f195 Opened `{resp.get('target')}`{title} {_on(resp)}{agent}. It is empty "
         f"and waiting in that crew's sidebar group.{note} Pass crew and this key as "
         "target to session_send, session_read_message, session_stop and session_close."
+        # The patrol outcome every dispatch reply ends with, as a local create's does.
+        + reply_line(resp)
     )
 
 

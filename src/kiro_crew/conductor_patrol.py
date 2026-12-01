@@ -468,9 +468,9 @@ async def hand_back(
 
     :func:`_ensure_patrol` and nothing more: the same fixed text, watch and bounds,
     through the same authorizer, as an outside arm, create-only. It attests no
-    caller and writes NO owner-dispatch record, so a hand-back never decides what
-    the patrol's wakes may do; the two dispatch routes stay the only writers of
-    that record (:func:`ensure_patrol`). *precondition* is a wake's check of the
+    caller, writes NO owner-dispatch record and carries none over, so a hand-back
+    never decides what the patrol's wakes may do; the dispatch routes stay the only
+    writers of that record (:func:`ensure_patrol`, :func:`record_crew_call`). *precondition* is a wake's check of the
     slot's row, handed to the service's add (``authorize_and_add_nudge``).
     """
     return await _ensure_patrol(
@@ -496,6 +496,35 @@ def _refusal_reason(state: Any, slot: str, status: object) -> str:
     return REASON_ARM_FAILED
 
 
+#: ``turn`` of :func:`ensure_patrol` and :func:`record_crew_call` when the caller took
+#: no reading at its entry: the record is judged on the slot's turn at the write.
+_TURN_AT_WRITE: Any = object()
+
+
+def dispatching_turn(state: Any, conductor_key: str) -> Any:
+    """The running turn a dispatch request came in on, when it may write the record.
+
+    A dispatch route reads this at its entry, before its first long await, and hands
+    it to :func:`ensure_patrol` or :func:`record_crew_call`. The record is then
+    written only when that same turn is still the slot's running turn at the write
+    and still holds its mark, so a request that outlives its turn (a turn the person
+    stopped, with the tool call still in flight) never borrows the mark of the turn
+    that came after it. ``None`` when the turn holds neither the owner's mark nor the
+    patrol mark, or cannot be read: no record. Never raises.
+    """
+    try:
+        slot = nudge_slot_for(state, conductor_key)
+        current = state.get_slot(slot) if slot is not None else None
+    except Exception:  # noqa: BLE001 - an unreadable turn writes no record
+        return None
+    if current is None or (
+        getattr(current, "_turn_owner_sent", False) is not True
+        and getattr(current, "_turn_patrol_wake", False) is not True
+    ):
+        return None
+    return (current, getattr(current, "task", None))
+
+
 async def ensure_patrol(
     state: Any,
     conductor_key: str,
@@ -503,19 +532,31 @@ async def ensure_patrol(
     has_ledger: bool = True,
     source: str = "work-ledger-bind",
     attested_caller: str = "",
+    turn: Any = _TURN_AT_WRITE,
 ) -> tuple[str, str]:
     """:func:`_ensure_patrol`, then the owner-dispatch record for that patrol.
+
+    The one arm every dispatch route runs: a ledger bind, a local create, and a
+    create on another crew (``remote_dispatch_routes``). A fixed patrol the system
+    stopped is replaced with its owner-dispatch grant carried to the new loop
+    (*carry_grant*), so the grant lasts as long as the patrol does and not only
+    until the gateway next re-arms it.
 
     A dispatch answered ``autonudge-starting`` with a ledger is remembered, so
     :func:`arm_owed_patrols` arms it once the loop service is published.
     """
     outcome, reason = await _ensure_patrol(
-        state, conductor_key, has_ledger=has_ledger, source=source, attested_caller=attested_caller
+        state,
+        conductor_key,
+        has_ledger=has_ledger,
+        source=source,
+        attested_caller=attested_caller,
+        carry_grant=True,
     )
     if reason == REASON_STARTING and has_ledger:
         _owe_patrol(state, conductor_key, source, attested_caller)
     if outcome in (ARMED, EXISTING):
-        await _record_owner_dispatch(state, conductor_key)
+        await _record_owner_dispatch(state, conductor_key, turn)
     return outcome, reason
 
 
@@ -592,15 +633,33 @@ async def arm_owed_patrols(state: Any) -> list[tuple[str, str, str]]:
     return armed
 
 
-async def _record_owner_dispatch(state: Any, conductor_key: str) -> None:
+async def record_crew_call(state: Any, conductor_key: str, turn: Any = _TURN_AT_WRITE) -> None:
+    """The owner-dispatch record for a ``crew=`` call that reached another crew.
+
+    :func:`_record_owner_dispatch` and nothing more, for the verbs that are no
+    dispatch (a read, a send, a stop, a close): the owner sent the turn and the
+    conductor drove another crew in it, which is the fact a create states. It arms
+    no patrol, so a chat with none, or with a loop that is not the active fixed
+    patrol, gets no record. Never raises.
+    """
+    await _record_owner_dispatch(state, conductor_key, turn)
+
+
+async def _record_owner_dispatch(
+    state: Any, conductor_key: str, turn: Any = _TURN_AT_WRITE
+) -> None:
     """Note in the trust record that the owner dispatched under this slot's patrol.
 
     Only when the dispatching turn is one the owner sent, or a patrol wake that
     record already admitted, and only for an active loop that carries exactly the
     fixed patrol. The record is what the loop fire reads before it lets a wake use
     ``crew=`` (``work_ledger.remote_dispatch_patrol_wake``); the loop store alone
-    is agent-writable and proves nothing. Never raises: no record is no grant.
+    is agent-writable and proves nothing. *turn* is the route's reading of
+    :func:`dispatching_turn`: the write then also needs that turn to be the one
+    still running. Never raises: no record is no grant.
     """
+    if turn is None:
+        return
     try:
         _svc, loop, slot = _loop_on(state, conductor_key)
         if loop is None or slot is None or getattr(loop, "active", False) is not True:
@@ -612,6 +671,11 @@ async def _record_owner_dispatch(state: Any, conductor_key: str) -> None:
             getattr(current, "_turn_owner_sent", False) is not True
             and getattr(current, "_turn_patrol_wake", False) is not True
         ):
+            return
+        if turn is not _TURN_AT_WRITE and (
+            current is not turn[0] or getattr(current, "task", None) is not turn[1]
+        ):
+            # Another turn runs on the slot now: its mark is not the dispatch's.
             return
         from kiro_crew import autonudge_selfarm
 
@@ -628,6 +692,7 @@ async def _ensure_patrol(
     source: str = "work-ledger-bind",
     attested_caller: str = "",
     precondition: Callable[[Any], bool] | None = None,
+    carry_grant: bool = False,
 ) -> tuple[str, str]:
     """Leave the conductor's slot with a work-ledger patrol, or say why not.
 
@@ -649,6 +714,11 @@ async def _ensure_patrol(
     *attested_caller* is what :func:`attested_caller_slot` answered for the
     dispatch request, or "". It lets a crewmate's own thread take this patrol;
     any other slot ignores it.
+
+    *carry_grant* (a dispatch route's arm only) names the replaced row to the
+    authorizer when that row still carries the fixed patrol and the trust record
+    holds an owner-dispatch grant for it. The authorizer then moves the grant
+    under the record's lock; the read here only decides whether to ask.
 
     Never raises: every failure is logged and answered as an outcome, because
     the dispatch that called this has already committed.
@@ -684,6 +754,14 @@ async def _ensure_patrol(
                 )
                 return REFUSED, REASON_USER_STOPPED
             rearm = True
+        carry_from = ""
+        if rearm and carry_grant and is_fixed_patrol_payload(loop):
+            from kiro_crew import autonudge_selfarm
+
+            if await asyncio.to_thread(
+                autonudge_selfarm.is_recorded_owner_patrol, str(loop.id), slot
+            ):
+                carry_from = str(loop.id)
         from kiro_crew.autonudge import is_channel_key
         from kiro_crew.autonudge_authz import authorize_and_add_nudge
         from kiro_crew.autonudge_service.model import SERVICE_SHUTTING_DOWN_MESSAGE
@@ -719,6 +797,7 @@ async def _ensure_patrol(
                 else MonitorCreationSurface.DASHBOARD
             ),
             precondition=precondition,
+            carry_owner_patrol_from=carry_from,
         )
     except Exception:  # noqa: BLE001 - the bind already committed
         logger.warning("conductor patrol arm failed for %s", conductor_key, exc_info=True)
