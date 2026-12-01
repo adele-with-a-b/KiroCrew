@@ -18,12 +18,15 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 from session_control_helpers import (  # noqa: F401 -- the autouse fixtures register by import
     _enabled_fixture,
     _fresh_create_budget,
     _fresh_stop_windows,
 )
+from test_agent_rows_drain_as_one_turn import SENDERS, _queue_note
 from test_owner_steer_delivered_again import BOUND, GO, _Conductor
+from test_typed_message_runs_alone import _make_app
 
 from kiro_crew import conductor_step, crew_mode
 from kiro_crew.acp.types import (
@@ -37,12 +40,22 @@ from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import responsive_chat as rc
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard import session_deliver
+from kiro_crew.dashboard.chat_runner import _run_chat
 from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item
 from kiro_crew.dashboard.handlers.remote_dispatch_routes import owner_unverifiable_reason
-from kiro_crew.dashboard.slot_queue_repository import _is_durable_queue_entry
+from kiro_crew.dashboard.slot_queue_repository import (
+    _is_durable_queue_entry,
+    durable_queue_entries,
+    sanitize_restored_queue,
+)
 
 #: What each opener's turn reads as its own text.
 OPENER_TEXT = {"wake": "check the work ledger", "note": "a worker's note"}
+
+
+def _a_restart_hands_back(slot) -> list[dict]:
+    """The queue a restart would restore now: the durable copy, read back as the restore reads it."""
+    return sanitize_restored_queue(durable_queue_entries(owner_steer.durable_queue(slot)))
 
 
 class _Clock:
@@ -71,6 +84,8 @@ class _Cut(_Conductor):
         self.cut = False
         self.agent.awaiting_permission = False  # the mock agent asks for no permission
         self.queue_at_owner_turn: list[tuple[str, bool, bool]] = []
+        # What a restart would hand back, read as each turn's model starts.
+        self.on_disk: list[list[dict]] = []
         self.state.sessions.is_compacting = lambda key: False
         self.state.sessions.cancel_owned_turn = AsyncMock(side_effect=self._cancel)
         live = self
@@ -85,6 +100,7 @@ class _Cut(_Conductor):
         async def _stream(message):
             slot = live.slot
             live.turns.append((message, slot._turn_owner_sent, owner_unverifiable_reason(slot)))
+            live.on_disk.append(_a_restart_hands_back(slot))
             if len(live.turns) == 1:
                 live.entered.set()
                 await asyncio.wait_for(live.release.wait(), BOUND)
@@ -214,19 +230,26 @@ async def test_the_owners_turn_is_told_the_cut_work_comes_again_and_the_rerun_is
 
 
 @pytest.mark.asyncio
-async def test_a_restart_between_the_cut_and_the_rerun_runs_nothing_twice(
+async def test_a_restart_between_the_cut_and_the_rerun_hands_the_opener_back_once(
     tmp_path, monkeypatch
 ) -> None:
-    """While the owner's turn runs, the opener waits behind it as the runner's retry,
-    which no restart hands back (``_is_durable_queue_entry``): nothing of the cut turn
-    is on disk to run a second time, and the owner's message has left the queue."""
+    """While the owner's turn runs, the opener waits behind it and is on disk as one
+    plain card (``OWNER_CUT_OPENER_KEY``): a restart then hands it back, with no kind,
+    payload or origin mark, where before it was lost without a trace. Once its re-run
+    starts it has left the queue and the disk, so nothing is there to run twice."""
     live = _Cut(tmp_path, monkeypatch)
     await live.open_with("wake")
     await live.type(GO)
     await live.grace_ends()
     await live.finish()
 
-    assert live.queue_at_owner_turn == [(OPENER_TEXT["wake"], True, False)]
+    assert live.queue_at_owner_turn == [(OPENER_TEXT["wake"], True, True)]
+    at_first, at_owners, at_rerun = live.on_disk
+    assert at_first == [] and at_rerun == [], "on disk only while it waits"
+    (card,) = at_owners
+    assert card["content"] == OPENER_TEXT["wake"]
+    for key in ("kind", "payload", "_directive_owner_origin", "_directive_user_origin"):
+        assert not card.get(key), key
 
 
 @pytest.mark.asyncio
@@ -531,3 +554,273 @@ def test_the_conductors_note_replaces_the_bot_guidance() -> None:
     assert cut.startswith(rc.OWNER_CUT_GUIDANCE) and "Bot conversation" not in cut
     assert rc.prompt_context(recovery).startswith(rc.RESPONSE_GUIDANCE)
     assert owner_steer.AGAIN_NOTE not in cut
+
+
+# ── The fix round: order, a cut that owes nothing, runs, a read message, a restart ──
+
+
+class _Hold(_Cut):
+    """As ``_Cut``, and every turn *held* names waits until it is cut or let go.
+
+    A turn is named by the text its request ends with, or, for a turn that is not the
+    owner's, by a text anywhere in it (an agent run's prompt ends with a marker).
+    *begun*: the model starts to answer a held turn before it waits.
+    """
+
+    def __init__(self, tmp_path, monkeypatch, *held: str, begun: bool = False) -> None:
+        super().__init__(tmp_path, monkeypatch)
+        self.held = held
+        self.gate = asyncio.Event()
+        self.waits = asyncio.Event()
+        self.cut_now = False
+        live = self
+
+        async def _stream(message):
+            slot = live.slot
+            live.turns.append((message, slot._turn_owner_sent, owner_unverifiable_reason(slot)))
+            if any(message.endswith(h) or (GO not in message and h in message) for h in live.held):
+                if begun:
+                    yield AcpEvent(kind=EVENT_TEXT_CHUNK, text="working")
+                live.gate = asyncio.Event()
+                live.entered.set()
+                live.waits.set()
+                await asyncio.wait_for(live.gate.wait(), BOUND)
+                if live.cut_now:
+                    live.cut_now = False
+                    yield AcpEvent(kind=EVENT_COMPLETE, stop_reason=STOP_REASON_CANCELLED)
+                    return
+            yield AcpEvent(kind=EVENT_TEXT_CHUNK, text="ok")
+            yield AcpEvent(kind=EVENT_COMPLETE)
+
+        async def _cancel(key, owner, *, wait_ack_timeout=0.0):
+            live.cut_now = True
+            live.gate.set()
+            return "acked"
+
+        self.state.sessions.cancel_owned_turn = AsyncMock(side_effect=_cancel)
+        provider = self.state.sessions.get_or_create.return_value[0]
+        provider.stream = _stream
+        provider.stream_command = _stream
+
+    async def cut_with(self, text: str) -> None:
+        """The owner types *text* into the held turn, which does not read it in the grace."""
+        self.waits.clear()
+        self.clock.release.clear()
+        assert (await self.type(text)).get("steered") is True
+        await self.grace_ends()
+
+    async def next_hold(self) -> None:
+        await asyncio.wait_for(self.waits.wait(), BOUND)
+
+    async def let_go(self) -> None:
+        """No turn is held any more; every queued turn runs to its end."""
+        self.held = ()
+        self.gate.set()
+        await self.finish()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steer", [True, False])
+async def test_a_message_typed_during_the_owners_turn_runs_before_the_opener(
+    tmp_path, monkeypatch, steer: bool
+) -> None:
+    """The opener queued again is no retry that leads the queue: an entry of the owner's
+    typed after it was queued, steered or queued, still runs first."""
+    live = _Hold(tmp_path, monkeypatch, OPENER_TEXT["note"])
+    await live.open_with("note")
+    live.held = (GO,)
+    await live.cut_with(GO)
+    await live.next_hold()  # the owner's own turn runs, the opener waits behind it
+    assert [item["content"] for item in live.slot._queue] == [OPENER_TEXT["note"]]
+    second = GO + " And one more thing."
+
+    async with TestClient(TestServer(_make_app(live.state))) as http:
+        resp = await http.post(
+            "/api/chat?ws=1", json={"message": second, "slot": live.slot.key, "steer": steer}
+        )
+        assert resp.status == 200
+
+    await live.let_go()
+    assert _runs_of(live, second) == [2], live.texts()
+    assert _runs_of(live, OPENER_TEXT["note"]) == [0, 3], "the opener after both, once"
+    assert [mark for _, mark, _ in live.turns] == [False, True, True, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["late", "stop"])
+async def test_a_cut_that_owes_nothing_hands_the_owners_turn_no_guidance_and_no_reference(
+    tmp_path, monkeypatch, how: str
+) -> None:
+    """The cancel went out, and the turn landed anyway or a Stop came: the reference
+    copy the cancel took is dropped, so no turn of the owner's is told that work is
+    owed or shown what the turn did."""
+    live = _Cut(tmp_path, monkeypatch)
+
+    async def late(key, owner, *, wait_ack_timeout=0.0):
+        live.release.set()  # the turn ends complete, not cancelled
+        return "error"
+
+    async def cancel_then_stop(key, owner, *, wait_ack_timeout=0.0):
+        live.slot._stop_generation += 1  # a Stop pressed and already resolved
+        return await live._cancel(key, owner)
+
+    live.state.sessions.cancel_owned_turn = AsyncMock(
+        side_effect=late if how == "late" else cancel_then_stop
+    )
+    await live.open_with("note")
+    await live.type(GO)
+    await live.grace_ends()
+    assert rc.turn_state(live.slot).recovery, "the cancel took its reference copy"
+    await live.finish()
+    if not _runs_of(live, GO):  # a Stop keeps the queue: the owner sends it on
+        live.slot._queue.clear()
+        live.slot.task = asyncio.ensure_future(
+            _run_chat(
+                live.state,
+                live.slot,
+                GO,
+                _directive_user_origin=True,
+                _directive_owner_origin=True,
+            )
+        )
+        await live.finish()
+
+    assert rc.turn_state(live.slot).recovery == []
+    (owners,) = [text for text, mark, _ in live.turns if mark]
+    assert owners.endswith(GO)
+    assert rc.RESPONSE_GUIDANCE not in owners and rc.OWNER_CUT_GUIDANCE not in owners
+    assert OPENER_TEXT["note"] not in owners, "nor the cut turn's reference"
+
+
+async def _a_run_of_two_notes(live: _Hold) -> tuple[str, str]:
+    """Two workers' notes queue behind a wake's turn and drain as one run, which is held."""
+    for sender in SENDERS[:2]:
+        live.state.get_or_create_slot(sender)
+    await live.open_with("wake")
+    one = await _queue_note(live.state, live.slot, SENDERS[0], "report one")
+    two = await _queue_note(live.state, live.slot, SENDERS[1], "report two")
+    live.waits.clear()
+    live.held = ("report two",)
+    live.gate.set()
+    await live.next_hold()
+    assert one in live.texts()[1] and two in live.texts()[1], "one turn for both notes"
+    return one, two
+
+
+def _notes_told_not_delivered(live: _Hold) -> list[str]:
+    return [
+        row["content"]
+        for sender in SENDERS[:2]
+        for row in live.state.get_or_create_slot(sender).messages
+        if "not delivered" in str(row.get("content"))
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("begun", [False, True])
+async def test_a_cut_run_of_notes_runs_each_note_once_more(
+    tmp_path, monkeypatch, begun: bool
+) -> None:
+    """Cut unread, the run goes back by its own rule; cut after the model began, the
+    cut puts it back. Either way once: each note runs again in one turn after the
+    owner's, and an unread run leaves the owner's turn no guidance and no reference."""
+    live = _Hold(tmp_path, monkeypatch, OPENER_TEXT["wake"], begun=begun)
+    one, two = await _a_run_of_two_notes(live)
+
+    await live.cut_with(GO)
+    await live.let_go()
+
+    assert len(live.turns) == 4 and _runs_of(live, GO) == [2], live.texts()
+    assert live.turns[2][1] is True and live.turns[3][1] is False
+    rerun = live.texts()[3]
+    assert (rerun.count(one), rerun.count(two)) == (1, 1), "both notes, once more each"
+    assert live.slot.queue_depth == 0 and _notes_told_not_delivered(live) == []
+    owners = live.texts()[2]
+    assert rc.RESPONSE_GUIDANCE not in owners
+    assert (rc.OWNER_CUT_GUIDANCE in owners) is begun
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("begun", [False, True])
+async def test_a_run_of_notes_the_owner_cuts_twice_is_still_answered(
+    tmp_path, monkeypatch, begun: bool
+) -> None:
+    """An owner's cut is not the run's one counted put-back: cut a second time, the
+    notes go back again and are answered, and no sender is told "not delivered"."""
+    live = _Hold(tmp_path, monkeypatch, OPENER_TEXT["wake"], begun=begun)
+    one, two = await _a_run_of_two_notes(live)
+    again = GO + " And again."
+
+    await live.cut_with(GO)
+    await live.next_hold()  # the run's second turn
+    await live.cut_with(again)
+    await live.let_go()
+
+    assert _notes_told_not_delivered(live) == []
+    assert _runs_of(live, GO) == [2] and _runs_of(live, again) == [4], live.texts()
+    assert len(live.turns) == 6, "wake, run, go, run, again, run"
+    last = live.texts()[5]
+    assert (last.count(one), last.count(two)) == (1, 1) and live.slot.queue_depth == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["before the second message", "as the cancel goes out"])
+async def test_a_message_the_cut_turn_had_read_runs_again_as_the_owners_turn(
+    tmp_path, monkeypatch, read: str
+) -> None:
+    """The owner types A, the Crew-started turn reads it, and a later message B cuts
+    the turn (or A itself is read between the grace's last check and the cancel). A is
+    not lost: it runs again once, as the owner's own turn and ahead of B, under the
+    delivered-again note and not under "leave its work to the paused turn"."""
+    live = _Cut(tmp_path, monkeypatch)
+    then = GO + " And then this."
+    await live.open_with("wake")
+    await live.type(GO)
+    if read == "before the second message":
+        live.read(GO)
+        assert (await live.type(then)).get("steered") is True
+    else:
+
+        async def read_then_cut(key, owner, *, wait_ack_timeout=0.0):
+            live.read(GO)
+            return await live._cancel(key, owner)
+
+        live.state.sessions.cancel_owned_turn = AsyncMock(side_effect=read_then_cut)
+    await live.grace_ends()
+    live.state.sessions.cancel_owned_turn.assert_awaited_once()
+    await live.finish()
+
+    assert live.turns[1] == (owner_steer.AGAIN_NOTE + GO, True, ""), live.texts()
+    after = 2
+    if read == "before the second message":
+        assert live.turns[2][:2] == (then, True), "then the message that cut, as typed"
+        after = 3
+    assert _runs_of(live, OPENER_TEXT["wake"]) == [0, after], "then the opener, once"
+    assert len(live.turns) == after + 1 and live.slot.queue_depth == 0
+    assert not any(rc.OWNER_CUT_GUIDANCE in text for text in live.texts())
+    assert not any(rc.RESPONSE_GUIDANCE in text for text in live.texts())
+
+
+@pytest.mark.asyncio
+async def test_a_turn_after_the_cut_that_is_not_the_owners_gets_no_owner_guidance(
+    tmp_path, monkeypatch
+) -> None:
+    """The owner takes the message back as the cut lands, so the turn after the cut is
+    the opener's own re-run: it is not told "this turn is the owner's own"."""
+    live = _Cut(tmp_path, monkeypatch)
+
+    async def cut_and_take_back(key, owner, *, wait_ack_timeout=0.0):
+        live.slot._pending_steers.clear()
+        owner_steer.forget(live.slot, GO)
+        return await live._cancel(key, owner)
+
+    live.state.sessions.cancel_owned_turn = AsyncMock(side_effect=cut_and_take_back)
+    await live.open_with("note")
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    assert _runs_of(live, OPENER_TEXT["note"]) == [0, 1] and len(live.turns) == 2
+    rerun, mark, _ = live.turns[1]
+    assert mark is False
+    assert rc.OWNER_CUT_GUIDANCE not in rerun and rc.RESPONSE_GUIDANCE not in rerun

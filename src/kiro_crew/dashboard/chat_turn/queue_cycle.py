@@ -728,6 +728,7 @@ class _TurnExit:
         "stop_reason",
         "turn_id",
         "unread_run",
+        "owner_cut",
     )
 
     def __init__(self) -> None:
@@ -738,6 +739,9 @@ class _TurnExit:
         # while admission has not let it start.
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
+        # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
+        # is not the run's one counted put-back.
+        self.owner_cut = False
         # The turn's crew-log actor and its recovery id, so the hand-off can tell
         # this turn's own recovery from a new turn (``_start_next_queued_turn``).
         self.actor = ""

@@ -5109,20 +5109,39 @@ opener right after the unread steers went back (`_requeue_owner_cut`), behind ev
 entry of the owner's (`after_owner_front`): as the turn's own retry
 (`_queue_recovery`: the same actor, origin flags, sender addresses and wake cycle,
 never the owner's mark), or, for an agent run the model had begun to answer, as its
-entries (`_requeue_agent_run`, each at most once). A cancel that came too late for
-a turn that finished queues nothing. The owner's turn is led by
-`OWNER_CUT_GUIDANCE` and the bounded reference copy of the cut turn
-(`_recovery_rows`, without the rows of steers that turn never read): that work
-comes again as its own turn, so it is left to that turn. No other turn is handed
-that reference.
+entries (`_requeue_agent_run`). The queued opener is marked
+(`OWNER_CUT_OPENER_KEY`) and is no retry that leads the queue: an entry the owner
+types later, during the owner's own turn, also runs before it. An owner's cut is
+not a run's one counted put-back, so a run of notes cut a second time goes back
+again and is answered; each such cut takes a message the owner typed.
 
-Limits. The queued opener is a runner's retry, so a restart between the cut and
-its run drops it like every retry ([Queued prompt durability](#queued-prompt-durability));
-the owner's message is durable as before, and a loop fires again on its own
-schedule. A steer the backend cannot take is queued as before and cuts nothing. A
+**A message the cut turn had read runs again.** When the owner typed A, the turn
+read it, and a later message B cut the turn (or A was read between the grace's last
+check and the cancel), A lost its answer with the turn. The cut owes it a second run
+as a refusal does (`chat_delivery_owner_steer.owed_after_cut` -> `deliver_again`):
+A runs once more as the owner's own turn, ahead of B, led by `AGAIN_NOTE`.
+
+**What the owner's turn is told.** When the opener went back and no read message
+comes again, the owner's turn is led by `OWNER_CUT_GUIDANCE` and the bounded
+reference copy of the cut turn (`_recovery_rows`, without the rows of steers that
+turn never read): that work comes again as its own turn, so it is left to that
+turn. No other turn is handed that reference: a turn after the cut that is not the
+owner's gets none. In every other case the reference is dropped and no turn gets it
+or any guidance: a cancel that came too late for a turn that finished (nothing is
+queued again), a Stop a person pressed, an unread run, and a read message that
+comes again (its turn has `AGAIN_NOTE` only).
+
+Limits. A restart between the cut and the opener's run hands the opener back as a
+waiting card with no kind, payload or origin mark, like any restored prompt
+([Queued prompt durability](#queued-prompt-durability)): it runs when a person
+sends it, and its producer's callbacks are gone. A run of notes goes back as its
+own entries, durable by the same rule as before. The owner's message is durable as
+before. A steer the backend cannot take is queued as before and cuts nothing. A
 structured monitor turn (nested depth), a completion turn and a turn the agent
-started are not cut. The re-run opener is told nothing new: it reads the cut turn's
-steps in the conversation. No setting, no wire field and no row meta is added.
+started are not cut. The re-run opener is told nothing new, and a cancelled turn is
+not in the native transcript: what the cut turn had done reaches a later turn only
+as the bounded reference in the owner's prompt. No setting, no wire field and no
+row meta is added.
 
 ### Agents' rows drain as one turn
 
@@ -5411,7 +5430,10 @@ so absence clears it.
   restart is not that event happening again); an entry carrying a `payload` is a
   synthetic recovery continuation; an entry carrying `_on_consumed` /
   `_on_irreversibly_consumed` acknowledges an automatic payload through a
-  callback that does not survive the process. `meta` rides along verbatim,
+  callback that does not survive the process. One such entry is kept, as the
+  plain prompt it is without those keys: the opener of a turn the owner's message
+  cut in a Conductor chat (`OWNER_CUT_OPENER_KEY`), which no turn marker holds
+  any more. `meta` rides along verbatim,
   because it holds the admission-time containment snapshot the drain
   re-validates against and an entry without one fails closed.
 - **An agent-origin send is not a person's.** A `POST /api/chat` body that
