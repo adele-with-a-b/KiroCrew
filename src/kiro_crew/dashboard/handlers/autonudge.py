@@ -16,6 +16,7 @@ from kiro_crew.autonudge import (
     _stopped_row_is_replaceable,
     binding_key_for,
 )
+from kiro_crew.autonudge import enabled as autonudge_enabled
 from kiro_crew.autonudge import get_instance as _autonudge_get
 from kiro_crew.autonudge import (
     is_channel_key,
@@ -36,7 +37,11 @@ from kiro_crew.autonudge_authz import (  # noqa: F401 - re-exported
     loop_hosting_refusal,
     resolve_stop_sentinel,
 )
-from kiro_crew.autonudge_service.model import SERVICE_SHUTTING_DOWN_MESSAGE
+from kiro_crew.autonudge_service.model import (
+    SERVICE_SHUTTING_DOWN_MESSAGE,
+    SERVICE_STARTING_CODE,
+    SERVICE_STARTING_MESSAGE,
+)
 from kiro_crew.autonudge_service.store_loader import ADDRESSING_FIELDS
 from kiro_crew.dashboard.body_numbers import body_int
 from kiro_crew.dashboard.handlers import source_providers
@@ -725,6 +730,10 @@ async def api_session_monitor_get(request: web.Request) -> web.Response:
         )
     svc = _autonudge_get()
     if svc is None:
+        if autonudge_enabled():  # on, but its stored loops are not restored yet
+            return web.json_response(
+                {"error": SERVICE_STARTING_MESSAGE, "code": SERVICE_STARTING_CODE}, status=503
+            )
         return web.json_response({"enabled": False, "monitor": None})
     # Why the authorizer will refuse ANY arm on this session, judged by its own
     # predicate on the live slot, so the arming tools can say so in band instead

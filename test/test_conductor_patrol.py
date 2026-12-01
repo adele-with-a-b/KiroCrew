@@ -33,6 +33,7 @@ from kiro_crew.autonudge import (
     AutoNudgeService,
     MonitorUpdateConflict,
 )
+from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 from kiro_crew.dashboard.handlers import work_ledger as routes
 from kiro_crew.monitoring.models import MonitorActionCompletion, MonitorActionDisposition
 
@@ -357,11 +358,65 @@ async def test_an_authorizer_crash_does_not_fail_the_bind(svc, monkeypatch, capl
 
 @pytest.mark.asyncio
 async def test_disabled_autonudge_reports_unsupported(monkeypatch):
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
     monkeypatch.setattr(autonudge, "get_instance", lambda: None)
     item_id = await _setup()
     body = await _bind(item_id, WORKER)
     assert body["patrol"] == conductor_patrol.UNSUPPORTED
+    assert body["patrol_reason"] == conductor_patrol.REASON_DISABLED
     assert body["patrol_note"] == conductor_patrol.ARM_YOURSELF_NOTE
+
+
+def _restored_own_loop() -> SimpleNamespace:
+    """The conductor's own active work-ledger loop, as the service reads it back."""
+    return SimpleNamespace(
+        id="loop-restored",
+        slot_key=CONDUCTOR,
+        active=True,
+        watch="work-ledger",
+        message="my own patrol",
+        gate=True,
+        default_patrol=False,
+        monitor=SimpleNamespace(kind="work-ledger", wake_instructions=""),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_bind_before_the_service_is_up_says_it_is_starting_not_off(monkeypatch):
+    """Auto-nudge is on, but the gateway has not published its loop service yet."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    monkeypatch.setattr(autonudge, "get_instance", lambda: None)
+    item_id = await _setup()
+
+    body = await _bind(item_id, WORKER)
+
+    assert body["patrol"] == conductor_patrol.UNSUPPORTED
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    assert body["patrol_note"] == SERVICE_STARTING_MESSAGE
+    assert "No patrol runs" not in body["patrol_note"]
+    assert "disabled" not in json.dumps(body)
+
+
+@pytest.mark.asyncio
+async def test_a_bind_once_the_service_is_up_finds_the_restored_loop(monkeypatch):
+    """The fixture publishes the service with the conductor's stored loop restored."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    store = _Svc()
+    published: dict[str, Any] = {"svc": None}
+    monkeypatch.setattr(autonudge, "get_instance", lambda: published["svc"])
+    item_id = await _setup()
+    before = await _bind(item_id, WORKER)
+    assert before["patrol_reason"] == conductor_patrol.REASON_STARTING
+
+    store.loops[CONDUCTOR] = _restored_own_loop()
+    published["svc"] = store
+    after = await _bind(await _create("item two"), WORKER_2)
+
+    assert after["patrol"] == conductor_patrol.EXISTING
+    assert after["patrol_reason"] == conductor_patrol.REASON_ACTIVE_LEDGER
+    assert after["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
+    assert store.added == []
+    assert store.loops[CONDUCTOR].id == "loop-restored"
 
 
 # ── the unpatrolled backstop ──────────────────────────────────────────────

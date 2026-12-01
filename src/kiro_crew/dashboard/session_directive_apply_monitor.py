@@ -50,6 +50,20 @@ def _structured_binding(session_key: str) -> str | None:
     return structured_monitor_binding_key_for(session_key)
 
 
+def _no_service(not_done: str) -> _DirectiveDenied:
+    """The refusal when no loop service is published, opening with *not_done*.
+
+    Off by the setting, it says auto-nudge is disabled. On, the gateway has not yet
+    restored its stored loops (``SERVICE_STARTING_MESSAGE``), so "disabled" is untrue.
+    """
+    from kiro_crew.autonudge import enabled
+    from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
+
+    if enabled():
+        return _DirectiveDenied(f"{not_done}: {SERVICE_STARTING_MESSAGE}")
+    return _DirectiveDenied(f"{not_done}: auto-nudge is disabled on this host.")
+
+
 def _refuse_stale_wake_arm(
     session_key: str,
     wake_loop_id: str,
@@ -336,7 +350,7 @@ async def _monitor_start(
     # return here would be derived as ``success`` and corrupt the SEL chain
     # for an effect that never happened (the loop was not armed).
     if svc is None:
-        raise _DirectiveDenied("Monitor loop NOT armed: auto-nudge is disabled on this host.")
+        raise _no_service("Monitor loop NOT armed")
     binding = _binding(session_key)
     if not binding:
         raise _DirectiveDenied("monitor_start is not supported from this session type.")
@@ -503,7 +517,7 @@ async def _monitor_watch(
 
     svc = get_instance()
     if svc is None:
-        raise _DirectiveDenied("Structured monitor NOT armed: auto-nudge is disabled on this host.")
+        raise _no_service("Structured monitor NOT armed")
     binding = _structured_binding(session_key)
     if not binding:
         raise _DirectiveDenied("monitor_watch is not supported from this session type.")
@@ -599,7 +613,7 @@ async def _monitor_update(
     svc = get_instance()
     # Not-applied paths raise (audited denied) — see _monitor_start.
     if svc is None:
-        raise _DirectiveDenied("Cannot update monitor loop: auto-nudge is disabled on this host.")
+        raise _no_service("Cannot update monitor loop")
     binding = _binding(session_key)
     if not binding:
         raise _DirectiveDenied("monitor_update is not supported from this session type.")
@@ -1204,7 +1218,7 @@ async def _monitor_stop(
 
     svc = get_instance()
     if svc is None:
-        raise _DirectiveDenied("Monitor was not stopped: auto-nudge is disabled on this host.")
+        raise _no_service("Monitor was not stopped")
     # The GENERAL binding, so a legacy loop resolves here too. A stop that
     # answered only for a structured monitor is a no-op on the loop shape most
     # sessions actually run, and a session that armed a timer loop and called
@@ -1239,8 +1253,13 @@ async def _autonudge_stop(
     # this session) already holds — so the disabled-service and no-loop paths
     # keep returning; a binding miss that is NOT that state is separated in
     # ``_no_loop_message``. The unsupported-session path is a refusal like its
-    # siblings: the caller asked for an effect this session can never carry.
+    # siblings: the caller asked for an effect this session can never carry. A
+    # service that is on but not up yet is a refusal too: its stored loop comes back.
     if svc is None:
+        from kiro_crew.autonudge import enabled
+
+        if enabled():
+            raise _no_service("No auto-nudge loop was stopped")
         return "No auto-nudge loop to stop (auto-nudge is disabled on this host)."
     binding = _binding(session_key)
     if not binding:

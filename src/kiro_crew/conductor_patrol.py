@@ -351,7 +351,21 @@ REASON_OUTSIDE_ARM = "outside-arm-refused"
 REASON_CANNOT_HOST = "session-cannot-host-loop"
 REASON_ARM_FAILED = "arm-failed"
 REASON_DISABLED = "autonudge-disabled"
+REASON_STARTING = "autonudge-starting"
 REASON_NO_LEDGER = "no-ledger"
+
+
+def no_service_reason() -> str:
+    """Why ``get_instance()`` is None: ``autonudge-disabled`` or ``autonudge-starting``.
+
+    Off by the setting (``autonudge.enabled``, the switch the gateway reads before it
+    builds the service), or on and not yet published: the routes answer from the
+    socket bind, and the service is published only once its stored loops are
+    restored, late in the gateway's start.
+    """
+    from kiro_crew.autonudge import enabled
+
+    return REASON_STARTING if enabled() else REASON_DISABLED
 
 
 def patrol_note(
@@ -362,8 +376,13 @@ def patrol_note(
     With a ledger, patrolled means an active work-ledger watch; when that watch is
     the caller's own loop and not the default patrol, the reply says so
     (:data:`OWN_LOOP_NOTE`). Without a ledger, any active loop is the patrol: it
-    watches the session or PR the caller opened.
+    watches the session or PR the caller opened. While the loop service is still
+    starting, no loop can be read, so the note says that instead of "no patrol runs".
     """
+    if reason == REASON_STARTING:
+        from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
+
+        return SERVICE_STARTING_MESSAGE
     if not has_ledger:
         return None if reason in (REASON_ACTIVE_LEDGER, REASON_ACTIVE_OTHER) else NO_LEDGER_NOTE
     if has_active_patrol(state, conductor_key):
@@ -399,7 +418,7 @@ def hand_back_refusal(state: Any, conductor_key: str, *, has_ledger: bool) -> st
     from kiro_crew.autonudge_authz import _EXTERNAL_ARM_REFUSED_MODES, loop_hosting_refusal
 
     if get_instance() is None:
-        return REASON_DISABLED
+        return no_service_reason()
     slot = nudge_slot_for(state, conductor_key)
     if slot is None:
         return REASON_CANNOT_HOST
@@ -539,12 +558,16 @@ async def _ensure_patrol(
     try:
         svc, loop, slot = _loop_on(state, conductor_key)
         if svc is None or slot is None:
+            reason = no_service_reason() if svc is None else REASON_CANNOT_HOST
             logger.warning(
                 "conductor patrol not armed for %s: %s",
                 conductor_key,
-                "auto-nudge is disabled" if svc is None else "session cannot host a loop",
+                {
+                    REASON_DISABLED: "auto-nudge is disabled",
+                    REASON_STARTING: "auto-nudge is still starting",
+                }.get(reason, "session cannot host a loop"),
             )
-            return UNSUPPORTED, REASON_DISABLED if svc is None else REASON_CANNOT_HOST
+            return UNSUPPORTED, reason
         rearm = False
         if loop is not None:
             if getattr(loop, "active", False):
