@@ -910,14 +910,16 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
         if name == "telemetry_unconfirmed_notice":
             if not notice_gets_row(slot, notice):
                 continue
-        elif not _session_notice_is_new(slot, text, folder) and notice_row_shown(slot, text):
-            continue
-        if name == "effort_unapplied_notice":
+        elif name == "effort_unapplied_notice":
+            # Its own mark, keyed by the conversation and not by the text and folder:
+            # one mark per conversation, and the next conversation shows it again.
             conversation = str(getattr(client, "session_id", "") or "")
             mark = getattr(client, "effort_unapplied_notice_mark", "")
             mark = mark if isinstance(mark, str) and mark else notice
             if conversation and not _session_notice_is_new(slot, mark, conversation):
                 continue
+        elif not _session_notice_is_new(slot, text, folder) and notice_row_shown(slot, text):
+            continue
         append_and_surface(state, slot, "notice", text, "msg msg-info")
 
 
