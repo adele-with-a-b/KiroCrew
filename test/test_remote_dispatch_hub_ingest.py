@@ -631,6 +631,30 @@ def test_the_item_pair_fences_a_peer_slot(recorded, peer):
     asyncio.run(go())
 
 
+def test_a_finished_item_still_bound_fences_only_its_own_crew_and_slot(recorded, peer, monkeypatch):
+    """A retire that waits leaves the finished item bound: only its own pair may be closed."""
+
+    async def go() -> None:
+        item_id = await _remote_item(peer)
+
+        async def _unreadable(_state: Any) -> bool:
+            return False
+
+        # The dispatch record cannot be read, so the hub's retire waits.
+        monkeypatch.setattr(crew_routes, "load_record", _unreadable)
+        await _record(CONDUCTOR, {"action": "close", "item_id": item_id, "state": "abandoned"})
+        item = work_ledger.read_work_item(CONDUCTOR, item_id)
+        assert item.is_terminal
+        assert (item.worker_instance_id, item.worker_session_key) == (CREW, PEER_SLOT)
+        assert not await remote_ingest.holds_peer_slot(CONDUCTOR, CREW, PEER_SLOT)
+        assert await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, PEER_SLOT)
+        assert not await remote_ingest.holds_finished_slot(CONDUCTOR, "inst-other", PEER_SLOT)
+        assert not await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, "chat-1")
+        assert not await remote_ingest.holds_finished_slot("other-board", CREW, PEER_SLOT)
+
+    asyncio.run(go())
+
+
 # ── decide forwards ──────────────────────────────────────────────────────────
 
 

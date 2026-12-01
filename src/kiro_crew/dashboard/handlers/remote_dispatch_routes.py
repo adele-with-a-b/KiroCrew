@@ -651,8 +651,8 @@ def _ignores_turn_origin(peer: str) -> bool:
 
     The one parameter an older crew silently ignores that crosses a safety line:
     an agent turn read as person-sent gets the person's approval rights. This is
-    not a version gate: an unknown or unparseable version is not refused (it
-    only warns, in :func:`check_version`).
+    not the version gate: :func:`check_version` has already refused an unknown
+    or unparseable version, and a crew on another ``major.minor``.
     """
     if not peer:
         return False

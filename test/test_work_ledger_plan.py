@@ -158,6 +158,7 @@ def test_a_plan_write_lays_keys_over_the_plan_and_null_clears_one() -> None:
         ({"tags": ["x" * 33]}, "plan.tags[0]"),
         ({"sprint": 3}, "plan.sprint"),
         ({"parent": "epic-1"}, "plan.parent"),
+        ({"parent": "it_0123abcd\n"}, "plan.parent"),
     ],
 )
 def test_a_bad_plan_key_is_refused_by_name(plan: dict[str, Any], field: str) -> None:
