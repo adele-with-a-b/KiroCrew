@@ -93,6 +93,14 @@ jobs:
             }
             console.log("TOTAL red tests: " + red + " in " + files + " files; passed " + r.numPassedTests + "; failed " + r.numFailedTests);
           ' "$RUNNER_TEMP/fe-red.json"
+      - name: Trace the no-op state sets (debug, edits only the runner's copy)
+        if: always()
+        working-directory: website
+        run: |
+          sed -i 's|if (Object.is(next, latest.current)) noop.count++|if (Object.is(next, latest.current)) { noop.count++; console.log("NOOP-SET " + String(next) + " " + String(new Error().stack).split("\\n").slice(1, 9).join(" <- ")) }|' src/test/streamNoopSetState.test.tsx
+          grep -n "NOOP-SET" src/test/streamNoopSetState.test.tsx || true
+          npx vitest run src/test/streamNoopSetState.test.tsx -t "schedules no reset" 2>&1 | grep "NOOP-SET" | cut -c1-1600 | head -12 || true
+          git checkout -- src/test/streamNoopSetState.test.tsx
       - name: Keep the result file
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
