@@ -380,8 +380,10 @@ async def test_a_request_that_goes_away_mid_write_loses_no_message(
     assert bool(slot._steer_audience_fences) is (outcome == session_deliver.DELIVERED_STEERED)
 
 
-def test_a_single_send_is_patient_and_a_broadcast_is_not(tmp_path, monkeypatch):
-    """The real ``send_to_target`` names which wait its steer gets."""
+def test_a_single_send_and_a_broadcast_are_both_held_by_their_sender(tmp_path, monkeypatch):
+    """The real ``send_to_target`` names which wait its steer gets: none of its own.
+    A steer the turn does not take at once is held by its sender for the next tool
+    boundary, for a single send and a broadcast alike, so neither waits for a prompt."""
     state = _make_state(tmp_path)
     caller = _slot(state, "chat-1")
     target = _busy(_peer_target(state, "chat-2", caller))
@@ -406,7 +408,10 @@ def test_a_single_send_is_patient_and_a_broadcast_is_not(tmp_path, monkeypatch):
             )
         )
 
-    assert [(origin.steer, origin.patient) for origin in seen] == [(True, True), (True, False)]
+    assert [(origin.steer, origin.patient, origin.sender_holds) for origin in seen] == [
+        (True, False, True),
+        (True, False, True),
+    ]
 
 
 # ── the local receipt for a held steer ───────────────────────────────────────

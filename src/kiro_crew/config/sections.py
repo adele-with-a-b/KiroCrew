@@ -159,6 +159,8 @@ from kiro_crew.config.sections_agent_fields import (  # noqa: F401
     _VALID_JAIL_MODES,
     _YOLO_DURATION_SECS,
     BACKGROUND_WORKER_AGENTS,
+    CHAT_KEEPER_HELP,
+    CLAUDE_GUARDS_HELP,
     DEFAULT_CWD_ALLOWED_ROOTS,
     JAIL_MODE_AUTO,
     JAIL_MODE_OFF,

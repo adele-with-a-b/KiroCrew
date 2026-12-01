@@ -92,9 +92,14 @@ def test_a_bound_create_ends_with_the_patrol_outcome():
     )
 
 
-def test_a_plain_crew_create_says_nothing_about_a_patrol():
-    out = tools.run_crew_create({"crew": "lab"}, _ctx(_Client({"target": "chat-77"})))
-    assert "patrol=" not in out
+def test_a_plain_crew_create_ends_with_the_patrol_outcome_too():
+    # A create on another crew is a dispatch like a local one: the hub arms the
+    # caller's patrol for it, bound to a work item or not, and the reply says so.
+    reply = {"target": "chat-77", "patrol": "armed", "patrol_reason": "no-loop"}
+    out = tools.run_crew_create({"crew": "lab"}, _ctx(_Client(reply)))
+    assert out.endswith(" patrol=armed (no-loop)")
+    silent = tools.run_crew_create({"crew": "lab"}, _ctx(_Client({"target": "chat-77"})))
+    assert "patrol=unknown. No patrol runs on your session." in silent
 
 
 def test_create_reports_a_failed_rename():

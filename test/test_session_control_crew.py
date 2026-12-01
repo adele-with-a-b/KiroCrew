@@ -475,19 +475,22 @@ def test_a_create_with_work_item_is_born_bound_on_the_callers_ledger(env, monkey
 
 
 def test_a_bound_create_reply_carries_the_binds_patrol_outcome(env, monkeypatch):
-    """M4: the patrol fields the hub bind answered reach the create reply."""
+    """M4: the create reply carries the patrol outcome. The hub arms the caller's
+    patrol for every create on another crew, after the bind, so the reply names
+    that arm's outcome, which is the state the caller is left in."""
+    from kiro_crew import conductor_patrol
     from kiro_crew.dashboard.handlers import remote_ingest
 
     async def _bound(state, mgr, board, instance_id, item_id, create):
-        payload = {
-            "key": "chat-77",
-            "patrol": "refused",
-            "patrol_reason": "user-stopped",
-            "patrol_note": "arm one",
-        }
+        payload = {"key": "chat-77", "patrol": "armed", "patrol_reason": "no-loop"}
         return "chat-77", payload, SimpleNamespace(item_id=item_id, title="item one")
 
+    async def _arm(state, board, **_kwargs):
+        return "refused", "user-stopped"
+
     monkeypatch.setattr(remote_ingest, "create_bound", _bound)
+    monkeypatch.setattr(conductor_patrol, "ensure_patrol", _arm)
+    monkeypatch.setattr(conductor_patrol, "patrol_note", lambda *_a, **_k: "arm one")
     status, body = _call(env, "create", crew="lab", work_item="it_0000abcd")
     assert status == 200, body
     assert (body["patrol"], body["patrol_reason"], body["patrol_note"]) == (

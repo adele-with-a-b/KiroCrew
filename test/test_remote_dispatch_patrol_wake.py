@@ -305,15 +305,16 @@ def test_a_record_that_cannot_be_opened_stops_the_owner_grant_and_is_left_as_it_
     autonudge_selfarm.record_self_arm("loop-kept", "chat-9")
     path = autonudge_selfarm.self_arm_record_path()
     before = path.read_bytes()
-    real_read_text = type(path).read_text
+    real_read = autonudge_selfarm.read_bytes_with_retry
 
-    def _denied(self, *args, **kwargs):
-        if self == path:
-            raise PermissionError(13, "Permission denied", str(self))
-        return real_read_text(self, *args, **kwargs)
+    def _denied(target, *args, **kwargs):
+        # The record's own read (``_read_record``): the one seam the grant reads through.
+        if target == path:
+            raise PermissionError(13, "Permission denied", str(target))
+        return real_read(target, *args, **kwargs)
 
     with monkeypatch.context() as patched:
-        patched.setattr(type(path), "read_text", _denied)
+        patched.setattr(autonudge_selfarm, "read_bytes_with_retry", _denied)
         with pytest.raises(OSError):
             autonudge_selfarm.record_owner_patrol("loop-new", "chat-1")
     assert path.read_bytes() == before
