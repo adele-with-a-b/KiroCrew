@@ -35,6 +35,7 @@ from chat_mode_security_helpers import (  # noqa: F401 -- fixtures are requested
     _make_app_control_target,
     state_fixture,
 )
+from shared_crew_host_isolation import host_isolation  # noqa: F401
 
 from kiro_crew.acp.types import EVENT_COMPLETE, EVENT_TEXT_CHUNK
 from kiro_crew.config.loader import KiroCrewConfig
@@ -51,6 +52,7 @@ from kiro_crew.dashboard.chat_title import (
     _rehydrated_refresh_mark,
     maybe_refresh_title,
 )
+from kiro_crew.dashboard.chat_turn.drained_rows import _write_drained_row
 from kiro_crew.dashboard.chat_utils import (
     CRON_NOTIFICATION_KIND,
     CRON_NOTIFY_PREFIX,
@@ -66,6 +68,10 @@ from kiro_crew.dashboard.slot_queue_repository import (
 )
 from kiro_crew.dashboard.state import SlotOrigin, row_mid
 from kiro_crew.providers.base import LLMEvent
+from kiro_crew.shared_crew import access_set
+from kiro_crew.shared_crew.attribution import author_meta, bind_request_author
+from kiro_crew.shared_crew.contracts import ActorContext, Provenance, Transport
+from kiro_crew.shared_crew.identity import local_operator_principal, tailnet_principal
 from kiro_crew.testing.wait import await_until, finished
 
 # ── app permission: explicit grant, live slot scope ──
@@ -644,6 +650,178 @@ def test_a_merge_run_stops_where_the_turn_actor_changes(state) -> None:
     assert (first, len(first_items)) == ("ping", 1)
     assert second == "[2 queued messages merged]\n\nFix the login bug\n\nand the logout one"
     assert len(second_items) == 2
+
+
+ANN = tailnet_principal("ann@example.com", "a.tail.ts.net", Provenance.TAILSCALE_SERVE)
+BOB = tailnet_principal("bob@example.com", "b.tail.ts.net", Provenance.TAILSCALE_SERVE)
+CAROL = tailnet_principal("carol@example.com", "c.tail.ts.net", Provenance.TAILSCALE_SERVE)
+
+
+def _actor(principal) -> ActorContext:
+    return ActorContext(principal=principal, request_id="r", transport=Transport.HTTP)
+
+
+def _queue_as(slot, text: str, principal) -> None:
+    """Queue *text* as the busy-slot send writes a person's entry: no turn actor, an author."""
+    slot.queue_append(
+        text, meta={"author": author_meta(_actor(principal))}, directive_user_origin=True
+    )
+
+
+def _drained_row(state, slot) -> dict:
+    text, consumed = _dequeue_next_message(slot, merge_enabled=True)
+    row, _, _ = _write_drained_row(
+        state,
+        slot,
+        consumed,
+        text,
+        deliver_as_typed=True,
+        directive_user_origin=True,
+        synthetic_payload=False,
+        is_cron=False,
+        is_subagent=False,
+        is_recovery=False,
+        is_app_message=False,
+        is_automation_notice=False,
+        gateway_inject_kind=None,
+    )
+    return row
+
+
+@pytest.mark.usefixtures("host_isolation")
+def test_a_merge_run_stops_where_the_author_changes(state) -> None:
+    slot = _user_slot(state)
+    _queue_as(slot, "ann words", ANN)
+    _queue_as(slot, "bob words", BOB)
+
+    first, first_items = _dequeue_next_message(slot, merge_enabled=True)
+
+    assert (first, len(first_items)) == ("ann words", 1)
+
+
+@pytest.mark.usefixtures("host_isolation")
+def test_the_owners_queued_messages_still_merge_across_the_owners_local_subjects(state) -> None:
+    slot = _user_slot(state)
+    _queue_as(slot, "Fix the login bug", local_operator_principal("local-startup"))
+    _queue_as(slot, "and the logout one", local_operator_principal("local-app"))
+
+    text, items = _dequeue_next_message(slot, merge_enabled=True)
+
+    assert text == "[2 queued messages merged]\n\nFix the login bug\n\nand the logout one"
+    assert len(items) == 2
+
+
+@pytest.mark.usefixtures("host_isolation")
+def test_each_persons_entry_after_the_stop_drains_next_alone_in_queue_order(state) -> None:
+    slot = _user_slot(state)
+    for text, person in (("ann one", ANN), ("bob words", BOB), ("ann two", ANN)):
+        _queue_as(slot, text, person)
+
+    drains = []
+    while slot.queue_depth:
+        text, items = _dequeue_next_message(slot, merge_enabled=True)
+        drains.append((text, [item["meta"]["author"]["id"] for item in items]))
+
+    assert drains == [("ann one", [ANN.id]), ("bob words", [BOB.id]), ("ann two", [ANN.id])]
+
+
+@pytest.mark.usefixtures("host_isolation")
+def test_a_note_between_one_persons_entries_still_waits_behind_their_merge(state) -> None:
+    slot = _user_slot(state)
+    _queue_as(slot, "ann one", ANN)
+    slot.queue_append("a worker's note", meta={"relay": {"senderKey": "worker"}})
+    _queue_as(slot, "ann two", ANN)
+
+    first, _ = _dequeue_next_message(slot, merge_enabled=True)
+    second, _ = _dequeue_next_message(slot, merge_enabled=True)
+
+    assert first == "[2 queued messages merged]\n\nann one\n\nann two"
+    assert second == "a worker's note"
+
+
+@pytest.mark.usefixtures("host_isolation")
+@pytest.mark.asyncio
+async def test_each_persons_drained_row_keeps_its_own_author_inside_anothers_request(
+    state,
+) -> None:
+    slot = _user_slot(state)
+    _queue_as(slot, "ann words", ANN)
+    _queue_as(slot, "bob words", BOB)
+
+    async def carols_request() -> list[dict]:
+        # A drain inline in a third person's handler, where an authorless row takes hers.
+        bind_request_author(_actor(CAROL))
+        rows = []
+        while slot.queue_depth:
+            rows.append(_drained_row(state, slot))
+        return rows
+
+    rows = await finished(carols_request(), "the drain in another person's request")
+
+    assert [(row["content"], row["meta"]["author"]["id"]) for row in rows] == [
+        ("ann words", ANN.id),
+        ("bob words", BOB.id),
+    ]
+
+
+OWNER_LOGIN = "owner@example.com"
+OWNER_TAILNET = tailnet_principal(OWNER_LOGIN, "o.tail.ts.net", Provenance.TAILSCALE_SERVE)
+OWNER_LOCAL = local_operator_principal("local-app")
+
+
+def _queue_unauthored(slot, text: str) -> None:
+    """Queue *text* as a steer put back at a turn's end: a person's entry with no author."""
+    slot.queue_append(text, meta={"steer_delivery_id": f"d-{text}"}, directive_user_origin=True)
+
+
+@pytest.mark.usefixtures("host_isolation")
+@pytest.mark.parametrize("authored_first", [True, False])
+def test_one_persons_authored_entry_and_their_entry_with_no_author_merge(
+    state, authored_first: bool
+) -> None:
+    slot = _user_slot(state)
+    if authored_first:
+        _queue_as(slot, "ann words", ANN)
+    _queue_unauthored(slot, "ann steer")
+    if not authored_first:
+        _queue_as(slot, "ann words", ANN)
+
+    text, items = _dequeue_next_message(slot, merge_enabled=True)
+
+    assert len(items) == 2
+    assert text.startswith("[2 queued messages merged]")
+    assert slot.queue_depth == 0
+
+
+@pytest.mark.usefixtures("host_isolation")
+def test_the_owners_entries_from_a_local_tab_and_the_tailnet_merge(state, monkeypatch) -> None:
+    monkeypatch.setattr(access_set, "owner_login", lambda: OWNER_LOGIN)
+    slot = _user_slot(state)
+    _queue_as(slot, "Fix the login bug", OWNER_LOCAL)
+    _queue_as(slot, "and the logout one", OWNER_TAILNET)
+
+    text, items = _dequeue_next_message(slot, merge_enabled=True)
+
+    assert text == "[2 queued messages merged]\n\nFix the login bug\n\nand the logout one"
+    assert len(items) == 2
+
+
+@pytest.mark.usefixtures("host_isolation")
+@pytest.mark.parametrize("owner_road", [OWNER_LOCAL, OWNER_TAILNET], ids=["local", "tailnet"])
+def test_the_owners_entry_and_another_persons_entry_still_stop(
+    state, monkeypatch, owner_road
+) -> None:
+    monkeypatch.setattr(access_set, "owner_login", lambda: OWNER_LOGIN)
+    slot = _user_slot(state)
+    _queue_as(slot, "owner words", owner_road)
+    _queue_as(slot, "ann words", ANN)
+
+    drains = []
+    while slot.queue_depth:
+        text, items = _dequeue_next_message(slot, merge_enabled=True)
+        drains.append((text, len(items)))
+
+    assert drains == [("owner words", 1), ("ann words", 1)]
 
 
 def test_a_rehydrated_refresh_mark_counts_turns_like_the_refresh(state) -> None:

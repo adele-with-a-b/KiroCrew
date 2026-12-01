@@ -5139,8 +5139,17 @@ of the run's whole prompt.
 
 With `dashboard.merge_queued_messages` on, a person's row queued behind agents' rows
 no longer goes first inside a merge run: the agents' run drains first, as it does
-with the setting off. The Shared Crew startup drain of accepted parked cards still
-picks one entry per turn.
+with the setting off. A merge run (`_dequeue_next_message`) also stops at the first
+entry a person sent whose Shared Crew author (`turn_gate.queued_initiator`) differs
+from the run's first such entry, so two named people's queued words are never one
+turn: each person's entries drain next, alone, in queue order, under their own
+author. The owner is one author for this compare (`owner.is_owner_principal`: the
+local subjects and the tailnet login), so the owner's own messages still merge;
+entries no person sent, and a person's entry that names no author (a steer put
+back), are not compared: the first still wait behind the person's, and the second
+merges with its neighbours.
+The Shared Crew startup drain of accepted parked cards still picks one entry per
+turn.
 
 The owner's words never read as part of another sender's text. Queued, the owner's
 row ends a run and drains first, alone, as above. Typed while a turn runs, they are
