@@ -449,6 +449,11 @@ async def api_session_control_create(request: web.Request) -> web.Response:
     if refused is not None:
         return refused
     state: DashboardState = request.app["state"]
+    # The turn this create came in on, read before anything awaits: the patrol's
+    # owner-dispatch record is written for that turn or not at all.
+    dispatch_turn = conductor_patrol.dispatching_turn(
+        state, session_ledger.ledger_key(_read_session_key(request))
+    )
     try:
         body = await _body(request)
         if body.get("backend") not in (None, ""):
@@ -557,7 +562,12 @@ async def api_session_control_create(request: web.Request) -> web.Response:
         # Attested only while the caller holds a ledger: without one nothing is armed.
         attested = await conductor_patrol.attested_caller_slot(request, state) if ledger else ""
         patrol, reason = await conductor_patrol.ensure_patrol(
-            state, caller, has_ledger=ledger, source="session-create", attested_caller=attested
+            state,
+            caller,
+            has_ledger=ledger,
+            source="session-create",
+            attested_caller=attested,
+            turn=dispatch_turn,
         )
         result = {**result, "patrol": patrol, "patrol_reason": reason}
         note = conductor_patrol.patrol_note(state, caller, reason, has_ledger=ledger)

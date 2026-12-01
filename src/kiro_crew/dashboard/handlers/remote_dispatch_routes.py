@@ -505,6 +505,31 @@ async def _granted_turn_admitted(state: "DashboardState", slot: object, slot_key
         return False
 
 
+async def _dispatch_patrol(state: "DashboardState", board: str, turn: Any) -> dict[str, Any]:
+    """The ``patrol`` fields of a create's reply, after the arm a local create runs.
+
+    A create on another crew is a dispatch like a local one, so it goes through the
+    same ``conductor_patrol.ensure_patrol``: the caller is left with the default
+    patrol, and an owner-sent turn writes the owner-dispatch record under it. *turn*
+    is the turn rule 8 admitted (``conductor_patrol.dispatching_turn``), so a peer
+    call that outlives it writes nothing. Never raises, and the create already
+    committed.
+    """
+    from kiro_crew import conductor_patrol
+    from kiro_crew.dashboard.handlers.work_ledger import holds_ledger
+
+    ledger = await holds_ledger(board)
+    # No attested caller: rule 3 refused a crewmate's own thread before this.
+    patrol, reason = await conductor_patrol.ensure_patrol(
+        state, board, has_ledger=ledger, source="session-create", turn=turn
+    )
+    fields: dict[str, Any] = {"patrol": patrol, "patrol_reason": reason}
+    note = conductor_patrol.patrol_note(state, board, reason, has_ledger=ledger)
+    if note:
+        fields["patrol_note"] = note
+    return fields
+
+
 def _instances(state: "DashboardState") -> list[Any]:
     """The registered crews. Blocking: the registry re-reads its file."""
     return list(_registry(state).list())
@@ -1208,6 +1233,13 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
     slot, limit, name, destroyed = "", 20, "", False
     try:
         caller = await authorize_remote_dispatch(request, verb)
+        # The turn rule 8 just admitted, read before any peer call: the record a
+        # call may leave is written for that turn or not at all.
+        from kiro_crew import conductor_patrol
+
+        dispatch_turn = conductor_patrol.dispatching_turn(
+            state, session_ledger.ledger_key(declared)
+        )
         if verb == "create" and not has_crew(body):
             # Wave 5: a work item with no crew is placed by the hub (RFC §2b).
             from kiro_crew.dashboard.handlers import remote_placement
@@ -1217,6 +1249,7 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
                 state, _manager(state), caller, body, board=board
             )
             _audit(declared, verb, "success", crew=result["crew"])
+            result = {**result, **await _dispatch_patrol(state, board, dispatch_turn)}
             return web.json_response({**result, "crew_name": name, "placed": True})
         instance_id, name = await resolve_crew(state, body.get("crew"))
         mgr = _manager(state)
@@ -1275,4 +1308,10 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
         _audit(declared, verb, "failure", crew=instance_id, error=str(result.get("why_code")))
         return web.json_response({**result, "crew_name": name}, status=202)
     _audit(declared, verb, "success", crew=instance_id)
+    if verb == "create":
+        result = {**result, **await _dispatch_patrol(state, board, dispatch_turn)}
+    else:
+        # No dispatch, so no patrol is armed: the record only, under the fixed
+        # patrol the chat already runs, and only on a turn the owner sent.
+        await conductor_patrol.record_crew_call(state, board, dispatch_turn)
     return web.json_response({**result, "crew_name": name})
