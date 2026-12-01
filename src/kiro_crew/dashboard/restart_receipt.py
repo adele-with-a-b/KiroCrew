@@ -202,6 +202,11 @@ def _was_running(slot: Any, attach: Any, detached_secs: Any) -> bool:
     return isinstance(marker, dict) and marker.get("cut") is not False
 
 
+def turn_ran_on(slot: Any, attach: Any) -> bool:
+    """Whether *slot*'s turn ran on through the gap its keeper's *attach* reports."""
+    return _was_running(slot, attach, getattr(attach, "detached_secs", None))
+
+
 def turn_in_flight_at_restore(slot: Any) -> bool:
     """Whether the restore found *slot*'s turn in flight.
 

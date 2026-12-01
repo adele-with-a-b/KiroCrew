@@ -1161,3 +1161,59 @@ class TestToolStallKeepalive:
         assert actions == []
         client._kill_process.assert_awaited_once()
         assert client._turn_done.is_set()
+
+
+class TestAdoptedTurnSilence:
+    """A turn adopted from a chat keeper that no cutoff covers says so in the log, once."""
+
+    async def _silent_turn(self, tmp_path, monkeypatch, caplog, *, adopted: bool) -> list[str]:
+        from kiro_crew.acp import client_keeper
+        from kiro_crew.acp.client_transport import _AGENT_STARTED_REQUEST_ID
+
+        clock = ManualClock()
+        clock.install(monkeypatch, acp_client)
+        client = AcpClient(work_dir=tmp_path)
+        client._is_process_alive = MagicMock(return_value=True)
+        client._last_activity = clock.monotonic()
+        # The replay started the turn: no text seen, no tool call known open.
+        client._stale_eligible = False
+        client._tool_dispatched = False
+        client._agent_turn_serial = 1
+        keeper = object()
+        monkeypatch.setattr(client_keeper, "keeper_process", lambda c: keeper)
+        client._keeper_adopted_process = keeper if adopted else None
+        consult = AsyncMock(return_value=(VERDICT_DEAD, "flat"))
+        monkeypatch.setattr(client, "_consult_liveness_model_wait", consult)
+
+        async def _silent_read(*_args, **_kwargs):
+            clock.advance(0.05)
+            return None
+
+        client._read_message = AsyncMock(side_effect=_silent_read)
+        with patch("kiro_crew.acp.client._STALE_TURN_TIMEOUT", 0.2):
+            with caplog.at_level("WARNING", logger="kiro_crew.acp.client"):
+                actions = [
+                    action
+                    async for action, _msg in client._prompt_loop(_AGENT_STARTED_REQUEST_ID, 2.0)
+                ]
+        assert actions == [], "the turn reads on to its deadline as before"
+        assert client._read_message.await_count >= 30, "many silent polls past the window"
+        consult.assert_not_awaited()
+        return [r.getMessage() for r in caplog.records if "Adopted turn" in r.getMessage()]
+
+    @pytest.mark.asyncio
+    async def test_an_adopted_turn_silent_past_the_window_is_logged_once(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        lines = await self._silent_turn(tmp_path, monkeypatch, caplog, adopted=True)
+        assert len(lines) == 1, lines
+        assert lines[0].endswith(
+            "and no cutoff applies: 0 text chunk(s) since the adopt, no tool call known open, "
+            "liveness not consulted, agent process alive"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_turn_on_a_session_made_here_logs_no_adopted_silence(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        assert await self._silent_turn(tmp_path, monkeypatch, caplog, adopted=False) == []

@@ -1062,7 +1062,10 @@ and `terminate`. The keeper parses JSON-RPC envelopes only:
 `id`, `method`, and whether the frame has a `result` or an `error`. It reads three
 ACP names besides: the `session/new` and `session/load` answers it caches, and the
 `session/update` kinds it caches (`current_mode_update`, `config_option_update`,
-`usage_update`). Nothing else about Crew or about the harness is in it. That is why
+`usage_update`). Its welcome also counts the open adapter requests by `method`
+(`open_agent_methods`, at most 16 names, a name past 64 characters as `?`), and the
+gateway keeps only protocol-shaped names from it, for its log. Nothing else about
+Crew or about the harness is in it. That is why
 an old keeper and a new gateway can still talk: the ACP wire is the contract, and
 `KEEPER_WIRE_VERSION` versions the relay.
 
@@ -1129,6 +1132,24 @@ turn's frames as its own. The exceptions are another start of the chat that hold
 keeper, and a turn already running, both below. A keeper record that names no restored slot gets the
 refusal path. Either way its session key leaves the kept set, so a slot built later
 gets its "interrupted" row.
+
+**What the adopt logs.** The gateway log keeps WARNING and above, and the adopt's
+own lines (`client_keeper.adopt_for`'s INFO line, the old gateway's "detached from
+chat keeper ... at seq N") sit below that. So for each chat adopted with its turn
+running (`restart_receipt.turn_ran_on`, the receipt's own test), the pass writes one
+INFO line with its own logger raised to INFO for that line, the same way it lets the
+eager start's INFO reasons through (`_info_reaches_log`): the keeper's ack at the
+detach and the lines after it, the open agent requests counted by method (the
+welcome's `open_agent_methods`; a keeper too old to send it shows `-`), and whether
+the client knows a tool call open (`_tool_dispatched`, which the tool-stall watchdog
+reads). An idle chat gets no line. Then, on that first turn read after the adopt,
+`_prompt_loop` writes one WARNING when the turn has made no step for the stale
+window and no cutoff applies to it (no text streamed, so the stale cutoff is not
+armed; no tool call known open, so the tool-stall watchdog is not; no failed
+compaction), with the text chunk count and whether the agent process is alive.
+It does not consult the liveness oracle: a sample would move the baseline the
+stale cutoff reads if text streams later. Neither line changes a cutoff, a timeout
+or the turn, and both hold counts, ids, sequence numbers and method names only.
 
 **The order of the pass.** The chats that were running a turn go first, then the
 idle ones, each group in keeper creation order (`_attach_order`). A running turn is
