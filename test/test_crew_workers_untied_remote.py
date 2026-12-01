@@ -22,6 +22,7 @@ from aiohttp.test_utils import make_mocked_request
 from kiro_crew import crew_mode
 from kiro_crew.dashboard.handlers import crew_workers, crew_workers_remote, remote_dispatch_routes
 from kiro_crew.dashboard.handlers_instances_peer import PeerSlots, PeerSlotsUnavailable
+from kiro_crew.testing.wait import await_until
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -354,14 +355,16 @@ async def test_a_slow_crew_never_holds_the_list(peer, monkeypatch):
     state = _state()
     remote_dispatch_routes._record_dispatch(state, "root", INSTANCE, SLOT)
     peer.hold = asyncio.Event()
-    by_key = await asyncio.wait_for(_workers(state), 5)
+    by_key = await await_until(
+        asyncio.ensure_future(_workers(state)), what="the list came back while the read is held"
+    )
     assert by_key[_untied_key()]["status"] == "idle"
     # The list came back while the crew's read is still held, and the read goes
     # on: once the crew answers, the next list has its state.
     task = crew_workers_remote._CACHE[state][INSTANCE].task
     assert task is not None and not task.done()
     peer.hold.set()
-    await asyncio.wait_for(task, 5)
+    await await_until(task, what="the crew's read ended")
     assert (await _workers(state))[_untied_key()]["status"] == "working"
     assert peer.calls == [INSTANCE]
 
