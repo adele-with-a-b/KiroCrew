@@ -906,6 +906,39 @@ async def test_the_opener_runs_behind_the_owners_messages_and_ahead_of_a_held_pe
 
 
 @pytest.mark.asyncio
+async def test_two_held_steers_from_one_sender_run_after_the_opener_in_send_order(
+    tmp_path, monkeypatch
+) -> None:
+    """One peer sends two steers the cut turn never takes. Both run after the owner's
+    message and the opener, in the order they were sent."""
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    caller = live.state.get_or_create_slot("chat-2")
+    live.agent.steer.side_effect = lambda text, *args, **kwargs: HELD not in text
+    first, second = HELD + ", the first", HELD + ", the second"
+    for text in (first, second):
+        out = await sc.send_to_target(
+            live.state,
+            caller_session_key=_key(caller),
+            target=live.slot.key,
+            message=text,
+            steer=True,
+        )
+        assert out.get("pending_steer") is True, out
+    await live.type(GO)
+    await live.grace_ends()
+    live.state.sessions.cancel_owned_turn.assert_awaited_once()
+
+    await live.finish()
+
+    order = _order(live)
+    assert order[:2] == ["U", "O"] and set(order[2:]) == {"H"}, live.texts()
+    after = "\n".join(live.texts()[3:])
+    assert -1 < after.find(first) < after.find(second), live.texts()
+    assert live.slot.queue_depth == 0 and not live.slot._deferred_steers
+
+
+@pytest.mark.asyncio
 async def test_the_owners_waiting_message_runs_before_a_held_peer_steer(
     tmp_path, monkeypatch
 ) -> None:
