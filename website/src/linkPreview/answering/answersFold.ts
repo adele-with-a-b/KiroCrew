@@ -1,7 +1,7 @@
 /**
  * The "N answers sent" fold of a person's row sent from a card's answering mode
  * (`meta.answers`, kept by the gateway only on a person's own send:
- * `dashboard/chat_api/answers_meta.py`). The row shows Crew's line in place of
+ * `dashboard/answers_meta.py`). The row shows Crew's line in place of
  * the message, and the whole message opens behind "Show full message", like a
  * scripted send's banner (`UserMessage.tsx`). The words are Crew's; only the
  * app's name comes from the row.
