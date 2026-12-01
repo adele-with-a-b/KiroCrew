@@ -15,7 +15,12 @@ from kiro_crew.dashboard.chat_delivery_owner_steer import (
     deliver_again as deliver_owner_steers_again,
 )
 from kiro_crew.dashboard.chat_utils import SYNTHESIS_HELD, SYNTHESIS_UNKNOWN
-from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY, restored_card_waits
+from kiro_crew.dashboard.slot_queue_repository import (
+    RESTORED_QUEUE_KEY,
+    broadcast_queue_order,
+    owner_entries_last,
+    restored_card_waits,
+)
 from kiro_crew.dashboard.state import SUBAGENT_FINAL_COMPLETION_NOTE, SUBAGENT_SYNTHESIS_PROMPT
 from kiro_crew.messaging.driver import strip_steering_markers
 
@@ -617,12 +622,19 @@ async def _hand_off_queue(
     deliver_owner_steers_again(state, slot)
     # Steers still held for a tool boundary this turn never reached join the queue
     # first, so the drain below starts the next turn on them in this same call.
+    sent_in_wait: set[str] = set()
     if slot._deferred_steers:
         from kiro_crew.dashboard import deferred_steer
 
+        waiting = {item["id"] for item in slot._queue}
         await deferred_steer.requeue_all(state, slot)
+        sent_in_wait = {item["id"] for item in slot._queue} - waiting
     # Steers outrank queued messages, so they go to the head before the drain.
     _requeue_unconsumed_steers(state, slot)
+    # What the owner sent during that wait goes behind the steers of the owner's
+    # this turn never read, which were sent before it: the owner's order holds.
+    if sent_in_wait and owner_entries_last(slot._queue, sent_in_wait):
+        broadcast_queue_order(state, slot, [item["id"] for item in slot._queue])
     slot._deferred_steer_delivered.clear()
     slot._deferred_steer_injected.clear()
     if owner_cut_turn is not None:

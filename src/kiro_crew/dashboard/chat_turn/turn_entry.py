@@ -137,11 +137,14 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
             protected=_responsive_protected,
             # Crew opened it: no person's send (dashboard or channel), not the agent
             # itself, and no sub-agent completion, whose result its asker is owed.
+            # Nor a prompt restored from disk: the file keeps no mark of who sent
+            # it, so it may be the owner's own message, and it is never cut.
             crew_started=not (
                 _directive_user_origin
                 or _directive_channel_origin
                 or turn._agent_started
                 or _turn_actor == "subagent"
+                or _turn_provenance_restored
             ),
         )
         # Before this turn can be steered: a take-back still offered on a row now

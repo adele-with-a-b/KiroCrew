@@ -46,6 +46,7 @@ from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item
 from kiro_crew.dashboard.handlers.remote_dispatch_routes import owner_unverifiable_reason
 from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
 from kiro_crew.dashboard.slot_queue_repository import (
+    RESTORED_SEND_CHOSEN_KEY,
     _is_durable_queue_entry,
     durable_queue_entries,
     sanitize_restored_queue,
@@ -253,6 +254,35 @@ async def test_a_restart_between_the_cut_and_the_rerun_hands_the_opener_back_onc
     assert card["content"] == OPENER_TEXT["wake"]
     for key in ("kind", "payload", "_directive_owner_origin", "_directive_user_origin"):
         assert not card.get(key), key
+
+
+@pytest.mark.asyncio
+async def test_the_owners_message_restored_by_a_restart_is_never_cut_and_runs_once(
+    tmp_path, monkeypatch
+) -> None:
+    """The owner's message waited through a restart and came back as a held card, with
+    no mark of who sent it. The owner presses Send on it and, while it runs, types
+    another. The restored turn is not cut: it runs once and whole, the new message
+    runs after it, and no turn is told the owner did not send the first."""
+    from kiro_crew.dashboard import chat_runner as cr
+
+    live = _Cut(tmp_path, monkeypatch)
+    waited = "the owner's message that waited through a restart"
+    live.slot._queue[:] = sanitize_restored_queue(
+        durable_queue_entries([{"id": "w1", "content": waited}])
+    )
+    live.slot._queue[0][RESTORED_SEND_CHOSEN_KEY] = True  # the owner's Send on the card
+    assert await cr._start_next_queued_turn(live.state, live.slot) is True
+    await asyncio.wait_for(live.entered.wait(), BOUND)
+
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    live.state.sessions.cancel_owned_turn.assert_not_awaited()
+    assert _runs_of(live, waited) == [0] and _runs_of(live, GO) == [1], live.texts()
+    assert len(live.turns) == 2 and live.slot.queue_depth == 0
+    assert not any(rc.OWNER_CUT_GUIDANCE in text for text in live.texts())
 
 
 @pytest.mark.asyncio
@@ -520,6 +550,8 @@ async def test_only_the_owners_own_request_into_a_conductor_chat_names_a_turn_to
         ({"_directive_channel_origin": True}, False),
         ({"_turn_actor": "subagent"}, False),
         ({"_turn_actor": "cron"}, True),
+        # Restored from disk, which keeps no mark of who sent it: never cut.
+        ({"_turn_provenance_restored": True}, False),
     ],
 )
 async def test_which_turns_crew_started(tmp_path, monkeypatch, kwargs, crew_started) -> None:
@@ -943,6 +975,37 @@ async def test_two_held_steers_from_one_sender_run_after_the_opener_in_send_orde
     after = "\n".join(live.texts()[3:])
     assert -1 < after.find(first) < after.find(second), live.texts()
     assert live.slot.queue_depth == 0 and not live.slot._deferred_steers
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_while_held_steers_join_runs_after_the_one_that_cut(
+    tmp_path, monkeypatch
+) -> None:
+    """The owner's first message cuts the turn. The cut turn's end awaits while a held
+    peer steer joins the queue, and in that wait the owner sends a second message.
+    The first runs before the second, as typed, then the opener, then the steer."""
+    from kiro_crew.dashboard import deferred_steer
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    await _hold_a_peer_steer(live)
+    joined = deferred_steer.requeue_all
+    sent: list[dict] = []
+
+    async def join_then_the_owner_sends(state, slot):
+        await joined(state, slot)
+        sent.append(await live.type(THEN))
+
+    monkeypatch.setattr(deferred_steer, "requeue_all", join_then_the_owner_sends)
+    await live.type(GO)
+    await live.grace_ends()
+    live.state.sessions.cancel_owned_turn.assert_awaited_once()
+
+    await live.finish()
+
+    assert len(sent) == 1, "the second message came in the hand-off's wait"
+    assert _order(live) == ["U", "U", "O", "H"], live.texts()
+    assert _runs_of(live, GO) == [1] and _runs_of(live, THEN) == [2], live.texts()
 
 
 @pytest.mark.asyncio

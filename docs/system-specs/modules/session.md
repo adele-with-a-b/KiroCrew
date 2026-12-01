@@ -5383,7 +5383,12 @@ into a live local chat that the one Conductor rule names
 app-owned, linked, remote, closing or replaced slot. **What may be cut**: a turn
 Crew opened (`ResponsiveTurn.crew_started`, set at the turn's entry from its own
 call: no person's send from the dashboard or a channel, not started by the agent
-itself, not a sub-agent completion) that does not hold the owner's mark. The
+itself, not a sub-agent completion, and not a prompt restored from disk) that does
+not hold the owner's mark. A restored entry keeps no mark of who sent it
+(`sanitize_restored_queue`), so it may be the owner's own message: its turn,
+started by a press or by the boot drain (`_turn_provenance_restored`), is never
+cut, and this holds for an entry of Crew's that came back with it too (a worker's
+report, a check-in): the owner's message waits for that one turn. The
 owner's own turn is never cut, also after another sender's steer joined it and
 ended its mark. No other caller of `steer_into_running_turn` (a peer's steer, a
 channel person's, a loop wake) arms anything. A pending question, tool approval or
@@ -5409,7 +5414,11 @@ was held for a tool boundary runs after the opener: the hand-off queues it first
 ahead of the owner's waiting message), and the opener then lands right behind those
 entries, ahead of the steer. That hand-off awaits, so the Stop test is
 read once more before the opener is queued (`_stopped_since_entry`): a Stop a
-person pressed in that wait keeps the opener stopped, and the reference is dropped. An owner's cut is
+person pressed in that wait keeps the opener stopped, and the reference is dropped. A
+message the owner sends in that wait is queued at once, but the owner's steers the
+turn never read were sent before it: after they go back, the hand-off moves what the
+owner sent in the wait behind them (`owner_entries_last`), so the owner's message
+that cut runs first, as typed, in every turn, cut or not. An owner's cut is
 not a run's one counted put-back, so a run of notes cut a second time goes back
 again and is answered; each such cut takes a message the owner typed.
 

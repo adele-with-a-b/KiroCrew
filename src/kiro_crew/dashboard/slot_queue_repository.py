@@ -282,6 +282,21 @@ def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
     return True
 
 
+def owner_entries_last(queue: list[dict[str, Any]], later: set[str]) -> bool:
+    """Move the owner's entries whose id is in *later* to the end of the queue's
+    front, behind the owner's other entries there, each run in its order. The
+    turn's end calls it for what the owner sent while held steers joined the queue:
+    the steers of the owner's the turn never read were sent before, and their
+    requeue put them behind. Return whether the order changed."""
+    front = after_owner_front(queue)
+    moved = [i for i in queue[:front] if is_owner_queue_entry(i) and i.get("id") in later]
+    kept = [item for item in queue[:front] if not any(item is m for m in moved)]
+    if all(a is b for a, b in zip(queue[:front], kept + moved)):
+        return False
+    queue[:front] = kept + moved
+    return True
+
+
 def owner_front_order(queue: list[dict[str, Any]], queue_id: str) -> list[str] | None:
     """When the entry *queue_id* is the owner's, put his entries first
     (:func:`put_owner_entries_first`). Return the queue's new order when it
