@@ -34,7 +34,6 @@ from kiro_crew.dashboard.handlers.work_ledger import (
     _own_ledger,
     _refuse_if_dirty,
 )
-from kiro_crew.work_ledger_plan import is_person_rank_text
 
 #: The windows the page offers, in hours. Anything else is refused, so a caller
 #: cannot ask the gateway to read a month of logs.
@@ -53,7 +52,7 @@ def _line(event: work_ledger.WorkEvent) -> dict[str, Any]:
     line: dict[str, Any] = {"ts": event.ts, "kind": event.kind, "status": event.status}
     if event.kind == "verdict" and event.text in work_ledger.VERDICTS:
         line["verdict"] = event.text
-    if event.kind == "plan" and is_person_rank_text(event.text):
+    if event.kind == "plan" and work_ledger.is_person_rank_text(event.text):
         line["by"] = "person"
     return line
 
