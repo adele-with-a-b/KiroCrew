@@ -20,6 +20,8 @@ ledger nobody read. Two pieces close the gap:
 * :func:`has_active_patrol` -- read by ``work_ledger_read`` to flag each open
   item ``unpatrolled`` while the conductor holds no active ``work-ledger`` watch,
   so the next turn sees it.
+* :func:`arm_owed_patrols` -- called by the gateway once it publishes the loop
+  service, for each dispatch answered ``autonudge-starting`` before that.
 
 Provenance: the arm is EXTERNAL -- no ``initiator_slot_key``. The bind route
 knows which session called it, not which turn: a cron injection, an app-driven
@@ -165,6 +167,20 @@ NO_LEDGER_NOTE = (
     "No patrol runs on your session and you hold no work ledger. Before you end "
     "this turn, arm a monitor_start loop that reads the session you opened with "
     "session_read_message, or watches the one PR you wait on."
+)
+
+#: Ends the dispatch note while the loop service is still starting, after
+#: ``model.SERVICE_STARTING_MESSAGE``: a caller that stored no loop has nothing coming
+#: back, and :func:`arm_owed_patrols` arms its default patrol once the service is up.
+STARTING_OWED_NOTE = (
+    "If this session stored none, the gateway arms its default patrol once it is up, "
+    "as a bind does; if monitor_inspect then shows no loop, arm one with monitor_start."
+)
+
+#: The same for a caller that holds no work ledger: nothing is owed to it.
+STARTING_NO_LEDGER_NOTE = (
+    "If this session stored none, nothing comes back: once monitor_inspect answers, "
+    "arm one with monitor_start."
 )
 
 #: The one call that hands a session's own loop back to the gateway's default patrol
@@ -377,12 +393,14 @@ def patrol_note(
     the caller's own loop and not the default patrol, the reply says so
     (:data:`OWN_LOOP_NOTE`). Without a ledger, any active loop is the patrol: it
     watches the session or PR the caller opened. While the loop service is still
-    starting, no loop can be read, so the note says that instead of "no patrol runs".
+    starting, no loop can be read, so the note says that instead of "no patrol runs",
+    and what a caller that stored no loop gets once it is up.
     """
     if reason == REASON_STARTING:
         from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 
-        return SERVICE_STARTING_MESSAGE
+        tail = STARTING_OWED_NOTE if has_ledger else STARTING_NO_LEDGER_NOTE
+        return f"{SERVICE_STARTING_MESSAGE} {tail}"
     if not has_ledger:
         return None if reason in (REASON_ACTIVE_LEDGER, REASON_ACTIVE_OTHER) else NO_LEDGER_NOTE
     if has_active_patrol(state, conductor_key):
@@ -485,13 +503,75 @@ async def ensure_patrol(
     source: str = "work-ledger-bind",
     attested_caller: str = "",
 ) -> tuple[str, str]:
-    """:func:`_ensure_patrol`, then the owner-dispatch record for that patrol."""
+    """:func:`_ensure_patrol`, then the owner-dispatch record for that patrol.
+
+    A dispatch answered ``autonudge-starting`` with a ledger is remembered, so
+    :func:`arm_owed_patrols` arms it once the loop service is published.
+    """
     outcome, reason = await _ensure_patrol(
         state, conductor_key, has_ledger=has_ledger, source=source, attested_caller=attested_caller
     )
+    if reason == REASON_STARTING and has_ledger:
+        _owe_patrol(state, conductor_key, source, attested_caller)
     if outcome in (ARMED, EXISTING):
         await _record_owner_dispatch(state, conductor_key)
     return outcome, reason
+
+
+#: Where the dispatches answered ``autonudge-starting`` wait: an attribute of the
+#: dashboard state, so they live and die with the gateway process, as the window does.
+#: Each maps the caller's key to the ``(source, attested_caller)`` its dispatch passed.
+_OWED_ATTR = "_patrols_owed_once_up"
+#: shortcut: a fixed cap; past it a dispatch in the window is answered the same but is
+#: not remembered. Raise it if one gateway ever dispatches from more sessions than this.
+_OWED_CAP = 256
+
+
+def _owe_patrol(state: Any, conductor_key: str, source: str, attested_caller: str) -> None:
+    """Remember that *conductor_key*'s dispatch in the start window armed nothing."""
+    try:
+        owed = getattr(state, _OWED_ATTR, None)
+        if owed is None:
+            owed = {}
+            setattr(state, _OWED_ATTR, owed)
+        if not isinstance(owed, dict):
+            return
+        if conductor_key not in owed and len(owed) >= _OWED_CAP:
+            logger.warning("conductor patrol not owed to %s: the list is full", conductor_key)
+            return
+        owed[conductor_key] = (source, attested_caller)
+    except Exception:  # noqa: BLE001 - the dispatch already committed
+        logger.warning("conductor patrol not owed to %s", conductor_key, exc_info=True)
+
+
+async def arm_owed_patrols(state: Any) -> list[tuple[str, str, str]]:
+    """Arm the default patrol each dispatch in the start window was owed. Never raises.
+
+    Answers ``(conductor_key, outcome, reason)`` for each one, in the order armed.
+
+    Called once the gateway has published the loop service. Each remembered caller
+    goes through :func:`_ensure_patrol`, the arm a bind runs, so every rule decides on
+    the store as it is now: a loop it restored is ``existing`` and left alone, a loop a
+    person stopped is kept, a session that cannot host a loop gets none, and the
+    authorizer judges the slot. It writes no owner-dispatch record, because
+    :func:`_record_owner_dispatch` reads the slot's CURRENT turn and the turn that
+    dispatched may be over: the patrol's wakes are granted nothing until the owner's
+    next dispatch, as after a hand-back.
+    """
+    armed: list[tuple[str, str, str]] = []
+    owed = getattr(state, _OWED_ATTR, None)
+    if not isinstance(owed, dict):
+        return armed
+    while owed:
+        conductor_key, (source, attested_caller) = owed.popitem()
+        outcome, reason = await _ensure_patrol(
+            state, conductor_key, source=source, attested_caller=attested_caller
+        )
+        logger.info(
+            "conductor patrol owed since the start, for %s: %s (%s)", conductor_key, outcome, reason
+        )
+        armed.append((conductor_key, outcome, reason))
+    return armed
 
 
 async def _record_owner_dispatch(state: Any, conductor_key: str) -> None:

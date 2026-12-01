@@ -50,17 +50,22 @@ def _structured_binding(session_key: str) -> str | None:
     return structured_monitor_binding_key_for(session_key)
 
 
-def _no_service(not_done: str) -> _DirectiveDenied:
+def _no_service(not_done: str, *, stop: bool = False) -> _DirectiveDenied:
     """The refusal when no loop service is published, opening with *not_done*.
 
     Off by the setting, it says auto-nudge is disabled. On, the gateway has not yet
-    restored its stored loops (``SERVICE_STARTING_MESSAGE``), so "disabled" is untrue.
+    restored its stored loops (``SERVICE_STARTING_MESSAGE``), so "disabled" is untrue;
+    a *stop* is told instead that the loop comes back running and must be stopped again.
     """
     from kiro_crew.autonudge import enabled
-    from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
+    from kiro_crew.autonudge_service.model import (
+        SERVICE_STARTING_MESSAGE,
+        SERVICE_STARTING_STOP_MESSAGE,
+    )
 
     if enabled():
-        return _DirectiveDenied(f"{not_done}: {SERVICE_STARTING_MESSAGE}")
+        starting = SERVICE_STARTING_STOP_MESSAGE if stop else SERVICE_STARTING_MESSAGE
+        return _DirectiveDenied(f"{not_done}: {starting}")
     return _DirectiveDenied(f"{not_done}: auto-nudge is disabled on this host.")
 
 
@@ -1218,7 +1223,7 @@ async def _monitor_stop(
 
     svc = get_instance()
     if svc is None:
-        raise _no_service("Monitor was not stopped")
+        raise _no_service("Monitor was not stopped", stop=True)
     # The GENERAL binding, so a legacy loop resolves here too. A stop that
     # answered only for a structured monitor is a no-op on the loop shape most
     # sessions actually run, and a session that armed a timer loop and called
@@ -1259,7 +1264,7 @@ async def _autonudge_stop(
         from kiro_crew.autonudge import enabled
 
         if enabled():
-            raise _no_service("No auto-nudge loop was stopped")
+            raise _no_service("No auto-nudge loop was stopped", stop=True)
         return "No auto-nudge loop to stop (auto-nudge is disabled on this host)."
     binding = _binding(session_key)
     if not binding:

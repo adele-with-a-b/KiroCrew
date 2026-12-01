@@ -16,6 +16,7 @@ Pins the four behaviours ``conductor_patrol`` exists for:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from types import SimpleNamespace
@@ -155,9 +156,9 @@ def _state() -> SimpleNamespace:
     )
 
 
-def _req(method: str, path: str, *, body: Any = ..., sk: str) -> web.Request:
+def _req(method: str, path: str, *, body: Any = ..., sk: str, state: Any = None) -> web.Request:
     app = web.Application()
-    app["state"] = _state()
+    app["state"] = _state() if state is None else state
     req = make_mocked_request(method, path, app=app, headers={"X-Session-Key": sk})
     req["internal_auth"] = True
     if body is not ...:
@@ -165,9 +166,9 @@ def _req(method: str, path: str, *, body: Any = ..., sk: str) -> web.Request:
     return req
 
 
-async def _record(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+async def _record(body: dict[str, Any], state: Any = None) -> tuple[int, dict[str, Any]]:
     resp = await routes.api_work_ledger_record(
-        _req("POST", "/api/work-ledger/record", body=body, sk=CONDUCTOR)
+        _req("POST", "/api/work-ledger/record", body=body, sk=CONDUCTOR, state=state)
     )
     return resp.status, json.loads(resp.text)
 
@@ -188,10 +189,10 @@ async def _create(title: str) -> str:
     return body["item"]["item_id"]
 
 
-async def _bind(item_id: str, worker: str) -> dict[str, Any]:
+async def _bind(item_id: str, worker: str, state: Any = None) -> dict[str, Any]:
     _SLOTS[worker] = _Slot(created_by=CONDUCTOR)
     status, body = await _record(
-        {"action": "bind", "item_id": item_id, "worker_session_key": worker}
+        {"action": "bind", "item_id": item_id, "worker_session_key": worker}, state
     )
     assert status == 200, body
     return body
@@ -392,14 +393,22 @@ async def test_a_bind_before_the_service_is_up_says_it_is_starting_not_off(monke
 
     assert body["patrol"] == conductor_patrol.UNSUPPORTED
     assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
-    assert body["patrol_note"] == SERVICE_STARTING_MESSAGE
+    # True for both: a stored loop comes back, and with none the default patrol is armed.
+    assert body["patrol_note"] == (
+        f"{SERVICE_STARTING_MESSAGE} {conductor_patrol.STARTING_OWED_NOTE}"
+    )
     assert "No patrol runs" not in body["patrol_note"]
     assert "disabled" not in json.dumps(body)
 
 
 @pytest.mark.asyncio
 async def test_a_bind_once_the_service_is_up_finds_the_restored_loop(monkeypatch):
-    """The fixture publishes the service with the conductor's stored loop restored."""
+    """The fixture publishes the service with the conductor's stored loop restored.
+
+    Only the first bind is about the start window. The second pins what a bind did
+    before it too (an active own loop is ``existing`` and never replaced), so that
+    half passes without the window's change: it is kept as a regression pin.
+    """
     monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
     store = _Svc()
     published: dict[str, Any] = {"svc": None}
@@ -417,6 +426,93 @@ async def test_a_bind_once_the_service_is_up_finds_the_restored_loop(monkeypatch
     assert after["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
     assert store.added == []
     assert store.loops[CONDUCTOR].id == "loop-restored"
+
+
+async def _bound_while_starting(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, Any]]:
+    """A bind answered ``autonudge-starting``; the service is published by the caller."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    published: dict[str, Any] = {"svc": None}
+    monkeypatch.setattr(autonudge, "get_instance", lambda: published["svc"])
+    state = _state()
+    body = await _bind(await _setup(), WORKER, state)
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    return state, published
+
+
+async def _publish(state: Any, published: dict[str, Any], store: _Svc) -> list[Any]:
+    """What the gateway does once the service is up: publish, then arm what is owed."""
+    published["svc"] = store
+    return await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+
+@pytest.mark.asyncio
+async def test_a_conductor_with_no_stored_loop_gets_its_patrol_once_the_service_is_up(
+    monkeypatch, audits
+):
+    """Told to start nothing in the window, it is armed the default patrol afterwards."""
+    state, published = await _bound_while_starting(monkeypatch)
+    store = _Svc()
+
+    armed = await _publish(state, published, store)
+
+    assert armed == [(CONDUCTOR, conductor_patrol.ARMED, conductor_patrol.REASON_NO_LOOP)]
+    loop = store.loops[CONDUCTOR]
+    assert loop.active is True
+    assert conductor_patrol.is_fixed_patrol_payload(loop)
+    assert conductor_patrol.has_active_patrol(state, CONDUCTOR)
+    assert [a["slot_key"] for a in store.added] == [CONDUCTOR]
+    assert any(e.get("outcome") == "success" for e in audits)
+    # Owed once: a second publication arms nothing more.
+    assert await _publish(state, published, store) == []
+    assert len(store.added) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_loop_a_person_stopped_is_kept_stopped_by_the_owed_patrol(monkeypatch, audits):
+    state, published = await _bound_while_starting(monkeypatch)
+    store = _Svc()
+    stopped = SimpleNamespace(
+        id="kept", slot_key=CONDUCTOR, active=False, stopped_reason="", monitor=None
+    )
+    store.loops[CONDUCTOR] = stopped
+
+    armed = await _publish(state, published, store)
+
+    # The owed arm ran, and the person's stop decided it.
+    assert armed == [(CONDUCTOR, conductor_patrol.REFUSED, conductor_patrol.REASON_USER_STOPPED)]
+    assert store.added == []
+    assert store.loops[CONDUCTOR] is stopped
+    assert not conductor_patrol.has_active_patrol(state, CONDUCTOR)
+
+
+@pytest.mark.asyncio
+async def test_a_restored_own_loop_is_not_replaced_by_the_owed_patrol(monkeypatch, audits):
+    state, published = await _bound_while_starting(monkeypatch)
+    store = _Svc()
+    store.loops[CONDUCTOR] = _restored_own_loop()
+
+    armed = await _publish(state, published, store)
+
+    assert armed == [(CONDUCTOR, conductor_patrol.EXISTING, conductor_patrol.REASON_ACTIVE_LEDGER)]
+    assert store.added == []
+    assert store.loops[CONDUCTOR].id == "loop-restored"
+
+
+@pytest.mark.asyncio
+async def test_with_auto_nudge_off_a_bind_owes_nothing(monkeypatch, audits):
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
+    monkeypatch.setattr(autonudge, "get_instance", lambda: None)
+    state = _state()
+    body = await _bind(await _setup(), WORKER, state)
+    store = _Svc()
+    monkeypatch.setattr(autonudge, "get_instance", lambda: store)
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert body["patrol_reason"] == conductor_patrol.REASON_DISABLED
+    assert body["patrol_note"] == conductor_patrol.ARM_YOURSELF_NOTE
+    assert armed == []
+    assert store.added == []
 
 
 # ── the unpatrolled backstop ──────────────────────────────────────────────
