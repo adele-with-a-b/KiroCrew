@@ -1217,8 +1217,10 @@ a new process), when any of these holds:
   handshake sends neither, so an adopted session keeps the window of its launch for
   as long as it is kept. The record's `launch.conductor_window` holds the tokens the
   session was started with (`client_keeper.record_session_restrictions` writes it
-  beside the shipped rules, 0 for a session given none; a record without the key
-  reads as 0), and `client_keeper.adopt_for` compares it with
+  beside the shipped rules: the number `apply_conductor_window` put in that session's
+  envelope, kept on the client as `_claude_launch_window`, so an edit of the setting
+  between the envelope and the write is not recorded; 0 for a session given none; a
+  record without the key reads as 0), and `client_keeper.adopt_for` compares it with
   `claude_conductor_window.conductor_window_tokens` for the starting client. So a
   Conductor chat whose keeper was launched by a version that sent no window, or
   before a change of the setting, is started anew at the restart, with the window; a
@@ -1328,7 +1330,7 @@ held attach, a re-delivered open request, an old attachment's answer withheld, a
 while detached, the welcome's gap and approval-wait report, the orphan timer, a terminate, a group SIGTERM, the three
 attach refusals, a pinned chat read back on its pin through the start's push and a real adopt, and a gateway on another data home whose orphan-MCP sweep, holding
 no record of a reparented keeper, passes it over while it takes a marked control. `test/test_chat_keeper_adopt.py` covers the client side: which chats
-are eligible, the adopt handshake and its refusal, an unlanded first turn, the detach
+are eligible, the adopt handshake and its refusal, a keeper started with another Conductor context window (ended) or the same one, including the setting at 0 with a record naming none and a chat on the configured `agent.crew_mode_agent` read from the snapshot a dashboard boot primes before its restore (both adopted), and the window the record names (the envelope's, not a later edit of the setting), an unlanded first turn, the detach
 ack, the idle safe-point ack, the restore's interruption row, and two starts of one kept chat: the second neither attaches nor ends the keeper, and the pass waits on the start holding it. `test/test_restart_receipt.py` covers the receipt: the row and its ordering before the watch, no wait line without a wait, no running line for a row only a wait raised, an older keeper's running turn read from the restore's marker, the keeper's gap report on a frozen clock, and the record's kept, left, cut (a stopped turn excluded), queued (a boot-accepted card excluded) and ended entries and its single append. `test/test_slot_list_rebuild.py` pins that a restore that raises still writes its receipt, marked incomplete. `test/test_chat_keeper_sweeps.py`
 covers the sweep skip, with a positive control. The handshake the adopt relies on is
 captured live in `test/fixtures/acp_frames/claude/chat-keeper-adopt-live.jsonl`
