@@ -702,6 +702,13 @@ OFF_CARD_SETS: Mapping[str, str] = {
         "defect, not an absent feature a card could mark: a note that a threshold "
         "acts where it cannot, or does not where it may"
     ),
+    "ACP_BACKENDS_HARNESS_COMPACT_PROMPT": (
+        "how Crew hands a harness that compacts on its own the /compact a threshold "
+        "set for the chat asks for. The card already reports whether /compact works, "
+        "and a wrong membership is a defect, not an absent feature a card could mark: "
+        "a threshold that does nothing where it could act, or a prompt sent to an "
+        "engine that only writes a summary"
+    ),
     "ACP_BACKENDS_EFFORT_FROM_ADVERTISED_OPTION": (
         "which fact answers whether a session takes an effort level -- the option the "
         "harness advertised, or Crew's model registry. The card already reports whether "

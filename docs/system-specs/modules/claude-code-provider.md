@@ -1721,14 +1721,22 @@ text, the saved snapshot and the usage rows all read the one stats object, so th
 move together; the conductor context cap works in tokens and is unchanged.
 
 The auto-compact threshold in the meter's popover does not move the point Claude
-Code compacts at. claude is in `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, so the
-turn-end gate leaves the session to Claude Code at the global threshold, and its
-engine advertises no compaction verb (`harness_compact_verb_advertised` answers for
-KAS alone), so an override or an agent default is declined as well
-(`session_compaction.explicit_threshold_compacts`). The popover's GET answers
-`threshold_compacts: false` for such a chat, and its note says that a threshold set
-there does not change that, with or without one set (session.md, "Compaction
-threshold precedence"). The slider still stores and sends its value.
+Code compacts at, but a threshold of the chat's own makes Crew compact it sooner.
+claude is in `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, so the turn-end gate leaves
+a chat that follows the global threshold to Claude Code. claude is also in
+`ACP_BACKENDS_HARNESS_COMPACT_PROMPT`, so an override (the slider) or an agent
+default makes the gate send its own `/compact` at that number, as a prompt Claude
+Code runs as its own compaction
+(`session_compaction.explicit_threshold_compacts`; session.md, "Context
+compaction"). The number is a percent of the window the meter divides by, above:
+for a Conductor chat, the window Crew started it with. That compaction keeps the
+session and its process, so the window the chat was started with and the meter's
+held window stay as they were. Set below Claude Code's own point, the next turn
+that ends at or past the number compacts; set above it, Claude Code compacts first
+and its `compaction_update` resets the meter, so Crew does not compact the same
+fill again. The popover's GET answers `threshold_compacts: true` for such a chat,
+live or idle, so its note says a threshold set there compacts sooner, and a set
+threshold hides it (session.md, "Compaction threshold precedence").
 
 Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
 is already on the third number, reads that number until its next session, because
