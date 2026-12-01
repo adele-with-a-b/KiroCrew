@@ -576,6 +576,17 @@ async def _start_next_queued_turn(
     if _gateway_shutdown_requested(state):
         return False
 
+    # Nothing starts on a closing chat. A committed close leaves its popped slot
+    # with the fence up, and the turn it cancelled still ends here with its steer
+    # put back: a turn started now would run on a chat nobody sees. The entry stays
+    # queued, so the close's archive keeps it as a card a reopen shows. The fence
+    # alone, not `idle_slot_admits_drain`: this drain runs while the ending turn
+    # still holds `slot.task`, and on slots that were never registered. A close that
+    # does not happen starts the held queue once its fence is down (`close_slot`).
+    if slot.is_closing:
+        slot._close_held_queue = True
+        return False
+
     # A conductor mode "Pause all" holds the root and every member it stopped: the
     # queue stays as it is until Resume all (or the member's own Continue) lets it go.
     # Imported here: this module's functions run on the composing module's globals.

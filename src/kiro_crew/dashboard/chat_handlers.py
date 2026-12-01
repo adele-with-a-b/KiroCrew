@@ -334,6 +334,7 @@ from kiro_crew.dashboard.chat_api.slot_lifecycle import (  # noqa: F401
     _await_guarded_history_write,
     _close_slot,
     _drain_file_changes_flush,
+    _drain_held_queue,
     _emit_archived_rows,
     _hand_off_cards_when_the_turn_ends,
     _NudgeRetireFailed,

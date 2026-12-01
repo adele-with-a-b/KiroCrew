@@ -160,7 +160,14 @@ def _require_current_binding(turn, *, project_may_be_staged: bool = False) -> No
     if project_may_be_staged:
         current = current[:1] + current[2:]
         expected = expected[:1] + expected[2:]
-    if (registered_slot is slot and state._slots.get(slot.key) is not slot) or current != expected:
+    # A fenced slot that is not the one registered under its key is a closed chat,
+    # whether the key is empty or a reopen already holds it; a slot that was never
+    # registered carries no fence and still runs.
+    if (
+        (registered_slot is slot and state._slots.get(slot.key) is not slot)
+        or (registered_slot is not slot and slot.is_closing)
+        or current != expected
+    ):
         raise _MemoryUnavailable(
             "memory_unavailable: conversation binding changed during preparation; " "retry the turn"
         )
