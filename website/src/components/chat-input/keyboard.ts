@@ -134,9 +134,9 @@ export function useComposerKeyDown({ rawPasteRef, handleUndoKey, endUndoBurst, h
   valueRef: React.MutableRefObject<string>
   inputRef: React.RefObject<HTMLTextAreaElement>
   pasteBlocksRef: React.RefObject<PasteBlock[]>
-  /** A bare Escape with the prompt box focused: cancel an in-flight optimize
-   *  (optimizeEscape.ts). Returns true when it claimed the key, so the handler
-   *  stops before Escape reaches undo/Tab/history. Escape never stops a turn. */
+  /** A bare Escape with the prompt box focused: cancel an in-flight optimize,
+   *  or else stop the running turn (optimizeEscape.ts). Returns true when it
+   *  claimed the key, so the handler stops before Escape reaches undo/Tab/history. */
   escapeKey?: ComposerEscapeKey
 }) {
   // Set by a bare Escape and spent by the next key: Esc then Tab always moves
@@ -148,8 +148,9 @@ export function useComposerKeyDown({ rawPasteRef, handleUndoKey, endUndoBurst, h
     if (!MODIFIER_KEYS.has(e.key)) {
       escapedRef.current = e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
     }
-    // A bare Escape cancels an in-flight optimize; the gate yields when a
-    // picker, dictation, an approval, a dialog or IME composition owns Escape.
+    // A bare Escape cancels an in-flight optimize, or else stops the running
+    // turn; the gate yields when a picker, dictation, an approval, a dialog or
+    // IME composition owns Escape.
     if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && escapeKey?.(e, { native: e.nativeEvent, composing: ime.isComposing(e) })) return
     // Cmd/Ctrl+Shift+V (or Cmd+Option+Shift+V on macOS) → next paste inserts
     // full text inline (no chip collapse).

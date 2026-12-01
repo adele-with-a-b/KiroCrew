@@ -7440,7 +7440,7 @@ declares neither is drawn exactly as before.
   the control's key again (§18s) and a second open all work as for a popover; an
   open of the open box hands over its payload without a remount (§18q).
 - **One Escape, one owner.** The Escape consumers are the composer's stop key
-  (`stopKey.ts`) and dictation discard (`voice.ts`), which yield to any open
+  (`optimizeEscape.ts`) and dictation discard (`voice.ts`), which yield to any open
   Escape owner (`chat-input/escapeOwners.ts`) and `preventDefault` the Escape
   they take, and the host's own document listener. The popover is an owner as a
   `role="dialog"`. The docked frame (a `role="region"`) carries

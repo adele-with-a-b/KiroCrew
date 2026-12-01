@@ -1,8 +1,8 @@
 /**
  * One Escape, one owner, with an app's docked box open. The composer has two
  * Escape claimants that yield to any other Escape owner (`escapeOwners.ts`):
- * cancelling an in-flight prompt optimize (`optimizeEscape.ts`; Escape no longer
- * stops a running turn) and discarding a dictation (`voice.ts`). A docked box
+ * cancelling an in-flight prompt optimize or else stopping the running turn
+ * (`optimizeEscape.ts`) and discarding a dictation (`voice.ts`). A docked box
  * that will itself answer an Escape must be visible to that probe, and one that
  * stays open must let an Escape meant for the composer pass. These drive the
  * real claimants beside the real host.

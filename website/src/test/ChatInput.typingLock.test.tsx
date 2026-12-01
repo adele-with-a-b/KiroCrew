@@ -174,15 +174,13 @@ describe('ChatInput typing lock', () => {
     expect(onSteer.mock.calls.length + onSend.mock.calls.length).toBe(0)
   })
 
-  it('does not stop a running turn with Escape from the locked box; Stop still does', async () => {
+  it('stops a running turn with Escape from the locked box', async () => {
     const onStop = vi.fn()
     renderWithProviders(<ChatInput value="" onChange={vi.fn()} onSend={vi.fn()} isRunning onStop={onStop} typingLock={LOCK} />)
     await settle()
     const box = screen.getByLabelText('Message input')
     act(() => box.focus())
     fireEvent.keyDown(box, { key: 'Escape' })
-    expect(onStop).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /stop/i }))
     expect(onStop).toHaveBeenCalledTimes(1)
   })
 
