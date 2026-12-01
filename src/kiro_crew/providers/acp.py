@@ -322,8 +322,8 @@ class AcpProvider(LLMProvider):
         # ``inherited_effort``): such a clear must land where a cold start does.
         self._inherited_effort: str = inherited_effort or ""
         self._effort_defaults = effort_defaults
-        # The spelling the factory keyed ``effort_per_model`` under, then the pick of
-        # each in-place switch (``set_model``).
+        # The spelling the factory keyed ``effort_per_model`` under, then the pick as
+        # given of each in-place switch (``set_model``).
         self._configured_model: str = model or ""
         # The chat notice of a start that resolved a level and could not write it
         # (``_apply_initial_effort``); empty when the level was applied or none is set.
@@ -579,9 +579,10 @@ class AcpProvider(LLMProvider):
     @property
     def effort_unapplied_notice(self) -> str:
         """The notice when this session started with a reasoning effort set for it
-        and Crew could not apply it, so it runs at the model's default level, else
+        and Crew could not apply it, so it runs at the harness's own level, else
         ``""``. Recorded when the start pushed the level (``_apply_initial_effort``),
-        and cleared when a later write lands one (``_set_effort_config_option``)."""
+        and cleared when a later write lands one (``_set_effort_config_option``, a
+        pair pick in ``set_model``) or clears it live (``_clear_effort_live``)."""
         notice = getattr(self, "_effort_unapplied_notice", "")
         return notice if isinstance(notice, str) else ""
 

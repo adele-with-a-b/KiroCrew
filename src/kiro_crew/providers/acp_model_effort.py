@@ -737,7 +737,8 @@ async def set_model(self: AcpProvider, model: str) -> None:
     without one, the level of the model left is pushed live but never stored.
     The pick becomes the session's configured pin (``_configured_model``), so a
     later start in this process (``new_conversation``) re-sends this pick, never
-    the one the session was built with.
+    the one the session was built with. A pair pick the session records whole
+    landed its level, so it clears the start's notice (``effort_unapplied_notice``).
     """
     overrides = self._effort_per_model
     carried = overrides.get(self._effort_model, "")
@@ -751,6 +752,13 @@ async def set_model(self: AcpProvider, model: str) -> None:
         return
     await self._client.set_model(model)
     self._configured_model = model or ""
+    if (
+        self._client.backend in ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS
+        and self._client._model == model
+        and model_registry.split_effort_suffix(model)[1]
+    ):
+        # A ``<model>[<effort>]`` pick recorded whole: its level landed with the model.
+        self._effort_unapplied_notice = ""
     try:
         own = overrides.get(self._client._model) or overrides.get(model, "")
         if own or not carried:
@@ -959,6 +967,8 @@ async def _clear_effort_live(
             exc,
         )
         return False
+    # The level the start's notice names is gone, and the session runs as asked.
+    provider._effort_unapplied_notice = ""
     logger.info(
         "ACP effort cleared live (%s): %s=%s",
         POLICY_ID_BY_BACKEND.get(backend, backend),
@@ -1069,7 +1079,7 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
             if not level:
                 return
             written = await self._set_effort_config_option(level)
-    except Exception:
+    except Exception as exc:
         logger.warning(
             "ACP initial effort apply failed (backend=%s model=%s effort=%s)",
             self._client.backend,
@@ -1077,7 +1087,11 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
             level,
             exc_info=True,
         )
-        self._effort_unapplied_notice = _EFFORT_REFUSED_NOTICE.format(level=level)
+        # A model with no effort setting refuses by raising (copilot): it does not
+        # offer the level, which is not the session failing to take it.
+        by_model = effort_refused_by_model(self._client.backend, exc)
+        notice = _EFFORT_NOT_OFFERED_NOTICE if by_model else _EFFORT_REFUSED_NOTICE
+        self._effort_unapplied_notice = notice.format(level=level)
         return
     if written is None:
         logger.warning(
@@ -1087,7 +1101,14 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
             self._client._model,
             level,
         )
-        self._effort_unapplied_notice = _EFFORT_NOT_OFFERED_NOTICE.format(level=level)
+        # Only a resumed session with no effort option gets one in a new conversation.
+        effort_option = effort_config_option_id(self._client.backend)
+        resumed = getattr(self._client, "resumed", False) is True
+        if resumed and not self._client.supports_config_option(effort_option):
+            notice = _EFFORT_NOT_OFFERED_RESUMED_NOTICE
+        else:
+            notice = _EFFORT_NOT_OFFERED_NOTICE
+        self._effort_unapplied_notice = notice.format(level=level)
         return
     logger.info(
         "ACP initial effort applied: backend=%s model=%s effort=%s",
@@ -1099,17 +1120,25 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
 
 #: The chat notices for a session that started with a reasoning effort resolved for
 #: it (picked in the chat, or a default) and did not get it, each naming the ways
-#: out. Shown on the session's first turn, once per chat
-#: (``AcpProvider.effort_unapplied_notice``).
+#: out that work for it. Shown on the session's first turn, once per chat
+#: (``AcpProvider.effort_unapplied_notice``). Crew wrote no level, so the session
+#: runs at whatever level its harness sets, which the harness's own settings can
+#: choose. Only a resumed session that offers no effort option is told to start a
+#: new conversation: the fresh session starts on a picker entry, which offers it.
 _EFFORT_NOT_OFFERED_NOTICE = (
     "ℹ Crew could not apply reasoning effort {level}: this session does not offer "
-    "that setting for its model. The session runs at the model's default level. To "
+    "that setting for its model. The session runs at the harness's own level. To "
+    "use {level}, pick a model for this chat."
+)
+_EFFORT_NOT_OFFERED_RESUMED_NOTICE = (
+    "ℹ Crew could not apply reasoning effort {level}: this session does not offer "
+    "that setting for its model. The session runs at the harness's own level. To "
     "use {level}, pick a model for this chat, or start a new conversation."
 )
 _EFFORT_REFUSED_NOTICE = (
     "ℹ Crew could not apply reasoning effort {level}: the session did not accept it. "
-    "The session runs at the model's default level. To use {level}, pick a model "
-    "for this chat, or start a new conversation."
+    "The session runs at the harness's own level. To use {level}, pick a model "
+    "for this chat."
 )
 
 
