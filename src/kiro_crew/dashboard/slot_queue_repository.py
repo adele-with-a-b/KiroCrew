@@ -144,6 +144,12 @@ RESTORED_BOOT_ACCEPTED_KEY = "_restored_boot_accepted"
 #: or Send now clears the mark. Process-local like the keys above.
 RESTORED_HELD_AGAIN_KEY = "_restored_held_again"
 
+#: Marks a card :func:`put_owner_entries_first` kept among the owner's entries
+#: while its editor was open. The hold can end while a turn still runs, and nothing
+#: moves the card then, so :func:`after_owner_front` still steps over it and a
+#: put-back lands behind the owner's entries. Process-local like the keys above.
+OWNER_FRONT_KEPT_KEY = "_owner_front_kept"
+
 
 def is_owner_queue_entry(item: Any) -> bool:
     """Whether *item* is the owner's own words: the owner typed it on the
@@ -200,14 +206,18 @@ def after_owner_front(queue: list[dict[str, Any]]) -> int:
     A card whose editor is open (``queue_edit_hold``) with one of his entries
     behind it in that run is inside his front (:func:`put_owner_entries_first`
     leaves it there), so it is stepped over too; one with none of his behind it
-    ends the front."""
+    ends the front. A card that front kept stays inside it once its hold ends
+    (:data:`OWNER_FRONT_KEPT_KEY`): it has not moved, so neither does the point."""
     # Local: queue_edit_hold's imports load this module.
     from kiro_crew.dashboard.queue_edit_hold import edit_held
 
     index, completion = _front_parts(queue)
     end = index
     while index < len(queue) and (
-        completion(queue[index]) or is_owner_queue_entry(queue[index]) or edit_held(queue[index])
+        completion(queue[index])
+        or is_owner_queue_entry(queue[index])
+        or edit_held(queue[index])
+        or queue[index].get(OWNER_FRONT_KEPT_KEY) is True
     ):
         item = queue[index]
         index += 1
@@ -243,6 +253,13 @@ def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
         if is_owner_queue_entry(item)
         or (i < mine[-1] and edit_held(item) and not any(item is a for a in ahead))
     ]
+    # A card kept among the owner's entries is marked so the put-back point
+    # still steps over it once its hold ends; one sorted behind them loses it.
+    for item in rest:
+        if not is_owner_queue_entry(item) and any(item is o for o in owners):
+            item[OWNER_FRONT_KEPT_KEY] = True
+        else:
+            item.pop(OWNER_FRONT_KEPT_KEY, None)
     others = [item for item in rest if not any(item is a for a in ahead + owners)]
     if all(a is b for a, b in zip(rest, ahead + owners + others)):
         return False
