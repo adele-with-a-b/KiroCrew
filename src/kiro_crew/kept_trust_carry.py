@@ -8,14 +8,23 @@ would drop every mode the person had picked, without a word.
 
 This module carries them across that one start, and only then:
 
-* :func:`take` runs once per process image, off the event loop, before the open-tab
-  restore starts any agent. It writes the mark ``kept-grants/carried`` first, moves
-  the old directory inside the hidden store with one rename, honours both stop marks
-  and reads the old records there. A start that finds the mark already written reads
-  nothing: an old directory found then is removed unread and audited.
+* :func:`gate` runs once per process image, in every process of this build before
+  it starts its first agent: the gateway once it holds the single-instance lock
+  (with or without the dashboard), each agent-bearing command, and every agent
+  session spawn. On a data home whose store has held nothing yet it writes the mark
+  ``kept-grants/carried`` first and moves the old directory inside the hidden store
+  with one rename. On any other data home this build has started before: an old
+  directory found then is removed unread and audited, and the not-carried note is
+  owed.
+* :func:`take` runs in the dashboard's start, off the event loop, before the
+  open-tab restore starts any agent. It honours both stop marks and reads the old
+  records inside the store, once: the directory is renamed before the read, and one
+  a start that died left under that name is removed unread, with the note.
 * :func:`resolve` runs after the open-tab restore. It hands each carried chat to
   ``chat_trust_restart.restore_or_report``, whose checks, audit and notes then run
-  unchanged, retires the old directory and writes one audit line with counts.
+  unchanged.
+* :func:`settle` runs after that restore has returned. It retires the old directory
+  once the signed record holds the carried chats, and writes one audit line.
 * :func:`report_yolo` posts one note when the old build's auto-approve grant was
   still live. The grant itself is never carried.
 
@@ -28,8 +37,8 @@ ceiling is not final get the turned-off notice instead, whose button lets the pe
 turn the mode on again. Any error restores nothing and posts :data:`FAILED_TITLE`.
 
 The old records carry no signature, so the old directory's seal was their only
-guard. This build does not seal that directory, which is why the read happens once,
-before this build starts its first agent, and never again.
+guard. This build does not seal that directory, which is why it is moved out of an
+agent's reach before this build starts its first agent, and read once from there.
 """
 
 from __future__ import annotations
@@ -59,8 +68,13 @@ OLD_LEAF = "kept-trust"
 #: Written inside the hidden store before anything is read. Its presence means the
 #: one carry this data home gets has been used.
 MARK_FILE = "carried"
-#: The old directory's name once it is inside the hidden store.
+#: The old directory's name once it is inside the hidden store, not yet read.
 CARRY_LEAF = "carry-old"
+#: Its name from the moment a start begins to read it until the carry is settled. One
+#: found by a later start was left by a start that died: it is removed unread.
+READ_LEAF = "carry-read"
+#: Inside the store: a start owes the person the not-carried note.
+NOTE_FILE = "carry-note"
 
 _OLD_CHATS = "chats.json"
 _OLD_YOLO = "yolo.json"
@@ -102,10 +116,19 @@ class Carry:
     entries: tuple[OldEntry, ...] = ()
     yolo: bool = False
     failed: bool = False
+    #: Something of the carry is still inside the store for :func:`settle` to retire.
+    moved: bool = False
 
 
 _lock = threading.Lock()
 _taken: Carry | None = None
+#: Whether :func:`gate` ran in this process image.
+_gated = False
+#: Whether this process owes the not-carried note (also kept as :data:`NOTE_FILE`).
+_note_owed = False
+#: What :func:`resolve` handed on, for :func:`settle`: the counts, the kept entries
+#: and whether the carry failed.
+_resolved: tuple[Counter[str], tuple[Any, ...], bool] | None = None
 
 
 def _audit(operation: str, outcome: str, resources: str) -> None:
@@ -157,7 +180,8 @@ def _read_owned(path: Path) -> str | None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_RECORD_BYTES:
             return None
-        if not _mine_alone(info):
+        # A second name for the file could still be written from outside the store.
+        if not _mine_alone(info) or info.st_nlink != 1:
             return None
         return bounded_read_fd(fd, _MAX_RECORD_BYTES + 1).decode("utf-8", errors="replace")
     except OSError:
@@ -218,78 +242,202 @@ def _yolo_was_live(path: Path) -> bool:
         return False
 
 
-def _failed(reason: str, *leftovers: Path) -> Carry:
+def _present(path: Path) -> bool:
+    return path.is_symlink() or path.exists()
+
+
+def _owe_note(store: Path | None, reason: str, *leftovers: Path) -> None:
+    """Remove *leftovers* unread and owe the person the not-carried note.
+
+    The note is owed through :data:`NOTE_FILE` inside the store, so a start with no
+    dashboard hands it to the next one that has it, and in this process as well, for
+    a store that cannot be written.
+    """
+    global _note_owed
     for path in leftovers:
         _discard(path)
+    _note_owed = True
+    if store is not None:
+        try:
+            (store / NOTE_FILE).touch(mode=0o600)
+        except OSError:
+            logger.warning("kept trust carry: could not record the owed note", exc_info=True)
     _audit("kept_trust_carry:failed", "denied", f"reason:{reason}")
-    return Carry(failed=True)
 
 
-def _take() -> Carry:
-    old = config_dir() / OLD_LEAF
-    has_old = old.is_symlink() or old.exists()
-    store = kept_grants._ensure_dir()
-    if store is None:
-        return _failed("no_store", old) if has_old else Carry()
-    mark, inside = store / MARK_FILE, store / CARRY_LEAF
-    interrupted = inside.is_symlink() or inside.exists()
-    if mark.is_symlink() or mark.exists():
-        # The one carry was used. Nothing an earlier build left is read again.
-        if has_old:
-            _discard(old)
-            _audit("kept_trust_carry:removed_unread", "disabled", "reason:already_carried")
-        return _failed("interrupted", inside) if interrupted else Carry()
+def _write_mark(store: Path) -> bool:
+    """Write the mark and make it durable. Returns whether it is durable.
+
+    A mark that could not be written whole is still left as an empty file when the
+    disk takes one: its presence alone is what a later start reads.
+    """
+    mark = store / MARK_FILE
     try:
-        # The mark first, durable before anything is read: there is no second try.
         atomic_write(mark, json.dumps({"version": 1}), mode=0o600, fsync=True)
-        fsync_dir(store, best_effort=True)
+        # Not best effort: the one shot rests on this mark surviving a power loss.
+        fsync_dir(store)
+        return True
     except Exception:
         logger.warning("kept trust carry: could not write the mark", exc_info=True)
-        return _failed("mark_not_written", old, inside) if has_old or interrupted else Carry()
-    if interrupted:
-        return _failed("unmarked_leftover", old, inside)
-    if not has_old:
-        return Carry()
+    try:
+        os.close(os.open(mark, os.O_WRONLY | os.O_CREAT, 0o600))
+    except OSError:
+        logger.warning("kept trust carry: no mark could be left", exc_info=True)
+    return False
+
+
+def _locked(store: Path) -> int | None:
+    """An exclusive lock on *store*, so two starts at once take their turns. Best effort."""
+    try:
+        import fcntl
+
+        fd = os.open(store, os.O_RDONLY)
+    except (ImportError, OSError):
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    return fd
+
+
+def _gate() -> None:
+    old = config_dir() / OLD_LEAF
+    store = kept_grants._ensure_dir()
+    if store is None:
+        # No store to mark or to move into: nothing an earlier build left is read.
+        if _present(old):
+            _owe_note(None, "no_store", old)
+        return
+    lock = _locked(store)
+    try:
+        _gate_locked(store, old)
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def _gate_locked(store: Path, old: Path) -> None:
+    inside, reading = store / CARRY_LEAF, store / READ_LEAF
+    stopped = _present(store / kept_grants.USER_STOP_FILE)
+    held = set(os.listdir(store)) - {kept_grants.USER_STOP_FILE}
+    if held:
+        # This build has started on this data home before, so the old directory
+        # has been open to its agents: nothing found there now is the person's.
+        if _present(old):
+            _audit("kept_trust_carry:removed_unread", "disabled", "reason:already_started")
+            _owe_note(store, "old_store_after_first_start", old)
+        if stopped and (_present(inside) or _present(reading)):
+            # A stop the person chose ended the modes a start had moved in unread.
+            _discard(inside)
+            _discard(reading)
+            _audit("kept_trust_carry:cleared", "disabled", "reason:user_stop")
+        return
+    # The first start of this build here. The mark first, durable before anything
+    # else: there is no second try.
+    if not _write_mark(store):
+        if _present(old):
+            _owe_note(store, "mark_not_written", old)
+        return
+    if not _present(old):
+        return
     info = os.lstat(old)
     if not stat.S_ISDIR(info.st_mode) or not _mine_alone(info):
-        return _failed("old_store_not_mine", old)
+        _owe_note(store, "old_store_not_mine", old)
+        return
     # Inside the hidden store from here on: no agent can reach it.
     os.rename(old, inside)
-    fsync_dir(store, best_effort=True)
-    stop_mark = inside / _OLD_STOP
+    moved = os.lstat(inside)
     if (
-        kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
-        or stop_mark.is_symlink()
-        or stop_mark.exists()
+        not stat.S_ISDIR(moved.st_mode)
+        or not _mine_alone(moved)
+        or (moved.st_dev, moved.st_ino) != (info.st_dev, info.st_ino)
     ):
+        # What was moved is not the directory that was checked.
+        _owe_note(store, "old_store_swapped", inside, old)
+        return
+    fsync_dir(store, best_effort=True)
+    if stopped or _present(inside / _OLD_STOP):
         # The person stopped Kiro Crew on purpose: that ended the modes, as it did.
         _discard(inside)
         _audit("kept_trust_carry:cleared", "disabled", "reason:user_stop")
-        return Carry()
-    yolo = _yolo_was_live(inside / _OLD_YOLO)
-    entries = _read_chats(inside / _OLD_CHATS)
+
+
+def gate() -> None:
+    """Mark this data home and move the earlier build's directory out of reach.
+
+    Every process of this build runs it before it starts its first agent: the
+    gateway once it holds the single-instance lock, each agent-bearing command, and
+    every agent session spawn. Once per process image. MAY BLOCK. Never raises: an
+    error removes the old directory unread and owes the not-carried note.
+    """
+    global _gated
+    with _lock:
+        if _gated:
+            return
+        _gated = True
+        try:
+            _gate()
+        except Exception:
+            logger.warning("kept trust carry: the gate failed", exc_info=True)
+            store = kept_grants.kept_dir()
+            _owe_note(
+                store if store.is_dir() and not store.is_symlink() else None,
+                "error",
+                config_dir() / OLD_LEAF,
+                store / CARRY_LEAF,
+            )
+
+
+def _take() -> Carry:
+    store = kept_grants.kept_dir()
+    if store.is_symlink() or not store.is_dir():
+        return Carry(failed=_note_owed)
+    inside, reading = store / CARRY_LEAF, store / READ_LEAF
+    owed = _note_owed or _present(store / NOTE_FILE)
+    if _present(reading):
+        # A start died after it began to read: what it read is not read again.
+        _discard(reading)
+        _audit("kept_trust_carry:failed", "denied", "reason:interrupted")
+        owed = True
+    if not _present(inside):
+        return Carry(failed=owed, moved=owed)
+    # The one read. Renamed first, so a start that dies from here on is seen.
+    os.rename(inside, reading)
+    fsync_dir(store, best_effort=True)
+    if kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP or _present(reading / _OLD_STOP):
+        # The person stopped Kiro Crew on purpose: that ended the modes, as it did.
+        _discard(reading)
+        _audit("kept_trust_carry:cleared", "disabled", "reason:user_stop")
+        return Carry(failed=owed, moved=owed)
+    yolo = _yolo_was_live(reading / _OLD_YOLO)
+    entries = _read_chats(reading / _OLD_CHATS)
     if entries is None:
         _audit("kept_trust_carry:failed", "denied", "reason:record_refused")
-        return Carry(yolo=yolo, failed=True)
-    return Carry(entries=entries, yolo=yolo)
+        return Carry(yolo=yolo, failed=True, moved=True)
+    return Carry(entries=entries, yolo=yolo, failed=owed, moved=True)
 
 
 def take() -> Carry:
-    """The earlier build's kept modes, taken once per process image.
+    """The earlier build's kept modes, read once from inside the store.
 
     MAY BLOCK: call it off the event loop, before the open-tab restore starts an
-    agent. Never raises: an error restores nothing and reads as a failure.
+    agent. Runs :func:`gate` first. Never raises: an error restores nothing and
+    reads as a failure.
     """
     global _taken
+    gate()
     with _lock:
         if _taken is None:
             try:
                 _taken = _take()
             except Exception:
                 logger.warning("kept trust carry: the carry failed", exc_info=True)
-                _taken = _failed(
-                    "error", config_dir() / OLD_LEAF, kept_grants.kept_dir() / CARRY_LEAF
-                )
+                store = kept_grants.kept_dir()
+                _discard(store / CARRY_LEAF)
+                _discard(store / READ_LEAF)
+                _audit("kept_trust_carry:failed", "denied", "reason:error")
+                _taken = Carry(failed=True, moved=True)
         return _taken
 
 
@@ -401,7 +549,9 @@ async def _sort(state: Any, held: tuple[Any, ...], carry: Carry) -> tuple[list[A
 
 def _retire(counts: Counter[str], outcome: str) -> None:
     """Remove the old directory for good and write the carry's one audit line."""
-    _discard(kept_grants.kept_dir() / CARRY_LEAF)
+    store = kept_grants.kept_dir()
+    _discard(store / READ_LEAF)
+    _discard(store / NOTE_FILE)
     carried = counts.pop("carried", 0)
     notice = sum(n for k, n in counts.items() if k.startswith("notice_only:"))
     skipped = sum(n for k, n in counts.items() if k.startswith("skipped:"))
@@ -414,11 +564,11 @@ async def resolve(state: Any, held: tuple[Any, ...], carry: Carry) -> tuple[Any,
     """*held* plus the carried chats, for ``chat_trust_restart.restore_or_report``.
 
     Run on the loop after the open-tab restore. An error while sorting turns every
-    entry into notice only. Hands the entries on once and retires the old directory,
-    so nothing of it outlives this call. Never raises.
+    entry into notice only. Hands the entries on once. The old directory stays in
+    the store until :func:`settle`. Never raises.
     """
-    global _taken
-    if not (carry.entries or carry.failed or carry.yolo):
+    global _taken, _resolved
+    if not (carry.entries or carry.failed or carry.yolo or carry.moved):
         return held
     extra: list[Any] = []
     counts: Counter[str] = Counter()
@@ -438,10 +588,54 @@ async def resolve(state: Any, held: tuple[Any, ...], carry: Carry) -> tuple[Any,
             state.notify("safety", FAILED_TITLE, FAILED_BODY)
         with _lock:
             _taken = Carry()
-        await asyncio.to_thread(_retire, counts, "denied" if failed else "recorded")
+            _resolved = (counts, tuple(e for e in extra if e.keep), failed)
     except Exception:
         logger.warning("kept trust carry: could not finish the carry", exc_info=True)
     return held + tuple(extra)
+
+
+def _recorded(state: Any, kept: tuple[Any, ...]) -> bool:
+    """Whether the signed record holds every chat of *kept* that has its mode back. MAY BLOCK."""
+    from kiro_crew.dashboard import chat_trust_restart
+
+    back = {
+        e.key: e.mode
+        for e in kept
+        if (slot := state.get_slot(e.key)) is not None
+        and chat_trust_restart._held_mode(slot) == e.mode
+    }
+    if not back:
+        return True
+    chat_trust_restart.record(state)
+    body = kept_grants.read_record(kept_grants.CHATS_RECORD, chat_trust_restart._RECORD_KIND)
+    chats = body.get("chats") if isinstance(body, dict) else None
+    written = {
+        c.get("key"): c.get("mode") for c in chats or [] if isinstance(c, dict) and c.get("keep")
+    }
+    return all(written.get(key) == mode for key, mode in back.items())
+
+
+async def settle(state: Any) -> None:
+    """Retire the old directory, once the restore has returned and its record is written.
+
+    Run after ``chat_trust_restart.restore_or_report``. The old directory leaves the
+    store only when the signed record holds every carried chat that got its mode
+    back. Until then it stays, so a start that dies first, or a record that could
+    not be written, has the next start post the not-carried note. Never raises.
+    """
+    global _resolved
+    with _lock:
+        resolved, _resolved = _resolved, None
+    if resolved is None:
+        return
+    counts, kept, failed = resolved
+    try:
+        if not await asyncio.to_thread(_recorded, state, kept):
+            _audit("kept_trust_carry:not_retired", "denied", "reason:record_not_written")
+            return
+        await asyncio.to_thread(_retire, counts, "denied" if failed else "recorded")
+    except Exception:
+        logger.warning("kept trust carry: could not settle the carry", exc_info=True)
 
 
 async def report_yolo(state: Any) -> None:
@@ -461,7 +655,10 @@ async def report_yolo(state: Any) -> None:
 
 
 def _reset_for_tests() -> None:
-    """Forget what this process took, so the next call takes again."""
-    global _taken
+    """Forget what this process did, so the next call is a new process image's."""
+    global _taken, _gated, _note_owed, _resolved
     with _lock:
         _taken = None
+        _gated = False
+        _note_owed = False
+        _resolved = None

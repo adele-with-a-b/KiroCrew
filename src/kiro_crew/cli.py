@@ -897,6 +897,11 @@ def main() -> None:
     # public DefaultJailProvider has no backend → pure fall-through (the command
     # runs in-process exactly as today).  See ``_jail_reexec_gate``.
     if args.command in _JAILED_COMMANDS:
+        # These commands start agents in this process, with no gateway: the same
+        # gate the gateway passes, before the first one (``kept_trust_carry``).
+        from kiro_crew import kept_trust_carry
+
+        kept_trust_carry.gate()
         _jail_reexec_gate(args.command, getattr(args, "no_jail", False))
 
     if args.command == "chat":
@@ -1039,6 +1044,13 @@ def main() -> None:
             # Only now, holding the lock, move the previous run's log aside: a
             # start refused above must never rotate a running gateway's log.
             _start_gateway_log_after_lock()
+            # Before this gateway can start an agent, with or without the dashboard:
+            # an earlier build's kept modes go out of an agent's reach
+            # (``kept_trust_carry``). Under the lock, so no other gateway is writing
+            # them. Never raises.
+            from kiro_crew import kept_trust_carry
+
+            kept_trust_carry.gate()
             if live_target_exec:
                 logger.info("live target in use; handed over by exec")
             # Windows: every spawn on this loop builds its child off-loop.

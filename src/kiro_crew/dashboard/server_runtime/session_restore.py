@@ -111,6 +111,9 @@ async def _restore_dashboard_sessions(state: DashboardState, cfg: KiroCrewConfig
                 # through the same restore, so its checks and notes cover them.
                 held_modes = await kept_trust_carry.resolve(state, held_modes, carried)
                 await chat_trust_restart.restore_or_report(state, held_modes)
+                # Only now, with the restore returned, may the old directory go: a
+                # start that dies before this leaves it for the next start's note.
+                await kept_trust_carry.settle(state)
 
             # Attach to those chats now, so a turn that was running and any approval it
             # waits on reach the dashboard without waiting for a message.
