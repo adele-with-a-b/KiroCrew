@@ -155,5 +155,8 @@ worker reported one. Seed the new worker to start from that branch, if any, and
 push a NEW one. An explicit `crew=` create may still name a retired crew and
 returns no branch. The retired session can only be closed. Once its crew is
 back, a pull tries once to close it; if that fails, `session_close(crew=)` it
-in an owner turn. An item keeps at most 8 retired sessions not yet closed; a
+in an owner turn. Once the hub has closed it, `session_close(crew=)` on it
+answers `closed: true, destroyed: true` without calling the crew, and
+`send`, `read` or `stop` answer `crew_target_destroyed`: it was your session,
+and it is gone. An item keeps at most 8 retired sessions not yet closed; a
 retire past that is refused `retired_history_full` and the binding stays.

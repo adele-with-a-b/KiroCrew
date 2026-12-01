@@ -791,7 +791,7 @@ async def _fenced_target_or_item(
     instance_id: str,
     target: object,
     verb: str = "",
-) -> str:
+) -> tuple[str, bool]:
     """:func:`_fenced_target`, or a slot an open item on *board* is bound to on that crew.
 
     The item pair (``worker_session_key`` + ``worker_instance_id``) admits a slot the
@@ -801,12 +801,16 @@ async def _fenced_target_or_item(
     history; only ``close`` may name a retired slot, and only when the history can
     be read and holds it. ``close`` may also name the slot a finished item is still
     bound to: a worker is closed after its item, and by then no open item names it.
+
+    The second value is ``True`` only for a ``close`` of a slot the history holds as
+    ``destroyed``: this hub already closed it on its crew, so the close is answered
+    from that entry and nothing is sent to the crew.
     """
     from kiro_crew.dashboard.handlers import remote_ingest
 
     await load_record(state)
     try:
-        return _fenced_target(state, caller, instance_id, target)
+        return _fenced_target(state, caller, instance_id, target), False
     except CrewCallError as exc:
         if exc.code != "crew_target_not_dispatched" or not isinstance(target, str):
             raise
@@ -816,18 +820,24 @@ async def _fenced_target_or_item(
         if not _slot_ok(slot):
             raise
         if await remote_ingest.holds_peer_slot(board, instance_id, slot):
-            return slot
+            return slot, False
         if verb == "close" and await remote_ingest.holds_finished_slot(board, instance_id, slot):
-            return slot
-        retired = await remote_ingest.holds_retired_slot(board, instance_id, slot)
-        if retired is True and verb == "close":
-            return slot
-        if retired is True:
-            # Refused either way; the code only says why.
+            return slot, False
+        retired = await remote_ingest.retired_slot_state(board, instance_id, slot)
+        if retired and verb == "close":
+            return slot, retired == "destroyed"
+        # Refused either way; the code only says why.
+        if retired == "retired":
             raise CrewCallError(
                 403,
                 remote_ingest.CODE_TARGET_RETIRED,
                 "that crew session's binding was retired; it can only be closed",
+            ) from None
+        if retired == "destroyed":
+            raise CrewCallError(
+                403,
+                remote_ingest.CODE_TARGET_DESTROYED,
+                "that crew session's binding was retired and this hub closed it",
             ) from None
         raise
 
@@ -1129,7 +1139,7 @@ async def _close(
     if closed:
         # No pull reads a finished item again, so this write is what records the close.
         await remote_ingest.mark_slot_closed(board, instance_id, slot)
-    if closed and await remote_ingest.holds_retired_slot(board, instance_id, slot) is True:
+    if closed and await remote_ingest.retired_slot_state(board, instance_id, slot) == "retired":
         # A retired binding's slot is closed on its crew: its entry reads destroyed.
         await _forget_locked(state, caller, instance_id, slot)
         destroyed = await remote_ingest.mark_destroyed(state, board, instance_id, slot)
@@ -1195,7 +1205,7 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
         )
     state: DashboardState = request.app["state"]
     crew_ref = clean_crew_ref(body.get("crew"))
-    slot, limit, name = "", 20, ""
+    slot, limit, name, destroyed = "", 20, "", False
     try:
         caller = await authorize_remote_dispatch(request, verb)
         if verb == "create" and not has_crew(body):
@@ -1220,7 +1230,7 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
                 )
         board = session_ledger.ledger_key(declared)
         if verb != "create":
-            slot = await _fenced_target_or_item(
+            slot, destroyed = await _fenced_target_or_item(
                 state, caller, board, instance_id, body.get("target"), verb
             )
         if verb == "send":
@@ -1244,6 +1254,9 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
             result = await _read(mgr, instance_id, slot, limit)
         elif verb == "stop":
             result = await _stop(mgr, instance_id, slot)
+        elif verb == "close" and destroyed:
+            # This hub closed that chat on its crew and recorded it: nothing to send.
+            result = {"target": slot, "crew": instance_id, "closed": True, "destroyed": True}
         elif verb == "close":
             result = await _close(state, mgr, caller, instance_id, slot, board)
         else:  # pragma: no cover - the routes pass a literal from CREW_VERBS
