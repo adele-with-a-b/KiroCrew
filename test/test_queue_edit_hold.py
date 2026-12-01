@@ -412,3 +412,126 @@ async def test_a_turn_ending_inside_the_release_grace_sends_nothing(tmp_path, mo
 
     spawned.assert_not_called()
     assert [q["id"] for q in slot._queue] == [first, second]
+
+
+def _owner(content: str) -> dict:
+    return {
+        "id": content,
+        "content": content,
+        "_directive_user_origin": True,
+        "_directive_owner_origin": True,
+    }
+
+
+def test_the_owners_send_never_passes_a_card_being_edited(monkeypatch):
+    """The owner's send still goes ahead of rows no person of his sent, but a
+    card whose editor is open, queued before his send, stays ahead of it; once
+    the deadline passes the card is an ordinary row again."""
+    from kiro_crew.dashboard.slot_queue_repository import owner_front_order
+
+    now = [1000.0]
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: now[0])
+    note = {"id": "note", "content": "note"}
+    card = {"id": "card", "content": "card", "_directive_user_origin": True}
+    card[queue_edit_hold.EDIT_HOLD_KEY] = 1000.0 + 5.0
+    queue = [note, card, _owner("send")]
+    assert owner_front_order(queue, "send") == ["card", "send", "note"]
+
+    now[0] = 1006.0
+    queue = [note, card, _owner("send")]
+    assert owner_front_order(queue, "send") == ["send", "note", "card"]
+
+
+def test_a_card_being_edited_behind_his_last_entry_keeps_its_place(monkeypatch):
+    from kiro_crew.dashboard.slot_queue_repository import put_owner_entries_first
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    card = {"id": "card", "content": "card", queue_edit_hold.EDIT_HOLD_KEY: 1005.0}
+    queue = [{"id": "note", "content": "note"}, _owner("mine"), card]
+    assert put_owner_entries_first(queue) is True
+    assert [q["id"] for q in queue] == ["mine", "note", "card"]
+
+
+@pytest.mark.asyncio
+async def test_two_composer_sends_during_one_hold_keep_their_order(tmp_path, monkeypatch):
+    from chat_test_helpers import _make_app
+
+    monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    slot._queue[0][queue_edit_hold.EDIT_HOLD_KEY] = queue_edit_hold._clock() + 60.0
+
+    spawn, run = _patched_turn_start()
+    with spawn as spawned, run:
+        async with TestClient(TestServer(_make_app(state))) as client:
+            for words in ("first send", "second send"):
+                resp = await client.post(
+                    "/api/chat?ws=1", json={"message": words, "slot": "chat-1"}
+                )
+                assert (await resp.json()).get("queued") is True
+
+    spawned.assert_not_called()
+    assert [q["content"] for q in slot._queue] == ["old words", "first send", "second send"]
+
+
+def test_a_message_queued_into_a_running_turn_waits_behind_the_card(tmp_path, monkeypatch):
+    """Typed into a running turn and queued (his Queue pick, a refused steer):
+    the busy-slot queue path moves his entry to the front, but not past the
+    card being edited."""
+    from kiro_crew.dashboard.chat_delivery import queue_for_next_turn
+
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    slot._queue[0][queue_edit_hold.EDIT_HOLD_KEY] = queue_edit_hold._clock() + 60.0
+    slot.queue_append("a peer's note")
+    slot._turn_admission_reserved = True
+
+    queue_for_next_turn(
+        state, slot, "typed mid-turn", directive_user_origin=True, directive_owner_origin=True
+    )
+
+    assert [q["content"] for q in slot._queue] == ["old words", "typed mid-turn", "a peer's note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("merge", [False, True], ids=["merge-off", "merge-on"])
+async def test_saving_the_edit_runs_the_card_before_the_send_behind_it(
+    tmp_path, monkeypatch, merge
+):
+    from chat_test_helpers import _make_app
+
+    from kiro_crew.dashboard import chat_runner
+
+    load = MagicMock()
+    load.return_value.dashboard.merge_queued_messages = merge
+    monkeypatch.setattr(chat_runner.KiroCrewConfig, "load", load)
+    monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    app = _make_app(state)
+    app.router.add_patch("/api/chat/slots/{slot}/queue/{queue_id}", api_chat_slot_queue_edit)
+    app.router.add_post(
+        "/api/chat/slots/{slot}/queue/{queue_id}/editing",
+        queue_edit_hold.api_chat_slot_queue_editing,
+    )
+    spawn, run = _patched_turn_start()
+    with patch("kiro_crew.sel.sel") as mock_sel, spawn as spawned, run:
+        mock_sel.return_value = MagicMock()
+        async with TestClient(TestServer(app)) as client:
+            await client.post(f"/api/chat/slots/chat-1/queue/{qid}/editing", json={"editing": True})
+            resp = await client.post(
+                "/api/chat?ws=1", json={"message": "new send", "slot": "chat-1"}
+            )
+            assert (await resp.json()).get("queued") is True
+            resp = await client.patch(
+                f"/api/chat/slots/chat-1/queue/{qid}", json={"content": "edited words"}
+            )
+            assert resp.status == 200
+            await _settle_background(state, slot)
+
+    spawned.assert_called_once()
+    (row,) = _user_rows(slot)
+    if merge:
+        # One merged turn, the edited card's words first.
+        assert slot._queue == []
+        assert row.index("edited words") < row.index("new send")
+    else:
+        assert row == "edited words"
+        assert [q["content"] for q in slot._queue] == ["new send"]

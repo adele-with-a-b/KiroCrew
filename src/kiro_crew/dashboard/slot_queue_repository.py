@@ -209,19 +209,25 @@ def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
     the order changed, so the caller tells open tabs.
 
     The one hop over another row: a completion that arrived before him moves up
-    with him, past the rows he passes, so it still runs before him."""
+    with him, past the rows he passes, so it still runs before him. A card whose
+    editor is open (``queue_edit_hold``) is never passed either: one queued before
+    his last entry moves up with his entries, in its place among them."""
+    # Local: queue_edit_hold's imports load this module.
+    from kiro_crew.dashboard.queue_edit_hold import edit_held
+
     lead, completion = _front_parts(queue)
     rest = queue[lead:]
-    first = next((i for i, item in enumerate(rest) if is_owner_queue_entry(item)), None)
-    if first is None:
+    mine = [i for i, item in enumerate(rest) if is_owner_queue_entry(item)]
+    if not mine:
         return False
-    ahead = [item for item in rest[:first] if completion(item)]
-    owners = [item for item in rest if is_owner_queue_entry(item)]
-    others = [
+    ahead = [item for item in rest[: mine[0]] if completion(item)]
+    owners = [
         item
-        for item in rest
-        if not is_owner_queue_entry(item) and not any(item is a for a in ahead)
+        for i, item in enumerate(rest)
+        if is_owner_queue_entry(item)
+        or (i < mine[-1] and edit_held(item) and not any(item is a for a in ahead))
     ]
+    others = [item for item in rest if not any(item is a for a in ahead + owners)]
     if all(a is b for a, b in zip(rest, ahead + owners + others)):
         return False
     queue[lead:] = ahead + owners + others

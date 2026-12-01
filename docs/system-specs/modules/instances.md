@@ -4277,7 +4277,10 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   false-tool-blocker replay at the head stays there), and a sub-agent completion
   queued before his first entry: a child's result and a person's message drain
   in arrival order, so that completion moves up with him, the one hop over
-  another row. Every other entry keeps its order. A restored card he chose with
+  another row. Nor does he pass a card whose editor is open (`queue_edit_hold`):
+  one queued before his last entry moves up with his entries, in its place among
+  them, so a send typed while a card is edited runs after that card. Every other
+  entry keeps its order. A restored card he chose with
   "run this next" carries no owner mark (a proven peer note carries the same
   chosen mark), so it does not count as his here.
   A cut-in the ending turn did not read (a note, a wake) is put back after all
