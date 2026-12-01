@@ -81,6 +81,8 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
     if denied is not None:
         return denied
     if request.method == "GET":
+        from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_PROMPT
+
         harness_managed = await _slot_harness_managed_backend(state, slot)
         return web.json_response(
             {
@@ -89,6 +91,13 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
                 **await _slot_agent_autocompact_fields(state, slot),
                 "harness_managed": harness_managed,
                 "threshold_compacts": _slot_threshold_compacts(state, slot, harness_managed),
+                # Only where it is true, so every other backend's answer is as before:
+                # the harness still compacts first when its own point comes sooner.
+                **(
+                    {"harness_may_compact_first": True}
+                    if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_PROMPT
+                    else {}
+                ),
                 "min": AUTOCOMPACT_PCT_MIN,
                 "max": AUTOCOMPACT_PCT_MAX,
             }

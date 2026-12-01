@@ -249,6 +249,32 @@ class TestAgentStartedTurnStandsDown:
             provider.compact.assert_awaited_once()
 
 
+class TestIdleTriggerLeavesItAlone:
+    @pytest.mark.asyncio
+    async def test_own_threshold_is_declined_while_idle_as_without_one(self, cfg) -> None:
+        """The idle trigger never compacts a claude chat: a turn Claude Code started
+        on its own may go unread then. With a threshold of its own the chat is
+        declined on the same rung as without one, and nothing is sent."""
+        cfg.session.idle_compaction = True
+        claude = _Claude(60.0)
+        async with _managed(cfg, claude) as mgr:
+            mgr.set_idle_compaction_probe(lambda _key: None)
+            provider = await _live(mgr, claude)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+
+            assert await mgr.compact_if_idle(KEY) == "compact_unsupported"
+            mgr.set_autocompact_pct(KEY, 20.0)
+            assert await mgr.compact_if_idle(KEY) == "compact_unsupported"
+
+            provider.compact.assert_not_awaited()
+            callback.assert_not_awaited()
+            assert KEY not in mgr._compact_cooldown_until
+            # The turn-end road still compacts it at that threshold.
+            assert await mgr.compact_if_needed(KEY) == "ok"
+            provider.compact.assert_awaited_once()
+
+
 class TestOtherHarnessesAnswerAsBefore:
     @staticmethod
     def _provider(backend: str | None, *, verb: bool) -> Any:

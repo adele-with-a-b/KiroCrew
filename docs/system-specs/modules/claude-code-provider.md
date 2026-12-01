@@ -1728,15 +1728,20 @@ a chat that follows the global threshold to Claude Code. claude is also in
 default makes the gate send its own `/compact` at that number, as a prompt Claude
 Code runs as its own compaction
 (`session_compaction.explicit_threshold_compacts`; session.md, "Context
-compaction"). The number is a percent of the window the meter divides by, above:
-for a Conductor chat, the window Crew started it with. That compaction keeps the
+compaction"). Only the end of a turn does this: the idle trigger
+(`session.idle_compaction`) never compacts a claude chat, with or without a
+threshold of its own. The number is a percent of the window the meter divides by,
+above: for a Conductor chat on a direct client, the window Crew started it with; on
+the shared runtime, which gives the meter no launch window, the window Claude Code
+reports, not `session.conductor_context_window`. That compaction keeps the
 session and its process, so the window the chat was started with and the meter's
 held window stay as they were. Set below Claude Code's own point, the next turn
 that ends at or past the number compacts; set above it, Claude Code compacts first
 and its `compaction_update` resets the meter, so Crew does not compact the same
 fill again. The popover's GET answers `threshold_compacts: true` for such a chat,
-live or idle, so its note says a threshold set there compacts sooner, and a set
-threshold hides it (session.md, "Compaction threshold precedence").
+live or idle, so its note says a threshold set there compacts sooner, and
+`harness_may_compact_first: true`, so that note stays beside a set threshold's
+number (session.md, "Compaction threshold precedence").
 
 Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
 is already on the third number, reads that number until its next session, because

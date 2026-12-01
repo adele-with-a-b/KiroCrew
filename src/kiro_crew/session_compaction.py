@@ -822,14 +822,21 @@ class CompactionCoordinator:
 
         *skip_threshold* drops only the ``below_threshold`` rung, for the idle
         trigger (``session_idle_compaction``), whose own minimum context replaces
-        it. Every other rung answers the same.
+        it. Every other rung answers the same, except that the idle trigger keeps a
+        member of ``ACP_BACKENDS_HARNESS_COMPACT_PROMPT`` declined whatever its own
+        threshold: a turn that harness starts on its own may go unread then, and an
+        idle ``/compact`` would take it in.
         """
         if self._deps.is_cc_managed(provider):
             return "cc_managed"
         if not skip_threshold and pct < self.effective_autocompact_pct(key):
             return "below_threshold"
         harness_managed = _harness_managed_backend(provider)
-        if harness_managed is not None and self.crew_compacts_harness_managed(key, provider):
+        if (
+            harness_managed is not None
+            and not (skip_threshold and harness_managed in ACP_BACKENDS_HARNESS_COMPACT_PROMPT)
+            and self.crew_compacts_harness_managed(key, provider)
+        ):
             # An explicit threshold on a harness-managed backend that serves
             # ``/compact``: Crew compacts it here, so this is not a decline and
             # the reading goes on to ``unconfirmed`` / ``in_progress`` /
