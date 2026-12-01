@@ -27,7 +27,7 @@ const requests = new Map<string, PanelTabRequest>()
 const listeners = new Set<() => void>()
 let seq = 0
 
-const keyOf = (slot: string, kind: string) => `${slot}\u0000${kind}`
+const keyOf = (slot: string, kind: string) => slot + String.fromCharCode(0) + kind
 
 /** Host only: forget what tab `kind` of chat `slot` was opened with (the tab closed),
  *  so opening it again from the side-panel menu reads null, not the old payload.

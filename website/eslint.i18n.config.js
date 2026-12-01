@@ -907,6 +907,12 @@ export default [
               // gate. Adding a marker here is a deliberate one-line act, which is
               // the right cost for adding one to the wire protocol.
               '^\\[(Subagent|Subagent batch|Workflow) completion event\\]$',
+              // The one `linkPreviewSessionKey` grant entry (`SESSION_KEY_GRANT` in
+              // `pages/appDetailPageStagedGrants.ts`), byte-identical to
+              // `SESSION_KEY_ENTRY` in `apps/link_preview_grants.py`: a value the
+              // gateway matches, never shown. ENUMERATED and whole-value anchored
+              // for the closed-set reason above.
+              '^sessionKey:nav$',
               // The Stop-hook nudge-cap backstop marker (no em dash), enumerated
               // for the same closed-set reason as the completion-event markers
               // above. Matched with `startsWith` and sliced off before render;

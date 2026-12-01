@@ -85,9 +85,9 @@ def ensure_dir(home: Path | None = None) -> Path:
     if not stat.S_ISDIR(info.st_mode):
         raise OSError(f"{path} is not a directory")
     if stat.S_IMODE(info.st_mode) != 0o700:
-        os.chmod(
-            path, 0o700
-        )  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- 0o700 is owner-only: a directory needs its search bit
+        # Owner-only: a directory needs its search bit.
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+        os.chmod(path, 0o700)
     return path
 
 

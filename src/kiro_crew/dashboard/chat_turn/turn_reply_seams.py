@@ -59,9 +59,9 @@ def _handed_to_a_chat_keeper(client: object) -> bool:
     Such a turn is not lost: it runs on under the keeper and the next gateway's
     adopted turn finishes it (runtime-ownership.md, "Chats that outlive the gateway").
     """
-    from kiro_crew.acp.client_keeper import is_detached
+    from kiro_crew.agent_sdk.chat_keeper import is_detached
 
-    return is_detached(getattr(client, "_client", client))  # type: ignore[arg-type]
+    return is_detached(getattr(client, "_client", client))
 
 
 async def _persist_partial_reply(turn, reason: str = "") -> None:

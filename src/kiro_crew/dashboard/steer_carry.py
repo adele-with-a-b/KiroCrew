@@ -48,7 +48,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.acp.types import ACP_BACKEND_CLAUDE, MAX_STEERING_TEXT_CHARS
+from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE
+from kiro_crew.agent_sdk.drivers.acp_vocab import MAX_STEERING_TEXT_CHARS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Awaitable, Callable

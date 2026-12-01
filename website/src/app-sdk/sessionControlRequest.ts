@@ -67,7 +67,7 @@ const requests = new Map<string, SessionControlRequest>()
 const listeners = new Set<() => void>()
 let seq = 0
 
-const keyOf = (sessionKey: string, control: string) => `${sessionKey}\u0000${control}`
+const keyOf = (sessionKey: string, control: string) => sessionKey + String.fromCharCode(0) + control
 const emit = () => { for (const fn of [...listeners]) fn() }
 
 /** How long after a real act of the person aimed at a control its box may put text

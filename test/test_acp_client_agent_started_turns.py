@@ -1490,10 +1490,6 @@ def _answer(request_id: int, stop_reason: str = "end_turn") -> dict:
     return {"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": stop_reason}}
 
 
-async def _collect(stream) -> list:
-    return [e async for e in stream]
-
-
 async def _fold_turn(*frames: dict, version: str = _FOLD_VERSION, turns=None):
     """A claude client in an agent-started turn that has streamed *frames*."""
     client, reader, sent = _steering_client(on_turn=turns.append if turns is not None else None)

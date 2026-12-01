@@ -1175,11 +1175,13 @@ async def _commit_retire(
     reason: str,
     code_channel: bool,
     caller_sk: str,
-) -> web.Response:
+) -> web.Response | None:
     """Record the retire, then drop the dispatch entry and store a fresh record.
 
     *code_channel* and *caller_sk* are the record route's, for a conductor's own
     retire (the reply's published-fields projection); the hub's retire has neither.
+    ``None`` when the write was never tried: the dispatch record could not be read
+    or stored.
     """
     from kiro_crew.dashboard.handlers.work_ledger import _record_conductor_write
 
@@ -1198,7 +1200,7 @@ async def _commit_retire(
     routes = _routes()
     if not await routes.load_record(state):
         logger.info("remote retire of %s waits: dispatch record unreadable", item.item_id)
-        return False
+        return None
     # Evict -> write -> restore holds the cap lock, as a create's cap check and
     # record do, so a create never counts the slot as freed mid-retire.
     async with routes.cap_lock(state):
@@ -1208,7 +1210,7 @@ async def _commit_retire(
         try:
             if not await routes._persist(state, *holders):
                 logger.info("remote retire of %s waits: dispatch record not stored", item.item_id)
-                return False
+                return None
             resp = await _record_conductor_write(
                 state,
                 board,

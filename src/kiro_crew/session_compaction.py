@@ -1061,9 +1061,9 @@ class CompactionCoordinator:
 
                 async def _run_compact() -> None:
                     nonlocal stop_gen, dispatched, agent_turn
-                    # Keep this lazy: importing the ACP package eagerly recreates
-                    # the providers/session cycle avoided by this module boundary.
-                    from kiro_crew.providers.acp_turns import AgentTurnPending
+                    # Looked up here, not at import: the ACP package loaded eagerly
+                    # recreates the providers/session cycle this boundary avoids.
+                    agent_turn_pending = stale_compaction.agent_turn_pending()
 
                     # Manual acquire/release, not ``async with``: a hard Stop
                     # that lands on this compaction pops the session and hands
@@ -1088,7 +1088,7 @@ class CompactionCoordinator:
                         dispatched = True
                         try:
                             await claude_session.provider.compact(stand_down_for_agent_turn=True)
-                        except AgentTurnPending:
+                        except agent_turn_pending:
                             dispatched = False
                             agent_turn = True
                     finally:

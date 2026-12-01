@@ -166,7 +166,7 @@ export function useFollowUpChips({
   const singleSourceKey = followUpMulti ? null : followUpSourceKey
   // An app list keeps its picks while it is hidden and back (a question card
   // came and went): it resets on a new list, a switch, or its own send below.
-  const appPickScope = app ? `${app.key}\x01${app.options.join('\x00')}` : null
+  const appPickScope = app ? app.key + String.fromCharCode(1) + app.options.join(String.fromCharCode(0)) : null
   const pickScope = appPickScope ?? followUpOptionsKey
   const pickSource = appPickScope ? null : singleSourceKey
   const pickMulti = app ? app.multi : followUpMulti

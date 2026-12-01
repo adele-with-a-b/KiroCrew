@@ -1199,7 +1199,7 @@ def test_a_run_whose_turn_queued_a_continuation_is_never_put_back(monkeypatch, c
 
 
 @pytest.mark.parametrize(
-    "cut_off", ["ambiguous-death-guest-waits", "ambiguous-death-nothing-waits", "stale-recover"]
+    "cut_off", ["ambiguous-death-guest-waits", "ambiguous-death-nothing-waits"]
 )
 def test_a_run_cut_off_on_a_reset_session_tells_each_sender_once(monkeypatch, cut_off):
     """A continuation on a reset session cannot answer the run: each sender is told once.
@@ -1207,8 +1207,8 @@ def test_a_run_cut_off_on_a_reset_session_tells_each_sender_once(monkeypatch, cu
     Three notes drain as one run. The real ``_run_chat`` runs the run's turn, and
     before the model answers, the process dies after the prompt may have reached it
     (``AcpProcessDied(ambiguous_delivery=True)``, a guest's message waiting or
-    nothing), or the turn stalls (``stale_recover``). Each resets the session, whose
-    reload lacks the prompt, and queues its continuation. The run ends there: no note
+    nothing). That resets the session, whose reload lacks the prompt, and queues its
+    continuation. The run ends there: no note
     is queued or run again, and each sender is told once, of its own note, that the
     model may or may not have read it and it is not queued again. The notice never
     says the note cannot reach the model: the continuation's interrupted-turn
@@ -1217,9 +1217,7 @@ def test_a_run_cut_off_on_a_reset_session_tells_each_sender_once(monkeypatch, cu
     from turn_harness import Raise
 
     from kiro_crew.acp.transport_errors import AcpProcessDied
-    from kiro_crew.acp.types import EVENT_COMPLETE, STOP_REASON_STALE_RECOVER, AcpEvent
     from kiro_crew.dashboard.chat_utils_turn_recovery import _CONTINUATION_BY_CAUSE, ResetCause
-    from kiro_crew.dashboard.state import STALE_RECOVERY_PREFIX
 
     seen: dict = {}
 
@@ -1228,12 +1226,8 @@ def test_a_run_cut_off_on_a_reset_session_tells_each_sender_once(monkeypatch, cu
         if cut_off == "ambiguous-death-guest-waits":
             seen["guest"] = _queue_behind("a-person", ctx.state, ctx.slot)
 
-    if cut_off == "stale-recover":
-        steps = [AcpEvent(kind=EVENT_COMPLETE, stop_reason=STOP_REASON_STALE_RECOVER)]
-        resume = STALE_RECOVERY_PREFIX
-    else:
-        steps = [Raise(AcpProcessDied("process died", ambiguous_delivery=True))]
-        resume = _CONTINUATION_BY_CAUSE[ResetCause.CONNECTION_LOST]
+    steps = [Raise(AcpProcessDied("process died", ambiguous_delivery=True))]
+    resume = _CONTINUATION_BY_CAUSE[ResetCause.CONNECTION_LOST]
     record, slot, _addresses = _run_the_run_turn(monkeypatch, steps, also=_also)
 
     queued = [str(entry["content"]) for entry in slot._queue]
@@ -1254,6 +1248,32 @@ def test_a_run_cut_off_on_a_reset_session_tells_each_sender_once(monkeypatch, cu
         assert "It is not queued again: send it again if it still matters." in notices[0]
         # The continuation's interrupted-turn preamble can carry the run's last row.
         assert "not be sent again" not in notices[0] and "not delivered" not in notices[0]
+
+
+def test_a_stalled_run_that_streamed_nothing_runs_again_whole(monkeypatch):
+    """A stall probe ends the run's turn before anything streamed. The session kept no
+    prompt it never answered, so the stall arm sends the turn again as it was, and for
+    a run that is the run again: its notes go back and run once more, whole and in
+    order, and no sender is told a note was lost."""
+    from kiro_crew.acp.types import EVENT_COMPLETE, STOP_REASON_STALE_RECOVER, AcpEvent
+
+    seen: dict = {}
+    record, slot, _addresses = _run_the_run_turn(
+        monkeypatch,
+        [AcpEvent(kind=EVENT_COMPLETE, stop_reason=STOP_REASON_STALE_RECOVER)],
+        also=lambda ctx: seen.update(state=ctx.state),
+    )
+
+    (successor,) = record.successors
+    assert successor.args[0] == agent_run_prompt(RUN_TEXTS, RUN_ID), "the notes, in order"
+    assert slot._queue == [], "nothing of the run waits beside its retry"
+    told = [
+        row["content"]
+        for sender in SENDERS
+        for row in seen["state"].get_or_create_slot(sender).messages
+        if "Message you sent to conductor" in str(row.get("content"))
+    ]
+    assert told == [] and _sender_notices(seen["state"]) == []
 
 
 def _repeating_failure(failure: str, monkeypatch) -> list:
