@@ -317,7 +317,7 @@ async def test_the_order_of_the_pass_changes_no_count_of_the_receipt(
         for name, age in zip(names, ages)
     ]
     restart_receipt.begin()
-    gateway = SimpleNamespace(_slots=slots)
+    gateway = SimpleNamespace(_slots=slots, get_slot=slots.get)
     cfg = SimpleNamespace(agent=SimpleNamespace(chat_keeper=True, agent_started_turns=True))
     assert await chat_keeper_adopt.adopt_kept_chats(gateway, cfg, live) == 2
     record = restart_receipt.build(gateway)

@@ -1240,7 +1240,10 @@ Each gateway start that restores chats records what happened to each one
 (`dashboard.restart_receipt`). The boot restore calls `begin` before the open tabs are
 rebuilt. The adopt pass then reports each keeper's outcome: kept (attached here),
 left to another start of the chat (`left`: neither kept nor cut, because that
-start's outcome is not the pass's to report), or ended, with the reason. `finish`
+start's outcome is not the pass's to report), or ended, with the reason: "the flag
+is off", "its chat was not restored", "its chat was closed during the restart" (the
+slot left the table after the pass read it, so its eager start stood down and says
+"slot … is gone" at INFO), or "the eager adopt did not attach". `finish`
 runs last in the restore's `finally`, so a restore that raised at any step after
 `begin`, including after the parked-send drain, still writes what it got to, with
 `complete: false` and `cut: null` (the

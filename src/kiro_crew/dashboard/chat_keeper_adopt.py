@@ -107,7 +107,13 @@ async def adopt_kept_chats(state: Any, cfg: Any, live: list[KeeperRecord]) -> in
         else:
             # Not left for the first message to adopt: its prompt would then read
             # the old turn's frames as its own. The chat gets its interrupted row.
-            why = "the eager adopt did not attach"
+            # A chat closed after the snapshot above had its start stand down for
+            # that, which is not a failed adopt: the receipt and the log say so.
+            why = (
+                "its chat was closed during the restart"
+                if state.get_slot(slot.key) is not slot
+                else "the eager adopt did not attach"
+            )
             await end_unadopted(record, why)
             restart_receipt.note_ended(record.session_key, slot, why)
             _no_longer_kept(record.session_key)
