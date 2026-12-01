@@ -4,6 +4,8 @@
  * One hover frame per provider shows the card for the link under the pointer. A
  * card the app pins is detached from hovering: it keeps its own frame, stays when
  * the pointer leaves or the chat scrolls, and the next hover gets a fresh frame.
+ * A clicked or tapped card the app pinned to ask for the answering mode goes back
+ * to the hover when the app unpins it, while that click is still the latest.
  * Each frame is `sandbox="allow-scripts"` (no `allow-same-origin`) and loads the
  * gateway's frame document, so the app's code never runs in the dashboard's
  * document. See `linkPreviewProtocol.ts` for the messages.
@@ -197,6 +199,10 @@ export class FrameHost {
   private readonly showTokens = new Map<PreviewFrame, number>()
   /** A card's step still settling, by frame: ending it answers it `replaced`. */
   private readonly steps = new Map<PreviewFrame, () => void>()
+  /** Cards pinned during their click's or tap's show, while that click is still
+   *  the latest of their provider (no `leave` or dismissal since): true once the
+   *  card asked for the answering mode while pinned, so the pin was the mode's. */
+  private readonly clickPins = new Map<PreviewFrame, boolean>()
 
   constructor(opts: FrameHostOptions, root: HTMLElement = document.body) {
     this.opts = opts
@@ -284,6 +290,8 @@ export class FrameHost {
   }
 
   leave(key: string): void {
+    // The pointer went on: a card pinned during this provider's click is no longer that click's.
+    for (const f of this.clickPins.keys()) if (f.key === key) this.clickPins.delete(f)
     const frame = this.hover.get(key)
     if (!frame) return
     this.cancelShow(frame)
@@ -301,6 +309,7 @@ export class FrameHost {
 
   /** Scroll, Escape, blur, another provider: every card that is not pinned goes. */
   hideUnpinned(reason: string, except?: string): void {
+    for (const f of this.clickPins.keys()) if (f.key !== except) this.clickPins.delete(f)
     for (const [key, frame] of this.hover) {
       if (key === except) continue
       this.cancelShow(frame)
@@ -342,7 +351,8 @@ export class FrameHost {
   }
 
   /** A once-pinned card the app unpinned is still on screen: it belongs to an
-   *  earlier hover, not the latest one. */
+   *  earlier hover, not the latest one (the latest click's card pinned for the
+   *  answering mode goes back to the hover instead, `pin`). */
   hasUnpinnedDetached(): boolean {
     return this.detached.some((f) => !f.pinned)
   }
@@ -462,6 +472,7 @@ export class FrameHost {
     this.settlers.delete(frame)
     this.showTokens.delete(frame)
     this.steps.get(frame)?.()
+    this.clickPins.delete(frame)
     this.opts.onCardGone?.(frame)
     if (this.hover.get(frame.key) === frame) this.hover.delete(frame.key)
     const at = this.detached.indexOf(frame)
@@ -749,6 +760,8 @@ export class FrameHost {
           ? { type: 'answered', request: msg.request, ok: true }
           : { type: 'answered', request: msg.request, ok: false, reason: result })
       }
+      // A clicked card asking for the mode while pinned: the pin was the mode's (`pin`).
+      if (msg.op === 'enter' && frame.pinned && this.clickPins.has(frame)) this.clickPins.set(frame, true)
       const gate = msg.op === 'enter' ? this.stepScope(frame, msg.invocation) : null
       if (this.opts.onAnswering) this.opts.onAnswering(frame, msg, gate, reply)
       else reply('not_on_screen')
@@ -786,13 +799,17 @@ export class FrameHost {
         frame.height = msg.height
         this.place(frame)
         return
-      case 'pin':
+      case 'pin': {
+        const hovering = this.hover.get(frame.key) === frame
         // A pinned card leaves the hover, out of reach of `leave` and dismissal:
-        // it keeps no click grant.
-        if (msg.pinned) frame.clickGrant = null
-        else if (frame.pinned) this.opts.onCardGone?.(frame)
+        // it keeps no click grant. One pinned during its click's or tap's show
+        // (the grant still names that show) is noted in `clickPins`.
+        if (msg.pinned) {
+          if (hovering && frame.clickGrant?.invocation === frame.invocation) this.clickPins.set(frame, false)
+          frame.clickGrant = null
+        } else if (frame.pinned) this.opts.onCardGone?.(frame)
         frame.pinned = msg.pinned
-        if (msg.pinned && this.hover.get(frame.key) === frame) {
+        if (msg.pinned && hovering) {
           this.hover.delete(frame.key)
           this.detached.push(frame)
           while (this.detached.filter((f) => f.pinned).length > MAX_PINNED) {
@@ -801,8 +818,23 @@ export class FrameHost {
             this.destroy(oldest, 'other')
           }
           this.changed()
+        } else if (!msg.pinned) {
+          const forMode = this.clickPins.get(frame)
+          this.clickPins.delete(frame)
+          // The app pinned the card of the click just made to ask for the
+          // answering mode, and unpins it now the mode was refused or ended: it is
+          // that click's card again, not one of an earlier hover, unless a newer
+          // hover or click of its provider holds the slot. A card the person
+          // pinned and unpinned asked for no mode and stays detached.
+          const at = this.detached.indexOf(frame)
+          if (forMode && at >= 0 && !this.hover.has(frame.key)) {
+            this.detached.splice(at, 1)
+            this.hover.set(frame.key, frame)
+            this.changed()
+          }
         }
         return
+      }
       case 'drag':
         frame.moved = true
         frame.dock = null

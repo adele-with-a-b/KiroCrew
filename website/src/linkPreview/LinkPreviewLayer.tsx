@@ -480,16 +480,22 @@ export default function LinkPreviewLayer() {
     // Scrolling inside a card happens in its frame and never reaches this window.
     // A scroll that leaves the link where it was (the sidebar, a transcript
     // settling after load) leaves its card. A scroll that moves the link (the
-    // chat, or a streaming reply pulling it along) cancels a show still in its
-    // delay, but a card already shown stays where it is: it closes when the
-    // pointer moves off, through the usual leave. Only the latest hover's link
-    // is known, so a card from an earlier hover (pinned, then unpinned) still
-    // goes on any scroll.
+    // chat, or a streaming reply pulling it along) cancels a hover's show still
+    // on its way (in its delay, or its frame loading), but a card already shown
+    // stays where it is: it closes when the pointer moves off, through the usual
+    // leave. A click's or tap's card is kept from the click on: it has no delay,
+    // and its frame's load is not one. Only the latest hover's link is known, so
+    // a card from an earlier hover (pinned, then unpinned) still goes on any
+    // scroll; the latest click's card the app pinned for the answering mode is
+    // that click's card again once unpinned (`linkPreviewFrames.ts`, `pin`).
+    // shortcut: a scroll that moves the link while the clicked card is pinned
+    // away still ends the click, so once unpinned that card goes on the next
+    // scroll; keep the click there too (`stuck`) if a mode is used mid-stream.
     const onScroll = () => {
       if (watched && watched.el.isConnected && !host.hasUnpinnedDetached()) {
         const r = watched.el.getBoundingClientRect()
         if (Math.abs(r.left - watched.left) < 1 && Math.abs(r.top - watched.top) < 1) return
-        if (!pending && host.isShown(watched.key)) {
+        if (stuckUp() || (!pending && host.isShown(watched.key))) {
           // The pointer is still where the link was: what the browser reports
           // for this scroll is not the user leaving.
           if (current?.a === watched.el) kept = true

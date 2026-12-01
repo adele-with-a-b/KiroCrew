@@ -5284,8 +5284,9 @@ The boundary:
   provider that show's own frozen `link.card` controls, each fixed to that
   invocation (there are no card controls on `ctx`), so a late completion for an
   earlier hover names the earlier show and the dashboard drops it. Dismissal
-  (leave, Escape, blur, or a scroll that moves the link before its card is
-  open) retires the current invocation too, and a ready card
+  (leave, Escape, blur, or a scroll that moves a hovered link before its card is
+  open; a click's or tap's show is kept through such a scroll) retires the current
+  invocation too, and a ready card
   that was not yet visible is still sent `hide`, so a late `open` never shows a
   dismissed card. A card's `openPanelTab`, `openSessionControl` and `jump` need `hasGesture` on its
   frame (live activation, focus in that iframe), with one exception: a show the
@@ -5297,7 +5298,13 @@ The boundary:
   most `CLICK_GRANT_MS` (3 s) old. That show's first open of either kind spends it
   whatever it asks (one from an earlier show leaves it); `leave`, dismissal and
   the next show clear it (`cancelShow`), and so does `pin { pinned: true }`,
-  which takes the frame out of their reach. Hover shows get none, `jump` and the link bridge keep the
+  which takes the frame out of their reach. A card pinned while that grant still
+  names its show, which then asks `answering` `enter` while pinned, is the mode's
+  pin (`clickPins`): when the app unpins it, with no `leave` or dismissal of its
+  provider since and no newer hover frame of that provider, it goes back to the
+  hover slot as the clicked card again, so a scroll that leaves its link in place
+  leaves it. Any other unpinned card stays detached and goes on the next scroll.
+  Hover shows get none, `jump` and the link bridge keep the
   gesture rule, and every scope check (own tab, chat on screen, `sessionKey`)
   still runs. The bound counts from the show, which on a cold frame waits for
   the module. Measured on a test Crew with Ref Links' label card: 7-34 ms from

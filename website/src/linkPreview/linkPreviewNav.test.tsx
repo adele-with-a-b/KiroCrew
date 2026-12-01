@@ -9,6 +9,7 @@ import { scanTexts, type FromWorker, type ToWorker } from './textPatternScan'
 import { readFrameMessage } from './linkPreviewProtocol'
 import { CLICK_GRANT_MS } from './linkPreviewFrames'
 import { onLinkPreviewNav, type LinkPreviewNav } from './linkPreviewNav'
+import { setAnswersPage } from './answering/answersPage'
 import { framesIn, fromFrame, installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
 
 installFrameWindows()
@@ -549,4 +550,159 @@ describe('link-preview cards: a clicked or tapped card stays until it is closed'
     fireEvent.pointerUp(span, touch)
     expect(closes(frame)).toEqual(['leave', 'hide:click'])
   })
+})
+
+describe('link-preview cards: a clicked card and a scroll', () => {
+  const closes = (f: HTMLIFrameElement) => sentTo(f).filter((m) => m.type === 'leave' || m.type === 'hide').map((m) => (m.type === 'hide' ? `hide:${m.reason}` : 'leave'))
+  const click = (el: HTMLElement) => {
+    fireEvent.pointerDown(el, { pointerType: 'mouse' })
+    fireEvent.click(el)
+  }
+  /** The chat scrolls (a reply streaming in): `el` moves up, then the scroll event fires. */
+  function scrollChat(el: HTMLElement) {
+    const r = el.getBoundingClientRect()
+    const top = r.top - 120
+    el.getBoundingClientRect = () => ({ ...r, top, y: top, bottom: top + r.height, toJSON() {} })
+    fireEvent.scroll(window)
+  }
+  /** Something else scrolls (the sidebar, the transcript settling): the span stays put. */
+  const scrollElsewhere = () => fireEvent.scroll(window)
+  /** The app approved for the answering mode as well. */
+  function answeringApp() {
+    const a = app(true)
+    const [lp] = a.manifest.contributes.linkPreviews
+    return { ...a, manifest: { contributes: { ...a.manifest.contributes, linkPreviews: [{ ...lp, answering: true }] } }, linkPreviewGrant: { ...a.linkPreviewGrant, answering: true } }
+  }
+  /** The card pins or unpins itself: a frame message, which may change the frame list. */
+  const pin = (frame: HTMLIFrameElement, pinned: boolean) => act(async () => { ask(frame, 'pin', { pinned }) })
+  /** A click on [R4] opens its card, which pins itself and asks for the answering mode. */
+  async function pinnedForMode(apps: unknown[]) {
+    const span = await mount(apps)
+    click(span)
+    const frame = await ready()
+    fromFrame(frame, 'open')
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+    frame.focus()
+    await pin(frame, true)
+    await act(async () => { ask(frame, 'answering', { op: 'enter', request: 1, place: 'Q4a', keys: [], buttons: [] }) })
+    return { span, frame }
+  }
+  const answered = (f: HTMLIFrameElement) => sentTo(f).filter((m) => m.type === 'answered')
+  let clearPage = () => {}
+  afterEach(() => {
+    clearPage()
+    clearPage = () => {}
+    Reflect.deleteProperty(navigator, 'userActivation')
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+  })
+
+  it('a card the app unpins once its mode was refused stays on a scroll that leaves its span, and closes as a clicked card', async () => {
+    const { frame } = await pinnedForMode([app(true)])
+    expect(answered(frame)).toEqual([expect.objectContaining({ request: 1, ok: false, reason: 'not_granted' })])
+    await pin(frame, false)
+    scrollElsewhere()
+    expect(frame.isConnected).toBe(true)
+    expect(frame.style.visibility).toBe('visible')
+    expect(closes(frame)).toEqual([])
+    click(document.body)
+    expect(closes(frame)).toEqual(['leave', 'hide:click'])
+  })
+
+  it('one the app unpins once the mode was left with Escape stays too, and Escape then closes it', async () => {
+    clearPage = setAnswersPage({ slot: SLOT, chatTitle: 'garden-log', send: async () => ({ kind: 'sent' }) })
+    const { frame } = await pinnedForMode([answeringApp()])
+    expect(answered(frame)).toEqual([expect.objectContaining({ request: 1, ok: true })])
+    // Escape with the mode on is the mode's: it ends, and the card unpins itself.
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(sentTo(frame).filter((m) => m.type === 'answering').at(-1)).toMatchObject({ event: { kind: 'ended', why: 'escaped' } })
+    expect(closes(frame)).toEqual([])
+    await pin(frame, false)
+    scrollElsewhere()
+    expect(frame.isConnected).toBe(true)
+    expect(frame.style.visibility).toBe('visible')
+    expect(closes(frame)).toEqual([])
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(closes(frame)).toEqual(['hide:escape'])
+  })
+
+  it('such a card still goes once its span left the page', async () => {
+    const { span, frame } = await pinnedForMode([app(true)])
+    await pin(frame, false)
+    span.remove()
+    scrollElsewhere()
+    // Off the screen: hidden, or gone with its frame.
+    expect(frame.isConnected && frame.style.visibility === 'visible').toBe(false)
+    expect(closes(frame)).toEqual(['hide:scroll'])
+  })
+
+  it('a clicked card the person pinned and unpinned still goes on the next scroll, as before', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    fromFrame(frame, 'open')
+    await pin(frame, true)
+    await pin(frame, false)
+    scrollElsewhere()
+    expect(frame.isConnected).toBe(false)
+    expect(closes(frame)).toEqual(['hide:scroll'])
+  })
+
+  it('one the app unpins after the pointer went on to another span still goes on the next scroll, as before', async () => {
+    const { frame } = await pinnedForMode([app(true)])
+    const { container } = render(<MarkdownRenderer textPreviews content="and [R5] too" previewSlot={SLOT} messageTs={TS} previewMid={MID} />)
+    await settle()
+    const other = container.querySelector('[data-link-preview-text]') as HTMLElement
+    fireEvent.pointerOver(other)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const next = framesIn().find((f) => f !== frame)
+    if (!next) throw new Error('no newer frame')
+    fromFrame(next, 'ready')
+    await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    expect(shows(next).map((m) => m.text)).toEqual(['[R5]'])
+    await pin(frame, false)
+    scrollElsewhere()
+    expect(frame.isConnected).toBe(false)
+  })
+
+  for (const [when, started] of [['before its show is sent', false], ['while its frame still loads', true]] as const) {
+    it(`a click opens its card though the chat moves the span ${when}`, async () => {
+      const span = await mount([app(true)])
+      click(span)
+      // Started: the show was sent and waits for the frame; else it waits for its 0 ms timer.
+      if (started) await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      scrollChat(span)
+      const frame = await ready()
+      expect(shows(frame).map((m) => m.trigger)).toEqual(['click'])
+      fromFrame(frame, 'open')
+      expect(frame.style.visibility).toBe('visible')
+      expect(closes(frame)).toEqual([])
+    })
+  }
+
+  it('a click on a span whose frame is loaded opens its card though the chat moves the span before the card is open', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    fromFrame(frame, 'open')
+    click(document.body) // closed: the frame stays, loaded
+    click(span)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(shows(frame).map((m) => m.trigger)).toEqual(['click', 'click'])
+    scrollChat(span)
+    fromFrame(frame, 'open')
+    expect(frame.style.visibility).toBe('visible')
+    expect(closes(frame)).toEqual(['leave', 'hide:click'])
+  })
+
+  for (const [when, wait] of [['still in its delay', 0], ['waiting for its frame', 400]] as const) {
+    it(`a hover's show ${when} still goes on a scroll that moves its span, as before`, async () => {
+      const span = await mount([app(true)])
+      fireEvent.pointerOver(span)
+      await act(async () => { await vi.advanceTimersByTimeAsync(wait) })
+      scrollChat(span)
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      const frame = await ready()
+      expect(shows(frame)).toEqual([])
+    })
+  }
 })
