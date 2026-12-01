@@ -8,7 +8,8 @@ makes only the peer reads two existing callers already make, per connected crew:
 
 * placement's own probe, under its own bound: the version read
   (:func:`remote_dispatch_routes.check_version`, whose ``major.minor`` match is
-  shown as ``version_match`` and never excludes the crew), then the headroom
+  shown as ``version_match``; a mismatch keeps the crew's row and skips its
+  headroom read, as the crew is refused for dispatch), then the headroom
   read placement ranks on (``GET api/chat/headroom``);
 * the capability read the crew window's header uses
   (:func:`handlers_instances_peer.read_peer_capabilities`), for the version text and
@@ -162,7 +163,8 @@ async def _placement_probe(
 
     async def _probe() -> None:
         peer = await routes.check_version(mgr, instance_id)
-        # Information only: a skewed crew is still listed, read and dispatchable.
+        # Reached only on a match: a crew on another major.minor is refused by
+        # ``check_version`` above, stays listed, and is neither read nor dispatched to.
         out["version_match"] = versions_compatible(kiro_crew.__version__, peer)
         status, payload = await routes.peer_call(
             mgr, instance_id, "GET", "api/chat/headroom", params=dict(query)

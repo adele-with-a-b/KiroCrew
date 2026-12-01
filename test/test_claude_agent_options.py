@@ -51,6 +51,11 @@ def test_the_auto_memory_off_switch_still_wins(tmp_path, agents_dir):
     assert options["settings"]["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
 
 
+def test_an_env_name_that_ends_in_a_newline_is_refused(tmp_path, agents_dir):
+    _spec(agents_dir, "persona", {"env": {"OPENCLAW_AGENT\n": "persona"}})
+    assert spec_claude_options("persona") == {}
+
+
 def test_invalid_entries_are_dropped(tmp_path, agents_dir):
     _spec(
         agents_dir,
