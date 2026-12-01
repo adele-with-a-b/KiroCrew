@@ -145,7 +145,7 @@ interface LexicalComposerInputProps {
   /** A bare Escape: the composer's Escape gate (chat-input/optimizeEscape.ts),
    *  the SAME gate the textarea's keydown runs, so both editors behave alike.
    *  It returns true when it claimed the key (it cancelled an in-flight
-   *  optimize). Escape never stops a running turn. */
+   *  optimize, or stopped the running turn). */
   onEscapeKey?: ComposerEscapeKey
 }
 
