@@ -267,3 +267,54 @@ describe('FrameHost: the show says which side of its link the card is on', () =>
     expect(sentTo(frame.el).filter((m) => m.type === 'placement')).toHaveLength(1)
   })
 })
+
+describe('FrameHost: a clicked card the app pinned for the answering mode', () => {
+  const pin = (frame: PreviewFrame, pinned: boolean) => host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned })
+  const enter = (frame: PreviewFrame) =>
+    host.handle(frame, { type: 'answering', op: 'enter', invocation: frame.invocation, setup: { place: 'Q4a', keys: [], buttons: [] } } as FromFrame)
+
+  it('is the clicked card again once the app unpins it: a scroll that keeps its link keeps it', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    pin(frame, true)
+    enter(frame)
+    pin(frame, false)
+    expect(host.isShown(KEY)).toBe(true)
+    expect(host.hasUnpinnedDetached()).toBe(false)
+    host.hideUnpinned('scroll', KEY)
+    expect(frame.el.style.visibility).toBe('visible')
+    expect(sentTo(frame.el).some((m) => m.type === 'hide')).toBe(false)
+  })
+
+  it('back in the hover, a second mode ask on the same card counts as the first', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    pin(frame, true)
+    enter(frame)
+    pin(frame, false)
+    pin(frame, true)
+    enter(frame)
+    pin(frame, false)
+    expect(host.isShown(KEY)).toBe(true)
+    expect(host.hasUnpinnedDetached()).toBe(false)
+  })
+
+  const asBefore: [string, (frame: PreviewFrame) => Promise<void>][] = [
+    ['the person pinned and unpinned it: no mode was asked', async (f) => { await showOpen(f, 'click'); pin(f, true) }],
+    ['a hover showed it', async (f) => { await showOpen(f, 'hover'); pin(f, true); enter(f) }],
+    ['the pointer went on from its link', async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.leave(KEY) }],
+    ['it was dismissed meanwhile', async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hideUnpinned('blur') }],
+    ["another provider's card was shown", async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hideUnpinned('other-provider', 'other-app:cards') }],
+    ['a newer hover frame of its provider holds the slot', async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hoverFrame(KEY, 'refs-app') }],
+  ]
+  for (const [why, before] of asBefore) {
+    it(`stays an earlier card that goes on the next scroll when ${why}`, async () => {
+      const frame = await readyFrame()
+      await before(frame)
+      pin(frame, false)
+      expect(host.hasUnpinnedDetached()).toBe(true)
+      host.hideUnpinned('scroll', KEY)
+      expect(frame.el.isConnected).toBe(false)
+    })
+  }
+})

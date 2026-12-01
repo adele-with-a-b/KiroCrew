@@ -26,7 +26,7 @@ import { i18nT } from '../i18n/t'
 import { resolveLinkPreviews, providerFor, setServedLinkPreviews, type ResolvedLinkPreview } from './linkPreviewRegistry'
 import { withoutQuery } from '../appFrame/hosts'
 import { currentTheme } from '../appFrame/sandboxFrame'
-import { FrameHost, mintFrame, type FailureCause, type FrameHostOptions, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
+import { FrameHost, mintFrame, READY_TIMEOUT_MS, type FailureCause, type FrameHostOptions, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
 import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff } from './textPatterns'
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
 import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe } from './linkPreviewNav'
@@ -239,6 +239,9 @@ export default function LinkPreviewLayer() {
     // not end it, so the pointer can reach its buttons. Escape, a click or tap
     // outside it, or another on its link closes it.
     let stuck = false
+    // When that click or tap was (`Date.now()`): a card not up by the frame's
+    // ready timeout after it is no longer on its way.
+    let clickedAt = 0
     // That clicked card is still up, or still loading. Pinned (it left the hover),
     // it no longer holds hover back, and a click on its link shows it anew; one
     // the app closed is let go by `onClosed`.
@@ -316,6 +319,7 @@ export default function LinkPreviewLayer() {
       if (current && current.a !== hit.a) host.leave(current.key)
       current = { a: hit.a, key }
       stuck = trigger !== 'hover'
+      if (stuck) clickedAt = Date.now()
       anchorRef.current = { el: hit.a, key, appName: hit.p.appName, link, scope }
       kept = false
       // No move seen yet (a link slid under a still pointer): this hover's own
@@ -480,16 +484,27 @@ export default function LinkPreviewLayer() {
     // Scrolling inside a card happens in its frame and never reaches this window.
     // A scroll that leaves the link where it was (the sidebar, a transcript
     // settling after load) leaves its card. A scroll that moves the link (the
-    // chat, or a streaming reply pulling it along) cancels a show still in its
-    // delay, but a card already shown stays where it is: it closes when the
-    // pointer moves off, through the usual leave. Only the latest hover's link
-    // is known, so a card from an earlier hover (pinned, then unpinned) still
-    // goes on any scroll.
+    // chat, or a streaming reply pulling it along) cancels a hover's show still
+    // on its way (in its delay, or its frame loading), but a card already shown
+    // stays where it is: it closes when the pointer moves off, through the usual
+    // leave. A click's or tap's card is kept from the click on: it has no delay,
+    // and its frame's load is not one. Until it is up, that holds only in card
+    // mode and only for the frame's ready timeout from the click: an overlay is
+    // told the scroll, and a click no card came for ends, so hover works again.
+    // Only the latest hover's link is known, so a card from an earlier hover
+    // (pinned, then unpinned) still goes on any scroll; the latest click's card
+    // the app pinned for the answering mode is that click's card again once
+    // unpinned (`linkPreviewFrames.ts`, `pin`).
+    // shortcut: a scroll that moves the link while the clicked card is pinned
+    // away still ends the click, so once unpinned that card goes on the next
+    // scroll; keep the click there too (`stuck`) if a mode is used mid-stream.
     const onScroll = () => {
       if (watched && watched.el.isConnected && !host.hasUnpinnedDetached()) {
         const r = watched.el.getBoundingClientRect()
         if (Math.abs(r.left - watched.left) < 1 && Math.abs(r.top - watched.top) < 1) return
-        if (!pending && host.isShown(watched.key)) {
+        const shown = host.isShown(watched.key)
+        const coming = !shown && !host.isOverlay(watched.key) && Date.now() - clickedAt < READY_TIMEOUT_MS
+        if ((stuckUp() && (shown || coming)) || (!pending && shown)) {
           // The pointer is still where the link was: what the browser reports
           // for this scroll is not the user leaving.
           if (current?.a === watched.el) kept = true
