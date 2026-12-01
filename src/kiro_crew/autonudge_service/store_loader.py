@@ -37,7 +37,12 @@ from kiro_crew.autonudge_service.model import (
     new_goal_token,
     stored_bound,
 )
-from kiro_crew.autonudge_service.store import _locked_file, _quarantine_row_key, _rows_or_empty
+from kiro_crew.autonudge_service.store import (
+    PATROL_RESUMED_KEY,
+    _locked_file,
+    _quarantine_row_key,
+    _rows_or_empty,
+)
 from kiro_crew.autonudge_service.subject import _JUDGE_PR_SEEN_DIGEST_CHARS, _JUDGE_PR_SEEN_REMARKS
 from kiro_crew.constants import MAX_BANNER_CHARS
 from kiro_crew.monitoring.models import (
@@ -337,6 +342,69 @@ def _is_torn_deactivation(loop: NudgeLoop) -> bool:
     )
 
 
+def _hold_interrupted_claim(svc: AutoNudgeService, loop: NudgeLoop, inflight: int) -> None:
+    """Hold *loop* stopped on the unresolved claim of cycle *inflight*.
+
+    The claim reaches disk BEFORE the turn it claims, so an unresolved one cannot say
+    whether the reader already received that turn.
+    """
+    logger.warning(
+        "AutoNudge: loop %s was interrupted mid-delivery on cycle %d — it is "
+        "owed, not spent, and is held stopped until re-activated",
+        redact_store_value(loop.id),
+        inflight,
+    )
+    svc._store.unreconciled_claim[loop.id] = inflight
+    # A reason the UI can render: without it a routine restart mid-fire
+    # surfaced as an unexplained pause with only a log line behind it.
+    # Stamped only on a row this load stops itself, so a pause saved
+    # during the fire (``manual`` or any other reason) keeps its own.
+    if loop.active or not loop.stopped_reason:
+        loop.stopped_reason = INTERRUPTED_CYCLE_REASON
+    loop.active = False
+    svc._store_dirty = True
+
+
+def _settle_patrol_claim(
+    svc: AutoNudgeService, loop: NudgeLoop, raw: dict[str, Any], inflight: int
+) -> None:
+    """Keep the gateway's default patrol running across a restart that caught it mid-cycle.
+
+    Only a row still active and still carrying exactly the fixed patrol
+    (``conductor_patrol.is_fixed_patrol_payload``) is kept running. Its turn is the fixed
+    "read your board" text, so a second delivery costs one turn, while holding it leaves
+    the conductor with no wake and nobody to resume it. The claim is charged, as a
+    resume charges it, and the loop's boot tick reads the ledger again.
+
+    Any other row is held as every loop is (:func:`_hold_interrupted_claim`). So is a
+    patrol whose resumed cycle was interrupted as well, with no cycle landed since: the
+    stored ``PATROL_RESUMED_KEY`` still equals its count. A cycle that takes the gateway
+    down then costs one more restart, not one per restart.
+    """
+    from kiro_crew.conductor_patrol import is_fixed_patrol_payload
+
+    resumed_at = raw.get(PATROL_RESUMED_KEY)
+    again = type(resumed_at) is int and resumed_at == loop.cycle_count
+    if (
+        again
+        or not loop.active
+        or not is_fixed_patrol_payload(loop)
+        or getattr(loop.monitor, "outcome", None) is not None
+    ):
+        _hold_interrupted_claim(svc, loop, inflight)
+        return
+    logger.warning(
+        "AutoNudge: default patrol %s was interrupted mid-delivery on cycle %d — kept "
+        "running with that cycle charged; if its next cycle is interrupted too, the next "
+        "load holds it stopped",
+        redact_store_value(loop.id),
+        inflight,
+    )
+    loop.cycle_count = inflight
+    svc._store.patrol_resumed[loop.id] = inflight
+    svc._store_dirty = True
+
+
 def _repair_number(
     value: Any, *, lo: float, fallback: float, hi: float | None = None
 ) -> tuple[float, bool]:
@@ -387,6 +455,8 @@ def _load(self: AutoNudgeService) -> None:
     self._store.delivering_claim = {}
     # Re-derived below from each row's own marker, never carried across a load.
     self._store.undelivered_claim = set()
+    # Re-derived below too: only a resume THIS load makes is carried to the next one.
+    self._store.patrol_resumed = {}
     # The sidecar is the SINGLE durable location. Held-aside rows are deliberately
     # not embedded in the store too -- two copies of one state can disagree.
     prior_quarantined = self._store.read_quarantine_sidecar()
@@ -547,6 +617,7 @@ def _load(self: AutoNudgeService) -> None:
             # Owed in BOTH arms: a cap applied later is refused against ``cycle_count``, so
             # committing an unconfirmed cycle is not inert even on an uncapped loop.
             inflight = raw.get("inflight_cycle")
+            patrol_claim: int | None = None
             if isinstance(inflight, bool):
                 # ``isinstance(True, int)`` is TRUE, so a stored boolean would read as
                 # cycle 1 and spend a phantom cycle that no turn ever claimed.
@@ -571,23 +642,12 @@ def _load(self: AutoNudgeService) -> None:
                 )
                 self._store_dirty = True
             elif isinstance(inflight, int) and inflight > loop.cycle_count:
-                # The claim reaches disk BEFORE the turn it claims, so an unresolved one
-                # cannot say whether the reader already received that turn.
-                logger.warning(
-                    "AutoNudge: loop %s was interrupted mid-delivery on cycle %d — it is "
-                    "owed, not spent, and is held stopped until re-activated",
-                    redact_store_value(raw.get("id")),
-                    inflight,
-                )
-                self._store.unreconciled_claim[loop.id] = inflight
-                # A reason the UI can render: without it a routine restart mid-fire
-                # surfaced as an unexplained pause with only a log line behind it.
-                # Stamped only on a row this load stops itself, so a pause saved
-                # during the fire (``manual`` or any other reason) keeps its own.
-                if loop.active or not loop.stopped_reason:
-                    loop.stopped_reason = INTERRUPTED_CYCLE_REASON
-                loop.active = False
-                self._store_dirty = True
+                if loop.active and loop.default_patrol is True and loop.gate is True:
+                    # Maybe the gateway's default patrol, which needs its monitor read
+                    # first: decided below by ``_settle_patrol_claim``.
+                    patrol_claim = inflight
+                else:
+                    _hold_interrupted_claim(self, loop, inflight)
             # TRUST BOUNDARY: the REST scrub exempts these fields, so a credential
             # placed in one reaches every client verbatim. REFUSED, never scrubbed.
             unsafe_field = None
@@ -710,6 +770,8 @@ def _load(self: AutoNudgeService) -> None:
                 # A current, un-claimed, unsettled monitor re-arms like any other
                 # loop: the gate in _monitor_tick_is_quiet decides every tick, and
                 # deactivating would silently end every watch at a restart.
+            if patrol_claim is not None:
+                _settle_patrol_claim(self, loop, raw, patrol_claim)
             # Re-validate the kill-switch path (see repair_sentinel_path). INSIDE
             # the per-entry try: a malformed entry is skipped, never aborts start().
             repaired = seams.repair_sentinel_path(loop.stop_sentinel_path)

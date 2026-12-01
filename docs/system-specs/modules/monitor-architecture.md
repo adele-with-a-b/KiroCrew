@@ -325,6 +325,32 @@ stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.
 
+A gateway restart can catch a loop mid-delivery. Its cycle claim reaches disk
+before the turn it claims, so the load cannot tell whether the reader already got
+that turn, and it holds the loop stopped under `interrupted_cycle` with the claim
+kept (`store_loader._hold_interrupted_claim`). A loop that carries a person's, an
+agent's or an app's own prompt is therefore never delivered twice; a re-activation
+(`update(active=True)`: a person's Resume, or a re-arm that displaces the row)
+charges the claim. A pause saved during the fire keeps its own reason. The
+gateway's default patrol is the one loop the load keeps running instead
+(`store_loader._settle_patrol_claim`): a row that was still active and still
+carries exactly the fixed patrol (`is_fixed_patrol_payload`). Its turn is the
+fixed read-your-board text, so a second delivery costs one turn, while a held
+patrol leaves the conductor with no wake and nobody to resume it. The load
+charges the claim as a resume does, so the row keeps its id, its count and
+whatever the trust record holds for it, and `start()` gives it the boot tick
+every running work-ledger loop gets, at delay 0. That tick reads the ledger and
+wakes the conductor when anything is actionable; it is the one extra delivery the
+interrupted turn can cost. It is bounded: the load writes the count it charged
+under the disk-only row key `interrupted_resume_cycle`, kept only until a later
+cycle lands. A load that finds the patrol's claim unresolved again with that key
+still equal to its count holds it as any loop is held, so a cycle that itself
+takes the gateway down costs one more restart, not one per restart. A restart
+before the patrol's next claim write leaves no claim and does not count. Only an
+integer equal to the count holds; any other value reads as absent, and that load
+writes its own. `test_autonudge_patrol_interrupted_cycle.py` pins the resume, the
+hold of every other loop and of a paused patrol, and the bound.
+
 A `work-ledger` watch has its own quiet floor while no worker has reported.
 Every gated loop is delivered anyway after `_MAX_QUIET_STREAK` (10) quiet
 ticks. For this kind that turn is the goal-conductor skill's active check of
