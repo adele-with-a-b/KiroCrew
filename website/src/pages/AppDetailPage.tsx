@@ -63,7 +63,7 @@ import AppDetailPageMcpServers from './AppDetailPageMcpServers'
 import { openLocalSourceSwitch } from './appDetailPageLocalSwitch'
 import AppDetailBotGrants, { stagedBotScopes } from './AppDetailBotGrants'
 import AppDetailBrowserSites from './AppDetailBrowserSites'
-import AppDetailStagedNotice from './AppDetailStagedNotice'
+import AppDetailStagedNotice from './AppDetailPageStagedNotice'
 import type { AppInfo, NormalizedRegistryEntry, RegistryEntry } from './appDetailPageTypes'
 import { memoryAccessLabel, memoryRequested } from '../components/appstore/memoryAccessLabel'
 import { managerLabel, originLabel } from './appDetailPageLabels'
@@ -103,7 +103,7 @@ export default function AppDetailPage() {
   const reconsentMsg = app?.sessionApprovalConsentPending
     ? i18nT('pages.appDetailPage.session_approval_reconsent_notice', { name: appDisplayName(app) })
     : ''
-  // What an update holds back; the notice that approves it is `AppDetailStagedNotice`.
+  // What an update holds back; the notice that approves it is `AppDetailPageStagedNotice`.
   const staged = stagedGrantsOf(app)
   const {
     stagedApi, stagedEvents, stagedWorkerAutoApprove, stagedUserSessionReach, stagedDesktopCapabilities, stagedBrowser, stagedOpenFiles,
