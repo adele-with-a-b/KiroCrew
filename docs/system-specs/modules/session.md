@@ -3547,15 +3547,21 @@ each one `rewind` does not carry, so nobody reads it as already shared:
   `slot.task`, and on slots that were never registered. Turn admission backs it
   for a door that holds a slot across an await without passing the drain (a loop
   fire waiting for its permit, say): `_require_current_binding` refuses a slot
-  that was not registered at admission and whose fence is up. The put-back
+  whose fence is up and that is not the slot registered under its key at
+  admission, whether the key is empty or a reopen already holds it. The put-back
   message stays in the popped slot's queue, and the archive save, which runs
   after the close's bounded wait for the cancelled turn, writes it as a queued
   prompt; a reopen restores it as a waiting queue card, which nothing drains
   until the person sends, runs or deletes it. A tail that outlasts that wait puts
   the message back after the archive was written, so it is not kept, as it was
   not before (the drain then ran it unseen). A turn that ends during a close that
-  rolls back keeps its queue too, and the queue waits for the next send: the
-  rollback starts no drain.
+  does not happen (refused before the pop, or rolled back after a failed archive
+  save) keeps its queue while the fence is up; the refused drain marks the slot
+  (`_close_held_queue`), and once the chat is back under its name with its fence
+  down, `close_slot`'s `finally` (and the sweep's restore arms) hand it to the
+  idle drain (`queue_edit_hold.drain_if_idle`), so its waiting messages drain as
+  on an idle chat. A queue no drain was refused on keeps waiting as it was, and a
+  close that commits starts nothing.
   The bulk stale-slot sweep pops each slot itself and is fenced too, but it
   DEFERS instead of waiting. Staleness is judged from last recorded activity,
   and a truncating save's HANDLER can be in flight far longer than its worker

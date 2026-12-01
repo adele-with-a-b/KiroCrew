@@ -233,6 +233,8 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # I/O. A DEPTH: two retractions can overlap on one slot, and each must
     # release only its own acquisition (see ``begin_close``).
     self._closing = 0
+    # A queue drain the fence refused; a close that does not happen drains again.
+    self._close_held_queue = False
     # See ``note_close_recorded`` and ``metadata_line.keeps_own_close``.
     self._close_recorded = False
     # This turn's tool results, reduced to sources and credential

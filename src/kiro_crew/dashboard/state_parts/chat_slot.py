@@ -60,6 +60,7 @@ class _ChatSlot:
         "_dismissed_txn_depth",
         "_dismissed_txn_pending",
         "_closing",
+        "_close_held_queue",
         "_close_recorded",
         "credential_evidence",
         "segment_raw_text",
@@ -567,6 +568,7 @@ class _ChatSlot:
     _buffers: SlotBufferCoordinator
     _queue_repository: SlotQueueRepository
     _closing: int
+    _close_held_queue: bool
     _close_recorded: bool
     credential_evidence: CredentialEvidence
     segment_raw_text: str | None

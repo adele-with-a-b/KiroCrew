@@ -7,7 +7,9 @@ session in a new process and run on a chat nobody sees. The drain
 (``_start_next_queued_turn``) refuses a fenced slot, and turn admission refuses
 a fenced slot that left the table before the turn was admitted, so a door that
 does not pass the drain cannot start one either. The put-back message stays
-queued, so the close's archive keeps it as a card.
+queued, so the close's archive keeps it as a card. A close that does not happen
+(refused before the pop, or rolled back after a failed save) drains the queue
+its fence held back, and only that queue.
 """
 
 from __future__ import annotations
@@ -145,3 +147,127 @@ async def test_an_open_slot_still_drains_its_queue(state, monkeypatch) -> None:
 
     assert started is True
     assert successor.messages == ["the next message"]
+
+
+def _refuse_the_close() -> None:
+    raise handlers.SlotCloseError("refused before the pop", code="forbidden", status=403)
+
+
+async def _settle(state, slot) -> None:
+    """Wait, bounded, for the drain and the turn a close left behind."""
+    for _ in range(3):
+        pending = {task for task in state._background_tasks if not task.done()}
+        if slot.task is not None and not slot.task.done():
+            pending.add(slot.task)
+        if not pending:
+            return
+        await asyncio.wait(pending, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_a_close_refused_before_the_pop_drains_the_queue_it_held(
+    tmp_path, monkeypatch
+) -> None:
+    """A turn that ends inside a close keeps its queue; the refused close drains it."""
+    name = "chat-refused-5"
+    state = _make_state(tmp_path)
+    slot = state.get_or_create_slot(name)
+    successor = _TurnRecorder()
+    monkeypatch.setattr(chat_runner, "_run_chat", successor)
+    slot._queue.append({"id": "q5", "content": "the next message"})
+    ended_inside: list[bool] = []
+
+    async def _a_turn_ends_while_the_close_awaits(_name):
+        if not ended_inside:
+            ended_inside.append(await chat_runner._start_next_queued_turn(state, slot))
+        return None
+
+    monkeypatch.setattr(handlers, "_retire_slot_nudge_loop", _a_turn_ends_while_the_close_awaits)
+
+    with pytest.raises(handlers.SlotCloseError):
+        await asyncio.wait_for(
+            handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close), timeout=10
+        )
+    await _settle(state, slot)
+
+    assert successor.messages == ["the next message"]
+    assert len(ended_inside) == 1
+    assert state.get_slot(name) is slot and not slot.is_closing
+    assert slot._queue == []
+
+
+@pytest.mark.asyncio
+async def test_a_close_rolled_back_after_a_failed_save_runs_the_put_back_steer(
+    tmp_path, monkeypatch
+) -> None:
+    """The close pops and cancels the turn, the save fails, the chat comes back."""
+    name = "chat-rolled-back-6"
+    state = _make_state(tmp_path)
+    slot = state.get_or_create_slot(name)
+    slot.append("user", "start the work")
+    slot.drain()
+    successor = _TurnRecorder()
+    monkeypatch.setattr(chat_runner, "_run_chat", successor)
+
+    async def _failed_save(*_a, **_kw) -> bool:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(handlers, "save_slot_off_loop", _failed_save)
+    running = asyncio.Event()
+
+    async def _turn() -> None:
+        slot._pending_steers.append(_STEER)
+        running.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await chat_runner._hand_off_queue(
+                state, slot, drain=True, allow_automatic_successor=True
+            )
+            raise
+
+    slot.task = asyncio.create_task(_turn())
+    await asyncio.wait_for(running.wait(), timeout=5)
+
+    with pytest.raises(handlers.SlotCloseError):
+        await asyncio.wait_for(handlers.close_slot(state, slot, name), timeout=10)
+    await _settle(state, slot)
+
+    assert successor.messages == [_STEER]
+    assert state.get_slot(name) is slot and not slot.is_closing
+    assert slot._queue == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_close_leaves_cards_no_drain_held_waiting(tmp_path, monkeypatch) -> None:
+    """A queue the fence never held keeps waiting for the person, as on an idle chat."""
+    name = "chat-refused-7"
+    state = _make_state(tmp_path)
+    slot = state.get_or_create_slot(name)
+    successor = _TurnRecorder()
+    monkeypatch.setattr(chat_runner, "_run_chat", successor)
+    slot._queue.append({"id": "q7", "content": "a card waiting for the person"})
+
+    with pytest.raises(handlers.SlotCloseError):
+        await asyncio.wait_for(
+            handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close), timeout=10
+        )
+    await _settle(state, slot)
+
+    assert successor.messages == []
+    assert [entry["content"] for entry in slot._queue] == ["a card waiting for the person"]
+
+
+def test_admission_refuses_a_closed_slot_whose_key_a_reopen_holds(state) -> None:
+    closed = state.get_or_create_slot("reopened-w8")
+    turn = types.SimpleNamespace(slot=closed, state=state, registered_slot=closed)
+    turn.selected_binding = _current_binding(turn)
+    closed.begin_close()
+    state._slots.pop(closed.key, None)
+    reopened = state.get_or_create_slot("reopened-w8")
+    assert reopened is not closed
+    # The turn read the key under the dispatch lock after the reopen.
+    turn.registered_slot = reopened
+
+    with pytest.raises(chat_runner._MemoryUnavailable):
+        _require_current_binding(turn)
