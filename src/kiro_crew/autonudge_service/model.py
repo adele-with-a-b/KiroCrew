@@ -194,6 +194,20 @@ SERVICE_STARTING_MESSAGE = (
     "nothing now (no monitor_start), and read monitor_inspect again later to see yours."
 )
 SERVICE_STARTING_CODE = "autonudge_starting"
+#: The same window's answer to a stop (``monitor_stop``, ``autonudge_stop``): nothing
+#: is written, so the stored loop comes back as it was stored and the stop must be
+#: asked again.
+SERVICE_STARTING_STOP_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so no loop can be "
+    "stopped yet. A loop it stored comes back as it was stored once it is up: stop it "
+    "again once monitor_inspect answers."
+)
+#: The same window's answer to a person's Stop, Pause, Delete, Play or save on the dashboard:
+#: nothing is written, so the press is lost unless it is made again.
+SERVICE_STARTING_PRESS_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so this was not "
+    "applied and the loop comes back as it was stored. Press it again in a moment."
+)
 
 #: The conflict an add raises when its caller's ``precondition`` refuses the slot's row
 #: under the lock. The caller's own check knows why, and says it in its own words.

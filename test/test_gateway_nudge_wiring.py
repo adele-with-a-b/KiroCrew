@@ -10,6 +10,7 @@ the collector reads, wherever the code lives.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -111,6 +112,34 @@ async def test_a_channel_monitor_with_no_dispatcher_is_unavailable() -> None:
     wired = await _wire(orch)
     result = await wired.monitor_dispatch(_loop("webex:room-1"), "envelope")
     assert result is MonitorDispatchResult.UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_patrols_owed_since_the_start_are_armed_once_the_service_is_published() -> None:
+    """A dispatch answered ``autonudge-starting`` is armed after ``start()``, not before."""
+    orch = _orchestrator()
+    orch.dashboard_state = SimpleNamespace()
+    order: list[str] = []
+
+    async def _start() -> None:
+        order.append("published")
+
+    async def _arm(state: Any) -> None:
+        assert state is orch.dashboard_state
+        order.append("owed patrols armed")
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch("kiro_crew.slack.gateway.autonudge_enabled", return_value=True))
+        service_cls = stack.enter_context(patch("kiro_crew.slack.gateway.AutoNudgeService"))
+        stack.enter_context(patch("kiro_crew.monitoring.controller.MonitorController"))
+        stack.enter_context(patch("kiro_crew.conductor_patrol.arm_owed_patrols", _arm))
+        service = MagicMock()
+        service.start = AsyncMock(side_effect=_start)
+        service.list_all.return_value = []
+        service_cls.return_value = service
+        await asyncio.wait_for(orch._init_autonudge(), timeout=60)
+
+    assert order == ["published", "owed patrols armed"]
 
 
 # ── the observer and the monitor tick ────────────────────────────────────────

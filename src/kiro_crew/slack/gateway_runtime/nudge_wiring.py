@@ -696,6 +696,11 @@ async def _init_autonudge(self: GatewayOrchestrator) -> None:
     # terminal replay.
     self.autonudge_svc.subscribe(_observer)
     await self.autonudge_svc.start()
+    # A dispatch answered ``autonudge-starting`` before the publication above is owed
+    # the default patrol it would have armed; every rule of a bind still decides.
+    from kiro_crew import conductor_patrol
+
+    await conductor_patrol.arm_owed_patrols(self.dashboard_state)
     # A persisted terminal transition and its notification are separate
     # durable steps. Replay any notice not proven delivered; marking only
     # after delivery gives this boundary at-least-once crash semantics.

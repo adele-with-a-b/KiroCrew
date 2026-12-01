@@ -8,7 +8,8 @@ gateway's start. In between ``get_instance()`` is None exactly as it is when the
 back. These tests set the not-yet-published state in the fixture (``get_instance``
 answers None, the setting is on) and read each tool's reply through the real
 session-monitor route and the transport's own error decode; the same three replies
-with the setting off are pinned word for word.
+with the setting off are pinned word for word. A stop is told it must be asked again,
+and a person's Stop, Pause, Delete, Play or save on the dashboard that it was not applied.
 """
 
 from __future__ import annotations
@@ -23,7 +24,12 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
 from kiro_crew import autonudge, mcp_core, session_directive
-from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
+from kiro_crew.autonudge_service.model import (
+    SERVICE_STARTING_CODE,
+    SERVICE_STARTING_MESSAGE,
+    SERVICE_STARTING_PRESS_MESSAGE,
+    SERVICE_STARTING_STOP_MESSAGE,
+)
 from kiro_crew.dashboard import session_directive_apply as sda
 from kiro_crew.dashboard.handlers import autonudge as handlers
 from kiro_crew.mcp_core_parts import gateway
@@ -133,15 +139,17 @@ async def _autonudge_stop() -> str:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("apply", "not_done"),
+    ("apply", "not_done", "starting"),
     [
-        (_watch, "Structured monitor NOT armed"),
-        (_update, "Cannot update monitor loop"),
-        (_stop, "Monitor was not stopped"),
-        (_autonudge_stop, "No auto-nudge loop was stopped"),
+        (_watch, "Structured monitor NOT armed", SERVICE_STARTING_MESSAGE),
+        (_update, "Cannot update monitor loop", SERVICE_STARTING_MESSAGE),
+        (_stop, "Monitor was not stopped", SERVICE_STARTING_STOP_MESSAGE),
+        (_autonudge_stop, "No auto-nudge loop was stopped", SERVICE_STARTING_STOP_MESSAGE),
     ],
 )
-async def test_the_other_monitor_appliers(no_service: str, apply: Any, not_done: str):
+async def test_the_other_monitor_appliers(
+    no_service: str, apply: Any, not_done: str, starting: str
+):
     """Each one changes nothing, and none says "disabled" while the service starts."""
     if no_service == "off" and apply is _autonudge_stop:
         # An idempotent success: with the service off, no loop can be running.
@@ -153,5 +161,73 @@ async def test_the_other_monitor_appliers(no_service: str, apply: Any, not_done:
     if no_service == "off":
         assert str(denied.value) == f"{not_done}: auto-nudge is disabled on this host."
         return
-    # A stop is refused too: the stored loop comes back running once the service is up.
-    assert str(denied.value) == f"{not_done}: {SERVICE_STARTING_MESSAGE}"
+    # A stop is refused too, and says so as a stop: the stored loop comes back as it was
+    # stored once the service is up, so it must be stopped again; nothing in it says "arm".
+    assert str(denied.value) == f"{not_done}: {starting}"
+
+
+# ── a person's press on the dashboard ────────────────────────────────────────
+
+
+async def _press(route: Any, method: str, path: str, match: dict[str, str]) -> web.Response:
+    app = web.Application()
+    app["state"] = None
+    request = make_mocked_request(method, path, app=app, match_info=match)
+    response = await route(request)
+    assert isinstance(response, web.Response)
+    return response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "method", "path", "match", "off_body"),
+    [
+        (
+            handlers.api_autonudge_update,
+            "PATCH",
+            "/api/autonudge/loop-1",
+            {"loop_id": "loop-1"},
+            {"error": "auto-nudge disabled", "code": "autonudge_disabled"},
+        ),
+        (
+            handlers.api_autonudge_delete,
+            "DELETE",
+            "/api/autonudge/loop-1",
+            {"loop_id": "loop-1"},
+            {"error": "auto-nudge disabled", "code": "autonudge_disabled"},
+        ),
+        (
+            handlers.api_monitor_stop,
+            "POST",
+            "/api/monitors/loop-1/stop",
+            {"monitor_id": "loop-1"},
+            {"error": "monitoring disabled", "code": "monitoring_disabled"},
+        ),
+    ],
+)
+async def test_a_persons_stop_pause_or_delete(
+    no_service: str,
+    monkeypatch: pytest.MonkeyPatch,
+    route: Any,
+    method: str,
+    path: str,
+    match: dict[str, str],
+    off_body: dict[str, str],
+):
+    """Not applied either way; while starting the person is told so and asked to press again."""
+
+    async def _owner(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(handlers, "_require_monitor_owner", _owner)
+
+    response = await _press(route, method, path, match)
+
+    assert response.status == 503
+    assert isinstance(response.body, bytes)
+    body = json.loads(response.body.decode("utf-8"))
+    if no_service == "off":
+        assert body == off_body
+        return
+    assert body == {"error": SERVICE_STARTING_PRESS_MESSAGE, "code": SERVICE_STARTING_CODE}
+    assert "disabled" not in body["error"]

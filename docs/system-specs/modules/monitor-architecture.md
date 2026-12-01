@@ -171,7 +171,10 @@ the bind. `autonudge-disabled` means the `KIROCREW_AUTONUDGE` setting switched t
 loop service off; `autonudge-starting` means the setting is on but the gateway has
 not published the service yet (see *When the gateway starts* below), and its note is
 `model.SERVICE_STARTING_MESSAGE`: the stored loops come back on their own, so start
-nothing, instead of the arm-yourself note (`conductor_patrol.no_service_reason`). When a `work-ledger` watch IS active but the loop is not the fixed
+nothing, instead of the arm-yourself note (`conductor_patrol.no_service_reason`). The
+note then says what a caller that stored no loop gets: with a ledger, its default patrol
+once the service is up (`STARTING_OWED_NOTE`); without one, nothing, so it arms its
+own once `monitor_inspect` answers (`STARTING_NO_LEDGER_NOTE`). When a `work-ledger` watch IS active but the loop is not the fixed
 default patrol (`is_fixed_patrol_payload` is false: the caller's own
 `monitor_start`, or a default patrol whose text it revised), the outcome line
 reads `existing (active-work-ledger)` exactly as it does for the default, so the
@@ -1328,8 +1331,26 @@ so `monitor_inspect` reports it, and `monitor_start`, `monitor_watch` and
 restored loop later. Every monitor applier (`monitor_start`, `monitor_watch`,
 `monitor_update`, `monitor_stop`, `autonudge_stop`; `session_directive_apply_monitor._no_service`)
 and the default-patrol hand-back refuse with it too, a stop included: "nothing to
-stop" would be untrue, because the stored loop comes back running. Nothing is
-written in the window, so no stored loop is replaced or lost. With the setting off each of them keeps its "disabled" answer. Shutdown
+stop" would be untrue, because the stored loop comes back as it was stored. A stop
+is told so in its own words (`model.SERVICE_STARTING_STOP_MESSAGE`: stop it again once
+`monitor_inspect` answers). A person's Stop, Pause, Delete, Play or save on the dashboard
+(`PATCH` and `DELETE /api/autonudge/{id}`, `POST /api/monitors/{id}/stop`) answers 503
+`autonudge_starting` with `model.SERVICE_STARTING_PRESS_MESSAGE`: it was not applied,
+press it again. Nothing is written in the window, so no stored loop is replaced or
+lost. A bind or `session_create` answered `autonudge-starting` by a caller that holds
+a ledger is remembered on the dashboard state (`conductor_patrol.ensure_patrol`,
+in memory, at most 256 callers), and once `AutoNudgeService.start` has returned,
+`nudge_wiring._init_autonudge` calls `conductor_patrol.arm_owed_patrols`: each one
+goes through the same arm a bind runs (`_ensure_patrol`), so a restored loop is
+`existing` and left alone, a loop a person stopped is kept, and a session that cannot
+host a loop gets none. Before its first await it notes which callers hold a stored
+loop. One whose loop is gone at its turn was deleted while an earlier arm awaited: it
+is refused `user-stopped` and nothing is armed. One whose loop is deleted during its
+own arm is refused by the add's `precondition`, taken under the store's lock. That arm
+writes no owner-dispatch record, because the turn that dispatched may be over, so the
+patrol's wakes use no `crew=` until the caller dispatches again once the service is up
+(the bind note says so). With the setting off each of them keeps its "disabled" answer
+and nothing is remembered. Shutdown
 is not this window: the closed service stays published until every dashboard handler
 is gone.
 

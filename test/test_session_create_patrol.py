@@ -10,6 +10,8 @@ through the same outside-arm authorizer. Pinned here:
 * a crew/member caller is refused (the outside-arm gate is unchanged), and no
   loop is written on it;
 * a dry run arms nothing;
+* a create while the loop service is still starting is armed its patrol once the
+  service is up, and one with no ledger is told nothing comes back;
 * the MCP reply always ends with the patrol outcome.
 """
 
@@ -25,6 +27,7 @@ import pytest
 from chat_test_helpers import _make_state
 
 from kiro_crew import autonudge, autonudge_authz, conductor_patrol, mcp_dashboard
+from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 from kiro_crew.dashboard import create_rate_limit
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard.chat_utils import slot_history_key
@@ -272,6 +275,50 @@ def test_a_caller_with_no_ledger_and_an_active_loop_is_told_nothing(tmp_path, sv
     assert body["patrol_reason"] == conductor_patrol.REASON_ACTIVE_OTHER
     assert "patrol_note" not in body
     assert svc.loops["chat-1"] is live
+
+
+def _starting(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Auto-nudge is on and the gateway has not published its service; the test does."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    published: dict[str, Any] = {"svc": None}
+    monkeypatch.setattr(autonudge, "get_instance", lambda: published["svc"])
+    return published
+
+
+def _publish(state: Any, published: dict[str, Any]) -> _Svc:
+    store = _Svc()
+    published["svc"] = store
+    asyncio.run(asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60))
+    return store
+
+
+def test_a_create_while_starting_gets_its_patrol_once_the_service_is_up(
+    tmp_path, ledger, monkeypatch
+):
+    published = _starting(monkeypatch)
+    status, body, state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.UNSUPPORTED
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    assert body["patrol_note"] == (
+        f"{SERVICE_STARTING_MESSAGE} {conductor_patrol.STARTING_OWED_NOTE}"
+    )
+    store = _publish(state, published)
+    assert [a["slot_key"] for a in store.added] == ["chat-1"]
+    assert store.loops["chat-1"].default_patrol is True
+
+
+def test_a_create_while_starting_with_no_ledger_is_owed_nothing(tmp_path, monkeypatch):
+    published = _starting(monkeypatch)
+    status, body, state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    assert body["patrol_note"] == (
+        f"{SERVICE_STARTING_MESSAGE} {conductor_patrol.STARTING_NO_LEDGER_NOTE}"
+    )
+    assert _publish(state, published).added == []
 
 
 def test_a_dry_run_arms_nothing(tmp_path, svc, ledger):
