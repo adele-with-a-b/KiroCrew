@@ -821,6 +821,9 @@ CODE_RETIRE_PENDING = "crew_retire_pending"
 #: The refusal for any verb but close on a retired binding's slot.
 CODE_TARGET_RETIRED = "crew_target_retired"
 
+#: The refusal for any verb but close on a retired binding's slot this hub closed.
+CODE_TARGET_DESTROYED = "crew_target_destroyed"
+
 
 def _retire_minutes() -> float:
     from kiro_crew.dashboard.remote_dispatch_headroom import remote_dispatch_settings
@@ -1146,12 +1149,14 @@ async def mark_destroyed(state: "DashboardState", board: str, instance_id: str, 
     return resp.status == 200
 
 
-async def holds_retired_slot(board: str, instance_id: str, slot: str) -> bool | None:
-    """Whether an item on *board* holds *slot* on *instance_id* as a retired binding.
+async def retired_slot_state(board: str, instance_id: str, slot: str) -> str | None:
+    """The state an item on *board* holds *slot* on *instance_id* in as a retired binding.
 
-    Such a slot keeps only the ``session_close(crew=)`` right (RFC §5b). ``None``
-    when the board cannot be read (flagged dirty, unreadable); only an explicit
-    ``True`` admits a close, so an unreadable history admits nothing.
+    ``"retired"``: the slot keeps only the ``session_close(crew=)`` right (RFC §5b).
+    ``"destroyed"``: this hub already closed that slot on its crew. ``"retired"``
+    wins when both name the pair, and ``""`` means no entry does. ``None`` when the
+    board cannot be read (flagged dirty, unreadable), so an unreadable history
+    admits nothing.
     """
     async with _board_lock(board):
         if await _refuse_if_dirty(board, board, "remote_dispatch.fence"):
@@ -1160,13 +1165,15 @@ async def holds_retired_slot(board: str, instance_id: str, slot: str) -> bool | 
             items = await asyncio.to_thread(work_ledger.list_work_items, board)
         except (work_ledger.WorkLedgerError, OSError):
             return None
-    return any(
-        b["state"] == "retired"
-        and b["worker_instance_id"] == instance_id
-        and b["worker_session_key"] == slot
+    states = {
+        b["state"]
         for item in items
         for b in item.retired_bindings
-    )
+        if b["worker_instance_id"] == instance_id and b["worker_session_key"] == slot
+    }
+    if "retired" in states:
+        return "retired"
+    return "destroyed" if "destroyed" in states else ""
 
 
 def retired_crews(item: work_ledger.WorkItem) -> set[str]:
@@ -1334,15 +1341,16 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
 __all__ = [
     "CODE_PEER_LACKS_WORK_ITEMS",
     "CODE_RETIRE_PENDING",
+    "CODE_TARGET_DESTROYED",
     "CODE_TARGET_RETIRED",
     "REMOTE_ROW_FIELDS",
     "RETIRED_ROW_FIELDS",
     "create_bound",
     "forward_decide",
     "holds_peer_slot",
-    "holds_retired_slot",
     "mark_destroyed",
     "ingest_board",
     "remote_row_fields",
     "retired_crews",
+    "retired_slot_state",
 ]

@@ -427,7 +427,7 @@ def test_a_retired_slot_is_reached_by_close_only(recorded, peer):
         slot = await crew_routes._fenced_target_or_item(
             state, CONDUCTOR, CONDUCTOR, CREW, PEER_SLOT, "close"
         )
-        assert slot == PEER_SLOT
+        assert slot == (PEER_SLOT, False)
 
     asyncio.run(go())
 
@@ -466,7 +466,7 @@ def test_a_plain_dispatched_slot_on_an_unreadable_board_is_reached_as_on_main(
             slot = await crew_routes._fenced_target_or_item(
                 state, CONDUCTOR, CONDUCTOR, CREW, "chat-plain-1793000000", verb
             )
-            assert slot == "chat-plain-1793000000"
+            assert slot == ("chat-plain-1793000000", False)
 
     asyncio.run(go())
 
