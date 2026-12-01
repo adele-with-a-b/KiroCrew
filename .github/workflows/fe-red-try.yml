@@ -71,7 +71,8 @@ jobs:
             src/test/reasoningBurst.contract.test.tsx \
             src/test/slotLastTs.readers.test.ts \
             src/test/statusRowsGo.test.ts \
-            src/test/streamNoopSetState.test.tsx
+            src/test/streamNoopSetState.test.tsx \
+            src/uiLocations/apps.locations.test.ts
       - name: Red list (one block per failed test)
         if: always()
         run: |
@@ -87,7 +88,7 @@ jobs:
               for (const a of bad) {
                 red++;
                 console.log("--- " + a.fullName);
-                console.log((a.failureMessages || []).join("\n").slice(0, 1800));
+                console.log((a.failureMessages || []).join("\n").replace(/\n\s+at .*/g, "").slice(0, 9000));
               }
             }
             console.log("TOTAL red tests: " + red + " in " + files + " files; passed " + r.numPassedTests + "; failed " + r.numFailedTests);
