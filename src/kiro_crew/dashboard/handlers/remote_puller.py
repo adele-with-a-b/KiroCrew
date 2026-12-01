@@ -9,6 +9,13 @@ report is filed as an ordinary recorded report, so the hold and the gate see it
 on that same tick and wake the conductor exactly as for a local one. The pull
 itself spends no model turn.
 
+Between ticks, a board with an open crew-bound item is also pulled every
+:data:`PULL_INTERVAL_SECS` by its own task (:func:`ensure_running`), so a remote
+report reaches its conductor in about that long, not a patrol interval. A filed
+report wakes the conductor through its crew-log push. The task starts at a bind
+and at each tick whose pull ran (so again after a restart), and ends at the first
+pull the board does not need.
+
 Only a board with an open crew-bound item (or a retired slot still to close) is
 pulled; a board with only local items makes no peer call. Each crew is read in one batch call per tick
 (``remote_batch_pull``). Nothing new crosses the
@@ -44,6 +51,15 @@ logger = logging.getLogger(__name__)
 #: read path's own pull budget (``remote_ingest.READ_DEADLINE_SECS``) and well
 #: under the patrol interval.
 BOARD_TIMEOUT_SECS = 10.0
+
+#: Seconds between two pulls of a board with an open crew-bound item, between ticks.
+PULL_INTERVAL_SECS = 30.0
+
+# The sleep, named so a test can record the waits instead of sleeping.
+_sleep = asyncio.sleep
+
+#: Each board's running pull task (:func:`ensure_running`), by board key.
+_pullers: dict[str, asyncio.Task[None]] = {}
 
 
 def _needs_pull(board: str) -> bool:
@@ -168,14 +184,36 @@ async def _sweep(state: "DashboardState", swept: list[str]) -> None:
 
 
 async def on_patrol_tick(state: "DashboardState", board: str) -> None:
-    """The patrol tick's remote step: pull *board*, then sweep closes. Never raises."""
-    await pull_on_patrol(state, board)
+    """The patrol tick's remote step: pull *board*, then sweep closes. Never raises.
+
+    A pull that ran starts the board's own pull task, so the first tick after a
+    restart starts it again.
+    """
+    if await pull_on_patrol(state, board):
+        ensure_running(state, board)
     await sweep_closes(state)
 
 
-def ensure_running(_state: DashboardState) -> None:
-    """No-op: nothing runs in the background any more.
+async def _pull_while_open(state: DashboardState, board: str) -> None:
+    try:
+        while True:
+            await _sleep(PULL_INTERVAL_SECS)
+            if not await pull_on_patrol(state, board):
+                return
+    finally:
+        if _pullers.get(board) is asyncio.current_task():
+            del _pullers[board]
 
-    shortcut: kept only for the bind route's call (``remote_dispatch_routes``,
-    owned by another change); delete with that call.
+
+def ensure_running(state: DashboardState, board: str = "") -> None:
+    """Start *board*'s pull every :data:`PULL_INTERVAL_SECS` unless one runs. On the loop.
+
+    It ends at the first pull the board does not need (no open crew-bound item,
+    the switch off, or a dirty cache). An empty *board* starts nothing.
     """
+    task = _pullers.get(board)
+    if not board or (task is not None and not task.done()):
+        return
+    _pullers[board] = asyncio.get_running_loop().create_task(
+        _pull_while_open(state, board), name="remote-report-pull"
+    )

@@ -6,7 +6,9 @@ Drives the real routes, store and probe with the wave 4 stub crew. Pinned here:
 * switch on: a remote ``done`` is filed by one tick's pull, with no conductor read,
   and the work-ledger probe then raises its wake, as for a local report;
 * a board with only local items makes no peer call;
-* nothing runs in the background any more;
+* between ticks, a board with an open remote row is pulled every 30 s by one task
+  of its own, started at a bind and at a tick whose pull ran, ended when no such
+  row is left; a board with none gets no task;
 * an unreachable crew is marked down and a hanging board is cut off at its budget;
 * the person-wait hold applies to a remote item only while its last pull is fresh,
   and a pull one patrol interval old is still fresh.
@@ -132,16 +134,143 @@ def test_a_board_with_only_local_items_makes_no_peer_call(recorded, peer):
     assert peer.calls == []
 
 
-def test_nothing_runs_in_the_background(recorded, peer):
-    async def go() -> None:
-        await _remote_item(peer)
-        before = {t.get_name() for t in asyncio.all_tasks()}
-        remote_puller.ensure_running(_state(peer))
-        await asyncio.sleep(0)
-        assert {t.get_name() for t in asyncio.all_tasks()} == before
+# ── the 30 s pull between ticks ──────────────────────────────────────────────
+
+
+class _Clock:
+    """The pull task's sleep. It records each wait and returns only when a test
+    lets one interval pass, so no test sleeps."""
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+        self.asleep = asyncio.Event()
+        self._due: asyncio.Queue[None] = asyncio.Queue()
+
+    async def sleep(self, secs: float) -> None:
+        self.waits.append(secs)
+        self.asleep.set()
+        await self._due.get()
+
+    async def interval(self, task: asyncio.Task[None]) -> None:
+        """Let one interval pass; return once *task* sleeps again or has ended."""
+        await asyncio.wait_for(self.asleep.wait(), 10)
+        self.asleep.clear()
+        self._due.put_nowait(None)
+        asleep = asyncio.ensure_future(self.asleep.wait())
+        await asyncio.wait({asleep, task}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        asleep.cancel()
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    clock = _Clock()
+    monkeypatch.setattr(remote_puller, "_sleep", clock.sleep)
+    monkeypatch.setattr(remote_puller, "_pullers", {})
+    return clock
+
+
+def _pull_tasks() -> list[asyncio.Task]:
+    return [t for t in asyncio.all_tasks() if t.get_name() == "remote-report-pull"]
+
+
+def test_a_remote_report_is_pulled_within_one_interval_while_its_row_is_open(recorded, peer, clock):
+    async def go() -> str:
+        item_id = await _remote_item(peer)
+        remote_puller.ensure_running(_state(peer), CONDUCTOR)  # as the bind does
+        task = remote_puller._pullers[CONDUCTOR]
+        await clock.interval(task)
+        peer.report("done", "shipped", "2026-10-29T10:00:00+00:00", pr=7)
+        assert _status(item_id) is None
+        await clock.interval(task)
+        assert _status(item_id) == "done" and not task.done()
+        task.cancel()
+        return item_id
 
     asyncio.run(go())
-    assert not hasattr(remote_puller, "run_once")
+    assert remote_puller.PULL_INTERVAL_SECS == 30.0
+    assert clock.waits[:2] == [30.0, 30.0]
+    assert [d["status"] for _u, d in recorded if d.get("actor") == "worker"] == ["done"]
+    assert any(key.startswith("report:") for key in _wakes())
+
+
+def test_the_pull_task_ends_when_the_last_remote_row_closes(recorded, peer, clock, monkeypatch):
+    from kiro_crew.dashboard.handlers import remote_dispatch_routes as crew_routes
+
+    async def owner(request, verb) -> str:
+        return CONDUCTOR
+
+    # The owner closes the item, so its peer slot is closed too and nothing is left.
+    monkeypatch.setattr(crew_routes, "authorize_remote_dispatch", owner)
+
+    async def go() -> asyncio.Task:
+        item_id = await _remote_item(peer)
+        peer.slots = [{"key": hub.PEER_SLOT, "running": True}]
+        remote_puller.ensure_running(_state(peer), CONDUCTOR)
+        task = remote_puller._pullers[CONDUCTOR]
+        await clock.interval(task)
+        assert not task.done()
+        status, body = await hub._record_via(
+            peer, {"action": "close", "item_id": item_id, "state": "abandoned"}
+        )
+        assert status == 200, body
+        await asyncio.gather(*list(remote_ingest._CLOSE_TASKS))
+        assert work_ledger.board_has_open_remote(CONDUCTOR) is False
+        await clock.interval(task)
+        return task
+
+    task = asyncio.run(go())
+    assert task.done() and not task.cancelled()
+    assert remote_puller._pullers == {}
+
+
+def test_after_a_restart_the_first_tick_starts_the_pull_again(recorded, peer, clock, monkeypatch):
+    async def no_sweep(state):
+        return []
+
+    monkeypatch.setattr(remote_puller, "sweep_closes", no_sweep)
+
+    async def go() -> str:
+        item_id = await _remote_item(peer)
+        # A new process: the item is open on the crew and nothing pulls it yet.
+        assert remote_puller._pullers == {} and _pull_tasks() == []
+        await remote_puller.on_patrol_tick(_state(peer), CONDUCTOR)
+        task = remote_puller._pullers[CONDUCTOR]
+        peer.report("question", "which branch?", "2026-10-29T10:00:00+00:00")
+        await clock.interval(task)
+        assert _status(item_id) == "question"
+        task.cancel()
+        return item_id
+
+    asyncio.run(go())
+
+
+def test_a_board_with_no_open_remote_row_gets_no_task(recorded, peer, clock, monkeypatch):
+    async def no_sweep(state):
+        return []
+
+    monkeypatch.setattr(remote_puller, "sweep_closes", no_sweep)
+
+    async def go() -> None:
+        await helpers._board()
+        await remote_puller.on_patrol_tick(_state(peer), CONDUCTOR)
+        remote_puller.ensure_running(_state(peer))  # the kept-close call names no board
+        assert remote_puller._pullers == {} and _pull_tasks() == []
+
+    asyncio.run(go())
+    assert clock.waits == []
+
+
+def test_two_binds_on_one_board_start_one_task(recorded, peer, clock):
+    async def go() -> None:
+        await _remote_item(peer)
+        remote_puller.ensure_running(_state(peer), CONDUCTOR)
+        first = remote_puller._pullers[CONDUCTOR]
+        remote_puller.ensure_running(_state(peer), CONDUCTOR)
+        assert remote_puller._pullers[CONDUCTOR] is first
+        assert _pull_tasks() == [first]
+        first.cancel()
+
+    asyncio.run(go())
     assert not hasattr(work_ledger, "REMOTE_PULL_INTERVAL_SECS")
 
 

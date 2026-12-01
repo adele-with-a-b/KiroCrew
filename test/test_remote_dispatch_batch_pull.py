@@ -49,7 +49,7 @@ recorded = hub.recorded
 def _quiet(_floor_monkeypatch):
     from kiro_crew.dashboard.handlers import remote_puller
 
-    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state, board="": None)
     _floor_monkeypatch.setattr(remote_ingest, "_CLOSE_RETRY", {})
 
 

@@ -78,7 +78,7 @@ def arrivals(monkeypatch) -> _Arrivals:
     """Remote dispatch on, with the pull replaced by a counter."""
     seen = _Arrivals()
     monkeypatch.setattr(work_ledger_read, "_remote_dispatch_on", lambda: True)
-    monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    monkeypatch.setattr(remote_puller, "ensure_running", lambda state, board="": None)
     monkeypatch.setattr(remote_ingest, "ingest_board", seen.pull)
     return seen
 
