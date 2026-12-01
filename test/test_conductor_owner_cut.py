@@ -909,8 +909,9 @@ async def test_the_opener_runs_behind_the_owners_messages_and_ahead_of_a_held_pe
 async def test_two_held_steers_from_one_sender_run_after_the_opener_in_send_order(
     tmp_path, monkeypatch
 ) -> None:
-    """One peer sends two steers the cut turn never takes. Both run after the owner's
-    message and the opener, in the order they were sent."""
+    """One peer sends two steers the cut turn never takes, and the turn reads the
+    owner's message as the cancel goes out, so that message is queued again before
+    the steers join. Both steers run after it and the opener, in the order sent."""
     live = _Cut(tmp_path, monkeypatch)
     await live.open_with("wake")
     caller = live.state.get_or_create_slot("chat-2")
@@ -926,13 +927,19 @@ async def test_two_held_steers_from_one_sender_run_after_the_opener_in_send_orde
         )
         assert out.get("pending_steer") is True, out
     await live.type(GO)
+
+    async def read_then_cut(key, owner, *, wait_ack_timeout=0.0):
+        live.read(GO)
+        return await live._cancel(key, owner)
+
+    live.state.sessions.cancel_owned_turn = AsyncMock(side_effect=read_then_cut)
     await live.grace_ends()
     live.state.sessions.cancel_owned_turn.assert_awaited_once()
 
     await live.finish()
 
     order = _order(live)
-    assert order[:2] == ["U", "O"] and set(order[2:]) == {"H"}, live.texts()
+    assert order[:2] == ["A", "O"] and set(order[2:]) == {"H"}, live.texts()
     after = "\n".join(live.texts()[3:])
     assert -1 < after.find(first) < after.find(second), live.texts()
     assert live.slot.queue_depth == 0 and not live.slot._deferred_steers
