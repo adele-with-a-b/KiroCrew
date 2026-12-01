@@ -51,6 +51,7 @@ describe('AppDetailPage module boundary', () => {
       'AppDetailPageArt.tsx',
       'AppDetailPageLocalOnlyNotice.tsx',
       'AppDetailPageMcpServers.tsx',
+      'AppDetailPageStagedNotice.tsx',
       'appDetailPageLabels.ts',
       'appDetailPageLocalSwitch.ts',
       'appDetailPageStagedGrants.ts',
