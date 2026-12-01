@@ -114,9 +114,15 @@ describe("Crew's own keys leave Ctrl+Shift+N and Ctrl+Shift+G free", () => {
 
   it('the Ctrl+letter chat jumps and the Ctrl+G agent monitor ignore a chord with Shift', () => {
     const store = mountCrewKeys()
+    // One Ctrl+Shift+letter is Crew's own on a Mac: Ctrl+Shift+M mutes or unmutes
+    // dictation. It is a registry key, not a jump, and no app key may take it.
+    const mute = parseKeyDefault('Ctrl+Shift+M')!
+    expect(crewKeyOwner(mute, 'mac', crew('mac'))).toEqual({ kind: 'shortcut', id: 'toggle-dictation-mute' })
     for (const letter of [...jumpLetters(), 'n', 'g']) {
+      if (letter === mute.key) continue
       expect(press(document.body, ctrlShift(letter))).toBe(false)
     }
+    press(document.body, ctrlShift(mute.key))
     expect(store.getState().chat.activeSlot).toBe('slot-1')
     // Without Shift they are Crew's: a letter jumps, Ctrl+G opens the monitor.
     const letter = jumpLetters()[0]

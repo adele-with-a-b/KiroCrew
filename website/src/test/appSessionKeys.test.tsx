@@ -5,9 +5,20 @@
  * the same key again closes unless it is `keepOpen`, another key or another open
  * keeps it open), and the Settings recorder (a held key is refused and named; a
  * free one is stored).
+ *
+ * The file runs as macOS: the fixture carries the keys of the app it stands for
+ * (Alt+Shift+Q, Alt+Shift+L), and Alt+Shift+Q is free of Crew's own keys only on
+ * a Mac. Off macOS it is Crew's mute-dictation key, which the resolver case
+ * below pins. `IS_MAC` freezes at module load from `navigator.platform`, so the
+ * platform is set in `vi.hoisted`, which runs before this file's imports are
+ * evaluated.
  */
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+})
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient } from '@tanstack/react-query'
 
@@ -27,7 +38,7 @@ import {
   type ComposerInsertResult,
 } from '../app-sdk/sessionControlRequest'
 import { useAppKeyRecorder } from '../hooks/useAppSessionKeys'
-import { SHORTCUTS_ENABLED_KEY } from '../hooks/useKeyboardShortcuts'
+import { IS_MAC, SHORTCUTS_ENABLED_KEY } from '../hooks/useKeyboardShortcuts'
 import {
   APP_SESSION_KEYS_KEY,
   crewKeyOwner,
@@ -39,7 +50,7 @@ import {
   setAppKeyBinding,
   type CrewKeys,
 } from '../lib/appSessionKeys'
-import { resolveShortcuts } from '../lib/shortcutRegistry'
+import { resolveShortcuts, type ShortcutPlatform } from '../lib/shortcutRegistry'
 import type { ResolvedSessionControl } from '../hooks/useSessionControls'
 
 vi.mock('../api/client', () => ({
@@ -69,7 +80,7 @@ const refsApp = {
 }
 const KEY = 'refs-app:questions'
 
-const crew = (): CrewKeys => ({ shortcuts: resolveShortcuts({}, 'other'), panels: {}, search: { mode: 'mod-k' } })
+const crew = (platform: ShortcutPlatform = 'other'): CrewKeys => ({ shortcuts: resolveShortcuts({}, platform), panels: {}, search: { mode: 'mod-k' } })
 
 const control = (over: Partial<ResolvedSessionControl>): ResolvedSessionControl => ({
   key: 'a:c', appName: 'a', appDisplayName: 'A', appVersion: '1', id: 'c', entryPoint: 'x.mjs', label: 'C', icon: '',
@@ -118,6 +129,10 @@ afterEach(() => {
 })
 
 describe('reading and resolving app keys', () => {
+  it('runs as macOS', () => {
+    expect(IS_MAC).toBe(true)
+  })
+
   it('parses the manifest grammar and refuses what install refuses', () => {
     expect(parseKeyDefault('Alt+Shift+Q')).toEqual({ key: 'q', alt: true, shift: true })
     expect(parseKeyDefault('Mod+/')).toEqual({ key: '/', mod: true })
@@ -134,7 +149,12 @@ describe('reading and resolving app keys', () => {
     expect(crewKeyOwner({ key: '3', alt: true }, 'mac', crew())).toEqual({ kind: 'shortcut', id: 'chat-3', n: 3 })
     expect(crewKeyOwner({ key: 'b', mod: true }, 'other', crew())).toEqual({ kind: 'panel', id: 'session-panel' })
     expect(crewKeyOwner({ key: 'k', mod: true }, 'other', crew())).toEqual({ kind: 'search' })
-    expect(crewKeyOwner({ key: 'q', alt: true, shift: true }, 'other', crew())).toBeNull()
+    // Alt+Shift+Q is Crew's mute-dictation key off macOS; on a Mac that key is
+    // Ctrl+Shift+M and Alt+Shift+Q is free for an app.
+    expect(crewKeyOwner({ key: 'q', alt: true, shift: true }, 'other', crew())).toEqual({ kind: 'shortcut', id: 'toggle-dictation-mute' })
+    expect(crewKeyOwner({ key: 'q', alt: true, shift: true }, 'mac', crew('mac'))).toBeNull()
+    expect(crewKeyOwner({ key: 'm', ctrl: true, shift: true }, 'mac', crew('mac'))).toEqual({ kind: 'shortcut', id: 'toggle-dictation-mute' })
+    expect(crewKeyOwner({ key: 'y', alt: true, shift: true }, 'other', crew())).toBeNull()
   })
 
   it('find, the message box Enter, raw paste and the editing keys are Crew’s too, though no registry entry names them', () => {
@@ -162,14 +182,14 @@ describe('reading and resolving app keys', () => {
       { id: 'r', label: 'R', default: 'Alt+Shift+R' },
       { id: 'l', label: 'L', default: 'Alt+Shift+L' },
     ]) })
-    const [open, q, r, l] = resolveAppKeys([late, early], { 'refs:box:l': null }, 'other', crew())
+    const [open, q, r, l] = resolveAppKeys([late, early], { 'refs:box:l': null }, 'mac', crew('mac'))
     expect(open.chord).toEqual({ key: 'q', alt: true, shift: true })
     expect(q.chord).toBeNull()
     expect(q.off && 'app' in q.off && q.off.app.id).toBe('notes:box:open')
     expect(r.chord).toBeNull()
     expect(r.off).toEqual({ crew: { kind: 'shortcut', id: 'reject-approval' } })
     expect(l).toMatchObject({ chord: null, off: null })
-    const [, q2] = resolveAppKeys([late, early], { 'refs:box:q': { key: 'y', alt: true, shift: true } }, 'other', crew())
+    const [, q2] = resolveAppKeys([late, early], { 'refs:box:q': { key: 'y', alt: true, shift: true } }, 'mac', crew('mac'))
     expect(q2).toMatchObject({ chord: { key: 'y', alt: true, shift: true }, off: null })
   })
 })
