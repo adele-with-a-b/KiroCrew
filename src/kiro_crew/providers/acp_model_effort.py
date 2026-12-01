@@ -9,8 +9,8 @@ class binds it by name, so it reads and writes the session's own state on the in
 and a patch of the method on the class or on an instance reaches every caller.
 
 Instance fields written: ``_configured_model``, ``_effort_per_model``,
-``_effort_unapplied_notice``, ``_picker_probe_at``, ``_unbound_effort``,
-``_unbound_effort_drop_logged``.
+``_effort_unapplied_mark``, ``_effort_unapplied_notice``, ``_picker_probe_at``,
+``_unbound_effort``, ``_unbound_effort_drop_logged``.
 
 Instance fields read: ``_client``, ``_effort_defaults``.
 """
@@ -738,7 +738,8 @@ async def set_model(self: AcpProvider, model: str) -> None:
     The pick becomes the session's configured pin (``_configured_model``), so a
     later start in this process (``new_conversation``) re-sends this pick, never
     the one the session was built with. A pair pick the session records whole
-    landed its level, so it clears the start's notice (``effort_unapplied_notice``).
+    landed its level, so it clears the start's notice (``effort_unapplied_notice``)
+    when that level is the one the slot then asks for, or the slot asks for none.
     """
     overrides = self._effort_per_model
     carried = overrides.get(self._effort_model, "")
@@ -752,15 +753,19 @@ async def set_model(self: AcpProvider, model: str) -> None:
         return
     await self._client.set_model(model)
     self._configured_model = model or ""
+    own = overrides.get(self._client._model) or overrides.get(model, "")
+    pair_level = model_registry.split_effort_suffix(model)[1]
     if (
         self._client.backend in ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS
         and self._client._model == model
-        and model_registry.split_effort_suffix(model)[1]
+        and pair_level
+        and pair_level == (own or carried or pair_level)
     ):
-        # A ``<model>[<effort>]`` pick recorded whole: its level landed with the model.
+        # A ``<model>[<effort>]`` pick recorded whole landed its level with the model,
+        # and the slot asks for no other one below. A slot that asks for another keeps
+        # the notice until that level's own write lands and clears it.
         self._effort_unapplied_notice = ""
     try:
-        own = overrides.get(self._client._model) or overrides.get(model, "")
         if own or not carried:
             await self.reapply_live_effort(own)
         elif self.supports_effort():
@@ -1061,6 +1066,7 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
     session's first turn.
     """
     self._effort_unapplied_notice = ""
+    self._effort_unapplied_mark = ""
     if not self.capabilities.effort_via_config_option:
         return
     from kiro_crew.acp import client_keeper
@@ -1109,6 +1115,8 @@ async def _apply_initial_effort(self: AcpProvider) -> None:
         else:
             notice = _EFFORT_NOT_OFFERED_NOTICE
         self._effort_unapplied_notice = notice.format(level=level)
+        # Both texts are one row: a conversation that showed either shows neither again.
+        self._effort_unapplied_mark = _EFFORT_NOT_OFFERED_NOTICE.format(level=level)
         return
     logger.info(
         "ACP initial effort applied: backend=%s model=%s effort=%s",

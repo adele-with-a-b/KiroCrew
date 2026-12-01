@@ -328,6 +328,8 @@ class AcpProvider(LLMProvider):
         # The chat notice of a start that resolved a level and could not write it
         # (``_apply_initial_effort``); empty when the level was applied or none is set.
         self._effort_unapplied_notice: str = ""
+        # The text that notice's shown row is marked by, when it is not the notice's own.
+        self._effort_unapplied_mark: str = ""
         # MCP Tool Search toggle (kiro-cli backend only). None = caller did not
         # specify (e.g. claude_code factory), so leave the overlay untouched.
         # True/False = write the kiro settings overlay deterministically so the
@@ -585,6 +587,15 @@ class AcpProvider(LLMProvider):
         pair pick in ``set_model``) or clears it live (``_clear_effort_live``)."""
         notice = getattr(self, "_effort_unapplied_notice", "")
         return notice if isinstance(notice, str) else ""
+
+    @property
+    def effort_unapplied_notice_mark(self) -> str:
+        """The text the chat marks a shown ``effort_unapplied_notice`` by, so a
+        conversation shows it once: both does-not-offer texts mark as the plain one,
+        any other notice as itself, and no notice as ``""``."""
+        notice = self.effort_unapplied_notice
+        mark = getattr(self, "_effort_unapplied_mark", "")
+        return (mark if isinstance(mark, str) and mark else notice) if notice else ""
 
     @property
     def kiro_cli_model_notice(self) -> str:

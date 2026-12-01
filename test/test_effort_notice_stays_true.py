@@ -223,6 +223,50 @@ async def test_a_pair_pick_recorded_whole_takes_the_notice_away(monkeypatch, who
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lands", [False, True], ids=["slot-level-fails", "slot-level-lands"])
+async def test_a_pair_pick_of_another_level_keeps_the_notice_until_the_slots_level_lands(
+    monkeypatch, lands
+):
+    model = _effort_model()
+    effort = effort_config_option_id(ACP_BACKEND_CODEX)
+    options = [_select("model", model, [model]), _select(effort, "medium", list(EFFORT_LEVELS))]
+    # The start's write fails; the slot's level pushed after the switch fails or lands.
+    write = AsyncMock(side_effect=[_failed(), None if lands else _failed()])
+    provider = _session(ACP_BACKEND_CODEX, model=model, options=options, write=write)
+    await provider._apply_initial_effort()
+    assert provider.effort_unapplied_notice == _REFUSED
+    client = provider._client
+
+    async def _switch(pick: str) -> None:
+        client._model = pick  # recorded whole: the model and the pair's own level landed
+
+    monkeypatch.setattr(client, "set_model", _switch)
+    await provider.set_model(f"{model}[low]")
+
+    # The slot's level wins over the pair's, so it is the one pushed after the switch.
+    assert [call.args for call in write.await_args_list[1:]] == [(effort, _LEVEL)]
+    assert provider.effort_unapplied_notice == ("" if lands else _REFUSED)
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_resumed_without_the_option_shows_no_second_row(monkeypatch):
+    rows: list[str] = []
+    monkeypatch.setattr(chat_runner, "append_and_surface", lambda *args, **kw: rows.append(args[3]))
+    slot = SimpleNamespace(_session_notice_marks=[])
+    provider = _claude(offers_effort=False)
+    notices = []
+    for resumed in (False, True):
+        # The conversation's fresh start, then the same conversation resumed by a restart.
+        provider._client._resumed = resumed
+        await provider._apply_initial_effort()
+        notices.append(provider.effort_unapplied_notice)
+        chat_runner._notice_steer_upgrade(object(), slot, provider)
+
+    assert notices == [_NOT_OFFERED, _NOT_OFFERED_RESUMED]
+    assert rows == [_NOT_OFFERED]
+
+
+@pytest.mark.asyncio
 async def test_a_switch_on_a_launch_time_harness_becomes_the_configured_pin(monkeypatch):
     launches: list[tuple[str, str | None]] = []
 

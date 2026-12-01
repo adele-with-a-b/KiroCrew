@@ -874,7 +874,8 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
     problem a newer release fixes (``KNOWN_LIMITATIONS``). One more on a session
     that has a reasoning effort set for it and started without it, naming the level;
     a resumed conversation starts every session that way, so each conversation shows
-    each text of that one once (``_session_notice_is_new``, keyed by its session id).
+    each text of that one once (``_session_notice_is_new``, keyed by its session id),
+    its two does-not-offer texts under one mark (``effort_unapplied_notice_mark``).
     A start with no session id cannot tell conversations apart and shows it each time."""
     for name in (
         "steer_upgrade_notice",
@@ -895,7 +896,9 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
             continue
         if name == "effort_unapplied_notice":
             conversation = str(getattr(client, "session_id", "") or "")
-            if conversation and not _session_notice_is_new(slot, notice, conversation):
+            mark = getattr(client, "effort_unapplied_notice_mark", "")
+            mark = mark if isinstance(mark, str) and mark else notice
+            if conversation and not _session_notice_is_new(slot, mark, conversation):
                 continue
         append_and_surface(state, slot, "notice", _redact_display_text(notice), "msg msg-info")
 
