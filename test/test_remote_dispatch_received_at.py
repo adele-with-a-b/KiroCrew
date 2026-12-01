@@ -42,7 +42,7 @@ def _no_background_puller(_floor_monkeypatch):
     """These tests drive the read path's own pull, as the hub ingest tests do."""
     from kiro_crew.dashboard.handlers import remote_puller
 
-    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state, board="": None)
 
 
 @pytest.fixture

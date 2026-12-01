@@ -102,7 +102,10 @@ def world(record_home, env, tmp_path, monkeypatch):  # noqa: F811 -- the importe
         return key, {"key": key}, SimpleNamespace(item_id=item_id, title="item one")
 
     monkeypatch.setattr(remote_ingest, "create_bound", _bound)
-    monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    env.pulls = []
+    monkeypatch.setattr(
+        remote_puller, "ensure_running", lambda st, board="": env.pulls.append(board)
+    )
     _turn(env)
     yield env
     env.svc.stop()
@@ -258,6 +261,7 @@ async def test_an_owner_turn_that_only_creates_on_another_crew_grants_its_wakes(
     _turn(world, owner=True)
     status, body = await _call(world, "create", crew="lab", work_item="it_0000abcd")
     assert status == 200, body
+    assert world.pulls == [SLOT], "the bind starts its board's 30 s pull"
     assert _recorded(patrol), (
         "the owner's turn dispatched to another crew under the running default patrol "
         "and no owner-dispatch record was written, so every wake of this chat is refused crew="
