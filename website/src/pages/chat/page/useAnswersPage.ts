@@ -8,7 +8,7 @@
  * The send is isolated: the person's draft, staged files, quote and pastes are
  * never read, sent or cleared. Its row carries the mode's `answers` fold
  * (`count` and the app's name), which the gateway keeps only on a person's own
- * send (`dashboard/chat_api/answers_meta.py`). Where nothing can go out (offline,
+ * send (`dashboard/answers_meta.py`). Where nothing can go out (offline,
  * a held crew composer, a force stop, a split view, another chat) it is refused
  * and nothing is put in the draft.
  *

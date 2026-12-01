@@ -126,8 +126,9 @@ class TestSubagentHoldQueueEntry:
     async def test_entry_carries_the_client_send_id(self, tmp_path, monkeypatch):
         """The idle-slot hold branch (sub-agents still attached) is the other
         queue producer a composer send can reach; it stamps the id the same way.
-        A composer send lands there when its only child is stalled and a message
-        parked while that child was live is still queued ahead of it."""
+        A composer send lands there when its only child is stalled and the owner's
+        own message parked while that child was live is still queued ahead of it
+        (his own, so his later send keeps its place behind it)."""
         from kiro_crew.dashboard import chat_runner
 
         monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
@@ -137,7 +138,11 @@ class TestSubagentHoldQueueEntry:
             return_value=[{"id": "agent-1", "stalled": True}]
         )
         slot = state.get_or_create_slot("held-chat")
-        slot.queue_append("parked while the child was live")
+        slot.queue_append(
+            "parked while the child was live",
+            directive_user_origin=True,
+            directive_owner_origin=True,
+        )
         monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
         monkeypatch.setattr(chat_runner, "_run_chat", MagicMock(return_value=MagicMock()))
         monkeypatch.setattr(chat_runner, "spawn_guarded_turn", lambda *a, **k: None)

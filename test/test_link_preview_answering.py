@@ -9,7 +9,7 @@
   ``hand`` are numbered and answered, ``hand`` names the line text it was built
   from, and the dashboard's events reach the provider. Nothing in it sends.
 * ``meta.answers`` (the "N answers sent" fold) is kept only on a person's own
-  send, and only in its one shape (``dashboard/chat_api/answers_meta.py``).
+  send, and only in its one shape (``dashboard/answers_meta.py``).
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from kiro_crew.apps.manager import (
 )
 from kiro_crew.apps.manifest_contributes import LinkPreviewConfig
 from kiro_crew.apps.point_grants import explicit_only_grant_families, grant_source
-from kiro_crew.dashboard.chat_api.answers_meta import answers_meta
+from kiro_crew.dashboard.answers_meta import answers_meta
 from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 APP = "answer-cards"
