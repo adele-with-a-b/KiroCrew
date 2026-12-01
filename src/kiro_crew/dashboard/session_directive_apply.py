@@ -512,6 +512,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _is_active_default_patrol,
         _keeps_stopped_loop,
         _no_loop_message,
+        _no_service,
         _own_loop_note,
         _stale_wake_arm_refusal,
         _StaleWakeStopGuard,
