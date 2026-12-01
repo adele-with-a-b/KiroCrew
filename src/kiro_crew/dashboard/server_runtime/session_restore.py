@@ -55,8 +55,12 @@ async def _restore_dashboard_sessions(state: DashboardState, cfg: KiroCrewConfig
 
     await prepare_gateway(state)
     try:
+        from kiro_crew import kept_trust_carry
         from kiro_crew.dashboard import chat_trust_restart, restart_receipt
 
+        # The modes an earlier build kept in its own store, taken once and before the
+        # restore below starts any agent (``kept_trust_carry``).
+        carried = await asyncio.to_thread(kept_trust_carry.take)
         # The chats that held an approval mode when the previous process stopped,
         # read before the restore rebuilds them without it (``chat_trust_restart``);
         # from here on a mode change is recorded as it happens.
@@ -103,7 +107,9 @@ async def _restore_dashboard_sessions(state: DashboardState, cfg: KiroCrewConfig
                 # back without it, before any queued turn runs or a kept chat is
                 # adopted. In the ``finally`` because it is also what lets this
                 # process write its own record: a restore that raised must not leave a
-                # revoke made later unrecorded. Never raises.
+                # revoke made later unrecorded. Never raises. The carried chats go
+                # through the same restore, so its checks and notes cover them.
+                held_modes = await kept_trust_carry.resolve(state, held_modes, carried)
                 await chat_trust_restart.restore_or_report(state, held_modes)
 
             # Attach to those chats now, so a turn that was running and any approval it

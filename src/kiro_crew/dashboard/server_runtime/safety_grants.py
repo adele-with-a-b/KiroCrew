@@ -295,6 +295,11 @@ async def _notify_restart_dropped_grant(state: DashboardState) -> None:
             )
     except Exception:
         logger.warning("Could not restore a kept safety override", exc_info=True)
+    # A grant an earlier build kept in its own store is not carried: one note says
+    # it is off (``kept_trust_carry``). Never raises.
+    from kiro_crew import kept_trust_carry
+
+    await kept_trust_carry.report_yolo(state)
     try:
         _dropped_grant = await asyncio.to_thread(_take_prior_dropped_grant)
         # A stop the user chose ended the grant on purpose, so it is owed no notice.
