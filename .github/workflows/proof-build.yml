@@ -1,0 +1,26 @@
+# Throwaway. Builds this branch's wheel, with the dashboard bundle inside it,
+# through the repository's own reusable build (build-wheel.yml), and keeps it
+# as the `cli-wheel` artifact of the run. Nothing is published.
+#
+# This file lives only on the branch `ci/proof-build`. That branch is never
+# merged, and this file must not reach any other branch.
+name: Proof build (throwaway)
+
+on:
+  push:
+    branches: [ci/proof-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wheel:
+    name: Wheel with the dashboard bundle
+    uses: ./.github/workflows/build-wheel.yml
+    with:
+      # The version the tree already carries: the stamp step rewrites it to itself.
+      wheel_version: "0.14.0"
