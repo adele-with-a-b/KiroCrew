@@ -9,6 +9,7 @@ import { scanTexts, type FromWorker, type ToWorker } from './textPatternScan'
 import { readFrameMessage } from './linkPreviewProtocol'
 import { CLICK_GRANT_MS, READY_TIMEOUT_MS } from './linkPreviewFrames'
 import { onLinkPreviewNav, type LinkPreviewNav } from './linkPreviewNav'
+import { GAP } from './linkPreviewPlace'
 import { setAnswersPage } from './answering/answersPage'
 import { framesIn, fromFrame, installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
 
@@ -558,12 +559,18 @@ describe('link-preview cards: a clicked card and a scroll', () => {
     fireEvent.pointerDown(el, { pointerType: 'mouse' })
     fireEvent.click(el)
   }
-  /** The chat scrolls (a reply streaming in): `el` moves up, then the scroll event fires. */
-  function scrollChat(el: HTMLElement) {
+  /** The chat scrolls (a reply streaming in): `el` moves by `dy`, then the scroll
+   *  event fires. jsdom lays nothing out, so a span starts at the window's top:
+   *  by default it moves down, still in view. */
+  function scrollChat(el: HTMLElement, dy = 120) {
     const r = el.getBoundingClientRect()
-    const top = r.top - 120
+    const top = r.top + dy
     el.getBoundingClientRect = () => ({ ...r, top, y: top, bottom: top + r.height, toJSON() {} })
     fireEvent.scroll(window)
+  }
+  /** `el` laid out at `top` in the window. */
+  function layOut(el: HTMLElement, top: number) {
+    el.getBoundingClientRect = () => ({ left: 100, top, width: 40, height: 16, right: 140, bottom: top + 16, x: 100, y: top, toJSON() {} })
   }
   /** Something else scrolls (the sidebar, the transcript settling): the span stays put. */
   const scrollElsewhere = () => fireEvent.scroll(window)
@@ -730,6 +737,66 @@ describe('link-preview cards: a clicked card and a scroll', () => {
     fromFrame(frame, 'regions', { rects: [] })
     scrollChat(span)
     expect(await hoverAnother()).toContain('hover:[R5]')
+  })
+
+  for (const [when, sentFirst] of [['while its frame still loads', false], ['after its show was sent', true]] as const) {
+    it(`a clicked card kept through a scroll that moves its span ${when} opens beside the span where it is now`, async () => {
+      const span = await mount([app(true)])
+      layOut(span, 400)
+      click(span)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      if (sentFirst) await ready()
+      scrollChat(span, -120)
+      const frame = await ready()
+      if (!sentFirst) expect(shows(frame)[0]).toMatchObject({ rect: { left: 100, top: 280, width: 40, height: 16 } })
+      fromFrame(frame, 'open')
+      expect(frame.style.visibility).toBe('visible')
+      expect({ left: frame.style.left, top: frame.style.top }).toEqual({ left: '100px', top: `${280 + 16 + GAP}px` })
+      // Up, it stays past the ready timeout.
+      await act(async () => { await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS) })
+      expect(frame.style.visibility).toBe('visible')
+      expect(closes(frame)).toEqual([])
+    })
+  }
+
+  it('a clicked card on its way whose span the chat moves out of view opens nowhere, and hover works again', async () => {
+    const span = await mount([app(true)])
+    layOut(span, 400)
+    click(span)
+    const frame = await ready()
+    expect(shows(frame).map((m) => m.trigger)).toEqual(['click'])
+    scrollChat(span, -440)
+    expect(closes(frame)).toEqual(['hide:scroll'])
+    ask(frame, 'open', {})
+    expect(frame.style.visibility).not.toBe('visible')
+    expect(await hoverAnother()).toContain('hover:[R5]')
+  })
+
+  it('a click kept on its way by a scroll ends when no card came by the ready timeout, though the chat stopped moving: hover works again', async () => {
+    const span = await mount([app(true)])
+    click(span)
+    const frame = await ready()
+    scrollChat(span)
+    expect(closes(frame)).toEqual([])
+    await act(async () => { await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS) })
+    expect(closes(frame)).toEqual(['hide:scroll'])
+    expect(await hoverAnother()).toContain('hover:[R5]')
+  })
+
+  it('a hovered card that is open stays when its span is clicked and the chat moves it before the click is shown', async () => {
+    const span = await mount([app(true)])
+    fireEvent.pointerOver(span)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const frame = await ready()
+    await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    fromFrame(frame, 'open')
+    click(span)
+    // In the click's own 0 ms wait: its show is not sent yet.
+    scrollChat(span)
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(shows(frame).map((m) => m.trigger)).toEqual(['hover', 'click'])
+    expect(frame.style.visibility).toBe('visible')
+    expect(closes(frame)).toEqual([])
   })
 
   for (const [when, wait] of [['still in its delay', 0], ['waiting for its frame', 400]] as const) {

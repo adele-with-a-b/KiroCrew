@@ -30,7 +30,7 @@ import { FrameHost, mintFrame, READY_TIMEOUT_MS, type FailureCause, type FrameHo
 import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff } from './textPatterns'
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
 import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe } from './linkPreviewNav'
-import { runStep } from './linkPreviewStep'
+import { runStep, wholeInView } from './linkPreviewStep'
 import { currentAnsweringMode } from './answering/answeringLayer'
 import AnsweringBar from './answering/AnsweringBar'
 
@@ -242,6 +242,10 @@ export default function LinkPreviewLayer() {
     // When that click or tap was (`Date.now()`): a card not up by the frame's
     // ready timeout after it is no longer on its way.
     let clickedAt = 0
+    // Armed when a scroll kept that click while its card was on its way: when
+    // the ready timeout runs out with no card up, that scroll ends the click
+    // after all, though the chat stopped moving.
+    let lapse: number | undefined
     // That clicked card is still up, or still loading. Pinned (it left the hover),
     // it no longer holds hover back, and a click on its link shows it anew; one
     // the app closed is let go by `onClosed`.
@@ -327,6 +331,8 @@ export default function LinkPreviewLayer() {
       if (Number.isNaN(pointer.x)) pointer = { x: e.clientX, y: e.clientY }
       watch(hit.a, key)
       window.clearTimeout(timer)
+      window.clearTimeout(lapse)
+      lapse = undefined
       pending = true
       // A different link: a failure card for an earlier one goes.
       setNotice(null)
@@ -491,6 +497,9 @@ export default function LinkPreviewLayer() {
     // and its frame's load is not one. Until it is up, that holds only in card
     // mode and only for the frame's ready timeout from the click: an overlay is
     // told the scroll, and a click no card came for ends, so hover works again.
+    // A clicked card kept on its way opens beside its link where the link is
+    // now; with its link out of view it would stand over other text, so that
+    // click ends as a scroll would.
     // Only the latest hover's link is known, so a card from an earlier hover
     // (pinned, then unpinned) still goes on any scroll; the latest click's card
     // the app pinned for the answering mode is that click's card again once
@@ -504,7 +513,17 @@ export default function LinkPreviewLayer() {
         if (Math.abs(r.left - watched.left) < 1 && Math.abs(r.top - watched.top) < 1) return
         const shown = host.isShown(watched.key)
         const coming = !shown && !host.isOverlay(watched.key) && Date.now() - clickedAt < READY_TIMEOUT_MS
-        if ((stuckUp() && (shown || coming)) || (!pending && shown)) {
+        if ((stuckUp() && (shown || (coming && wholeInView(watched.el)))) || (!pending && shown)) {
+          if (coming) {
+            host.moveAnchor(watched.key, { left: r.left, top: r.top, width: r.width, height: r.height })
+            watched = { ...watched, left: r.left, top: r.top }
+            if (lapse === undefined) {
+              lapse = window.setTimeout(() => {
+                lapse = undefined
+                if (stuckUp() && current && !host.isShown(current.key)) hideAll('scroll')
+              }, clickedAt + READY_TIMEOUT_MS - Date.now())
+            }
+          }
           // The pointer is still where the link was: what the browser reports
           // for this scroll is not the user leaving.
           if (current?.a === watched.el) kept = true
@@ -532,6 +551,7 @@ export default function LinkPreviewLayer() {
     window.addEventListener('blur', onBlur)
     return () => {
       window.clearTimeout(timer)
+      window.clearTimeout(lapse)
       cancelGraceOf(graceRef)
       // A card shown through these listeners must not outlive them. Nor may a
       // failure card or its Retry: the hover's link payload was built from the

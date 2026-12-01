@@ -1473,9 +1473,12 @@ Two ways to draw:
   and the link. A scroll that moves the link before a hover's card is open (its
   show still in the hover delay, or its frame still loading) cancels that show;
   a show a click or tap made is not cancelled while its card is on its way: in
-  card mode, and for up to 10 s from the click (the frame's ready timeout). A
-  click whose card is not open by then ends on such a scroll, and an overlay is
-  told `hide('scroll')` as before.
+  card mode, and for up to 10 s from the click (the frame's ready timeout). Its
+  card then opens beside the link where the link is now (the module's `show`
+  `rect` is that place when the frame was still loading). A click kept so ends
+  as the scroll would end it when the scroll takes the link out of view, or when
+  the 10 s run out with no card open; a click whose card is not open by then ends
+  on such a scroll, and an overlay is told `hide('scroll')` as before.
 - **Overlay mode**, for a provider that keeps windows of its own (pinned cards, a
   dock, a settings dialog). Its first `ctx.setRegions` makes the frame cover the
   viewport, clipped to the rects it reports; outside them the page stays
@@ -1740,7 +1743,7 @@ open the app's card:
   click on the span shows it again and other spans hover as usual; while an overlay
   reports no regions, a click on its span shows it again. A clicked card you pin to
   ask for the answering mode (`card.answering.enter`) and unpin when the mode is
-  refused or ends is the clicked card again, unless another span was hovered or
+  refused or ends is the clicked card again, unless a span was hovered or another
   clicked, or the card dismissed, meanwhile: it stays on a scroll and closes as
   above. A card pinned and unpinned without asking for the mode closes on the next
   scroll, as before, and so does one pinned after its click's open grant was spent

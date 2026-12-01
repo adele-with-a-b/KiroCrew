@@ -306,6 +306,11 @@ describe('FrameHost: a clicked card the app pinned for the answering mode', () =
     ['it was dismissed meanwhile', async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hideUnpinned('blur') }],
     ["another provider's card was shown", async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hideUnpinned('other-provider', 'other-app:cards') }],
     ['a newer hover frame of its provider holds the slot', async (f) => { await showOpen(f, 'click'); pin(f, true); enter(f); host.hoverFrame(KEY, 'refs-app') }],
+    ['the app closed it once back and a hover showed it again', async (f) => {
+      await showOpen(f, 'click'); pin(f, true); enter(f); pin(f, false)
+      host.handle(f, { type: 'close', invocation: f.invocation })
+      await showOpen(f, 'hover'); pin(f, true); enter(f)
+    }],
   ]
   for (const [why, before] of asBefore) {
     it(`stays an earlier card that goes on the next scroll when ${why}`, async () => {
