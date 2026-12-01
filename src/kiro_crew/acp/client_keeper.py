@@ -438,12 +438,11 @@ async def record_session_restrictions(client: AcpClient) -> None:
 
     The Conductor context window (:data:`CONDUCTOR_WINDOW_KEY`): Claude Code reads it
     when the session starts, so :func:`adopt_for` adopts the keeper only while a
-    start of the chat would carry the same one. An adopted session was just
-    compared with it, so this writes the number its record already holds.
-
-    shortcut: the window is read from config here, right after the session answered,
-    not kept from the envelope that carried it; keep it on the client when an edit
-    of the setting between the two has to be told apart.
+    start of the chat would carry the same one. Written is the number the session's
+    envelope sent (``apply_conductor_window``, kept as ``_claude_launch_window``),
+    so an edit of the setting since the envelope was built is not recorded as the
+    session's. An adopted session's number comes from its record
+    (:func:`restore_launch_state`), so this writes the number the record holds.
     """
     process = keeper_process(client)
     shipped = getattr(client, "_claude_shipped_restrictions", None)
@@ -456,8 +455,8 @@ async def record_session_restrictions(client: AcpClient) -> None:
     launch = {
         **process.record.launch,
         SHIPPED_RESTRICTIONS_KEY: sorted([kind, rule] for kind, rule in shipped),
-        # In memory beside a gateway's config snapshot, as when the envelope read it.
-        CONDUCTOR_WINDOW_KEY: _conductor_window_now(client),
+        # Set beside the shipped rules when the envelope is built; no config read here.
+        CONDUCTOR_WINDOW_KEY: getattr(client, "_claude_launch_window", 0),
     }
     if launch == process.record.launch:
         return

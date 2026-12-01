@@ -884,6 +884,25 @@ class _ConductorStart(_Start):
         self._agent = "kirocrew-conductor"
 
 
+def _configure(**sections: Any) -> None:
+    """Write this test's config file (each test has its own data home)."""
+    from kiro_crew.config import config_path
+
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(sections), encoding="utf-8")
+
+
+def _build_envelope(client: Any) -> None:
+    """What building a session's envelope keeps on *client* (``_claude_session_meta``)."""
+    from kiro_crew.acp.claude_conductor_window import apply_conductor_window
+
+    client._claude_launch_window = apply_conductor_window(
+        {}, getattr(client, "_agent", None), client._session_key, client.backend
+    )
+    client._claude_shipped_restrictions = frozenset()
+
+
 @pytest.mark.asyncio
 async def test_a_kept_conductor_chat_started_without_its_window_is_ended_not_adopted(
     monkeypatch,
@@ -941,7 +960,7 @@ async def test_a_session_start_writes_its_conductor_window_into_the_keeper_recor
     process = SimpleNamespace(detached=False, record=record)
     monkeypatch.setattr(client_keeper, "keeper_process", lambda client: process)
     started = _ConductorStart()
-    started._claude_shipped_restrictions = frozenset()  # type: ignore[attr-defined]
+    _build_envelope(started)
     await client_keeper.record_session_restrictions(started)  # type: ignore[arg-type]
     written = records.KeeperRecord.from_json(
         json.loads((tmp_path / "abc123def456.json").read_text(encoding="utf-8"))
@@ -951,9 +970,89 @@ async def test_a_session_start_writes_its_conductor_window_into_the_keeper_recor
     # The record the next gateway reads is the one that lets it adopt the chat.
     assert client_keeper._recorded_conductor_window(written) == CONDUCTOR_WINDOW
     worker = _Start()
-    worker._claude_shipped_restrictions = frozenset()  # type: ignore[attr-defined]
+    _build_envelope(worker)
     await client_keeper.record_session_restrictions(worker)  # type: ignore[arg-type]
     assert process.record.launch["conductor_window"] == 0, "a worker chat is given none"
+
+
+@pytest.mark.asyncio
+async def test_the_record_names_the_window_the_session_was_started_with_not_a_later_edit(
+    tmp_path, monkeypatch
+) -> None:
+    # The setting is edited after the envelope carried the window and before the
+    # session answered: the process compacts against the window it was sent.
+    from dataclasses import replace
+
+    from kiro_crew.chat_keeper import records
+
+    record = replace(_record(sandbox="s"), socket=str(tmp_path / "abc123def456.s"))
+    process = SimpleNamespace(detached=False, record=record)
+    monkeypatch.setattr(client_keeper, "keeper_process", lambda client: process)
+    _configure(session={"conductor_context_window": 450_000})
+    started = _ConductorStart()
+    _build_envelope(started)
+    _configure(session={"conductor_context_window": 500_000})
+    await client_keeper.record_session_restrictions(started)  # type: ignore[arg-type]
+    written = records.KeeperRecord.from_json(
+        json.loads((tmp_path / "abc123def456.json").read_text(encoding="utf-8"))
+    )
+    assert written is not None
+    assert client_keeper._recorded_conductor_window(written) == 450_000
+
+    async def _attach(record: Any, secret: bytes, **_: Any) -> _Process:
+        return _attached(record)
+
+    ended = _one_keeper(monkeypatch, _attach)
+    monkeypatch.setattr(records, "live_records", lambda: [written])
+    assert await client_keeper.adopt_for(_ConductorStart(), lambda: "s") is None  # type: ignore[arg-type]
+    assert ended == ["its Conductor context window differs from this chat's"]
+    _configure(session={"conductor_context_window": 450_000})
+    assert await client_keeper.adopt_for(_ConductorStart(), lambda: "s") is not None  # type: ignore[arg-type]
+    assert len(ended) == 1, "the keeper started with the configured window is adopted"
+
+
+@pytest.mark.asyncio
+async def test_with_the_setting_at_0_a_conductor_record_naming_no_window_is_adopted(
+    monkeypatch,
+) -> None:
+    async def _attach(record: Any, secret: bytes, **_: Any) -> _Process:
+        return _attached(record)
+
+    ended = _one_keeper(monkeypatch, _attach)
+    _configure(session={"conductor_context_window": 0})
+    assert "conductor_window" not in _record(sandbox="s").launch
+    assert await client_keeper.adopt_for(_ConductorStart(), lambda: "s") is not None  # type: ignore[arg-type]
+    assert ended == []
+
+
+@pytest.mark.asyncio
+async def test_a_kept_chat_on_the_configured_crew_mode_agent_is_adopted_after_the_boot_prime(
+    monkeypatch,
+) -> None:
+    # A dashboard boot primes the config watcher with its boot config
+    # (``_kick_config_watch``) before the restore and its adopt pass, so the adopt
+    # reads the configured conductor from that snapshot, not from a remembered name.
+    from kiro_crew import crew_mode
+    from kiro_crew.chat_keeper import records
+    from kiro_crew.config import live
+    from kiro_crew.config.loader import KiroCrewConfig
+
+    async def _attach(record: Any, secret: bytes, **_: Any) -> _Process:
+        return _attached(record)
+
+    ended = _one_keeper(monkeypatch, _attach)
+    _configure(agent={"crew_mode_agent": "my-lead"})
+    monkeypatch.setattr(crew_mode, "_configured", crew_mode.DEFAULT_CREW_MODE_AGENT)
+    monkeypatch.setattr(crew_mode, "_unusable", {})
+    monkeypatch.setattr(live, "_WATCH", live.ConfigWatch())
+    live.watch().prime(KiroCrewConfig.load())
+    kept = _record(sandbox="s", conductor_window=CONDUCTOR_WINDOW)
+    monkeypatch.setattr(records, "live_records", lambda: [kept])
+    start = _Start()
+    start._agent = "my-lead"  # type: ignore[attr-defined]
+    assert client_keeper._conductor_window_now(start) == CONDUCTOR_WINDOW  # type: ignore[arg-type]
+    assert await client_keeper.adopt_for(start, lambda: "s") is not None  # type: ignore[arg-type]
+    assert ended == []
 
 
 @pytest.mark.asyncio
