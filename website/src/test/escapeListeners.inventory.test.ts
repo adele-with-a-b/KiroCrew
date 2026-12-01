@@ -32,6 +32,10 @@ const OFF_STACK: Record<string, string> = {
     'the speech read-back stop must hear every Escape and never consumes it; it marks the press instead',
   'components/notifications/NotificationBanner.tsx':
     'acts only on an unclaimed press: window bubble, skips a defaultPrevented Escape',
+  'hooks/useAppSessionKeys.ts':
+    'the Settings key recorder: window capture only while a key is being recorded, when it claims every press; Escape ends the recording and keeps the old key',
+  'linkPreview/answering/AnsweringBar.tsx':
+    'answering mode takes its own keys (Enter, Shift+Enter, Escape) on document capture while its bar is up, everywhere but another text field; Escape leaves the mode and consumes the press',
 }
 
 /** Listeners that predate the stack. They move onto it when they collide
