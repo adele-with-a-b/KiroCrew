@@ -156,6 +156,13 @@ RESTORED_HELD_AGAIN_KEY = "_restored_held_again"
 #: put-back lands behind the owner's entries. Process-local like the keys above.
 OWNER_FRONT_KEPT_KEY = "_owner_front_kept"
 
+#: Process-local queue-entry key: the opener of a turn the owner's message cut in a
+#: Conductor chat, queued again (``turn_ledgers._requeue_owner_cut``). It finishes no
+#: turn that ran to its end, so it does not lead the queue as a retry
+#: (:func:`_front_parts`): every entry of the owner's runs before it, one typed later
+#: too. A restart hands it back as a waiting card (:func:`_is_durable_queue_entry`).
+OWNER_CUT_OPENER_KEY = "_owner_cut_opener"
+
 
 def is_owner_queue_entry(item: Any) -> bool:
     """Whether *item* is the owner's own words: the owner typed it on the
@@ -193,8 +200,10 @@ def _front_parts(queue: list[dict[str, Any]]) -> tuple[int, Callable[[Any], bool
     )
 
     lead = 0
-    while lead < len(queue) and (
-        is_synthetic_recovery_item(queue[lead]) or queue[lead].get(AGENT_RUN_RETRY_KEY)
+    while (
+        lead < len(queue)
+        and (is_synthetic_recovery_item(queue[lead]) or queue[lead].get(AGENT_RUN_RETRY_KEY))
+        and not queue[lead].get(OWNER_CUT_OPENER_KEY)
     ):
         lead += 1
     return (
@@ -270,6 +279,21 @@ def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
     if all(a is b for a, b in zip(rest, ahead + owners + others)):
         return False
     queue[lead:] = ahead + owners + others
+    return True
+
+
+def owner_entries_last(queue: list[dict[str, Any]], later: set[str]) -> bool:
+    """Move the owner's entries whose id is in *later* to the end of the queue's
+    front, behind the owner's other entries there, each run in its order. The
+    turn's end calls it for what the owner sent while held steers joined the queue:
+    the steers of the owner's the turn never read were sent before, and their
+    requeue put them behind. Return whether the order changed."""
+    front = after_owner_front(queue)
+    moved = [i for i in queue[:front] if is_owner_queue_entry(i) and i.get("id") in later]
+    kept = [item for item in queue[:front] if not any(item is m for m in moved)]
+    if all(a is b for a, b in zip(queue[:front], kept + moved)):
+        return False
+    queue[:front] = kept + moved
     return True
 
 
@@ -404,6 +428,11 @@ def _is_durable_queue_entry(item: Any) -> bool:
     content = item.get("content")
     if not isinstance(content, str) or not content:
         return False
+    if item.get(OWNER_CUT_OPENER_KEY) is True:
+        # The opener of a turn the owner's message cut: that turn ended, so no turn
+        # marker holds it, and nothing else would say its work was not done. Kept as
+        # the plain prompt it is without its kind, payload and callbacks.
+        return True
     if item.get("_on_consumed") is not None or item.get("_on_irreversibly_consumed") is not None:
         return False
     if item.get("payload"):

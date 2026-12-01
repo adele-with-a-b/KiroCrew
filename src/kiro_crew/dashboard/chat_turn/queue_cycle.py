@@ -15,7 +15,12 @@ from kiro_crew.dashboard.chat_delivery_owner_steer import (
     deliver_again as deliver_owner_steers_again,
 )
 from kiro_crew.dashboard.chat_utils import SYNTHESIS_HELD, SYNTHESIS_UNKNOWN
-from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY, restored_card_waits
+from kiro_crew.dashboard.slot_queue_repository import (
+    RESTORED_QUEUE_KEY,
+    broadcast_queue_order,
+    owner_entries_last,
+    restored_card_waits,
+)
 from kiro_crew.dashboard.state import SUBAGENT_FINAL_COMPLETION_NOTE, SUBAGENT_SYNTHESIS_PROMPT
 from kiro_crew.messaging.driver import strip_steering_markers
 
@@ -54,7 +59,11 @@ if TYPE_CHECKING:
         _restore_consumed_merge_contexts,
         _stamp_and_reconcile_consumed_merge_contexts,
     )
-    from kiro_crew.dashboard.chat_turn.turn_ledgers import _settle_unread_run
+    from kiro_crew.dashboard.chat_turn.turn_ledgers import (
+        _owner_cut_owed,
+        _requeue_owner_cut,
+        _settle_unread_run,
+    )
     from kiro_crew.dashboard.chat_turn.turn_locals import _ChatTurn
     from kiro_crew.dashboard.chat_turn.turn_marker import _gateway_shutdown_requested
     from kiro_crew.dashboard.chat_turn.turn_reply_seams import _turn_full_reply_text
@@ -588,8 +597,12 @@ async def _hand_off_queue(
     allow_automatic_successor: bool,
     predecessor_actor: str = "",
     predecessor_turn_id: str = "",
+    owner_cut_turn: Any = None,
 ) -> None:
     """Requeue unconsumed steers, then start the next queued turn or end the cycle.
+
+    *owner_cut_turn* is the ending turn when the owner's typed message cut it in a
+    Conductor chat (``_owner_cut_owed``): its opener goes back behind the owner's.
 
     The last step of :func:`_end_turn_tail`, so it runs once per turn. With
     ``drain`` False the queue is held (cards stay visible and individually
@@ -609,14 +622,27 @@ async def _hand_off_queue(
     deliver_owner_steers_again(state, slot)
     # Steers still held for a tool boundary this turn never reached join the queue
     # first, so the drain below starts the next turn on them in this same call.
+    sent_in_wait: set[str] = set()
     if slot._deferred_steers:
         from kiro_crew.dashboard import deferred_steer
 
+        waiting = {item["id"] for item in slot._queue}
         await deferred_steer.requeue_all(state, slot)
+        sent_in_wait = {item["id"] for item in slot._queue} - waiting
     # Steers outrank queued messages, so they go to the head before the drain.
     _requeue_unconsumed_steers(state, slot)
+    # What the owner sent during that wait goes behind the steers of the owner's
+    # this turn never read, which were sent before it: the owner's order holds.
+    if sent_in_wait and owner_entries_last(slot._queue, sent_in_wait):
+        broadcast_queue_order(state, slot, [item["id"] for item in slot._queue])
     slot._deferred_steer_delivered.clear()
     slot._deferred_steer_injected.clear()
+    if owner_cut_turn is not None:
+        # Guarded: a raise here would skip the drain and strand the whole queue.
+        try:
+            _requeue_owner_cut(slot, owner_cut_turn)
+        except Exception:
+            logger.warning("owner-cut requeue failed for slot %s", slot.key, exc_info=True)
     if drain and slot._queue:
         # A user message drained at a turn's end ends an armed synthesis's
         # batch only when no child of it is still out (running, delivering,
@@ -736,16 +762,20 @@ class _TurnExit:
         "stop_reason",
         "turn_id",
         "unread_run",
+        "owner_cut",
     )
 
     def __init__(self) -> None:
         # The agent run's entries (``_dequeue_agent_run``) the model has not started
         # to answer and no put-back has taken, marked by the exit guard before
         # admission: its tail settles them (``_settle_unread_run``), and a hard Stop
-        # ends them with the queue. ``run_turn`` is the turn that runs them, None
+        # ends them with the queue. ``run_turn`` is the turn this exit guards, None
         # while admission has not let it start.
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
+        # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
+        # is not the run's one counted put-back.
+        self.owner_cut = False
         # The turn's crew-log actor and its recovery id, so the hand-off can tell
         # this turn's own recovery from a new turn (``_start_next_queued_turn``).
         self.actor = ""
@@ -931,6 +961,13 @@ async def _end_turn_tail(
         # is retained, so make sure preparation's completion starts it rather
         # than waiting for the user's next send.
         _arm_parked_queue_drain(state, slot, notice=False)
+    # Read while the slot still names this turn's owner, and before the unread
+    # run is settled: the hand-off queues the cut turn's opener again.
+    try:
+        owner_cut_turn = _owner_cut_owed(slot, turn_exit)
+    except Exception:
+        owner_cut_turn = None
+        logger.warning("owner-cut read failed for slot %s", slot.key, exc_info=True)
     if slot._responsive is not None and slot._responsive.owner is turn_exit.responsive_owner:
         slot._responsive.owner = None
         slot._responsive.cancel_grace()
@@ -946,6 +983,7 @@ async def _end_turn_tail(
         allow_automatic_successor=memory_admitted and not setup_failed,
         predecessor_actor=turn_exit.actor,
         predecessor_turn_id=turn_exit.turn_id,
+        owner_cut_turn=owner_cut_turn,
     )
 
 
