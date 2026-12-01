@@ -104,6 +104,8 @@ def _provider(
         cwd="",
         native_context_documents=dict(recorded),
         native_steering=True,
+        # The base provider's answer: the harness reads no project memory file itself.
+        loads_project_memory=False,
         member_dispatch_mounted=None,
         served_model="",
         reports_compaction=True,
