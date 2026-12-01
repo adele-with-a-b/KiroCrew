@@ -100,9 +100,18 @@ async def _turn_dispatch_prep(turn: _ChatTurn) -> None:
     # into one (the recovery context, a change card's or an undo's report) may be
     # taken by it: the next prompt still owes them.
     _sends_prompt = not turn._agent_started
-    if _sends_prompt and not is_slash and (_responsive_human or _responsive_recovery):
+    # The reference is of a Crew-started turn the owner's message cut in a Conductor
+    # chat, and its opener is queued again (``_requeue_owner_cut``): the owner's turn
+    # is told so, and no other turn (that opener's own included) is handed it.
+    _owner_cut = turn._responsive_turn.requeued is _responsive_recovery
+    if (
+        _sends_prompt
+        and not is_slash
+        and (_responsive_human or _responsive_recovery or _owner_cut)
+        and (not _owner_cut or turn._directive_owner_origin is True)
+    ):
         _request_prefix_context = await asyncio.to_thread(
-            responsive_chat.prompt_context, _responsive_recovery
+            responsive_chat.prompt_context, _responsive_recovery, _owner_cut
         )
         turn._request_prefix_context = _request_prefix_context
 

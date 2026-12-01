@@ -129,6 +129,9 @@ OTHER_MARK_READERS: dict[str, str] = {
     "kiro_crew.dashboard.chat_turn.turn_ledgers": "carries the mark onto a recovery",
     "kiro_crew.dashboard.chat_turn.turn_entry": "sets the marks at the turn's entry",
     "kiro_crew.dashboard.chat_delivery_owner_steer": "tells an owner's steer without rights",
+    "kiro_crew.dashboard.responsive_chat": (
+        "owner_cut_claim: a turn that holds the owner's mark is never cut; grants nothing"
+    ),
 }
 
 
@@ -433,6 +436,16 @@ def refused_for_owner_rights(state: Any, slot: Any, refusal: str) -> str:
             start_queue_persist(state, slot)
     notice = OWN_TURN_REFUSAL_NOTICE if owners_own_turn(slot) else REFUSAL_NOTICE
     return f"{refusal.rstrip().rstrip('.')}. {notice}"
+
+
+def owed_after_cut(slot: Any) -> None:
+    """The owner's later message cut *slot*'s turn (``turn_ledgers._owner_cut_owed``).
+
+    An owner's steer the turn had read lost its answer with the turn, so it is owed a
+    second run as a refusal owes one: the turn's end delivers it again as the owner's
+    own turn, ahead of the unread message that cut (:func:`deliver_again`).
+    """
+    _turn(slot).refused = True
 
 
 def _first_row_mid(messages: Any, delivery_id: str) -> str:
