@@ -12,9 +12,11 @@ from kiro_crew.dashboard.chat_delivery import (
     MIRROR_REPLY_ONLY_META_KEY,
     attachment_meta,
 )
-from kiro_crew.dashboard.chat_utils import RecoveryPayload
+from kiro_crew.dashboard.chat_delivery_owner_steer import DELIVERED_AGAIN_KEY, owed_after_cut
+from kiro_crew.dashboard.chat_utils import RecoveryPayload, payload_for_replay
 from kiro_crew.dashboard.recovery_replays import replays_of
 from kiro_crew.dashboard.slot_queue_repository import (
+    OWNER_CUT_OPENER_KEY,
     PROMPT_HOOKS_RAN_META,
     after_owner_front,
     stamp_source_channels,
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
         COMMANDS_OFF_META_KEY,
         START_BACKGROUND_META_KEY,
         SUBAGENT_COMPLETION_KIND,
+        SYNTHETIC_RECOVERY_KIND,
         KiroCrewConfig,
         ReplayFamily,
         _redact_tool_field,
@@ -344,7 +347,9 @@ def _queue_recovery(
     return _recovery_qid
 
 
-def _requeue_agent_run(turn, index: int, entries: list[dict], *, retry: bool = True) -> str:
+def _requeue_agent_run(
+    turn, index: int, entries: list[dict], *, retry: bool = True, counted: bool = True
+) -> str:
     """Put a failed agent run's entries back at *index*, in order; the last one's id.
 
     The run's turn failed before it landed (``_dequeue_agent_run``). Each entry goes
@@ -362,7 +367,10 @@ def _requeue_agent_run(turn, index: int, entries: list[dict], *, retry: bool = T
     durable queue copy keeps): one already put back ends instead, and its sender is
     told (``_end_agent_run``), so no run can go round the queue for ever. A run that
     is not unread (ended, put back, or answered) is handed in as no entries
-    (``_queue_recovery``): nothing goes back, and the id is empty.
+    (``_queue_recovery``): nothing goes back, and the id is empty. A put-back the
+    owner's own message caused (``_owner_cut_owed``) is not *counted*: it neither
+    spends an entry's one put-back nor ends one already put back, since each such
+    cut takes a message the owner typed, so the run cannot go round by itself.
     """
     from kiro_crew.dashboard.chat_utils_injected_rows import (
         AGENT_RUN_META,
@@ -374,7 +382,7 @@ def _requeue_agent_run(turn, index: int, entries: list[dict], *, retry: bool = T
     slot = turn.slot
     # Back on the queue: the turn's tail has no unread run left to settle.
     turn.turn_exit.unread_run = None
-    again = [e for e in entries if (e.get("meta") or {}).get(AGENT_RUN_PUT_BACKS_META)]
+    again = [e for e in entries if counted and (e.get("meta") or {}).get(AGENT_RUN_PUT_BACKS_META)]
     if again:
         _end_agent_run(turn.state, slot, again)
         entries = [e for e in entries if not (e.get("meta") or {}).get(AGENT_RUN_PUT_BACKS_META)]
@@ -383,7 +391,8 @@ def _requeue_agent_run(turn, index: int, entries: list[dict], *, retry: bool = T
     for offset, entry in enumerate(entries):
         last = offset == len(entries) - 1
         meta = {k: v for k, v in (entry.get("meta") or {}).items() if k != AGENT_RUN_META}
-        meta[AGENT_RUN_PUT_BACKS_META] = 1
+        if counted:
+            meta[AGENT_RUN_PUT_BACKS_META] = 1
         qid = slot.queue_insert(
             index + offset,
             entry["content"],
@@ -443,9 +452,104 @@ def _settle_unread_run(state, slot, turn_exit) -> None:
             or getattr(slot, "_pending_steers", None)
         )
     ):
-        _requeue_agent_run(turn, after_owner_front(slot._queue), entries, retry=False)
+        _requeue_agent_run(
+            turn,
+            after_owner_front(slot._queue),
+            entries,
+            retry=False,
+            counted=not turn_exit.owner_cut,
+        )
         return
     _end_agent_run(state, slot, entries)
+
+
+def _stopped_since_entry(slot, turn) -> bool:
+    """Whether a person pressed Stop on *slot* or its session since *turn* entered."""
+    held = vars(turn)
+    return bool(
+        slot._stopping
+        or slot._stop_state != "idle"
+        or slot._stop_generation != held.get("_stop_gen_at_entry")
+        or _session_stop_generation_for(held.get("sessions"), held.get("session_key", ""))
+        != held.get("_session_stop_gen_at_entry")
+    )
+
+
+def _owner_cut_owed(slot, turn_exit) -> Any:
+    """The turn the owner's typed message cut in a Conductor chat, when its opener is owed again.
+
+    Read at the turn's tail, while the slot still names this turn's owner. The cut
+    was armed and sent (``responsive_chat.arm_owner_cut``, ``_cancel_owned``) and the
+    turn did not land: a cancel that came too late for a turn that finished owes
+    nothing. A Stop a person pressed since outranks it, and an unread run goes back
+    by its own rule (``_settle_unread_run``). None when nothing is owed, and then the
+    reference copy the cancel took is dropped: the owner's turn is handed neither it
+    nor the Bot road's guidance. A cut that did end the turn is no put-back of its
+    run's one (``turn_exit.owner_cut``), and an owner's message the turn had read
+    runs again (``owed_after_cut``).
+    """
+    turn, cut = turn_exit.run_turn, getattr(slot, "_responsive", None)
+    if (
+        turn is None
+        or cut is None
+        or cut.owner is not turn_exit.responsive_owner
+        or not (cut.owner_cut and cut.interrupted)
+    ):
+        return None
+    cut.owner_cut = False
+    if vars(turn).get("_turn_landed") is not False or _stopped_since_entry(slot, turn):
+        cut.recovery = []
+        return None
+    turn_exit.owner_cut = True
+    owed_after_cut(slot)
+    if turn_exit.unread_run:
+        cut.recovery = []
+        return None
+    return turn
+
+
+def _requeue_owner_cut(slot, turn) -> None:
+    """Queue again, once, the opener of the turn the owner's message cut (``_owner_cut_owed``).
+
+    Called by the hand-off after the unread steers went back, so the owner's
+    message is at the front and this lands behind every entry of the owner's
+    (``after_owner_front``): a recovery entry queued first would lead the queue.
+    The opener goes back as the turn's own retry does (``_queue_recovery``: the same
+    actor, origin flags, sender addresses and wake), never as the owner's; a read
+    agent run goes back as its entries (``_requeue_agent_run``, not counted as the
+    run's one put-back). The opener is marked (``OWNER_CUT_OPENER_KEY``): no retry
+    that leads the queue, so an entry the owner types later still runs first, and
+    kept across a restart. The next prompt, the owner's, is told that work comes
+    again (``responsive_chat.prompt_context``), unless a message the cut turn had
+    read comes again first (``deliver_again``).
+    """
+    if _stopped_since_entry(slot, turn):
+        # The hand-off awaits while held steers join the queue: a Stop pressed
+        # meanwhile outranks the cut as one pressed before the tail does.
+        slot._responsive.recovery = []
+        return
+    index = after_owner_front(slot._queue)
+    if turn._agent_run_entries:
+        qid = _requeue_agent_run(turn, index, turn._agent_run_entries, retry=False, counted=False)
+    else:
+        qid = _queue_recovery(
+            turn,
+            index,
+            turn.message,
+            kind=SYNTHETIC_RECOVERY_KIND,
+            payload=payload_for_replay(vars(turn).get("_is_synthetic") is True),
+        )
+        for entry in slot._queue:
+            if qid and entry.get("id") == qid:
+                # No retry that leads the queue, and kept across a restart.
+                entry[OWNER_CUT_OPENER_KEY] = True
+    if qid and not any(item.get(DELIVERED_AGAIN_KEY) for item in slot._queue):
+        slot._responsive.requeued = slot._responsive.recovery
+    else:
+        # Nothing went back, or a message of the owner's the cut turn had read runs
+        # first under its own note (``AGAIN_NOTE``): no turn is told to leave work
+        # to the opener's turn, and none is handed the reference.
+        slot._responsive.recovery = []
 
 
 def _end_agent_run(state, slot, entries: list[dict], *, cause: str = "") -> None:

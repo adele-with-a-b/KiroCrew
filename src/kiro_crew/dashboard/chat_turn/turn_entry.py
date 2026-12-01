@@ -132,7 +132,18 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     from kiro_crew.dashboard import responsive_chat, steer_retract
 
     if _prompt_depth == 0:
-        responsive_chat.begin_turn(slot, protected=_responsive_protected)
+        responsive_chat.begin_turn(
+            slot,
+            protected=_responsive_protected,
+            # Crew opened it: no person's send (dashboard or channel), not the agent
+            # itself, and no sub-agent completion, whose result its asker is owed.
+            crew_started=not (
+                _directive_user_origin
+                or _directive_channel_origin
+                or turn._agent_started
+                or _turn_actor == "subagent"
+            ),
+        )
         # Before this turn can be steered: a take-back still offered on a row now
         # belongs to a turn that ended without settling it (a hard Stop, a restart).
         steer_retract.withdraw_stale_offers(state, slot)

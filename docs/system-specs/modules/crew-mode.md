@@ -4494,7 +4494,11 @@ draws a requeued steer's queue entry as no second bubble: its send already has
 its row. Cancellation is
 not proof a tool or external side effect stopped. The full scheduling and recovery contract is in
 [session](session.md#responsive-human-sends-in-a-bot-dm). Ordinary Sessions
-and the reply-thread panel's separate reply endpoint retain their behavior.
+and the reply-thread panel's separate reply endpoint retain their behavior. A
+Conductor chat uses the same grace and cancel for one case only: the owner's typed
+message, still unread after the grace, cuts a turn Crew opened there, runs as the
+owner's own turn, and the cut turn's opener runs again after it
+([session](session.md#the-owners-message-cuts-a-crew-started-turn-in-a-conductor-chat)).
 
 How it is drawn: the Bot's messages form **runs**. A message carries NO
 author line — no avatar, no name, no time row — and no avatar gutter: the chat
