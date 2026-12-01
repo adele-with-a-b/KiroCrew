@@ -161,14 +161,16 @@ def test_a_slot_the_peer_no_longer_holds_is_destroyed_on_the_first_sweep(recorde
     asyncio.run(go())
 
 
-def test_a_version_skewed_crew_still_has_its_retired_slot_closed(recorded, peer):
+def test_a_version_skewed_crew_keeps_its_retired_slot_until_it_matches(recorded, peer):
+    # This hub refuses a crew on another major.minor, its closes included: nothing
+    # reaches the crew and the slot stays retired, to be closed once both match.
     async def go() -> None:
         state, item_id = await _retired(peer)
         peer.state = "connected"
         peer.version = "0.0.1"
         await _sweep(state)
-        assert [m for m, _p, _b in _close_calls(peer)] == ["PATCH", "DELETE"]
-        assert _entry(item_id)["state"] == "destroyed"
+        assert _close_calls(peer) == []
+        assert _entry(item_id)["state"] == "retired"
 
     asyncio.run(go())
 
