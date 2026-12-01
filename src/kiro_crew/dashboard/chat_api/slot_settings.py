@@ -327,6 +327,9 @@ def _slot_threshold_compacts(
 ) -> bool | None:
     """Whether a threshold set in the popover makes Crew compact *slot*'s session.
 
+    Meaningful only when *harness_managed* is set. A backend Crew compacts itself
+    (kiro-cli and the rest) reads False here, though a threshold there always acts.
+
     The turn-end gate's own capability answer for a harness-managed backend
     (:func:`~kiro_crew.session_compaction.explicit_threshold_compacts`), read off
     the live provider: True on a KAS session whose engine advertised the compaction
