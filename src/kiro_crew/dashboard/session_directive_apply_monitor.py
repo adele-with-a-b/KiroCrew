@@ -55,7 +55,8 @@ def _no_service(not_done: str, *, stop: bool = False) -> _DirectiveDenied:
 
     Off by the setting, it says auto-nudge is disabled. On, the gateway has not yet
     restored its stored loops (``SERVICE_STARTING_MESSAGE``), so "disabled" is untrue;
-    a *stop* is told instead that the loop comes back running and must be stopped again.
+    a *stop* is told instead that the loop comes back as it was stored and must be
+    stopped again.
     """
     from kiro_crew.autonudge import enabled
     from kiro_crew.autonudge_service.model import (

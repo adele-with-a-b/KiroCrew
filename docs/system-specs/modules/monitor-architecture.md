@@ -1305,9 +1305,9 @@ so `monitor_inspect` reports it, and `monitor_start`, `monitor_watch` and
 restored loop later. Every monitor applier (`monitor_start`, `monitor_watch`,
 `monitor_update`, `monitor_stop`, `autonudge_stop`; `session_directive_apply_monitor._no_service`)
 and the default-patrol hand-back refuse with it too, a stop included: "nothing to
-stop" would be untrue, because the stored loop comes back running. A stop is told
-so in its own words (`model.SERVICE_STARTING_STOP_MESSAGE`: stop it again once
-`monitor_inspect` answers). A person's Stop, Pause or Delete on the dashboard
+stop" would be untrue, because the stored loop comes back as it was stored. A stop
+is told so in its own words (`model.SERVICE_STARTING_STOP_MESSAGE`: stop it again once
+`monitor_inspect` answers). A person's Stop, Pause, Delete, Play or save on the dashboard
 (`PATCH` and `DELETE /api/autonudge/{id}`, `POST /api/monitors/{id}/stop`) answers 503
 `autonudge_starting` with `model.SERVICE_STARTING_PRESS_MESSAGE`: it was not applied,
 press it again. Nothing is written in the window, so no stored loop is replaced or
@@ -1317,9 +1317,14 @@ in memory, at most 256 callers), and once `AutoNudgeService.start` has returned,
 `nudge_wiring._init_autonudge` calls `conductor_patrol.arm_owed_patrols`: each one
 goes through the same arm a bind runs (`_ensure_patrol`), so a restored loop is
 `existing` and left alone, a loop a person stopped is kept, and a session that cannot
-host a loop gets none. That arm writes no owner-dispatch record, because the turn that
-dispatched may be over. With the setting off each of them
-keeps its "disabled" answer and nothing is remembered. Shutdown
+host a loop gets none. Before its first await it notes which callers hold a stored
+loop. One whose loop is gone at its turn was deleted while an earlier arm awaited: it
+is refused `user-stopped` and nothing is armed. One whose loop is deleted during its
+own arm is refused by the add's `precondition`, taken under the store's lock. That arm
+writes no owner-dispatch record, because the turn that dispatched may be over, so the
+patrol's wakes use no `crew=` until the caller dispatches again once the service is up
+(the bind note says so). With the setting off each of them keeps its "disabled" answer
+and nothing is remembered. Shutdown
 is not this window: the closed service stays published until every dashboard handler
 is gone.
 

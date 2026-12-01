@@ -460,7 +460,9 @@ def _monitor_error(message: str, code: str, *, status: int = 400) -> web.Respons
 
 
 def _press_while_starting() -> web.Response:
-    """A person's Stop, Pause or Delete before the service is published: not applied.
+    """A person's Stop, Pause, Delete, Play or save before the service is published.
+
+    None of the five is applied.
 
     The stored loop comes back as it was, so "disabled" would be untrue and the
     press would be lost without a word; the person is asked to press again.

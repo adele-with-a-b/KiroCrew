@@ -195,13 +195,14 @@ SERVICE_STARTING_MESSAGE = (
 )
 SERVICE_STARTING_CODE = "autonudge_starting"
 #: The same window's answer to a stop (``monitor_stop``, ``autonudge_stop``): nothing
-#: is written, so the stored loop comes back RUNNING and the stop must be asked again.
+#: is written, so the stored loop comes back as it was stored and the stop must be
+#: asked again.
 SERVICE_STARTING_STOP_MESSAGE = (
     "The loop service is still starting after a gateway restart, so no loop can be "
-    "stopped yet. A loop it stored comes back running once it is up: stop it again "
-    "once monitor_inspect answers."
+    "stopped yet. A loop it stored comes back as it was stored once it is up: stop it "
+    "again once monitor_inspect answers."
 )
-#: The same window's answer to a person's Stop, Pause or Delete on the dashboard:
+#: The same window's answer to a person's Stop, Pause, Delete, Play or save on the dashboard:
 #: nothing is written, so the press is lost unless it is made again.
 SERVICE_STARTING_PRESS_MESSAGE = (
     "The loop service is still starting after a gateway restart, so this was not "

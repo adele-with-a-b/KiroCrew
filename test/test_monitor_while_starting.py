@@ -9,7 +9,7 @@ back. These tests set the not-yet-published state in the fixture (``get_instance
 answers None, the setting is on) and read each tool's reply through the real
 session-monitor route and the transport's own error decode; the same three replies
 with the setting off are pinned word for word. A stop is told it must be asked again,
-and a person's Stop, Pause or Delete on the dashboard that it was not applied.
+and a person's Stop, Pause, Delete, Play or save on the dashboard that it was not applied.
 """
 
 from __future__ import annotations
@@ -161,8 +161,8 @@ async def test_the_other_monitor_appliers(
     if no_service == "off":
         assert str(denied.value) == f"{not_done}: auto-nudge is disabled on this host."
         return
-    # A stop is refused too, and says so as a stop: the stored loop comes back running
-    # once the service is up, so it must be stopped again; nothing in it says "arm".
+    # A stop is refused too, and says so as a stop: the stored loop comes back as it was
+    # stored once the service is up, so it must be stopped again; nothing in it says "arm".
     assert str(denied.value) == f"{not_done}: {starting}"
 
 

@@ -61,6 +61,9 @@ class _Svc:
 
     async def add(self, **kw: Any) -> Any:
         existing = self.loops.get(kw["slot_key"])
+        # As the real add does under its lock (``mutations.add``).
+        if kw.get("precondition") is not None and not kw["precondition"](existing):
+            raise autonudge.MonitorUpdateConflict("precondition refused")
         if (
             existing is not None
             and kw.get("replace_existing") is False
@@ -513,6 +516,155 @@ async def test_with_auto_nudge_off_a_bind_owes_nothing(monkeypatch, audits):
     assert body["patrol_note"] == conductor_patrol.ARM_YOURSELF_NOTE
     assert armed == []
     assert store.added == []
+
+
+CONDUCTOR_2 = "chat-p-conductor-2"
+
+
+def _owed_in_the_window(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The setting on and the service not yet published; the test publishes it."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    published: dict[str, Any] = {"svc": None}
+    monkeypatch.setattr(autonudge, "get_instance", lambda: published["svc"])
+    return published
+
+
+def _delete_during_arm_of(
+    monkeypatch: pytest.MonkeyPatch, armed_slot: str, store: _Svc, deleted_slot: str
+) -> None:
+    """A person's Delete (applied, row removed) lands while *armed_slot*'s arm awaits."""
+    real = autonudge_authz.authorize_and_add_nudge
+
+    async def _deletes(**kw: Any) -> Any:
+        if kw["slot_key"] == armed_slot:
+            store.loops.pop(deleted_slot, None)
+        return await real(**kw)
+
+    monkeypatch.setattr(autonudge_authz, "authorize_and_add_nudge", _deletes)
+
+
+@pytest.mark.asyncio
+async def test_a_persons_delete_during_an_earlier_owed_arm_stays_deleted(monkeypatch, audits):
+    """Two owed callers; the later one's restored loop is deleted during the first arm."""
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot()
+    _SLOTS[CONDUCTOR_2] = _Slot()
+    # popitem() takes the last one first.
+    conductor_patrol._owe_patrol(state, CONDUCTOR_2, "work-ledger-bind", "")
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", "")
+    store = _Svc()
+    restored = _restored_own_loop()
+    restored.slot_key = CONDUCTOR_2
+    store.loops[CONDUCTOR_2] = restored
+    _delete_during_arm_of(monkeypatch, CONDUCTOR, store, CONDUCTOR_2)
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert armed == [
+        (CONDUCTOR, conductor_patrol.ARMED, conductor_patrol.REASON_NO_LOOP),
+        (CONDUCTOR_2, conductor_patrol.REFUSED, conductor_patrol.REASON_USER_STOPPED),
+    ]
+    assert CONDUCTOR_2 not in store.loops
+    assert [a["slot_key"] for a in store.added] == [CONDUCTOR]
+
+
+@pytest.mark.asyncio
+async def test_a_persons_delete_during_its_own_owed_arm_stays_deleted(monkeypatch, audits):
+    """A system-stopped row the owed arm would replace is deleted during that arm."""
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot()
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", "")
+    store = _Svc()
+    store.loops[CONDUCTOR] = SimpleNamespace(
+        id="spent",
+        slot_key=CONDUCTOR,
+        active=False,
+        default_patrol=True,
+        stopped_reason="runtime_budget",
+        monitor=None,
+    )
+    _delete_during_arm_of(monkeypatch, CONDUCTOR, store, CONDUCTOR)
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert [(k, o) for k, o, _r in armed] == [(CONDUCTOR, conductor_patrol.REFUSED)]
+    assert store.loops == {}
+    assert store.added == []
+
+
+@pytest.mark.asyncio
+async def test_an_owed_session_closed_before_the_replay_gets_nothing(monkeypatch, audits):
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot()
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", "")
+    _SLOTS.pop(CONDUCTOR)  # closed in the meantime
+    store = _Svc()
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert armed == [(CONDUCTOR, conductor_patrol.UNSUPPORTED, conductor_patrol.REASON_CANNOT_HOST)]
+    assert store.added == []
+
+
+@pytest.mark.asyncio
+async def test_an_attested_member_now_in_crew_mode_is_refused_at_the_replay(monkeypatch, audits):
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot(mode="member")
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", CONDUCTOR)
+    _SLOTS[CONDUCTOR].mode = "crew"  # its mode changed before the replay
+    store = _Svc()
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert armed[0][1] == conductor_patrol.REFUSED
+    assert store.added == []
+
+
+@pytest.mark.asyncio
+async def test_an_attested_member_still_a_member_is_armed_at_the_replay(monkeypatch, audits):
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot(mode="member")
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", CONDUCTOR)
+    store = _Svc()
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert armed[0][1] == conductor_patrol.ARMED
+
+
+@pytest.mark.asyncio
+async def test_an_unattested_member_is_refused_at_the_replay(monkeypatch, audits):
+    published = _owed_in_the_window(monkeypatch)
+    state = _state()
+    _SLOTS[CONDUCTOR] = _Slot(mode="member")
+    conductor_patrol._owe_patrol(state, CONDUCTOR, "work-ledger-bind", "")
+    store = _Svc()
+    published["svc"] = store
+
+    armed = await asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60)
+
+    assert armed[0][1] == conductor_patrol.REFUSED
+    assert store.added == []
+
+
+def test_the_owed_list_is_capped_and_drops_the_caller_past_it():
+    state = _state()
+    for i in range(conductor_patrol._OWED_CAP + 1):
+        conductor_patrol._owe_patrol(state, f"chat-{i}", "work-ledger-bind", "")
+
+    owed = getattr(state, conductor_patrol._OWED_ATTR)
+    assert len(owed) == conductor_patrol._OWED_CAP
+    assert f"chat-{conductor_patrol._OWED_CAP}" not in owed
 
 
 # ── the unpatrolled backstop ──────────────────────────────────────────────

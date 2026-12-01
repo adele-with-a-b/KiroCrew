@@ -174,7 +174,8 @@ NO_LEDGER_NOTE = (
 #: back, and :func:`arm_owed_patrols` arms its default patrol once the service is up.
 STARTING_OWED_NOTE = (
     "If this session stored none, the gateway arms its default patrol once it is up, "
-    "as a bind does; if monitor_inspect then shows no loop, arm one with monitor_start."
+    "as a bind does, though its wakes use no crew= until you dispatch again once the "
+    "service is up; if monitor_inspect then shows no loop, arm one with monitor_start."
 )
 
 #: The same for a caller that holds no work ledger: nothing is owed to it.
@@ -553,7 +554,11 @@ async def arm_owed_patrols(state: Any) -> list[tuple[str, str, str]]:
     goes through :func:`_ensure_patrol`, the arm a bind runs, so every rule decides on
     the store as it is now: a loop it restored is ``existing`` and left alone, a loop a
     person stopped is kept, a session that cannot host a loop gets none, and the
-    authorizer judges the slot. It writes no owner-dispatch record, because
+    authorizer judges the slot. A loop stored when the replay began and gone at its
+    caller's turn was deleted while an earlier arm awaited: it is refused
+    ``user-stopped``, as a loop a person stopped is, and nothing is armed; one deleted
+    during that caller's own arm is refused by the add's precondition under the lock.
+    It writes no owner-dispatch record, because
     :func:`_record_owner_dispatch` reads the slot's CURRENT turn and the turn that
     dispatched may be over: the patrol's wakes are granted nothing until the owner's
     next dispatch, as after a hand-back.
@@ -562,11 +567,24 @@ async def arm_owed_patrols(state: Any) -> list[tuple[str, str, str]]:
     owed = getattr(state, _OWED_ATTR, None)
     if not isinstance(owed, dict):
         return armed
+    # Read before the first await: a later caller's row can be deleted while an
+    # earlier caller's arm awaits its audit, and the bind it owes predates that Delete.
+    stored = {key for key in owed if _loop_on(state, key)[1] is not None}
     while owed:
         conductor_key, (source, attested_caller) = owed.popitem()
-        outcome, reason = await _ensure_patrol(
-            state, conductor_key, source=source, attested_caller=attested_caller
-        )
+        kept = conductor_key in stored
+        if kept and _loop_on(state, conductor_key)[1] is None:
+            outcome, reason = REFUSED, REASON_USER_STOPPED
+        else:
+            outcome, reason = await _ensure_patrol(
+                state,
+                conductor_key,
+                source=source,
+                attested_caller=attested_caller,
+                # Re-taken on the live row under the store's lock, so a Delete during
+                # this caller's own arm (a system-stopped row it replaces) holds too.
+                precondition=(lambda row: row is not None) if kept else None,
+            )
         logger.info(
             "conductor patrol owed since the start, for %s: %s (%s)", conductor_key, outcome, reason
         )

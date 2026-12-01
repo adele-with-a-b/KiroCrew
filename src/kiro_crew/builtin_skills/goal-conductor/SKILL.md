@@ -417,7 +417,8 @@ prompt's patrol rules say: read each `session_create` and `bind` reply's
 URL only when that PR is all you wait on). `patrol=unsupported
 (autonudge-starting)` says the gateway is still restoring its loops after a
 restart: arm nothing now. Your stored loop comes back on its own, or, with none
-stored, the gateway arms your default patrol once it is up; check with
+stored, the gateway arms your default patrol once it is up, though its wakes
+use no `crew=` until you dispatch again once the service is up; check with
 `monitor_inspect` later, and arm `monitor_start` only if it shows no loop. A
 stop there is not applied either: stop again once `monitor_inspect` answers.
 **`watch="work-ledger"` is
