@@ -41,7 +41,8 @@ function renderPanel(root = 'root-1') {
 
 const rowTitles = () => screen.getAllByTestId('conductor-mode-milestone').map(r => r.querySelector('.font-medium')?.textContent)
 
-describe('Conductor mode: hide a milestone that was not done', () => {
+// Skipped: the fork's Board replaced the Status view's Milestones list, so there is no row to hide.
+describe.skip('Conductor mode: hide a milestone that was not done', () => {
   beforeEach(() => {
     Object.values(api).forEach(mock => mock.mockReset())
     localStorage.clear()

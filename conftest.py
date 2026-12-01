@@ -236,6 +236,7 @@ _FLOOR_PARTS = (
     "conftest_floor_reporting",
     "conftest_floor_git",
     "conftest_floor_read_budget",
+    "conftest_floor_collect",
 )
 
 
@@ -264,6 +265,9 @@ def _load_floor_part(stem: str):
 _load_floor_part("per_test_guards")
 for _stem in _FLOOR_PARTS:
     _load_floor_part(_stem)
+
+# Collection: a directory is scanned once per run, however many of its files a run names.
+from conftest_floor_collect import pytest_collect_directory  # noqa: E402,F401 -- bound for pytest
 
 # Once-per-run redirects pytest_configure installs, and the warning trim.
 from conftest_floor_configure import (  # noqa: E402,F401 -- bound for pytest and for tests
@@ -884,7 +888,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
         import xdist_budget
     except ImportError:  # pragma: no cover - partial checkout
         return None
-    return xdist_budget.resolve_workers()
+    return xdist_budget.resolve_workers(config)
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -1625,7 +1629,9 @@ def _isolate_tempfile_base(tmp_path_factory):
     * A test that patches ``tempfile.gettempdir`` or passes its own ``dir=`` still
       wins, as it should.
     """
-    # Resolve pytest's basetemp FIRST, and discard the value: the call is what matters.
+    # Resolve pytest's basetemp FIRST: the call is what matters, and the value goes to the
+    # delete guard, since a `--basetemp` can put every per-test data home outside the
+    # system temp dirs the guard counts by itself.
     # pytest computes basetemp lazily from `tempfile.gettempdir()` on first use, so
     # forcing it now pins it OUTSIDE the redirect below. Skip this and pytest's whole
     # basetemp lands INSIDE the run's temp root, where the teardown here would delete
@@ -1634,7 +1640,13 @@ def _isolate_tempfile_base(tmp_path_factory):
     # to every temp path in the suite, straight into the Windows 260-character cap and
     # the macOS AF_UNIX 104-byte cap. That ordering was previously accidental: an
     # unrelated fixture 300 lines above happened to call `mktemp` first.
-    tmp_path_factory.getbasetemp()
+    basetemp = tmp_path_factory.getbasetemp()
+    try:
+        from kiro_crew.testing.delete_guard import count_as_temp
+    except ImportError:  # pragma: no cover - a partial checkout
+        pass
+    else:
+        count_as_temp(basetemp)
     previous_tempdir = tempfile.tempdir
     previous_env = {name: os.environ.get(name) for name in _TMP_ENV_VARS}
     parent = pathlib.Path(tempfile.gettempdir())

@@ -26,6 +26,7 @@ from kiro_crew.dashboard.token_auth_paths import (
     SPA_FALLBACK_EXCLUDED_PREFIXES,
     is_csrf_exempt,
 )
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 APP = "cards-app"
 PID = "cards"
@@ -162,8 +163,9 @@ const listeners = {};
 const parent = { postMessage: (m) => posted.push(m) };
 globalThis.window = { parent, addEventListener: (t, f) => { (listeners[t] ||= []).push(f); } };
 globalThis.location = { pathname: '/app-frame/a/linkPreviews/c/f/t', href: 'http://gw/app-frame/a/linkPreviews/c/f/t' };
-const lateProvider = 'export function activate(ctx) { return { show(link) { globalThis.shows.push(link); } }; }';
+const lateProvider = 'export function activate(ctx) { return { show(link) { globalThis.shows.push(link); }, placement(side) { globalThis.sides.push(side); } }; }';
 globalThis.shows = [];
+globalThis.sides = [];
 globalThis.document = {
   activeElement: null,
   body: {},
@@ -279,6 +281,188 @@ def test_a_middle_or_modified_link_click_asks_for_a_new_tab(
     posted = bootstrap_results["link"]
     assert [m.get("tab", False) for m in posted] == [False, True, True, True, True, True, False]
     assert {m["url"] for m in posted} == {"https://gw/chat", "https://gw/scripted"}
+
+
+_NAV_DRIVER = r"""
+const deliver = (data) => (listeners.message || []).forEach((f) => f({ source: parent, data: { 'kirocrew-app-frame': 1, ...data } }));
+deliver({ type: 'init', capability: 'c' });
+for (let i = 0; i < 50 && !posted.some((m) => m.type === 'ready'); i++) await new Promise((r) => setTimeout(r, 10));
+const rect = { left: 0, top: 0, width: 1, height: 1 };
+deliver({ type: 'show', invocation: 4, text: '[R4]', rect, theme: 'light', trigger: 'click', placement: 'above',
+  sessionKey: 'dashboard:s', message: { ts: 't', id: 'm', extra: 1 } });
+deliver({ type: 'show', invocation: 5, text: '[R5]', rect, theme: 'light', trigger: 'nudge', placement: 'left', message: { ts: 7 } });
+const [a, b] = shows;
+const answers = [
+  a.card.openPanelTab('questions', { label: '[R4]', at: new Date(0) }),
+  a.card.openPanelTab('questions', () => 1),
+  a.card.openPanelTab('questions'),
+  a.card.openSessionControl('questions', { label: '[Q4a]' }),
+  a.card.openSessionControl('questions', { big: 'x'.repeat(5000) }),
+  a.card.openPanelTab(''),
+  a.card.openSessionControl(7),
+  a.card.openSessionControl('x'.repeat(129)),
+];
+// The dashboard answers each numbered open: the first opens, the rest are refused.
+const asked = posted.filter((m) => ['openPanelTab', 'openSessionControl'].includes(m.type));
+deliver({ type: 'opened', request: asked[0].request, ok: true });
+deliver({ type: 'opened', request: asked[1].request, ok: false, reason: 'no_click' });
+deliver({ type: 'opened', request: asked[2].request, ok: false, reason: 'not_declared' });
+deliver({ type: 'opened', request: 999, ok: true });
+const results = await Promise.all(answers);
+a.card.jumpTo(a.message);
+a.card.jumpTo({ ts: 't2', id: 9 });
+a.card.jumpTo(null);
+deliver({ type: 'placement', invocation: 5, placement: 'below' });
+deliver({ type: 'placement', invocation: 5, placement: 'left' });
+console.log(JSON.stringify({
+  sides,
+  a: { trigger: a.trigger, placement: a.placement, message: a.message },
+  b: { trigger: b.trigger ?? null, placement: b.placement ?? null, message: b.message ?? null },
+  sent: posted.filter((m) => ['openPanelTab', 'openSessionControl', 'jump'].includes(m.type)).map(({ type, invocation, tab, control, payload, ts, id }) => ({ type, invocation, tab, control, payload, ts, id })),
+  requests: asked.map((m) => m.request),
+  results,
+}));
+"""
+
+
+def test_a_card_can_open_its_tab_and_jump_and_learns_how_and_where_it_was_shown() -> None:
+    """``trigger``, ``placement`` and ``message`` reach the provider read field by field, a
+    later ``placement`` reaches its ``placement`` hook, and ``card.openPanelTab`` /
+    ``card.openSessionControl`` / ``card.jumpTo`` post JSON for this show only; an
+    open resolves with the dashboard's ``opened`` answer to its own number.
+
+    The dashboard checks the tab, the chat and the grant (``linkPreviewFrames.ts``);
+    the frame only shapes what it sends.
+    """
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", _BOOTSTRAP_HARNESS + lp._BOOTSTRAP + _NAV_DRIVER],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=FALLBACK_TIMEOUT_SECS,
+        check=True,
+    )
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    # Each open is numbered, and resolves with the dashboard's answer to that number;
+    # a payload that is not JSON, a control's over 4 KB, or an id no declaration
+    # can have (empty, not a string, over 128 characters) is never sent and
+    # resolves at once.
+    assert result["requests"] == [1, 2, 3]
+    assert result["results"] == [
+        {"ok": True},
+        {"ok": False, "reason": "not_json"},
+        {"ok": False, "reason": "no_click"},
+        {"ok": False, "reason": "not_declared"},
+        {"ok": False, "reason": "too_large"},
+        {"ok": False, "reason": "not_declared"},
+        {"ok": False, "reason": "not_declared"},
+        {"ok": False, "reason": "not_declared"},
+    ]
+    assert result["a"] == {
+        "trigger": "click",
+        "placement": "above",
+        "message": {"ts": "t", "id": "m"},
+    }
+    assert result["b"] == {"trigger": None, "placement": None, "message": None}
+    assert result["sides"] == ["below"]
+    assert result["sent"] == [
+        {
+            "type": "openPanelTab",
+            "invocation": 4,
+            "tab": "questions",
+            "payload": {"label": "[R4]", "at": "1970-01-01T00:00:00.000Z"},
+        },
+        {"type": "openPanelTab", "invocation": 4, "tab": "questions", "payload": None},
+        {
+            "type": "openSessionControl",
+            "invocation": 4,
+            "control": "questions",
+            "payload": {"label": "[Q4a]"},
+        },
+        {"type": "jump", "invocation": 4, "ts": "t", "id": "m"},
+        {"type": "jump", "invocation": 4, "ts": "t2"},
+    ]
+
+
+_STEP_DRIVER = r"""
+const deliver = (data) => (listeners.message || []).forEach((f) => f({ source: parent, data: { 'kirocrew-app-frame': 1, ...data } }));
+deliver({ type: 'init', capability: 'c' });
+for (let i = 0; i < 50 && !posted.some((m) => m.type === 'ready'); i++) await new Promise((r) => setTimeout(r, 10));
+const rect = { left: 0, top: 0, width: 1, height: 1 };
+deliver({ type: 'show', invocation: 3, text: '[A1]', rect, theme: 'light', sessionKey: 'dashboard:s', message: { ts: 't' } });
+const [a] = shows;
+const answers = [
+  a.card.step({ message: { ts: 't9', id: 'm9' }, text: '[A9]', line: '[A9] · 9 of 9' }),
+  a.card.step({ message: { ts: 't2' }, text: '[A2]', line: 7 }),
+  a.card.step({ message: { ts: 't3' }, text: '' }),
+  a.card.step({ text: '[A4]' }),
+  a.card.step({ message: { ts: 't5' }, text: 'x'.repeat(129) }),
+];
+const asked = posted.filter((m) => m.type === 'step');
+deliver({ type: 'stepped', request: asked[0].request, ok: true });
+deliver({ type: 'stepped', request: asked[1].request, ok: false, reason: 'not_pinned' });
+const results = await Promise.all(answers);
+deliver({ type: 'show', invocation: 4, text: '[A9]', rect, theme: 'light', trigger: 'step', sessionKey: 'dashboard:s', message: { ts: 't9', id: 'm9' } });
+console.log(JSON.stringify({
+  sent: asked.map(({ type, invocation, ts, id, text, line, request }) => ({ type, invocation, ts, id, text, line, request })),
+  results,
+  trigger: shows[1].trigger,
+}));
+"""
+
+
+def test_a_pinned_card_steps_to_another_label_and_hears_the_answer() -> None:
+    """``card.step`` posts one numbered ``step`` for this show, resolves with the
+    dashboard's ``stepped`` answer to that number, and refuses unsent a step with no
+    message or a label text that is empty or over 128 characters. The show it lands
+    on says ``trigger: 'step'``.
+
+    The dashboard checks the pin, the click and the chat (``linkPreviewFrames.ts``);
+    the frame only shapes what it sends.
+    """
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", _BOOTSTRAP_HARNESS + lp._BOOTSTRAP + _STEP_DRIVER],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=FALLBACK_TIMEOUT_SECS,
+        check=True,
+    )
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    assert result["sent"] == [
+        {
+            "type": "step",
+            "invocation": 3,
+            "ts": "t9",
+            "id": "m9",
+            "text": "[A9]",
+            "line": "[A9] · 9 of 9",
+            "request": 1,
+        },
+        {"type": "step", "invocation": 3, "ts": "t2", "text": "[A2]", "request": 2},
+    ]
+    assert result["results"] == [
+        {"ok": True},
+        {"ok": False, "reason": "not_pinned"},
+        {"ok": False, "reason": "not_found"},
+        {"ok": False, "reason": "not_found"},
+        {"ok": False, "reason": "not_found"},
+    ]
+    assert result["trigger"] == "step"
 
 
 def test_the_frame_embeds_the_installed_name_not_the_request_path(

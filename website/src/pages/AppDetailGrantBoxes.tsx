@@ -1,4 +1,4 @@
-import { EyeOff, Globe, KeyRound, Monitor, MessagesSquare, MousePointerClick, ShieldAlert, Webhook } from 'lucide-react'
+import { EyeOff, FileSymlink, Globe, KeyRound, Monitor, MessagesSquare, MousePointerClick, ShieldAlert, Webhook } from 'lucide-react'
 import { useState } from 'react'
 import { i18nT } from '../i18n/t'
 import { api } from '../api/client'
@@ -29,6 +29,40 @@ export function WorkerAutoApproveBox({ staged }: { staged: boolean }) {
       <div className="mt-1.5 text-[11px] text-muted">
         {i18nT('pages.appDetailPage.session_approval_manifest_key')}: <code>workerAutoApprove</code>
         {staged && <span className="ml-1 text-warn">· {i18nT('pages.appDetailPage.grant_not_approved')}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** `permissions.openFiles`, marked while an update holds it back. */
+export function OpenFilesBox({ staged }: { staged: boolean }) {
+  return (
+    <div className="rounded-md border border-border px-2.5 py-2" data-testid="open-files">
+      <div className="flex items-start gap-2 text-text">
+        <FileSymlink size={13} className="mt-[2px] shrink-0 text-muted" />
+        <span>{i18nT('pages.appDetailPage.open_files_desc')}</span>
+      </div>
+      <div className="mt-1.5 text-[11px] text-muted">
+        {i18nT('pages.appDetailPage.session_approval_manifest_key')}: <code>openFiles</code>
+        {staged && <span className="ml-1 text-warn">· {i18nT('pages.appDetailPage.grant_not_approved')}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** The reconsent line for a held-back `permissions.openFiles`. */
+export function OpenFilesStaged() {
+  return <div className="text-[13px]" data-testid="staged-open-files">{i18nT('pages.appDetailPage.grants_reconsent_open_files')}</div>
+}
+
+/** The reconsent lines for held-back session control inserts (`composerInsert`), by control id. */
+export function SessionControlInsertsStaged({ staged }: { staged: readonly string[] }) {
+  if (!staged.length) return null
+  return (
+    <div data-testid="staged-session-control-inserts">
+      <div className="text-[13px]">{i18nT('pages.appDetailPage.grants_reconsent_session_control_inserts')}</div>
+      <div className="flex flex-wrap gap-1 mt-1">
+        {staged.map(id => <code key={id} className="bg-bg-elevated border border-border px-1.5 py-0.5 rounded text-[11px] text-text">{id}</code>)}
       </div>
     </div>
   )

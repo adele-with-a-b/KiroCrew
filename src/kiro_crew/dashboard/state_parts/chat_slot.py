@@ -10,6 +10,8 @@ from kiro_crew._facade_bindings import own_methods
 from kiro_crew.approval_mode_policy import session_mode_permitted
 from kiro_crew.dashboard import deferred_steer
 from kiro_crew.dashboard import run_clock as _run_clock
+from kiro_crew.dashboard.chat_delivery_owner_steer import OwnerSteers
+from kiro_crew.dashboard.chat_delivery_owner_steer import durable_queue as owner_steer_durable_queue
 from kiro_crew.dashboard.chat_trust_restart import note_trust_changed
 from kiro_crew.dashboard.recovery_replays import RecoveryReplays
 from kiro_crew.dashboard.side_state import SideState
@@ -62,12 +64,14 @@ class _ChatSlot:
         "source_links_off",
         "_source_links_off_hydrated",
         "_closing",
+        "_close_held_queue",
         "_close_recorded",
         "credential_evidence",
         "segment_raw_text",
         "segment_shown_sha",
         "segment_removed",
         "segment_message_id",
+        "segment_reply_end",
         "key",
         "title",
         "backend",
@@ -123,6 +127,11 @@ class _ChatSlot:
         "_queue_persist_inflight",
         "_queue_persist_owed",
         "_last_enqueue_ts",
+        "_queued_at",
+        "_queued_as",
+        "_broadcast_replaced",
+        "_steered_at",
+        "_steer_unconfirmed_waits",
         "_approval_futures",
         "_approval_instances",
         "_approval_stopped",
@@ -160,6 +169,7 @@ class _ChatSlot:
         "_lineage_minted",
         "_reports_to_creator",
         "_work_aggregate",
+        "_awaiting_replies",
         "_revived_by",
         "_artifact",
         "_channel_folder_filed",
@@ -178,6 +188,7 @@ class _ChatSlot:
         "_telemetry_notice_shown",
         "_project_hook_files_notice_shown",
         "_session_notice_marks",
+        "_needs_you_set_aside",
         "_on_message",
         "_on_row",
         "_on_card_event",
@@ -202,6 +213,7 @@ class _ChatSlot:
         "_pending_discard_from_wake",
         "_pending_discard_drops_plan",
         "_pending_model_pick",
+        "_model_pick_dropped",
         "_deferred_model_switch_key",
         "_eager_spawn_task",
         "_eager_spawn_reported_resume",
@@ -355,6 +367,7 @@ class _ChatSlot:
         "_turn_in_flight_generation",
         "_turn_in_flight_prompt",
         "_restored_turn_marker",
+        "_restart_interruption_owed",
         "_active_turn_session_key",
         "_responsive",
         "_side",
@@ -378,12 +391,14 @@ class _ChatSlot:
         "_turn_channel_origin",
         "_turn_user_sent",
         "_turn_owner_sent",
+        "_turn_patrol_wake",
         "_turn_agent_started",
         "_turn_wrote_text",
         "_turn_row",
         "_steer_admissions",
         "_steer_decision_strips",
         "_steer_possibly_delivered",
+        "_steer_taken_unconfirmed",
         "_steer_rpc_in_flight",
         "_native_steer_in_flight",
         "_steer_retract",
@@ -400,11 +415,13 @@ class _ChatSlot:
         "_steer_attachment_meta",
         "_steer_act_now",
         "_steer_automation",
+        "_owner_steer_turn",
         "_wait_state",
         "_end_wait_request",
         "_end_wait_by",
         "_wait_last_ping",
         "_wait_steer_baseline",
+        "_wait_queue_baseline",
         "_wait_contested",
         "_question_pending",
         "_embed_question_polled_at",
@@ -511,6 +528,7 @@ class _ChatSlot:
     _lineage_minted: bool
     _reports_to_creator: bool
     _work_aggregate: dict[str, Any] | None
+    _awaiting_replies: dict[str, int]
     _revived_by: str
     _mcp_report: dict[str, Any] | None
     _mcp_report_session_id: str
@@ -531,12 +549,15 @@ class _ChatSlot:
     # Marks of the session-start spec notices this chat showed, oldest first
     # (``dashboard.session_notice_marks``); saved on the metadata line.
     _session_notice_marks: list[str]
+    # The reply ask the owner set aside ("Not now"), by row id; "" for none.
+    _needs_you_set_aside: str
     _pending_reset_history_key: str | None
     _pending_reset_clears_cwd: bool
     _pending_discard_conversation_key: str | None
     _pending_discard_from_wake: bool
     _pending_discard_drops_plan: bool
     _pending_model_pick: Any
+    _model_pick_dropped: dict[str, dict[str, str]]
     _deferred_model_switch_key: str
     _eager_spawn_task: asyncio.Task[None] | None
     _eager_spawn_reported_resume: bool
@@ -574,15 +595,20 @@ class _ChatSlot:
     # What a restore found in a marker that outlived its process, kept after the
     # marker itself is cleared (``slot_persistence.turn_marker``); None otherwise.
     _restored_turn_marker: dict[str, Any] | None
+    # The restore held back this chat's "interrupted" row for a kept turn
+    # (``slot_persistence.turn_marker``).
+    _restart_interruption_owed: bool
     _buffers: SlotBufferCoordinator
     _queue_repository: SlotQueueRepository
     _closing: int
+    _close_held_queue: bool
     _close_recorded: bool
     credential_evidence: CredentialEvidence
     segment_raw_text: str | None
     segment_shown_sha: Any  # a ``hashlib.sha256()`` object
     segment_removed: dict[str, str]
     segment_message_id: str
+    segment_reply_end: bool
     _task: asyncio.Task[Any] | None
     _turn_admission_reserved: bool
     _turn_generation: int
@@ -616,6 +642,11 @@ class _ChatSlot:
     _queue_persist_inflight: bool
     _queue_persist_owed: bool
     _last_enqueue_ts: str
+    _queued_at: dict[str, float]
+    _queued_as: dict[str, str]
+    _broadcast_replaced: dict[str, int]
+    _steered_at: dict[str, tuple[float, bool]]
+    _steer_unconfirmed_waits: dict[str, tuple[str, float]]
     _approval_futures: dict[str, asyncio.Future[str]]
     _approval_instances: dict[str, tuple[asyncio.Future[str], str]]
     _approval_stopped: set[str]
@@ -773,6 +804,7 @@ class _ChatSlot:
     _turn_channel_origin: bool
     _turn_user_sent: bool
     _turn_owner_sent: bool
+    _turn_patrol_wake: bool
     #: The turn running now is one the agent started on its own between prompts
     #: (``chat_turn.agent_started``); its assistant rows carry ``meta.origin``.
     _turn_agent_started: bool
@@ -785,6 +817,9 @@ class _ChatSlot:
     _steer_admissions: dict[str, dict]
     _steer_decision_strips: dict[str, dict]
     _steer_possibly_delivered: set[str]
+    #: Pending steers the ending turn's agent took in without confirming them
+    #: (``steers_taken_unconfirmed``); read and emptied by the teardown requeue.
+    _steer_taken_unconfirmed: set[str]
     _steer_rpc_in_flight: set[str]
     #: Native-card ids with a /question/steer delivery in flight (handlers/slot_question).
     #: A SEPARATE set, never on the card's pending record, so a steer claim is never
@@ -813,11 +848,15 @@ class _ChatSlot:
     _steer_attachment_meta: dict[str, dict[str, Any]]
     _steer_act_now: set[str]
     _steer_automation: dict[str, dict]
+    #: The running turn's owner steers taken without the owner's rights
+    #: (:mod:`kiro_crew.dashboard.chat_delivery_owner_steer`).
+    _owner_steer_turn: OwnerSteers
     _wait_state: dict | None
     _end_wait_request: str | None
     _end_wait_by: str
     _wait_last_ping: float
     _wait_steer_baseline: float
+    _wait_queue_baseline: frozenset[str]
     _wait_contested: bool
 
     # Initialised by state_parts/slot_transcript.py.
@@ -1143,14 +1182,15 @@ class _ChatSlot:
 
     def durable_source(self) -> list[dict[str, Any]]:
         """The list the durable queue writer persists from: the held peer steers
-        (``deferred_steer.saved_queue_entries``), then ``_queue``.
+        (``deferred_steer.saved_queue_entries``), then ``_queue`` with the owner's
+        owed steers among it (:func:`owner_steer_durable_queue`).
 
         Every check that judges whether a queued prompt is kept
         (``warn_if_not_durable``, ``refused_durable_ids``) reads this rather than
         ``_queue`` alone, so a prompt the held steers push past the count cap or
         the byte budget is reported and marked as one the queue pushes out is.
         """
-        return deferred_steer.saved_queue_entries(self) + self._queue
+        return deferred_steer.saved_queue_entries(self) + owner_steer_durable_queue(self)
 
     def durable_queue_entries(self) -> list[dict[str, Any]]:
         """The queued user prompts a metadata writer may persist right now.

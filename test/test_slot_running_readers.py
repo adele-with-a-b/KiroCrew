@@ -162,6 +162,12 @@ def test_running_and_turn_running_slot_readers_are_enumerated() -> None:
                 # the create's awaits keeps it.
                 ("chat_api/slot_create.py", "_retract_failed_newborn"),
                 ("chat_api/slot_create.py", "api_chat_slot_create"),
+                # A worker whose slot a send has reserved is not idle: that send
+                # starts its next turn, so its conductor is not woken for it.
+                ("slot_retention.py", "worker_idle_since"),
+                # The keeper adopt pass leaves a kept chat to a start that has
+                # reserved its slot: that start adopts the keeper, or ends it.
+                ("chat_keeper_adopt.py", "_left_to_another_start"),
                 ("handlers/members_thread_turns.py", "_turn_busy"),
                 ("handlers/members_thread_turns.py", "_turn_ends_within"),
                 # The agent route's transaction; the in-turn /agent command shares it.
@@ -170,6 +176,12 @@ def test_running_and_turn_running_slot_readers_are_enumerated() -> None:
                 # The idle Run now dispatch split out of the route above, shared
                 # with session_run_queued, re-reading the same state under the lock.
                 ("chat_api/turn_stop.py", "_dispatch_run_now_idle"),
+                # Send now's idle start, shared with Send all held: it refuses a
+                # slot a turn has reserved under the dispatch lock.
+                ("chat_api/turn_stop.py", "start_queued_card"),
+                # Send all held starts the drain itself only on an unreserved
+                # slot; a reserved one sends the marked cards at the turn's end.
+                ("queue_send_held.py", "api_chat_slot_queue_send_held"),
                 # "Run this next" starts the chosen restored card itself only on
                 # an unreserved slot; a reserved one drains it at the turn's end.
                 ("chat_api/turn_stop.py", "_start_chosen_restored_card"),
@@ -270,6 +282,8 @@ def test_running_and_turn_running_slot_readers_are_enumerated() -> None:
                 ("session_deliver.py", "deliver"),
                 # A peer's steer needs a running turn to cut into.
                 ("session_deliver.py", "_deliver_peer"),
+                # A steer waits for a starting turn only while that turn still runs.
+                ("session_deliver.py", "_steer_once_the_turn_has_a_prompt"),
                 ("session_control_parts/session_create.py", "create_session"),
                 # The queue verb reports liveness beside the listing, for the
                 # same reason.

@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew.dashboard import peer_note_receipts, queue_age
 from kiro_crew.dashboard.channel_prompt import PROMPT_ON_CHANNEL_META_KEY
 from kiro_crew.dashboard.chat_paste_meta import PASTES_META_KEY
 from kiro_crew.tracing import steps as trace_steps
@@ -143,13 +144,182 @@ RESTORED_SEND_CHOSEN_KEY = "_restored_send_chosen"
 #: drain's attempt ends (:func:`_release_boot_acceptance`).
 RESTORED_BOOT_ACCEPTED_KEY = "_restored_boot_accepted"
 
+#: Marks a restored card of the owner's that a limit stopped at the drain
+#: (``steer_queue._keep_restored_held``). No drain picks or judges it again, the
+#: startup drain's accepted ids included, so it runs only once a person's Send all
+#: or Send now clears the mark. Process-local like the keys above.
+RESTORED_HELD_AGAIN_KEY = "_restored_held_again"
+
+#: Marks a card :func:`put_owner_entries_first` kept among the owner's entries
+#: while its editor was open. The hold can end while a turn still runs, and nothing
+#: moves the card then, so :func:`after_owner_front` still steps over it and a
+#: put-back lands behind the owner's entries. Process-local like the keys above.
+OWNER_FRONT_KEPT_KEY = "_owner_front_kept"
+
+
+def is_owner_queue_entry(item: Any) -> bool:
+    """Whether *item* is the owner's own words: the owner typed it on the
+    dashboard, not through a channel, and no app, cron or crew actor sent it.
+
+    Read from the marks only the queue's producers set (a restored entry has
+    none), so no text or code a caller names can make an entry the owner's.
+    """
+    if not isinstance(item, dict):
+        return False
+    return (
+        item.get("_directive_owner_origin") is True
+        and item.get("_directive_user_origin") is True
+        and not item.get("_directive_channel_origin")
+        # "turnActor": `chat_delivery.TURN_ACTOR_META_KEY`, stamped for an app,
+        # a cron or a crew send; a person's own carries none, or `user`.
+        and (item.get("meta") or {}).get("turnActor") in (None, "", "user")
+    )
+
+
+def _front_parts(queue: list[dict[str, Any]]) -> tuple[int, Callable[[Any], bool]]:
+    """The runner's leading retries, and a test for a sub-agent completion.
+
+    A retry finishes a turn that already ran, so nothing goes ahead of it: a
+    recovery entry, or a failed agent run's entries put back as its retry
+    (``AGENT_RUN_RETRY_KEY``). A child's result and a person's message drain in
+    arrival order (the sub-agent hold, ``queue_drain.hold_users``), so a
+    completion that came before the owner's first entry stays ahead of the owner's
+    entries."""
+    # Local: chat_utils_injected_rows imports this module at load.
+    from kiro_crew.dashboard.chat_utils_injected_rows import (
+        AGENT_RUN_RETRY_KEY,
+        SUBAGENT_COMPLETION_KIND,
+        is_synthetic_recovery_item,
+    )
+
+    lead = 0
+    while lead < len(queue) and (
+        is_synthetic_recovery_item(queue[lead]) or queue[lead].get(AGENT_RUN_RETRY_KEY)
+    ):
+        lead += 1
+    return (
+        lead,
+        lambda item: isinstance(item, dict) and item.get("kind") == SUBAGENT_COMPLETION_KIND,
+    )
+
+
+def after_owner_front(queue: list[dict[str, Any]]) -> int:
+    """The index just past the queue's front: the runner's retries that lead
+    it, then the completions and owner's entries that follow them. Text no
+    person sent and put back at the head goes here, so it never runs ahead of
+    the owner.
+
+    A card whose editor is open (``queue_edit_hold``) with one of his entries
+    behind it in that run is inside his front (:func:`put_owner_entries_first`
+    leaves it there), so it is stepped over too; one with none of his behind it
+    ends the front. A card that front kept stays inside it once its hold ends
+    (:data:`OWNER_FRONT_KEPT_KEY`): it has not moved, so neither does the point."""
+    # Local: queue_edit_hold's imports load this module.
+    from kiro_crew.dashboard.queue_edit_hold import edit_held
+
+    index, completion = _front_parts(queue)
+    end = index
+    while index < len(queue) and (
+        completion(queue[index])
+        or is_owner_queue_entry(queue[index])
+        or edit_held(queue[index])
+        or queue[index].get(OWNER_FRONT_KEPT_KEY) is True
+    ):
+        item = queue[index]
+        index += 1
+        # A held card counts only once an owner entry behind it does, and a
+        # completion behind a held card counts with that owner entry.
+        if is_owner_queue_entry(item) or (completion(item) and end == index - 1):
+            end = index
+    return end
+
+
+def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
+    """Move every owner entry to the front, in its order, behind only the
+    runner's leading retries and the sub-agent completions queued before his
+    first entry; every other entry keeps its order behind them. Return whether
+    the order changed, so the caller tells open tabs.
+
+    The one hop over another row: a completion that arrived before him moves up
+    with him, past the rows he passes, so it still runs before him. A card whose
+    editor is open (``queue_edit_hold``) is never passed either: one queued before
+    his last entry moves up with his entries, in its place among them."""
+    # Local: queue_edit_hold's imports load this module.
+    from kiro_crew.dashboard.queue_edit_hold import edit_held
+
+    lead, completion = _front_parts(queue)
+    rest = queue[lead:]
+    mine = [i for i, item in enumerate(rest) if is_owner_queue_entry(item)]
+    if not mine:
+        return False
+    ahead = [item for item in rest[: mine[0]] if completion(item)]
+    owners = [
+        item
+        for i, item in enumerate(rest)
+        if is_owner_queue_entry(item)
+        or (i < mine[-1] and edit_held(item) and not any(item is a for a in ahead))
+    ]
+    # A card kept among the owner's entries is marked so the put-back point
+    # still steps over it once its hold ends; one sorted behind them loses it.
+    for item in rest:
+        if not is_owner_queue_entry(item) and any(item is o for o in owners):
+            item[OWNER_FRONT_KEPT_KEY] = True
+        else:
+            item.pop(OWNER_FRONT_KEPT_KEY, None)
+    others = [item for item in rest if not any(item is a for a in ahead + owners)]
+    if all(a is b for a, b in zip(rest, ahead + owners + others)):
+        return False
+    queue[lead:] = ahead + owners + others
+    return True
+
+
+def owner_front_order(queue: list[dict[str, Any]], queue_id: str) -> list[str] | None:
+    """When the entry *queue_id* is the owner's, put his entries first
+    (:func:`put_owner_entries_first`). Return the queue's new order when it
+    changed, for :func:`broadcast_queue_order`; else None.
+
+    Called by every path that queues his send: whatever queued it (a refused
+    steer, his Queue pick, a hold on an idle slot), it runs next."""
+    entry = next((item for item in queue if item.get("id") == queue_id), None)
+    if not is_owner_queue_entry(entry) or not put_owner_entries_first(queue):
+        return None
+    return [item["id"] for item in queue]
+
+
+def broadcast_queue_order(state: Any, slot: Any, order: list[str]) -> None:
+    """Re-seat the queued rows in *order* and send open tabs one
+    ``queue_reorder`` frame. A tab draws a pushed card last, so a server-side
+    move it is not told about leaves the tab's order wrong, and a drag from it
+    could put the entry back."""
+    # Local: chat_utils_injected_rows imports this module at load.
+    from kiro_crew.dashboard.chat_utils_injected_rows import _reorder_queued_rows
+
+    _reorder_queued_rows(slot.messages, order)
+    slot.invalidate_source_links()
+    try:
+        state.broadcast_ws("queue_reorder", {"slot": slot.key, "order": order})
+    except Exception:
+        logger.warning("queue_reorder broadcast failed (slot %s)", slot.key, exc_info=True)
+
+
+def restored_card_waits(item: Any) -> bool:
+    """Whether *item* is a restored card no send has let go: nobody chose it, or a
+    limit held it again after a choice (``RESTORED_HELD_AGAIN_KEY``). No drain
+    runs it, so no reader counts it as work coming or as a person's follow-up."""
+    return (
+        isinstance(item, dict)
+        and bool(item.get(RESTORED_QUEUE_KEY))
+        and (not item.get(RESTORED_SEND_CHOSEN_KEY) or bool(item.get(RESTORED_HELD_AGAIN_KEY)))
+    )
+
 
 def is_held_queue_entry(item: dict[str, Any]) -> bool:
-    """Whether *item* waits for a person: a restored card nobody chose, and not a
-    parked send the startup drain accepted. The slot frame's ``queue_held_depth``
-    and the session status count these as no work coming."""
-    return bool(item.get(RESTORED_QUEUE_KEY)) and not (
-        item.get(RESTORED_SEND_CHOSEN_KEY) or item.get(RESTORED_BOOT_ACCEPTED_KEY)
+    """Whether *item* waits for a person: a restored card no send has let go
+    (:func:`restored_card_waits`), and not a parked send the startup drain
+    accepted. The slot frame's ``queue_held_depth`` and the session status count
+    these as no work coming."""
+    return restored_card_waits(item) and (
+        bool(item.get(RESTORED_HELD_AGAIN_KEY)) or not item.get(RESTORED_BOOT_ACCEPTED_KEY)
     )
 
 
@@ -244,7 +414,9 @@ def _is_durable_queue_entry(item: Any) -> bool:
     return True
 
 
-def durable_queue_entries(queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def durable_queue_entries(
+    queue: list[dict[str, Any]], *, restored_links: bool = False
+) -> list[dict[str, Any]]:
     """The json-safe copies of *queue* a metadata writer may persist.
 
     Copies rather than aliases, so a later in-memory mutation cannot rewrite a
@@ -263,7 +435,14 @@ def durable_queue_entries(queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
     from here (see :func:`count_durable_candidates`). This runs on every flush
     tick through ``queue_persist_pending`` and inside a retried snapshot, so a
     warning here would repeat for as long as the queue stayed over the cap.
+
+    A restored card is written without its parked-work link: the link lets the
+    start that restored it resume the send (``_drain_restored_parked_work``) and
+    no start after it, whether admission was on at that start or not.
+    *restored_links* keeps it: the line as the restore read it, for its stamp.
     """
+    from kiro_crew.shared_crew.admission_entry import QUEUED_WORK_META_KEY
+
     out: list[dict[str, Any]] = []
     budget = MAX_DURABLE_QUEUE_BYTES
     for item in queue:
@@ -292,6 +471,8 @@ def durable_queue_entries(queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
         entry_id = entry.get("id")
         if not isinstance(entry_id, str) or not entry_id:
             continue
+        if item.get(RESTORED_QUEUE_KEY) and not restored_links and "meta" in entry:
+            entry["meta"].pop(QUEUED_WORK_META_KEY, None)
         # The source channel rides along as a restriction (SOURCE_CHANNELS_KEY).
         channels = source_channels_of(item)
         if channels:
@@ -624,11 +805,41 @@ def sanitize_restored_queue(raw: object) -> list[dict[str, Any]]:
 
 
 async def drain_restored_parked_sends(state: Any) -> None:
+    """After slot restore: resume accepted parked sends, then proven peer notes.
+
+    The peer notes go second, after admission has reconciled and owed notes have
+    landed, so a note never takes the boot turn of an accepted parked card on the
+    same slot; a proven note behind a turn that card started runs at its end. It
+    runs whether or not admission is on, and whatever the first pass did.
+    """
+    failure: Exception | None = None
+    try:
+        await _drain_restored_parked_work(state)
+    except Exception as exc:  # a cancellation is not caught: nothing runs after it
+        failure = exc
+    try:
+        await peer_note_receipts.deliver_restored(state)
+    except Exception:
+        logger.warning("restored peer notes could not be delivered", exc_info=True)
+    if failure is not None:
+        raise failure
+
+
+async def _drain_restored_parked_work(state: Any) -> None:
     """Resume accepted parked sends after slot restore, through the ordinary drain.
 
     Ordinary restored cards still wait for a person. A durable parked work row
     proves this card was accepted for dispatch; it grants no authority to its
     restored metadata. The drain revalidates containment and admits it afresh.
+
+    The row proves that for one start only: the one whose own reconciliation
+    ended it as never started (``host_hooks.restart_unstarted``). The drain never
+    touches the row again, so at any later start it reads the same whether its
+    card was sent, held again or never started, and the queue line may still
+    list a card that went. Such a card is not accepted: it waits for a person's
+    press, with its words. A row a person's stop ended is still accepted, because
+    the drain removes that card instead of sending it. A start that finds
+    admission off resumes nothing, also when admission comes on later in it.
     """
     from kiro_crew.dashboard.chat_runner import _drain_parked_queues
     from kiro_crew.dashboard.chat_utils import effective_session_key
@@ -638,11 +849,14 @@ async def drain_restored_parked_sends(state: Any) -> None:
 
     service = admission_gate.installed_service()
     if service is None or not service.enabled:
+        if service is not None:
+            host_hooks.close_restart_unstarted(state)
         return
     await service.ensure_ready()
     await host_hooks.deliver_owed_notes(state)
+    unstarted = host_hooks.restart_unstarted(state)
     accepted: dict[str, frozenset[str]] = {}
-    marked: list[dict[str, Any]] = []
+    marked: list[tuple[dict[str, Any], str]] = []
     for slot in list(state._slots.values()):
         queue_ids: set[str] = set()
         for entry in list(slot._queue):
@@ -656,16 +870,21 @@ async def drain_restored_parked_sends(state: Any) -> None:
                     and work.extra.get(admission_gate.PARKED_KEY)
                     and work.runtime is None
                     and work.state is OperationState.CANCELLED
-                    and work.reason in (None, ReasonCode.CANCELLED_BY_USER)
+                    and (
+                        work.reason is ReasonCode.CANCELLED_BY_USER
+                        or (work.reason is None and work_id in unstarted)
+                    )
                 ):
                     queue_ids.add(entry["id"])
-                    marked.append(entry)
+                    marked.append((entry, work_id))
                     break
         if queue_ids:
             accepted[slot.key] = frozenset(queue_ids)
     # Marked once the scan is done: a store read that raises part-way leaves no mark behind.
-    for entry in marked:
+    # The proof is spent with the mark, so no later scan of this start accepts the card again.
+    for entry, work_id in marked:
         entry[RESTORED_BOOT_ACCEPTED_KEY] = True
+        unstarted.discard(work_id)
     from kiro_crew.dashboard.chat_runner import _RESTORED_DRAIN_IDS
     from kiro_crew.memory_startup import memory_startup_preparing
 
@@ -933,8 +1152,11 @@ class SlotQueueRepository:
             item[SOURCE_CHANNELS_KEY] = _named_channels(source_channels)
         owner._queue.append(item)
         owner._note_enqueue()
+        # A ``session_send`` note gets its receipt here, so a restart can prove it.
+        peer_note_receipts.note_appended(owner, item)
         # Its queue wait starts now, timed beside the entry for the reason note_enqueue gives.
         trace_steps.note_queued(queue_id)
+        queue_age.note_queued(owner, queue_id)
         return queue_id
 
     def note_enqueue(self, owner: Any) -> None:
@@ -988,11 +1210,18 @@ class SlotQueueRepository:
             item[SOURCE_CHANNELS_KEY] = _named_channels(source_channels)
         owner._queue.insert(index, item)
         owner._note_enqueue()
+        # A peer's note put back unread gets the receipt an append gives, so a
+        # restart can prove it; one marked possibly delivered gets none.
+        peer_note_receipts.note_requeued(owner, item)
+        queue_age.note_queued(owner, queue_id)
         return queue_id
 
     def queue_pop(self, owner: Any, index: int = 0) -> dict[str, Any]:
         """Remove and return the exact entry at *index*."""
-        return owner._queue.pop(index)
+        item = owner._queue.pop(index)
+        # Before the caller runs it: a note that left its queue is not proven again.
+        peer_note_receipts.forget_entries((item,))
+        return item
 
     def note_pending_subagent_delivery(
         self,
@@ -1036,6 +1265,7 @@ class SlotQueueRepository:
         for index, item in enumerate(owner._queue):
             if item["id"] == queue_id:
                 del owner._queue[index]
+                peer_note_receipts.forget_entries((item,))
                 return item["content"]
         return None
 
@@ -1127,6 +1357,8 @@ class SlotQueueRepository:
                 # They are typed, too, so their mentions expand.
                 item["meta"].pop(EXPANSIONS_OFF_META_KEY, None)
             item["edit_rev"] = int(item.get("edit_rev") or 0) + 1
+            # Nor is the peer's receipt theirs: an edited note waits after a restart.
+            peer_note_receipts.forget_entries((item,))
             if directive_user_origin:
                 item["_directive_user_origin"] = True
             else:

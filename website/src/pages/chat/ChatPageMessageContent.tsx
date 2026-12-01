@@ -134,6 +134,9 @@ export type UserContentRenderOpts = {
    *  it, to refuse a slot minted after the text naming it; absent, no short name
    *  resolves here (the full key still does). */
   messageTs?: string
+  /** The local slot these rows belong to, for a link-preview app approved for
+   *  `sessionKey` (MarkdownRenderer's `previewSlot`). */
+  previewSlot?: string
 }
 
 /** renderFileSegment's own two knobs live on a private extension, not on the
@@ -497,7 +500,9 @@ function FileAttachmentCard({ fullPath, label, onFileOpen }: { fullPath: string;
  *  Files referenced inline stay inline chips; the rest become block cards.
  *  Images keep their inline `![image](path)` markdown and are excluded here. */
 function renderFileSegment(opts: FileSegmentOpts) {
-  const { content, meta, onFileOpen, keyBase = 'seg', dirMap, onFolderOpen, onArtifactOpen, linkPreviews, onSessionOpen, sessions, activeSession, messageTs } = opts
+  const { content, meta, onFileOpen, keyBase = 'seg', dirMap, onFolderOpen, onArtifactOpen, linkPreviews, onSessionOpen, sessions, activeSession, messageTs, previewSlot } = opts
+  // The row's own id, for the same link-preview app (`MarkdownRenderer`'s `previewMid`).
+  const previewMid = typeof meta?.mid === 'string' ? meta.mid : undefined
   const parsedFiles = parseFiles(content, meta)
   const dirKeys = dirMap ? [...dirMap.keys()].filter(k => tokenPresent(content, k)).slice(0, 20) : []
 
@@ -517,7 +522,7 @@ function renderFileSegment(opts: FileSegmentOpts) {
   // inline-widget seam; a folder-referencing prompt with block markdown is
   // the uncommon combination.
   if (!parsedFiles.length && !dirKeys.length) {
-    return <MarkdownRenderer content={content} softBreaks compactImages linkPreviews={linkPreviews} textPreviews onArtifactOpen={onArtifactOpen} onSessionOpen={onSessionOpen} sessions={sessions} activeSession={activeSession} messageTs={messageTs} />
+    return <MarkdownRenderer content={content} softBreaks compactImages linkPreviews={linkPreviews} textPreviews onArtifactOpen={onArtifactOpen} onSessionOpen={onSessionOpen} sessions={sessions} activeSession={activeSession} messageTs={messageTs} previewSlot={previewSlot} previewMid={previewMid} />
   }
 
   // Pass the ORIGINAL ordered list (images included) so [attached_file N] token
@@ -581,7 +586,7 @@ function renderFileSegment(opts: FileSegmentOpts) {
   // then the cards.
   if (!mentionMap.size && !dirKeys.length) {
     const caption = display.trim()
-    return <>{caption ? <MarkdownRenderer key={`${keyBase}-cap`} content={caption} softBreaks compactImages linkPreviews={linkPreviews} textPreviews onArtifactOpen={onArtifactOpen} onSessionOpen={onSessionOpen} sessions={sessions} activeSession={activeSession} messageTs={messageTs} /> : null}{cards}</>
+    return <>{caption ? <MarkdownRenderer key={`${keyBase}-cap`} content={caption} softBreaks compactImages linkPreviews={linkPreviews} textPreviews onArtifactOpen={onArtifactOpen} onSessionOpen={onSessionOpen} sessions={sessions} activeSession={activeSession} messageTs={messageTs} previewSlot={previewSlot} previewMid={previewMid} /> : null}{cards}</>
   }
 
   // Inline-mention path: render the split computed above.

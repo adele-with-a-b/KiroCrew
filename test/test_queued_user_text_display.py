@@ -41,6 +41,8 @@ def _steer_capable_slot(state, key: str = "test"):
     task = MagicMock()
     task.done.return_value = False
     slot.task = task
+    # The owner's own turn: their steer's row carries no ``steerWithoutOwnerRights``.
+    slot._turn_user_sent = slot._turn_owner_sent = True
     client = MagicMock()
     client.supports_steer = True
     client.steer = AsyncMock(return_value=True)

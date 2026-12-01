@@ -1,9 +1,10 @@
 """The ``contributes`` block: rows an app adds to surfaces the host renders.
 
-Session controls in the composer, Command Bar commands and the one argument a command
-may collect, chat side-panel tabs, file-menu rows, link previews, message actions,
-link opening, composer actions and selection actions, plus ``Contributes``, which holds
-them. Every contribution is declarative data the host interprets -- no app code crosses
+Command Bar commands and the one argument a command may collect, chat side-panel tabs,
+file-menu rows, link previews, message actions, link opening, composer actions and
+selection actions, plus ``Contributes``, which holds them (and the composer's session
+controls :mod:`kiro_crew.apps.manifest_session_controls` owns, and the top-bar status
+items :mod:`kiro_crew.apps.manifest_status_items` owns). Every contribution is declarative data the host interprets -- no app code crosses
 into a host surface -- and the dashboard reader mirrors the caps and grammars it relies on
 (``contributedCommands.ts``, ``panelTabRegistry.ts``, ``fileMenuContributions.tsx``), so
 a change to a mirrored one is a change to both sides.
@@ -23,97 +24,37 @@ from kiro_crew.apps.app_hosts import host_list_errors, normalize_host
 from kiro_crew.apps.manifest_memory_providers import MemoryProvidersConfig
 from kiro_crew.apps.manifest_session_create import SessionCreateItemsConfig
 
-#: Hard cap on session controls per app. A control here renders inside the
-#: composer, on the path of every turn — an app must not be able to crowd the
-#: bar out. Apps needing more configuration have a page for it.
-MAX_SESSION_CONTROLS_PER_APP = 2
-
-#: Control ids are kebab-case like app names: they appear in a React key, in
-#: per-control persistence, and potentially in a URL, so the charset is bounded.
-_SESSION_CONTROL_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-
-#: A status route is a path *within* the app's own backend, so it is deliberately
-#: not a URL: no scheme, no host, no query. The dashboard appends the session
-#: identity itself, which stops an app from pointing the poll at another origin.
-_SESSION_CONTROL_STATUS_PATH_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,63}$")
-
-
-def _normalize_status_path(raw: Any) -> str:
-    """Normalize a declared ``statusPath`` without laundering a cross-origin URL.
-
-    A single leading slash is a harmless way to write a relative route, so it is
-    stripped. A ``//`` prefix is not: that is a protocol-relative URL naming
-    another host, and stripping its slashes would turn ``//evilhost/x`` into
-    ``evilhost/x`` — which satisfies the route allowlist and reads like an
-    ordinary relative path. Such a value is returned unchanged so that
-    validation refuses it and the install fails with the real reason, rather
-    than silently accepting a rewritten one.
-
-    A host containing a dot happened to be refused anyway, because ``.`` is
-    outside the allowlist. A dotless one was not, which is why the guard has to
-    be explicit rather than incidental.
-    """
-    text = str(raw)
-    if text.startswith("//"):
-        return text
-    return text.lstrip("/")
-
-
-@dataclass
-class SessionControlContribution:
-    """A compact control an app contributes to the session (composer) bar.
-
-    The slot exists because per-session app configuration has nowhere else to
-    live: without it an app contributes a sidebar page and nothing else, so a
-    setting scoped to "this chat" has to be set on a separate page against an
-    opaque session key the app cannot even discover.
-
-    Rendered by the dashboard as a lazily-imported ESM module, exactly like a
-    page, so the existing import map (react, the app SDK) and the single-React
-    guarantee apply unchanged. The component is handed the active session's
-    identity as props — that is the whole point of the slot.
-
-    ``statusPath`` is optional and lets the chip carry state *before* it is
-    opened. Without it a control can only report anything once its module is
-    lazily imported, which is on first click — so a per-session setting looks
-    unset until you go looking for it. The dashboard GETs
-    ``<the app's own route base>/<statusPath>?session_key=…`` and reads
-    ``{state, tooltip}``, where state is ``ok`` | ``warn`` | ``none``.
-
-    That base depends on how the app serves its backend, because the two are
-    mounted at different prefixes: an app with in-gateway hook routes answers
-    under ``/api/apps/<app>/``, while an app running its own backend PROCESS is
-    reverse-proxied at ``/apps/<app>/api/``. The dashboard picks the prefix from
-    the manifest rather than trusting a declared one, so a control does not have
-    to know which it is.
-    """
-
-    id: str = ""  # stable per-app identifier, e.g. "env-picker"
-    entryPoint: str = ""  # ESM bundle path relative to ui/  # noqa: N815
-    label: str = ""  # accessible name; also the tooltip
-    icon: str = ""  # lucide icon name
-    statusPath: str = ""  # optional backend route reporting per-session chip state  # noqa: N815
-
-    def to_dict(self) -> dict[str, Any]:
-        d: dict[str, Any] = {"id": self.id, "entryPoint": self.entryPoint}
-        if self.label:
-            d["label"] = self.label
-        if self.icon:
-            d["icon"] = self.icon
-        if self.statusPath:
-            d["statusPath"] = self.statusPath
-        return d
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> SessionControlContribution:
-        return cls(
-            id=str(data.get("id", "")),
-            entryPoint=str(data.get("entryPoint", "")),  # noqa: N815
-            label=str(data.get("label", "")),
-            icon=str(data.get("icon", "")),
-            statusPath=_normalize_status_path(data.get("statusPath", "")),  # noqa: N815
-        )
-
+# Re-exported under the session-control names `manifest.py` and the
+# session-control tests import from this module.
+from kiro_crew.apps.manifest_route_grammar import (  # noqa: F401
+    APP_ITEM_ID_RE as _SESSION_CONTROL_ID_RE,
+)
+from kiro_crew.apps.manifest_route_grammar import (  # noqa: F401
+    APP_STATUS_PATH_RE as _SESSION_CONTROL_STATUS_PATH_RE,
+)
+from kiro_crew.apps.manifest_route_grammar import (  # noqa: F401
+    normalize_status_path as _normalize_status_path,
+)
+from kiro_crew.apps.manifest_session_controls import (  # noqa: F401
+    _KEY_MODIFIERS,
+    _KEY_NAMED,
+    _KEY_PUNCT,
+    MAX_SESSION_CONTROL_KEYS,
+    MAX_SESSION_CONTROLS_PER_APP,
+    SESSION_CONTROL_DEFAULT_WIDTH,
+    SESSION_CONTROL_KEY_ARG_MAX_BYTES,
+    SESSION_CONTROL_MAX_WIDTH,
+    SessionControlContribution,
+    SessionControlKey,
+    _session_control_width,
+    session_control_dock_errors,
+    session_control_key_default_error,
+)
+from kiro_crew.apps.manifest_status_items import (
+    StatusItemContribution,
+    parse_status_items,
+    status_item_errors,
+)
 
 # A contributed command's id keys the Command Bar row and its usage record, so the
 # grammar is the same narrow kebab slug the overlay registry uses -- no dots, no
@@ -662,7 +603,10 @@ MAX_LINK_PREVIEW_TEXT_PATTERNS = 16
 MAX_LINK_PREVIEW_TEXT_PATTERN_LEN = 200
 #: JavaScript regex flags an entry may carry; `g` is implied. No repeats.
 _TEXT_PATTERN_FLAGS_RE = re.compile(r"^(?!.*(.).*\1)[giu]*$")
-_TEXT_PATTERN_KEYS = frozenset({"pattern", "flags", "id", "defaultOff"})
+_TEXT_PATTERN_KEYS = frozenset({"pattern", "flags", "id", "defaultOff", "tone"})
+#: The colours a text pattern's span may take: theme tokens, never an app's own CSS.
+#: Mirrors `TEXT_PATTERN_TONES` in `website/src/linkPreview/textPatterns.ts`.
+TEXT_PATTERN_TONES = ("accent", "info", "ok", "warn", "danger", "muted")
 
 
 @dataclass
@@ -691,9 +635,10 @@ class LinkPreviewConfig:
     bad_hosts: bool = False
     # Optional: plain text in chat messages that also opens a card, as
     # ``{"pattern": <JS regex source>, "flags"?: "giu" subset, "id"?: <slug>,
-    # "defaultOff"?: bool}``. The host wraps each match in a hoverable span (never
-    # a link) and, on hover, hands the provider the matched text. ``id`` is what the
-    # app's module names when it switches patterns off (``ctx.setTextPatternsOff``).
+    # "defaultOff"?: bool, "tone"?: one of TEXT_PATTERN_TONES}``. The host wraps each
+    # match in a hoverable span (never a link) and, on hover, hands the provider the
+    # matched text. ``id`` is what the app's module names when it switches patterns off
+    # (``ctx.setTextPatternsOff``); ``tone`` colours the span with that theme token.
     textPatterns: list[dict[str, Any]] = field(default_factory=list)  # noqa: N815
     #: ``textPatterns`` present but not a list, or an entry that was not an object
     #: of two strings. Not serialized.
@@ -703,6 +648,19 @@ class LinkPreviewConfig:
     fullUrl: bool = False  # noqa: N815
     #: ``fullUrl`` present but not a boolean. Not serialized.
     bad_full_url: bool = False
+    # Optional: tell the module which chat the hovered link or text sits in
+    # (``show({ sessionKey })``). Off by default: which conversations a person has
+    # open is theirs, so knowing it is a grant like ``fullUrl``.
+    sessionKey: bool = False  # noqa: N815
+    #: ``sessionKey`` present but not a boolean. Not serialized.
+    bad_session_key: bool = False
+    # Optional: a pinned card may put its chat into the answering mode
+    # (``card.answering``): Crew draws an answer line and holds the keys, and the
+    # person's Shift+Enter sends the text the card handed over as their message.
+    # Needs ``sessionKey``; a grant of its own (``link_preview_answering_grants``).
+    answering: bool = False
+    #: ``answering`` present but not a boolean. Not serialized.
+    bad_answering: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {}
@@ -718,6 +676,10 @@ class LinkPreviewConfig:
             d["textPatterns"] = [dict(p) for p in self.textPatterns]
         if self.fullUrl:
             d["fullUrl"] = True
+        if self.sessionKey:
+            d["sessionKey"] = True
+        if self.answering:
+            d["answering"] = True
         return d
 
     @classmethod
@@ -731,7 +693,7 @@ class LinkPreviewConfig:
                 isinstance(p, dict)
                 and "pattern" in p
                 and set(p) <= _TEXT_PATTERN_KEYS
-                and all(isinstance(p[k], str) for k in ("pattern", "flags", "id") if k in p)
+                and all(isinstance(p[k], str) for k in ("pattern", "flags", "id", "tone") if k in p)
                 and isinstance(p.get("defaultOff", False), bool)
             ):
                 patterns.append({k: p[k] for k in sorted(p)})
@@ -753,6 +715,10 @@ class LinkPreviewConfig:
             bad_text_patterns=bad_patterns,
             fullUrl=data.get("fullUrl") is True,
             bad_full_url="fullUrl" in data and not isinstance(data.get("fullUrl"), bool),
+            sessionKey=data.get("sessionKey") is True,
+            bad_session_key="sessionKey" in data and not isinstance(data.get("sessionKey"), bool),
+            answering=data.get("answering") is True,
+            bad_answering="answering" in data and not isinstance(data.get("answering"), bool),
         )
 
     def validate(self) -> list[str]:
@@ -764,13 +730,30 @@ class LinkPreviewConfig:
             errors.append(f"{where}: id must be a storage-safe slug ({self.id!r})")
         if not self.entry:
             errors.append(f"{where}: missing entry")
-        errors.extend(host_list_errors(where, self.hosts, self.bad_hosts, None))
+        # A provider fires on its hosts' links, its text patterns, or both; with
+        # neither it would install clean and never fire.
+        errors.extend(
+            host_list_errors(
+                where,
+                self.hosts,
+                self.bad_hosts,
+                None,
+                required=not self.textPatterns and not self.bad_text_patterns,
+            )
+        )
         if self.bad_full_url:
             errors.append(f"{where}: fullUrl must be true or false")
+        if self.bad_session_key:
+            errors.append(f"{where}: sessionKey must be true or false")
+        if self.bad_answering:
+            errors.append(f"{where}: answering must be true or false")
+        elif self.answering and not self.sessionKey:
+            # The mode acts in the card's chat, which only a sessionKey card knows.
+            errors.append(f"{where}: answering needs sessionKey: true")
         if self.bad_text_patterns:
             errors.append(
                 f"{where}: textPatterns must be an array of "
-                "{pattern, flags?, id?, defaultOff?} objects"
+                "{pattern, flags?, id?, defaultOff?, tone?} objects"
             )
         if len(self.textPatterns) > MAX_LINK_PREVIEW_TEXT_PATTERNS:
             errors.append(
@@ -790,6 +773,10 @@ class LinkPreviewConfig:
                 errors.append(f"{where}: textPatterns[{i}] flags must be a subset of 'giu'")
             if "id" in tp and not _PANEL_TAB_ID_RE.fullmatch(tp["id"]):
                 errors.append(f"{where}: textPatterns[{i}] id must be a storage-safe slug")
+            if "tone" in tp and tp["tone"] not in TEXT_PATTERN_TONES:
+                errors.append(
+                    f"{where}: textPatterns[{i}] tone must be one of {', '.join(TEXT_PATTERN_TONES)}"
+                )
         # `entry` traversal is checked in `AppManifest.validate` (needs the app root).
         return errors
 
@@ -1535,6 +1522,9 @@ class Contributes:
     #: as ``bad_commands``: coercing to ``[]`` reads as a deliberate empty list, so the
     #: declaration would install clean and then never render a chip. Not serialized.
     bad_session_controls: bool = False
+    #: Top-bar readouts (``manifest_status_items``), and whether the value was not a list.
+    statusItems: list[StatusItemContribution] = field(default_factory=list)  # noqa: N815
+    bad_status_items: bool = False
     #: Whether the source manifest's ``panelTabs`` was present but not a list, and how
     #: many entries of a well-formed array were not objects. Same reasoning as the two
     #: ``commands`` flags above, and the failure is if anything quieter here: a tab that
@@ -1603,6 +1593,8 @@ class Contributes:
             d["commands"] = kept
         if self.sessionControls:
             d["sessionControls"] = [c.to_dict() for c in self.sessionControls]
+        if self.statusItems:
+            d["statusItems"] = [i.to_dict() for i in self.statusItems]
         tabs = [t.to_dict() for t in self.panelTabs]
         kept_tabs = [t for t in tabs if t]
         if kept_tabs:
@@ -1683,10 +1675,13 @@ class Contributes:
             and s["agent"]
             and s["server"]
         ]
+        status_items, bad_status_items = parse_status_items(data)
         return cls(
             botChatServers=chat_servers,
             bad_bot_chat_servers="botChatServers" in data
             and (not isinstance(chat_raw, list) or len(chat_servers) != len(chat_raw)),
+            statusItems=status_items,
+            bad_status_items=bad_status_items,
             messageActions=[
                 MessageActionConfig.from_dict(a) for a in action_entries if isinstance(a, dict)
             ],
@@ -1748,6 +1743,7 @@ class Contributes:
                 "passes as empty and then disappears from the serialized manifest, so "
                 "the app author sees neither an error nor any chip"
             )
+        errors.extend(status_item_errors(self.statusItems, self.bad_status_items))
         if self.dropped_commands:
             errors.append(
                 f"contributes.commands: {self.dropped_commands} entr"

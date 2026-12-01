@@ -8,7 +8,8 @@ Each function here whose first parameter is ``self`` is an ``AcpProvider`` metho
 class binds it by name, so it reads and writes the session's own state on the instance,
 and a patch of the method on the class or on an instance reaches every caller.
 
-Instance fields written: ``_effort_per_model``, ``_picker_probe_at``,
+Instance fields written: ``_configured_model``, ``_effort_per_model``,
+``_effort_unapplied_mark``, ``_effort_unapplied_notice``, ``_picker_probe_at``,
 ``_unbound_effort``, ``_unbound_effort_drop_logged``.
 
 Instance fields read: ``_client``, ``_effort_defaults``.
@@ -22,6 +23,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew import model_registry
 from kiro_crew.acp._dispatch import redact_text
 from kiro_crew.acp.client import (
     DEFAULT_MODEL,
@@ -31,8 +33,13 @@ from kiro_crew.acp.client import (
     advertised_model_ids,
     catalog_row_would_drop,
 )
+from kiro_crew.acp.client_model_selection import (
+    _model_config_candidates,
+    push_pin_as_configured,
+)
 from kiro_crew.acp.command_refused import AcpCommandRefused
 from kiro_crew.acp.launch_tuning import switch_launch_model, switch_launch_tuning
+from kiro_crew.acp.runtime_models import resolve_pin_spelling_on
 from kiro_crew.acp.session_handle import (
     _READ_PATH_PROBE_DEADLINE_SECS,
     _READ_PATH_REPROBE_MIN_INTERVAL_SECS,
@@ -43,6 +50,7 @@ from kiro_crew.acp.types import (
     ACP_BACKENDS_EFFORT_OVERLAY,
     ACP_BACKENDS_KIRO_FAMILY,
     ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS,
+    ACP_BACKENDS_MODEL_VIA_CONFIG_OPTION,
     effort_config_option_clear_value,
     effort_config_option_id,
     effort_config_option_value,
@@ -496,14 +504,20 @@ def _resolve_effort(self: AcpProvider, *, model: str = "") -> str | None:
     )
 
 
-async def _set_effort_config_option(self: AcpProvider, level: str, *, client: Any = None) -> None:
+async def _set_effort_config_option(
+    self: AcpProvider, level: str, *, client: Any = None
+) -> str | None:
     """Push an effort level over ``session/set_config_option``, stepping down
     on reject.
 
     *client* is the session to push to when it is not ``self._client`` yet (see
     :func:`_apply_initial_effort`).
 
-    Serves every member of ``ACP_BACKENDS_EFFORT_VIA_CONFIG_OPTION``.
+    Serves every member of ``ACP_BACKENDS_EFFORT_VIA_CONFIG_OPTION``. Returns the
+    value the session took, or ``None`` when nothing was written, so a caller can
+    tell a level that was applied from one that was skipped. A written level clears
+    the start's notice (``effort_unapplied_notice``), whichever caller wrote it: a
+    session that took a level does not run at its model's default.
 
     The option id is per backend (``effort_config_option_id``): claude-agent-acp
     ``effort``, codex-acp ``reasoning_effort``, pi-acp ``thought_level``. A wrong id
@@ -526,7 +540,7 @@ async def _set_effort_config_option(self: AcpProvider, level: str, *, client: An
     effort_option = effort_config_option_id(self._client.backend)
     if not session.supports_config_option(effort_option):
         logger.debug("adapter exposes no %r config option; skipping effort push", effort_option)
-        return
+        return None
     advertised = self._advertised_effort_levels()
     target = effort_config_option_value(self._client.backend, level, advertised)
     if target != level:
@@ -545,12 +559,13 @@ async def _set_effort_config_option(self: AcpProvider, level: str, *, client: An
             level,
             self._client.backend,
         )
-        return
+        return None
     try:
         start = EFFORT_LEVELS.index(target)
     except ValueError:
         await session.set_config_option(effort_option, target)
-        return
+        self._effort_unapplied_notice = ""
+        return target
     ladder = [lvl for lvl in reversed(EFFORT_LEVELS[: start + 1])]
     if advertised:
         ladder = [lvl for lvl in ladder if lvl in advertised]
@@ -565,13 +580,14 @@ async def _set_effort_config_option(self: AcpProvider, level: str, *, client: An
                     session._model,
                     candidate,
                 )
-            return
+            self._effort_unapplied_notice = ""
+            return candidate
         except AcpError as exc:
             if "unknown config option" in str(exc).lower():
                 # Adapter has no effort option at all (older build) —
                 # nothing to set; skip silently rather than reset.
                 logger.debug("adapter rejected %r as unknown; skipping", effort_option)
-                return
+                return None
             if not _is_config_value_rejection(exc, effort_option):
                 raise  # not a value-rejection — a real failure
             last_exc = exc
@@ -579,6 +595,7 @@ async def _set_effort_config_option(self: AcpProvider, level: str, *, client: An
     # Every candidate rejected (unexpected) — surface the last error.
     if last_exc is not None:
         raise last_exc
+    return None
 
 
 async def change_effort(self: AcpProvider, level: str) -> bool:
@@ -756,6 +773,11 @@ async def set_model(self: AcpProvider, model: str) -> None:
     The effort goes last so it wins over a ``<model>[<effort>]`` pick's own
     level. The target's own override applies as ``reapply_live_effort`` does;
     without one, the level of the model left is pushed live but never stored.
+    The pick becomes the session's configured pin (``_configured_model``), so a
+    later start in this process (``new_conversation``) re-sends this pick, never
+    the one the session was built with. A pair pick the session records whole
+    landed its level, so it clears the start's notice (``effort_unapplied_notice``)
+    when that level is the one the slot then asks for, or the slot asks for none.
     """
     overrides = self._effort_per_model
     carried = overrides.get(self._effort_model, "")
@@ -765,10 +787,23 @@ async def set_model(self: AcpProvider, model: str) -> None:
         await switch_launch_model(
             self._client, model, effort=overrides.get(model) or carried or None
         )
+        self._configured_model = model or ""
         return
     await self._client.set_model(model)
+    self._configured_model = model or ""
+    own = overrides.get(self._client._model) or overrides.get(model, "")
+    pair_level = model_registry.split_effort_suffix(model)[1]
+    if (
+        self._client.backend in ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS
+        and self._client._model == model
+        and pair_level
+        and pair_level == (own or carried or pair_level)
+    ):
+        # A ``<model>[<effort>]`` pick recorded whole landed its level with the model,
+        # and the slot asks for no other one below. A slot that asks for another keeps
+        # the notice until that level's own write lands and clears it.
+        self._effort_unapplied_notice = ""
     try:
-        own = overrides.get(self._client._model) or overrides.get(model, "")
         if own or not carried:
             await self.reapply_live_effort(own)
         elif self.supports_effort():
@@ -780,6 +815,55 @@ async def set_model(self: AcpProvider, model: str) -> None:
     except Exception:
         # The model DID switch; failing here would make a fallback walk skip it.
         logger.warning("Effort re-apply after set_model(%s) failed", model, exc_info=True)
+
+
+def recorded_model_spellings(self: AcpProvider, model_id: str) -> frozenset[str]:
+    """Every id this session can record as its model once a switch to *model_id* lands.
+
+    A switch does not record *model_id* verbatim: it folds it onto the advertised
+    list (``resolve_wire_model_id``, which can land on a version-less alias), a
+    stored pin takes its advertised spelling (``resolve_pin_spelling_on``), the
+    config-option ladder keeps the rung the adapter accepted
+    (``_model_config_candidates``: verbatim, prefix-stripped, ``[1m]``-stripped),
+    and a pair id may land as its bare model. A session running *model_id*
+    reports one of these.
+    """
+    caps = self.capabilities
+    advertised = advertised_model_ids(self.available_models())
+    roots = {
+        model_id,
+        model_registry.resolve_wire_model_id(model_id, self.capabilities.model_id_namespace),
+    }
+    resolved = resolve_pin_spelling_on(model_id, advertised, backend=caps.backend)
+    if resolved:
+        roots.add(resolved)
+    spellings: set[str] = set()
+    for root in roots:
+        spellings.update(_model_config_candidates(root))
+        base, effort = model_registry.split_effort_suffix(root)
+        if effort and caps.backend in ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS:
+            spellings.add(base)
+    spellings.discard("")
+    return frozenset(spellings)
+
+
+def serves_another_model(self: AcpProvider, model_id: str) -> bool:
+    """Whether this session runs a model other than *model_id* that a fresh one would not.
+
+    False when the session has reported no model, when it reports any spelling a
+    switch to *model_id* can record (:func:`recorded_model_spellings`), and when a
+    new session would come back the same: this session's backend refused or
+    withheld *model_id* (``model_pin_refused``), or a policy advisory substituted
+    the model it serves.
+    """
+    served = self.served_model
+    if not served:
+        return False
+    spellings = self.recorded_model_spellings(model_id)
+    if served in spellings or self.model_pin_refused in spellings:
+        return False
+    substituted = getattr(self._client, "_last_substitution_model", None)
+    return not (isinstance(substituted, str) and substituted == served)
 
 
 async def clear_effort(self: AcpProvider, *, every_model: bool = False) -> bool | None:
@@ -950,6 +1034,8 @@ async def _clear_effort_live(
             exc,
         )
         return False
+    # The level the start's notice names is gone, and the session runs as asked.
+    provider._effort_unapplied_notice = ""
     logger.info(
         "ACP effort cleared live (%s): %s=%s",
         POLICY_ID_BY_BACKEND.get(backend, backend),
@@ -1037,8 +1123,23 @@ async def _apply_initial_effort(self: AcpProvider, *, client: Any = None) -> Non
     runtime and takes effort no other way. The kiro family reads the spawn-time
     cli.json overlay instead, KAS reads no overlay and is a member, and opencode
     advertises no ``effort`` option.
+
+    A level that resolves and is not written is never reported as applied. A
+    session that offers no effort option while it runs a shorter spelling of its
+    pin gets the pin sent as configured first (``_repin_as_configured``), which
+    is how a resumed claude session gets its effort option back. A level that
+    still cannot be written is logged and kept as the session's notice
+    (``AcpProvider.effort_unapplied_notice``), which the chat shows on the
+    session's first turn.
     """
+    self._effort_unapplied_notice = ""
+    self._effort_unapplied_mark = ""
     if not self.capabilities.effort_via_config_option:
+        return
+    from kiro_crew.acp import client_keeper
+
+    if client_keeper.adopted(self._client):
+        # The kept session runs at the level its launching gateway set.
         return
     session = self._client if client is None else client
     level = (
@@ -1066,16 +1167,17 @@ async def _apply_initial_effort(self: AcpProvider, *, client: Any = None) -> Non
         return
     try:
         if client is None:
-            await self._set_effort_config_option(level)
+            written = await self._set_effort_config_option(level)
         else:
-            await self._set_effort_config_option(level, client=client)
-        logger.info(
-            "ACP initial effort applied: backend=%s model=%s effort=%s",
-            self._client.backend,
-            session._model,
-            level,
-        )
-    except Exception:
+            written = await self._set_effort_config_option(level, client=client)
+        # The pin is this provider's own client's, so only its push is sent again.
+        if written is None and client is None and await _repin_as_configured(self):
+            # The level is keyed by the model's spelling, which just changed.
+            level = self._resolve_effort()
+            if not level:
+                return
+            written = await self._set_effort_config_option(level)
+    except Exception as exc:
         logger.warning(
             "ACP initial effort apply failed (backend=%s model=%s effort=%s)",
             self._client.backend,
@@ -1083,3 +1185,88 @@ async def _apply_initial_effort(self: AcpProvider, *, client: Any = None) -> Non
             level,
             exc_info=True,
         )
+        # A model with no effort setting refuses by raising (copilot): it does not
+        # offer the level, which is not the session failing to take it.
+        by_model = effort_refused_by_model(self._client.backend, exc)
+        notice = _EFFORT_NOT_OFFERED_NOTICE if by_model else _EFFORT_REFUSED_NOTICE
+        self._effort_unapplied_notice = notice.format(level=level)
+        return
+    if written is None:
+        logger.warning(
+            "ACP initial effort not applied: the session does not offer it "
+            "(backend=%s model=%s effort=%s)",
+            self._client.backend,
+            session._model,
+            level,
+        )
+        # Only a resumed session with no effort option gets one in a new conversation.
+        effort_option = effort_config_option_id(self._client.backend)
+        resumed = getattr(session, "resumed", False) is True
+        if resumed and not session.supports_config_option(effort_option):
+            notice = _EFFORT_NOT_OFFERED_RESUMED_NOTICE
+        else:
+            notice = _EFFORT_NOT_OFFERED_NOTICE
+        self._effort_unapplied_notice = notice.format(level=level)
+        # Both texts are one row: a conversation that showed either shows neither again.
+        self._effort_unapplied_mark = _EFFORT_NOT_OFFERED_NOTICE.format(level=level)
+        return
+    logger.info(
+        "ACP initial effort applied: backend=%s model=%s effort=%s",
+        self._client.backend,
+        session._model,
+        written,
+    )
+
+
+#: The chat notices for a session that started with a reasoning effort resolved for
+#: it (picked in the chat, or a default) and did not get it, each naming the ways
+#: out that work for it. Shown on the session's first turn, once per chat
+#: (``AcpProvider.effort_unapplied_notice``). Crew wrote no level, so the session
+#: runs at whatever level its harness sets, which the harness's own settings can
+#: choose. Only a resumed session that offers no effort option is told to start a
+#: new conversation: the fresh session starts on a picker entry, which offers it.
+_EFFORT_NOT_OFFERED_NOTICE = (
+    "ℹ Crew could not apply reasoning effort {level}: this session does not offer "
+    "that setting for its model. The session runs at the harness's own level. To "
+    "use {level}, pick a model for this chat."
+)
+_EFFORT_NOT_OFFERED_RESUMED_NOTICE = (
+    "ℹ Crew could not apply reasoning effort {level}: this session does not offer "
+    "that setting for its model. The session runs at the harness's own level. To "
+    "use {level}, pick a model for this chat, or start a new conversation."
+)
+_EFFORT_REFUSED_NOTICE = (
+    "ℹ Crew could not apply reasoning effort {level}: the session did not accept it. "
+    "The session runs at the harness's own level. To use {level}, pick a model "
+    "for this chat."
+)
+
+
+async def _repin_as_configured(provider: AcpProvider) -> bool:
+    """Send the session's pin as configured when it runs a shorter spelling of it.
+
+    Called when a level resolved and the session took none. True when the session
+    moved to another spelling, so the caller writes the level again. Only a
+    spelling the push ladder itself derives from the configured pin
+    (``_model_config_candidates``: its prefix or its window marker stripped) is
+    replaced: the configured pin then says more than the running spelling, never
+    less, and the ladder falls back to the running one when the adapter refuses
+    it. A session on another model, on the default, or on a spelling that adds to
+    the pin is left alone, and so is one whose model is not pushed as a config
+    option by its own client (the shared runtime's sessions). The stored level
+    follows the pin, as at the start (``acp_lifecycle.start``).
+    """
+    client = provider._client
+    pin = provider._configured_model
+    running = client._model
+    if not pin or running == pin or running not in _model_config_candidates(pin):
+        return False
+    pushes_its_model = (
+        isinstance(client, AcpClient) and client.backend in ACP_BACKENDS_MODEL_VIA_CONFIG_OPTION
+    )
+    if not pushes_its_model or not await push_pin_as_configured(client, pin):
+        return False
+    overrides = provider._effort_per_model
+    if running in overrides:
+        overrides.setdefault(client._model, overrides.pop(running))
+    return True

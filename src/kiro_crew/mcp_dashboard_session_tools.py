@@ -734,13 +734,14 @@ def _session_tools() -> tuple[Tool, ...]:
                 "Send a message into another session — the way to seed a session "
                 "you just created with session_create, answer a question it "
                 "raised, or correct it while it works. An idle target starts a "
-                "turn on your message straight away. A BUSY target queues it for "
-                "its next turn, unless you pass steer=true, which injects it into "
-                "the turn already running so the target reads it mid-work; the "
-                "result says which happened. The message lands in the target's "
+                "turn on your message straight away; a BUSY one reads it at its "
+                "next step or queues it (see steer), and the result says which. "
+                "The message lands in the target's "
                 "transcript tagged as sent by your session, so the person reading "
                 "it can tell it from their own typing. Use session_read_message "
-                "afterwards to watch what the target did with it."
+                "afterwards to watch what the target did with it. A session an agent "
+                "created may also send to the one session that created it, without "
+                "steer; no other verb reaches that session."
             ),
             schema={
                 "type": "object",
@@ -760,14 +761,15 @@ def _session_tools() -> tuple[Tool, ...]:
                     "steer": {
                         "type": "boolean",
                         "description": (
-                            "Cut into the target's RUNNING turn instead of waiting "
-                            "for it to end. Use it when waiting wastes the work in "
-                            "flight — the target is heading the wrong way, or the "
-                            "thing it is working on is already done. Ignored when "
-                            "the target is idle (the message starts a turn either "
-                            "way), and when mid-turn injection is unavailable the "
-                            "message is held and injected at its next tool boundary. "
-                            "Default false."
+                            "true: cut into the target's RUNNING turn, read at its "
+                            "next step. false: queue behind that turn, which can "
+                            "last hours. Default when omitted: true for a session "
+                            "you created (on another crew too), were handed or "
+                            "bound, and for one reply to each message its running "
+                            "turn sent you, unless the person drives that turn; "
+                            "false otherwise. Ignored on an idle "
+                            "target. When mid-turn injection is unavailable the "
+                            "message is held and injected at its next tool boundary."
                         ),
                     },
                 },
@@ -873,12 +875,15 @@ def _session_tools() -> tuple[Tool, ...]:
                 "subset, or pass `all: true` to reach every session YOU created, "
                 "which is the usual case for a conductor. A call with neither is "
                 "refused and delivers nothing, so when your audience computes to "
-                "nobody, skip the call. `mode` picks the delivery "
-                "and is required, because the two are different instructions: "
-                "`queue` waits for each target's current turn to end (use it for "
-                "'the base moved, rebase before you push'), while `steer` cuts "
-                "into every running turn so each target reads it mid-work (use it "
-                "for 'stop, that issue is already fixed'). Every target is checked "
+                "nobody, skip the call. Leave `mode` out and each target gets "
+                "session_send's default: your own busy worker reads it at its next "
+                "step, unless a person is driving that turn; any other target "
+                "queues. `queue` waits for every target's turn to end, which can be "
+                "hours (for 'when you finish, start on the next item'); `steer` cuts "
+                "into every running turn (for 'stop, that issue is already fixed'). "
+                "A note that queues replaces your older unread broadcast note on "
+                "that target and says how many it replaced, so notes never pile up. "
+                "Every target is checked "
                 "the same way a single session_send is, so this can reach nothing "
                 "a session_send could not. PARTIAL DELIVERY IS NORMAL and the "
                 "result says so per target: a session that was closed, went "
@@ -909,7 +914,8 @@ def _session_tools() -> tuple[Tool, ...]:
                             "`steer`: cut into the turn already running so the "
                             "target reads it mid-work; on an idle target it starts "
                             "a turn either way, and where injection is unavailable "
-                            "it is held for the next tool boundary. No default — say which."
+                            "it is held for the next tool boundary. "
+                            "Omit it for the per-target default."
                         ),
                     },
                     "targets": {
@@ -930,7 +936,7 @@ def _session_tools() -> tuple[Tool, ...]:
                         ),
                     },
                 },
-                "required": ["message", "mode"],
+                "required": ["message"],
             },
             run=_run_session_broadcast,
             identity="strict",

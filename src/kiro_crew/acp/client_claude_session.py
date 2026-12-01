@@ -33,8 +33,15 @@ import re
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew.acp.claude_agent_options import (
+    apply_crewmate_claude_options,
+    apply_spec_claude_options,
+)
+from kiro_crew.acp.claude_conductor_window import apply_conductor_window
+from kiro_crew.acp.claude_guards import claude_guards_setting_on
 from kiro_crew.acp.claude_settings_sources import (
     CLAUDE_SETTINGS_MAX_BYTES,
+    claude_config_dir,
     read_claude_settings_bytes,
 )
 from kiro_crew.acp.client_permissions import _scrub_observed
@@ -56,14 +63,17 @@ from kiro_crew.acp.types import (
     METHOD_SESSION_NEW,
     METHOD_SET_MODE,
 )
+from kiro_crew.agent import DEPRECATED_AGENT_SPECS
 from kiro_crew.agent_sdk.backends import resolve_cc_pin_inherited_mode
 from kiro_crew.agent_sdk.held_project_refusal import ClaudeHeldProjectServersUnroutable
+from kiro_crew.dashboard.chat_utils_awaits import drained_to_thread
 from kiro_crew.platform.context import redact_log_via_context
 from kiro_crew.security import (
     redact_credentials,
     redact_exfiltration_urls,
     sandbox_credential_targets,
 )
+from kiro_crew.session_agent_env import KIROCREW_SESSION_AGENT_ENV
 from kiro_crew.user_json import loads_user_json
 
 if TYPE_CHECKING:
@@ -240,6 +250,14 @@ CLAUDE_ACP_TESTED_INSTALL = f"npm i -g {claude_mod.CLAUDE_ACP_NPM_PKG}@{CLAUDE_A
 #: the adapter reports no version, the session takes no steer and the caller queues.
 CLAUDE_ACP_STEERING_MIN_VERSION = (0, 65, 0)
 
+#: The oldest claude-agent-acp shown to fold a ``session/prompt`` into a turn Claude
+#: Code started on its own (a background task's notice): the prompt "owns that turn
+#: now" (its ``acp-agent.js``), the model reads the text at its next step, and the
+#: prompt is answered when that turn ends. Probed live on 0.109.0 only, the release
+#: this floor names; below it, or with no version, such a turn takes no steer and the
+#: caller queues (``kiro_crew.steer_refusal.AGENT_TURN``).
+CLAUDE_ACP_AGENT_TURN_FOLD_MIN_VERSION = (0, 109, 0)
+
 #: The oldest claude-agent-acp whose ``session/fork`` honours a fork point
 #: (``_meta.jetbrains.air.fork.messageId``). Older ones advertise
 #: ``sessionCapabilities.fork`` too but copy the whole session, so below it, or
@@ -279,7 +297,72 @@ _CLAUDE_CARRIED_PERMISSION_KEYS: tuple[str, ...] = ("deny", "ask")
 _CLAUDE_PROJECT_SETTINGS_MAX_BYTES = CLAUDE_SETTINGS_MAX_BYTES
 
 
-def _project_settings_restrictions(path: Path) -> list[tuple[str, str]] | None:
+def _claude_user_tier_env_names() -> frozenset[str]:
+    """Upper-cased environment names that decide which ``settings.json`` a child's ``user`` source loads.
+
+    The home itself, and every variable the harness tables declare as moving a
+    sign-in or permission-file directory (``CLAUDE_CONFIG_DIR``, ``CLAUDE_HOME``):
+    the set ``agent.env`` refuses, so a variable added to those tables counts here too.
+    """
+    from kiro_crew.config.sections_agent_env import _agent_env_home_override_names
+
+    return _agent_env_home_override_names() | {"HOME", "USERPROFILE"}
+
+
+def _claude_user_settings_file(client: ClaudeAcpClient) -> Path | None:
+    """The ``settings.json`` this session's ``user`` source loads, or None when unknown.
+
+    The gateway's own resolution (``CLAUDE_CONFIG_DIR``, else ``~/.claude``) holds for
+    the child only while the child resolves it the same way. So None, and no file is
+    then taken for the user's, when anything Crew puts on this session's environment
+    names one of :func:`_claude_user_tier_env_names` (``agent.env``, the session's
+    ``extra_env``, the ``env`` of its spec's or Bot's ``claudeCode`` block). A pod
+    does not remap a claude child's home (``ACP_BACKENDS_POD_HOME_REMAP``). Blocking:
+    it reads config and the spec.
+    """
+    options: dict[str, Any] = {}
+    apply_spec_claude_options(options, getattr(client, "_agent", None))
+    apply_crewmate_claude_options(options, getattr(client, "_session_key", None))
+    moving = _claude_user_tier_env_names()
+    layers: tuple[Any, ...] = (
+        client._agent_env_for_spawn(),
+        getattr(client, "_extra_env", None),
+        options.get("env"),
+    )
+    for layer in layers:
+        if isinstance(layer, dict) and any(str(name).upper() in moving for name in layer):
+            return None
+    config_dir = claude_config_dir()
+    return None if config_dir is None else config_dir / "settings.json"
+
+
+def _is_user_settings_file(path: Path, user_settings: Path | None) -> bool:
+    """Whether *path* is *user_settings*, the file the session's ``user`` source loads.
+
+    A session whose work folder is the home directory has the user's Claude config
+    directory as its ``.claude``, so its project ``settings.json`` is that same file.
+    Leaving the project tiers out drops nothing from it: the ``user`` source still
+    loads it, as it does for a session in any other folder. So it neither refuses
+    the exclusion nor needs its rules carried inline.
+
+    Compared as written, never through the filesystem: *path* is attacker-influenced,
+    and the same spelling is the same file whatever either one links to. A home
+    folder reached through another spelling is not recognised and is examined as a
+    project file, the refusing direction.
+    """
+    if user_settings is None or ".." in path.parts or ".." in user_settings.parts:
+        # ``abspath`` folds ``..`` by spelling, which is another file past a link.
+        return False
+
+    def spelled(p: Path) -> str:
+        return os.path.normcase(os.path.abspath(p))
+
+    return spelled(path) == spelled(user_settings)
+
+
+def _project_settings_restrictions(
+    path: Path, user_settings: Path | None = None
+) -> list[tuple[str, str]] | None:
     """The ``(kind, rule)`` pairs a project settings file restricts with.
 
     ``kind`` is a key of :data:`_CLAUDE_CARRIED_PERMISSION_KEYS`: a
@@ -302,7 +385,12 @@ def _project_settings_restrictions(path: Path) -> list[tuple[str, str]] | None:
     and non-blocking. A file that changes after this read can only
     have GAINED a rule Crew did not carry; it can never add an allow, because the
     tier still does not load.
+
+    ``[]`` too when *path* is *user_settings*, the file the session's ``user`` source
+    loads (:func:`_is_user_settings_file`).
     """
+    if _is_user_settings_file(path, user_settings):
+        return []
     try:
         raw = read_claude_settings_bytes(path, follow_links=False)
     except FileNotFoundError:
@@ -420,8 +508,9 @@ def _exclude_foreign_local_settings(
     if not isinstance(inline, dict):
         return False
     project_rules: list[tuple[str, str]] = []
+    user_settings = _claude_user_settings_file(self)
     for name in _CLAUDE_PROJECT_SETTINGS_FILES:
-        found = _project_settings_restrictions(local_settings.parent / name)
+        found = _project_settings_restrictions(local_settings.parent / name, user_settings)
         if found is None:
             logger.warning(
                 "%s %s and %s could not be examined, or sets "
@@ -725,6 +814,11 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
     applies after the user, project and local tiers' ``env``, so none of those
     can set the switch back.
 
+    A Conductor chat gets ``CLAUDE_CODE_AUTO_COMPACT_WINDOW`` in the same two
+    places, set to ``session.conductor_context_window``
+    (``acp.claude_conductor_window``), so it compacts at that window and not at
+    the ``autoCompactWindow`` every other session reads from Claude Code's settings.
+
     Beside ``options``, a backend in ``ACP_BACKENDS_RAW_SDK_TASKS`` asks for the raw SDK
     messages of its background tasks and API retries, ``emitRawSDKMessages``
     (``acp.raw_sdk_tasks.RAW_SDK_MESSAGE_FILTER``).
@@ -877,7 +971,17 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
         side_settings["permissions"] = side_permissions
         side_settings["disableAllHooks"] = True
         options["settings"] = side_settings
-    if self.memory_mode != "persistent" or not getattr(self, "_include_memory", True):
+    # The agent's own user-level ``claudeCode`` block (memory folder, env, strict
+    # MCP), before the switches below so the auto-memory off switch still wins.
+    apply_spec_claude_options(options, getattr(self, "_agent", None))
+    # A Bot's own block (its file under mates/agents), for its DM thread and its
+    # workers; a Bot whose file names no memory folder has auto-memory off (fork only).
+    bot_without_memory = apply_crewmate_claude_options(options, getattr(self, "_session_key", None))
+    if (
+        self.memory_mode != "persistent"
+        or not getattr(self, "_include_memory", True)
+        or bot_without_memory
+    ):
         # Claude Code's auto-memory reads the project's MEMORY.md into the
         # session and writes memory files with no permission request. The
         # adapter spreads this env over its own process env. Claude Code then
@@ -889,6 +993,12 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
         flag = dict(options.get("settings") or {})
         flag["env"] = {**dict(flag.get("env") or {}), _CLAUDE_DISABLE_AUTO_MEMORY_ENV: "1"}
         options["settings"] = flag
+    # A Conductor chat's own context window (``session.conductor_context_window``),
+    # in the same two places: every other session keeps Claude Code's own setting.
+    # Kept for the usage meter, which divides by it (``claude_usage_window``).
+    self._claude_launch_window = apply_conductor_window(
+        options, getattr(self, "_agent", None), getattr(self, "_session_key", None), self.backend
+    )
     # What this envelope ships, recorded as it is built: the session freezes
     # these deny and ask rules at creation, and a later re-seed (``_reseed_after_capture``)
     # moves the live inline settings without reaching the session.
@@ -973,8 +1083,9 @@ async def _verify_claude_project_denies_unchanged(self: ClaudeAcpClient) -> None
     directory = self._claude_local_settings_path().parent
 
     def _gained() -> bool:
+        user_settings = _claude_user_settings_file(self)
         for name in _CLAUDE_PROJECT_SETTINGS_FILES:
-            found = _project_settings_restrictions(directory / name)
+            found = _project_settings_restrictions(directory / name, user_settings)
             if found is None or not set(found) <= carried:
                 return True
         return False
@@ -1006,9 +1117,11 @@ async def _pin_claude_starting_mode(self: ClaudeAcpClient, resp: dict) -> None:
     Runs on the exclusion path (:meth:`_claude_session_excludes_local`) and
     on a Side Chat session (``side_read_only``), whose READ_ONLY gate has no
     approver behind it. Any other session keeps the mode it started in unless
-    ``KIROCREW_CC_PIN_INHERITED_MODE`` is on (``resolve_cc_pin_inherited_mode``,
-    off by default): a user ``~/.claude`` mode reaching it is the
-    inherited-config gap the spec names. With the setting on, the pin also
+    ``KIROCREW_CC_PIN_INHERITED_MODE`` is on (``resolve_cc_pin_inherited_mode``)
+    or the ``agent.claude_guards`` setting is (``claude_guards_setting_on``,
+    read only once the pin would act); both are off by default, and a user
+    ``~/.claude`` mode reaching the session is then the inherited-config gap
+    the spec names. With either on, the pin also
     runs on every session whose start sent Crew's MCP array; a session that
     sent none is left alone. There a reported mode that is the one Crew
     requested (the ``auto`` opt-in) is the session's own and is kept; any
@@ -1054,10 +1167,13 @@ async def _pin_claude_starting_mode(self: ClaudeAcpClient, resp: dict) -> None:
     side = getattr(self, "_side_read_only", False)
     zero_tools = getattr(self, "_spec_zero_tools", False)
     depends_on_options = excludes_local or side or zero_tools
-    pin_inherited = not depends_on_options and resolve_cc_pin_inherited_mode()
+    # The env lever is read here; the setting only once a pin could follow (below),
+    # so a start the pin would not act on (an adopt, no Crew tools) reads no config.
+    pin_env = not depends_on_options and resolve_cc_pin_inherited_mode()
+    mounts = getattr(self, "_mcp_mount_servers", None)
     # Narrowed built-ins and a held project server also ride the options, so they
     # reach the floor check below even though they need no mode pin.
-    if not (pin_inherited or self._claude_session_needs_options()):
+    if not (pin_env or mounts or self._claude_session_needs_options()):
         return
     below_floor = self._claude_adapter_below_setting_sources_floor()
     if below_floor and self._claude_session_needs_options():
@@ -1071,9 +1187,7 @@ async def _pin_claude_starting_mode(self: ClaudeAcpClient, resp: dict) -> None:
     # The array this start sent. The re-seed after the capture cleared the
     # projection cache, so deriving it again here would read the spec and the
     # settings files on the event loop.
-    if not depends_on_options and (
-        below_floor or not pin_inherited or not getattr(self, "_mcp_mount_servers", None)
-    ):
+    if not depends_on_options and (below_floor or not mounts):
         return
     if zero_tools and not (excludes_local or side):
         # A zero-tool session mounts no tool, so its mode has nothing to approve.
@@ -1087,6 +1201,8 @@ async def _pin_claude_starting_mode(self: ClaudeAcpClient, resp: dict) -> None:
     if isinstance(current, str) and (
         current not in _CLAUDE_GATE_ESCAPING_MODES or current == requested
     ):
+        return
+    if not (depends_on_options or pin_env or await claude_guards_setting_on()):
         return
     logger.warning(
         "claude session started in mode %r, which approves calls without asking "
@@ -1148,10 +1264,37 @@ def _harness_session_meta(self: ClaudeAcpClient, mcp_servers: Any) -> dict[str, 
 
     Built AFTER the array it travels with: the envelope carries the setting sources
     that array was authorized under, and a zero-tool session whose array mounts a
-    server is refused here (:func:`refuse_claude_zero_tool_mounts`).
+    server is refused here (:func:`refuse_claude_zero_tool_mounts`). It also names
+    the session's agent to its ``claude`` child (:func:`_name_the_session_agent`).
     """
     refuse_claude_zero_tool_mounts(getattr(self, "_spec_zero_tools", False), mcp_servers)
-    return self._claude_session_meta()
+    meta = self._claude_session_meta()
+    _name_the_session_agent(meta["claudeCode"]["options"], getattr(self, "_agent", None))
+    return meta
+
+
+def _name_the_session_agent(options: dict[str, Any], agent: str | None) -> None:
+    """Name the session's agent to its ``claude`` child as ``KIROCREW_SESSION_AGENT``.
+
+    The value is the client's ``_agent``, which Crew sets from the session's own
+    record when it builds the client; nothing a turn sends reaches it. A deprecated
+    alias is named by the agent it emits (``DEPRECATED_AGENT_SPECS``), as Crew
+    counts it. It is a label, not proof of who created the session: any chat able
+    to create a session can create one that runs ``kirocrew-conductor``. It goes in
+    ``env`` (spread over the adapter's process env for this session's child only)
+    and in the flag tier's ``settings.env``, which Claude Code applies after the
+    user, project and local tiers' ``env``, so no settings file a chat can write
+    renames the agent. It is always set, to the agent the session runs as, and empty
+    only if ``_agent`` is: ``env`` can only overwrite the process env it is
+    spread over, never remove a key, and a value inherited from a parent process
+    names another session's agent (the spawn builders drop that one too). Copied,
+    never mutated: the inline settings are shared.
+    """
+    value = DEPRECATED_AGENT_SPECS.get(agent or "", agent or "")
+    options["env"] = {**dict(options.get("env") or {}), KIROCREW_SESSION_AGENT_ENV: value}
+    flag = dict(options.get("settings") or {})
+    flag["env"] = {**dict(flag.get("env") or {}), KIROCREW_SESSION_AGENT_ENV: value}
+    options["settings"] = flag
 
 
 async def _retry_after_model_substitution(
@@ -1211,9 +1354,12 @@ async def _reissue_naming_model(
     self._adopted_substitute_model = model
     # Re-seed settings.local.json so the fresh SettingsManager the adapter builds
     # for the retry resolves that model (it merges settings sources each
-    # session/new).
+    # session/new). Drained like the start's own seed write
+    # (``client_claude_seed.settled_seed_write``, an owner above this one): a start
+    # cut here is torn down only once the write has settled, so it hands back what
+    # it took.
     try:
-        await asyncio.to_thread(self._write_claude_local_settings)
+        await drained_to_thread(self._write_claude_local_settings)
     except (OSError, ValueError, TypeError):
         # Narrow to realistic re-seed failure modes: OSError covers disk /
         # permission errors on the atomic write; ValueError and TypeError cover
@@ -1373,7 +1519,14 @@ def _note_harness_adapter_version(self: ClaudeAcpClient) -> None:
 
 async def _pin_starting_mode(self: ClaudeAcpClient, resp: dict) -> None:
     """Pin the asking mode on a session that started in one that approves on its own
-    (:meth:`_pin_claude_starting_mode`)."""
+    (:meth:`_pin_claude_starting_mode`).
+
+    Under a chat keeper the rules the session shipped go into its record first, so
+    the gateway that adopts it checks the project against them too.
+    """
+    from kiro_crew.acp import client_keeper
+
+    await client_keeper.record_session_restrictions(self)
     await self._pin_claude_starting_mode(resp)
 
 

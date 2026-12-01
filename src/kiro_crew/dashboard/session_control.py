@@ -225,11 +225,13 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         CHANNEL_RECIPIENT_META_KEY,
         MIRROR_IDENTITY_SEPARATOR,
         QUEUED_CONTAINMENT_META_KEY,
+        SEND_DISCARD_CUT_OFF_RUN,
         SEND_DISCARD_HARD_STOP,
         SEND_DISCARD_HARD_STOP_STEER,
         SEND_DISCARD_QUEUE_CANCEL,
         SEND_DISCARD_REFUSED_STEER,
         SEND_DISCARD_UNCONFIRMED_STEER,
+        SEND_DISCARD_UNREAD_RUN,
         SEND_DROP_EXCERPT_CHARS,
         SEND_ORIGIN_META_KEY,
         SESSION_SEND_QUEUED_META,
@@ -247,6 +249,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _snapshot_from_probe,
         audit_queued_allow,
         audit_queued_drop,
+        audit_queued_keep,
         channel_recipient_meta,
         channel_recipient_of,
         containment_meta,
@@ -271,6 +274,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         PendingModelPick,
         _another_alias_is_mid_turn,
         _caller_tab_id,
+        _drop_pick,
         _log_landing_failure,
         _pending_pick_view,
         _pick_audit_fields,
@@ -316,6 +320,9 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         handoff_target,
     )
     from kiro_crew.dashboard.session_control_parts.session_messaging import (  # noqa: F401
+        _FORGED_FRAMES,
+        _FORGED_OWNER_END_RE,
+        _FORGED_OWNER_OPEN_RE,
         _FORGED_PROVENANCE_RE,
         _ORPHANED_STEER_DELIVERIES,
         _PS_OPENERS,
@@ -324,18 +331,25 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _TIMEOUT_NOT_HANDED_OVER,
         _TIMEOUT_RETAINED,
         _TIMEOUT_UNKNOWN,
+        BROADCAST_DEFAULT_MODE,
         BROADCAST_MODES,
         BROADCAST_TIMEOUT_CODE,
         BROADCAST_VIA,
         MAX_SEND_MESSAGE_CHARS,
+        _asking_generation,
         _DeliveryProgress,
         _neutralize_send_provenance,
+        _note_awaiting_reply,
         _retain_orphaned_steer_delivery,
         _start_auto_tag,
+        _take_awaited_reply,
         _timeout_delivery_observation,
         _too_many_targets,
+        awaits_reply,
         broadcast_audience,
         broadcast_to_targets,
+        holds_persons_standing,
+        manages_target,
         send_to_target,
     )
     from kiro_crew.dashboard.session_control_parts.session_revive import (  # noqa: F401
@@ -439,6 +453,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _DENY_CODE_CHANNEL,
         _DENY_OPERATION,
         _DENY_TARGET,
+        CREATOR_MESSAGE_ONLY,
         MIRROR_PEER_NOT_ON_RECORD,
         NOT_THE_SOLE_OWNER,
         ORIGIN_NOT_ON_RECORD,
@@ -451,6 +466,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _code_channel_admitted,
         _deny_factory,
         _deny_operation,
+        _is_callers_creator,
         _live_target_refusal,
         _not_creator_reason,
         _owner_dm_clauses,
@@ -486,6 +502,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
 if TYPE_CHECKING:  # names this module re-exported from other modules
     from kiro_crew import model_registry  # noqa: F401
     from kiro_crew import model_scope  # noqa: F401
+    from kiro_crew import steer_refusal  # noqa: F401
     from kiro_crew.agent_files import WORKER_AGENT_FILENAME  # noqa: F401
     from kiro_crew.agent_sdk.backends import ACP_BACKENDS_MODEL_EFFORT_PAIR_IDS  # noqa: F401
     from kiro_crew.agent_sdk.capabilities import MODEL_NAMESPACE_ACP  # noqa: F401
@@ -509,11 +526,16 @@ if TYPE_CHECKING:  # names this module re-exported from other modules
     from kiro_crew.context_assembly.markers import _marker_spans  # noqa: F401
     from kiro_crew.crew_log import emit as crew_log_emit  # noqa: F401
     from kiro_crew.crew_log.session_tree_projection import projection  # noqa: F401
+    from kiro_crew.dashboard import broadcast_supersede  # noqa: F401
     from kiro_crew.dashboard import deferred_steer  # noqa: F401
+    from kiro_crew.dashboard import queue_age  # noqa: F401
     from kiro_crew.dashboard import session_managers  # noqa: F401
+    from kiro_crew.dashboard import steer_carry  # noqa: F401
+    from kiro_crew.dashboard import steer_hold  # noqa: F401
     from kiro_crew.dashboard.approval_inheritance import inherit_posture  # noqa: F401
     from kiro_crew.dashboard.chat_delivery import sanitize_outbound  # noqa: F401
     from kiro_crew.dashboard.chat_delivery import start_queue_persist  # noqa: F401
+    from kiro_crew.dashboard.chat_delivery import steer_refusal_of  # noqa: F401
     from kiro_crew.dashboard.chat_folders import _folder_declared_project  # noqa: F401
     from kiro_crew.dashboard.chat_folders import _resolve_folder_project_dir  # noqa: F401
     from kiro_crew.dashboard.chat_folders import _slot_meta_txn_lock  # noqa: F401
@@ -550,6 +572,7 @@ if TYPE_CHECKING:  # names this module re-exported from other modules
     from kiro_crew.dashboard.session_activity import session_activity  # noqa: F401
     from kiro_crew.dashboard.session_activity import session_execution_active  # noqa: F401
     from kiro_crew.dashboard.slot_color import write_slot_color  # noqa: F401
+    from kiro_crew.dashboard.slot_model_wait import model_wait_field  # noqa: F401
     from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry  # noqa: F401
     from kiro_crew.dashboard.state import MAX_LIVE_SLOTS  # noqa: F401
     from kiro_crew.dashboard.state import SlotOrigin  # noqa: F401
@@ -590,6 +613,7 @@ if TYPE_CHECKING:  # names this module re-exported from other modules
     from kiro_crew.messaging.transport import sole_direct_target  # noqa: F401
     from kiro_crew.metrics.sessions import END_REASON_REMOVED  # noqa: F401
     from kiro_crew.metrics.turns import turn_outcome  # noqa: F401
+    from kiro_crew.platform import redact_log_via_context  # noqa: F401
     from kiro_crew.security import redact  # noqa: F401
     from kiro_crew.security import redact_and_truncate  # noqa: F401
     from kiro_crew.security import refuses  # noqa: F401

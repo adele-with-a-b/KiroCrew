@@ -51,6 +51,8 @@ _NUDGES_FILE = "autonudge.json"
 # embedded copy dies with its next wholesale write; a sidecar it never opens survives.
 _QUARANTINE_FILE = "autonudge.quarantine.json"
 _STORE_VERSION = 1
+#: The disk-only row key :attr:`LoopStore.patrol_resumed` is written under.
+PATROL_RESUMED_KEY = "interrupted_resume_cycle"
 
 
 def _quarantine_row_key(row: dict) -> str:
@@ -132,6 +134,9 @@ class LoopStore:
         #: loop ids whose claim is held for a turn the fire path reported did NOT go out,
         #: so reactivation retries the release rather than charging the reader for it.
         self.undelivered_claim: set[str] = set()
+        #: loop id -> the count ``_load`` charged when it resumed a default patrol a
+        #: restart caught mid-cycle (``store_loader._settle_patrol_claim``).
+        self.patrol_resumed: dict[str, int] = {}
         # Depth, not a flag: the sidecar lock is taken on nested paths within one process.
         self._sidecar_lock_depth = 0
         # Loop ids removed from memory whose durable state write has not yet
@@ -178,6 +183,11 @@ class LoopStore:
                 # Disk-only, like the claim it qualifies: without it a restart cannot tell a
                 # turn that never went out from one whose delivery is merely unknown.
                 row["inflight_undelivered"] = True
+            resumed_at = self.patrol_resumed.get(candidate.id)
+            if resumed_at is not None and row.get("cycle_count") == resumed_at:
+                # Disk-only, and only until a later cycle lands: the next load reads it
+                # to hold a patrol whose resumed cycle was interrupted too.
+                row[PATROL_RESUMED_KEY] = resumed_at
             rows.append(row)
         return rows + list(self.unparsed_rows)
 

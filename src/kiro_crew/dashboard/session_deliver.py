@@ -18,6 +18,7 @@ not come through here; it has its own composer path.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -80,6 +81,20 @@ class Origin:
     #: A peer's queue-or-run delivery of a held steer its turn outlived: a queue
     #: entry goes to the HEAD, ahead of messages queued meanwhile.
     at_head: bool = False
+    #: A peer's steer whose sender has no per-target budget above it, so it may
+    #: wait longer for a turn that is still starting (``_steer_once_the_turn_has_a_prompt``).
+    patient: bool = False
+    #: A peer's steer whose sender holds it for the turn's next tool boundary when
+    #: it is refused (``dashboard.deferred_steer``, the local ``session_send``): it
+    #: never waits here for a turn that is still starting.
+    sender_holds: bool = False
+    #: An automation wake that is the fixed patrol's own work-ledger news: steered
+    #: into a running patrol wake, it leaves that wake's ``crew=`` mark standing
+    #: (``steer_into_running_turn(patrol_news=)``). Only :func:`automation` sets it.
+    patrol_news: bool = False
+    #: A peer's steer that takes the sender's earlier queued entries into the turn
+    #: ahead of it (``steer_carry.Carry``); the caller reads its ``count`` after.
+    carry: Any = None
 
 
 def cron(label: str) -> Origin:
@@ -94,6 +109,9 @@ def peer(
     mark: str = "",
     entry: object = None,
     at_head: bool = False,
+    patient: bool = False,
+    carry: Any = None,
+    sender_holds: bool = False,
 ) -> Origin:
     """A peer session's text.
 
@@ -102,9 +120,23 @@ def peer(
     makes the one queue-or-run delivery itself (``steer=False``). *sender* is the
     peer's session key, read only to link the turn the text starts to the sender's.
     *at_head* (``steer=False`` only) queues the entry at the head of the queue.
+    *patient* is for a single send: a broadcast gives each target a few seconds and
+    leaves it off. *carry* names the sender's own entries still queued on the
+    target: a steer takes them into the turn first, oldest first (``steer_carry``).
+    *sender_holds* is a steer its sender holds for the next tool boundary when it
+    is refused: nothing waits here for a turn with no prompt yet.
     """
     return Origin(
-        ORIGIN_PEER, steer=steer, sender=sender, held=held, mark=mark, entry=entry, at_head=at_head
+        ORIGIN_PEER,
+        steer=steer,
+        sender=sender,
+        held=held,
+        mark=mark,
+        entry=entry,
+        at_head=at_head,
+        patient=patient,
+        carry=carry,
+        sender_holds=sender_holds,
     )
 
 
@@ -122,11 +154,13 @@ def resource(server: str, subscription_id: str) -> Origin:
 WAKE_GENERATION = "generation"
 
 
-def automation(cycle: int, loop_id: str, *, generation: int | None = None) -> Origin:
+def automation(
+    cycle: int, loop_id: str, *, generation: int | None = None, patrol_news: bool = False
+) -> Origin:
     nudge: dict[str, Any] = {"cycle": cycle, "loop_id": loop_id}
     if generation is not None:
         nudge[WAKE_GENERATION] = generation
-    return Origin(ORIGIN_AUTOMATION, nudge=nudge)
+    return Origin(ORIGIN_AUTOMATION, nudge=nudge, patrol_news=patrol_news is True)
 
 
 def origin_row(origin: Origin) -> tuple[str, str, dict[str, Any]]:
@@ -186,7 +220,9 @@ async def deliver(
     starts it (:func:`_deliver_idle`); a slot that is closing or the gateway is shutting
     down answers :data:`NOT_DELIVERED` and the caller falls back. Running slot: an
     automation wake is steered into the turn (its row is the same nudge row,
-    written by ``steer_into_running_turn``), and a cron, app or resource message is queued
+    written by ``steer_into_running_turn``), unless the turn holds the owner's
+    mark: such a turn takes no wake and the answer is :data:`NOT_DELIVERED`, so
+    the sender delivers it when the turn ends. A cron, app or resource message is queued
     behind it with a ``queued`` card, so an injection never starts a second
     turn.
 
@@ -280,6 +316,15 @@ async def _deliver_running(
 ) -> str:
     """The running-slot half of :func:`deliver`."""
     if origin.kind == ORIGIN_AUTOMATION:
+        if getattr(slot, "_turn_owner_sent", False) is True:
+            # The owner sent the running turn and it holds the owner's mark. A
+            # steer that is not the owner's ends that mark for the rest of the
+            # turn (``steer_into_running_turn``), so a wake steered in mid-turn
+            # would take the owner's rights from the owner's own request: a
+            # crew-scoped call the turn makes after it would be refused. The wake
+            # is held out instead. Not delivered means the sender keeps it owed,
+            # and its turn-end retry delivers it as its own turn.
+            return NOT_DELIVERED
         from kiro_crew.dashboard.chat_delivery import (
             STEER_REQUEUED,
             STEER_STEERED,
@@ -293,6 +338,7 @@ async def _deliver_running(
             user_origin=False,
             admission=admission,
             nudge_meta=dict(origin.nudge or {}),
+            patrol_news=origin.patrol_news,
         )
         if outcome == STEER_STEERED:
             return DELIVERED_STEERED
@@ -430,6 +476,46 @@ def _broadcast_queue_push(state: "DashboardState", slot: "_ChatSlot", queue_id: 
     state.broadcast_ws("queue_push", push)
 
 
+#: The pause between two tries at a starting turn; a test replaces it here.
+_pause = asyncio.sleep
+
+
+async def _steer_once_the_turn_has_a_prompt(
+    state: "DashboardState",
+    slot: "_ChatSlot",
+    text: str,
+    outcome: str,
+    admission: dict | None,
+    relay_meta: dict | None,
+    patient: bool,
+) -> str:
+    """Try a peer's steer again while its only refusal is a turn with no prompt yet.
+
+    ``between_steps`` is the one refusal that ends by itself within the same turn:
+    the turn is starting (or winding up) and takes the steer once its prompt is in
+    flight. The same turn task is watched, so a turn that ends meanwhile is not
+    steered into its successor here: the caller queues the text, as before. Every
+    other outcome, and a slot that stopped running, is returned as it came.
+    """
+    from kiro_crew import steer_refusal
+    from kiro_crew.dashboard.chat_delivery import steer_into_running_turn, steer_refusal_of
+
+    turn = getattr(slot, "task", None)
+    step = steer_refusal.START_POLL_SECS
+    wait = steer_refusal.START_WAIT_PATIENT_SECS if patient else steer_refusal.START_WAIT_SECS
+    tries = int(wait / step) if step > 0 else 0
+    for _ in range(tries):
+        if steer_refusal_of(outcome) != steer_refusal.BETWEEN_STEPS:
+            break
+        await _pause(step)
+        if not slot.running or getattr(slot, "task", None) is not turn:
+            break
+        outcome = await steer_into_running_turn(
+            state, slot, text, user_origin=False, admission=admission, relay_meta=relay_meta
+        )
+    return outcome
+
+
 async def _deliver_peer(
     state: "DashboardState",
     slot: "_ChatSlot",
@@ -451,30 +537,75 @@ async def _deliver_peer(
         if not slot.running:
             # The turn ended before this ran. Never fall through to queue-or-run
             # here: the caller's fallback delivers it, and two arms would run it twice.
-            return NOT_DELIVERED
+            from kiro_crew import steer_refusal
+            from kiro_crew.dashboard.chat_delivery import SteerUnavailable
+
+            return SteerUnavailable(steer_refusal.TURN_ENDED)
         from kiro_crew.dashboard.chat_delivery import (
             STEER_REQUEUED,
             STEER_STEERED,
             steer_into_running_turn,
         )
 
-        outcome = await steer_into_running_turn(
-            state,
-            slot,
-            text,
-            user_origin=False,
-            admission=admission,
-            relay_meta=relay_meta,
-            held_peer=bool(origin.held),
-            delivery_id=origin.held or None,
-            held_key=origin.mark,
-            held_entry=origin.entry,
-        )
+        async def _once(body: str, held: dict | None, relay: dict | None) -> str:
+            return await steer_into_running_turn(
+                state, slot, body, user_origin=False, admission=held, relay_meta=relay
+            )
+
+        # Held for a tool boundary by its sender, now or on a refusal: upstream's
+        # one path for a steer that cannot go in yet (``dashboard.deferred_steer``).
+        waits_elsewhere = bool(origin.held) or origin.sender_holds
+        outcome = None
+        if origin.carry is not None:
+            # The sender's earlier queued entries go in first, oldest first; a
+            # refusal that is about the turn is this text's answer too. A steer
+            # its sender holds for the next tool boundary waits for no prompt here.
+            from kiro_crew import steer_refusal
+            from kiro_crew.dashboard import steer_carry
+
+            outcome = await steer_carry.take_earlier_in(
+                state,
+                slot,
+                origin.carry,
+                _once,
+                ahead_of=text,
+                wait_secs=(
+                    0.0
+                    if waits_elsewhere
+                    else (
+                        steer_refusal.START_WAIT_PATIENT_SECS
+                        if origin.patient
+                        else steer_refusal.START_WAIT_SECS
+                    )
+                ),
+                step_secs=steer_refusal.START_POLL_SECS,
+                pause=_pause,
+            )
+        if outcome is None and not waits_elsewhere:
+            first = await _once(text, admission, relay_meta)
+            outcome = await _steer_once_the_turn_has_a_prompt(
+                state, slot, text, first, admission, relay_meta, origin.patient
+            )
+        if outcome is None:
+            outcome = await steer_into_running_turn(
+                state,
+                slot,
+                text,
+                user_origin=False,
+                admission=admission,
+                relay_meta=relay_meta,
+                held_peer=bool(origin.held),
+                delivery_id=origin.held or None,
+                held_key=origin.mark,
+                held_entry=origin.entry,
+            )
         if outcome == STEER_STEERED:
             return DELIVERED_STEERED
         if outcome == STEER_REQUEUED:
             return DELIVERED_REQUEUED
-        return NOT_DELIVERED
+        # The steer's own outcome when it names why: it equals NOT_DELIVERED, and the
+        # caller reads the cause off it (``chat_delivery.steer_refusal_of``).
+        return outcome if outcome == NOT_DELIVERED else NOT_DELIVERED
     from kiro_crew.dashboard.chat_runner import _run_chat
     from kiro_crew.tracing import steps as trace_steps
 

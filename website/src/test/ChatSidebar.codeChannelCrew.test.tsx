@@ -159,7 +159,9 @@ describe('code channel crew: workers fold under the conductor row', () => {
       workerRow('w1', { running: true }),
       workerRow('w2', { pending_approval: true, running: true, last_message: 'approve git push' }),
     ])
-    expect(rowOf('w2 title')).toBeNull()
+    // Folded under its conductor: no row of its own, and no group on top draws it.
+    // The conductor's crew line is where the wait is drawn, once.
+    expect(screen.queryAllByText('w2 title')).toHaveLength(0)
     const line = within(rowOf('cond title')!).getByTestId('code-channel-crew-state')
     expect(line).toHaveAttribute('data-crew-state', 'needs_you')
     expect(line.textContent).toBe('Needs approval · approve git push')
@@ -173,7 +175,11 @@ describe('code channel crew: workers fold under the conductor row', () => {
     renderSidebar(rows)
     const folded = within(rowOf('cond title')!).getByTestId('code-channel-crew-state').textContent
     fireEvent.click(within(rowOf('cond title')!).getByTestId('code-channel-crew-toggle'))
-    const workerText = rowOf('w2 title')!.textContent ?? ''
+    // The worker row opened under its conductor, its one copy.
+    const shown = screen.getAllByText('w2 title')
+    expect(shown).toHaveLength(1)
+    const opened = shown[0].closest('.session-row') as HTMLElement | null
+    const workerText = opened?.textContent ?? ''
     expect(folded).toBe(`${i18nT('pages.chatSidebar.needs_approval')} · approve git push`)
     expect(workerText).toContain(folded!)
   })
@@ -182,6 +188,23 @@ describe('code channel crew: workers fold under the conductor row', () => {
     renderSidebar([conductorRow(), workerRow('w1', { needs_input: true, running: true, last_message: 'said before asking' })])
     expect(within(rowOf('cond title')!).getByTestId('code-channel-crew-state').textContent)
       .toBe(i18nT('pages.chatSidebar.code_channel_crew_waiting'))
+  })
+
+  it('a hidden worker whose reply asks the person surfaces on the conductor row, as its question card does', () => {
+    // No card and nothing unread: only the gateway's summary says w2 waits.
+    const asks = { count: 1, oldest_ts: PIN.getTime() / 1000 - 600, first_words: 'Q2a Which branch?', row_id: 'm-1', kinds: ['labelled' as const] }
+    renderSidebar([
+      conductorRow({ running: true, needs_you: null }),
+      workerRow('w1', { running: true, needs_you: null }),
+      workerRow('w2', { needs_you: asks }),
+    ])
+    expect(screen.getByTestId('needs-you-off-chip')).toHaveTextContent('1')
+    expect(screen.queryAllByText('w2 title')).toHaveLength(0)
+    const row = rowOf('cond title')!
+    const line = within(row).getByTestId('code-channel-crew-state')
+    expect(line).toHaveAttribute('data-crew-state', 'needs_you')
+    expect(line.textContent).toBe(i18nT('pages.chatSidebar.code_channel_crew_waiting'))
+    expect(within(row).getByTestId('code-channel-crew-attention')).toHaveAttribute('data-crew-attention', 'needs_you')
   })
 
   it('a hidden worker\'s unread result lights the conductor row\'s attention marker', () => {

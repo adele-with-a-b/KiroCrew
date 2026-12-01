@@ -70,6 +70,45 @@ async def _send(state, body: dict) -> tuple[dict | None, Any]:
             return seen, None
 
 
+async def _send_through_the_drain(state, body: dict) -> tuple[dict, list[str]]:
+    """POST /api/chat on ``s1`` with the real queue drain; the reply and each turn's message.
+
+    A turn the route's drain starts is awaited before this returns, so an empty
+    list means no turn began on the queued entry.
+    """
+    ran: list[str] = []
+
+    async def fake_run_chat(st, sl, msg, **kwargs):
+        ran.append(msg)
+
+    slot = state.get_or_create_slot("s1")
+    slot._titled = True
+    with (
+        patch("kiro_crew.dashboard.chat_handlers._run_chat", fake_run_chat),
+        patch("kiro_crew.dashboard.chat_runner._run_chat", fake_run_chat),
+    ):
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post("/api/chat", json={"slot": "s1", "message": "hi", **body})
+            reply = await resp.json()
+        if isinstance(slot.task, asyncio.Task):
+            await slot.task
+    return reply, ran
+
+
+def _mirror_store(monkeypatch) -> list[str | None]:
+    """The channel-mirror read the containment stamp and the drain's sweep share.
+
+    It reads "not mirrored" until the test sets the cell to ``None``: the session
+    store could not answer, which the sweep counts as a newly held constraint, so
+    it drops the queued entry instead of starting it.
+    """
+    from kiro_crew.dashboard.session_control_parts import delivery_containment
+
+    cell: list[str | None] = [""]
+    monkeypatch.setattr(delivery_containment, "_probe_channel_mirror", lambda *_a: cell[0])
+    return cell
+
+
 def _user_row(slot) -> dict:
     return next(m for m in slot.messages if m.get("role") == "user")
 
@@ -204,19 +243,20 @@ class TestBusySlot:
             ({}, True),
         ],
     )
-    async def test_a_marked_steer_queues_as_its_own_turn(
+    async def test_a_marked_steer_stays_out_of_a_turn_a_person_is_driving(
         self, tmp_path, monkeypatch, _sel, body, person
     ):
         """A steer would put the agent's text inside the person's running turn,
         whose ``_directive_user_origin`` its directives keep reading; a marked
-        send queues instead, without the act-now intent."""
+        send queues instead, without the act-now intent, and says why."""
         from kiro_crew.dashboard.chat_delivery import COMPOSER_SEND_META
 
         monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
         state = _make_state(tmp_path)
         state.broadcast_ws = MagicMock()
         slot = _busy_slot(state)
-        slot._turn_user_sent = True  # the running turn is one the person sent
+        # The running turn is one the person, the owner, sent.
+        slot._turn_user_sent = slot._turn_owner_sent = True
 
         _, resp = await _send(state, {"steer": True, **body})
 
@@ -224,10 +264,160 @@ class TestBusySlot:
         assert slot._acp_client.steer.await_count == (1 if person else 0)
         assert slot._turn_user_sent is True
         if not person:
-            assert resp["queued"] is True
+            assert resp["queued"] is True and resp["heldForPerson"] is True
+            assert "steerRefusal" not in resp
             entry = slot._queue[-1]
             assert entry.get("_directive_user_origin", False) is False
             assert not (entry.get("meta") or {}).get(COMPOSER_SEND_META)
+
+    @pytest.mark.parametrize("standing", ["_turn_user_sent", "_turn_owner_sent"])
+    async def test_either_standing_of_the_person_keeps_a_marked_steer_out(
+        self, tmp_path, monkeypatch, _sel, standing
+    ):
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+        setattr(slot, standing, True)
+
+        _, resp = await _send(state, {"steer": True, "turn_origin": "agent"})
+
+        assert resp.get("queued") is True and resp.get("heldForPerson") is True
+        assert slot._acp_client.steer.await_count == 0
+
+    async def test_a_marked_steer_reaches_a_turn_no_person_is_driving(
+        self, tmp_path, monkeypatch, _sel
+    ):
+        """A worker's turn is started by its conductor's own send. The conductor's
+        steer reaches it, as its steer to a worker on its own crew does, and goes
+        in as a peer's text: the row is not the composer's."""
+        from kiro_crew.dashboard.chat_delivery import COMPOSER_SEND_META
+
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+
+        _, resp = await _send(state, {"steer": True, "turn_origin": "agent"})
+
+        assert resp == {"ok": True, "steered": True}
+        assert slot._acp_client.steer.await_count == 1
+        assert slot._turn_user_sent is False and slot._turn_owner_sent is False
+        assert slot._queue == []
+        rows = [m for m in slot.messages if "hi" in str(m.get("content", ""))]
+        assert rows and not any(
+            (m.get("meta") or {}).get(COMPOSER_SEND_META)
+            or HUMAN_TURN_META_KEY in (m.get("meta") or {})
+            for m in rows
+        )
+
+    async def test_a_marked_steer_the_agent_holds_behind_a_tool_call_says_so(
+        self, tmp_path, monkeypatch, _sel
+    ):
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+        slot._acp_client.steer_held_behind_tool = True
+
+        _, resp = await _send(state, {"steer": True, "turn_origin": "agent"})
+
+        assert resp == {"ok": True, "steered": True, "held": True}
+
+    async def test_a_marked_steer_the_turn_refuses_queues_with_the_reason(
+        self, tmp_path, monkeypatch, _sel
+    ):
+        """A refused steer is not lost and not reported as steered: it queues as a
+        turn of its own, and the reply names why it did not go in."""
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+        slot._acp_client.supports_steer = False
+
+        _, resp = await _send(state, {"steer": True, "turn_origin": "agent"})
+
+        assert resp.get("queued") is True and "steered" not in resp
+        assert resp.get("steerRefusal") == "no_steer"
+        assert slot._acp_client.steer.await_count == 0
+        entry = slot._queue[-1]
+        assert entry.get("_directive_user_origin", False) is False
+        assert (entry.get("meta") or {}).get("steerRefusal") == "no_steer"
+
+    @pytest.mark.parametrize(
+        ("body", "outcome"),
+        [
+            ({"steer": True, "turn_origin": "agent"}, "starts"),
+            ({"steer": True, "turn_origin": "agent"}, "drops"),
+            ({"steer": True, "turn_origin": "agent"}, "still busy"),
+            ({}, "starts"),
+        ],
+    )
+    async def test_a_queued_send_is_started_only_when_the_drain_ran_it(
+        self, tmp_path, monkeypatch, _sel, body, outcome
+    ):
+        """The turn a send waited behind can end before the route's own drain runs.
+        That drain then starts the entry, and an agent's reply says ``started``
+        beside ``queued``. An entry the drain drops instead is gone from the queue
+        with no turn on it: the reply stays ``queued``. A person's reply never
+        carries the field."""
+        from kiro_crew.dashboard import chat_runner
+
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+        slot._acp_client.supports_steer = False
+        mirror = _mirror_store(monkeypatch)
+        real_drain = chat_runner._drain_parked_queues
+
+        async def _turn_ends_then_drain(st, keys, **kwargs):
+            if outcome != "still busy":
+                slot.task = None
+            if outcome == "drops":
+                mirror[0] = None
+            await real_drain(st, keys, **kwargs)
+
+        monkeypatch.setattr(chat_runner, "_drain_parked_queues", _turn_ends_then_drain)
+
+        resp, ran = await _send_through_the_drain(state, body)
+
+        assert resp.get("queued") is True and "steered" not in resp
+        if outcome == "starts" and body.get("turn_origin") == "agent":
+            assert resp["started"] is True
+        else:
+            assert "started" not in resp
+        assert ran == (["hi"] if outcome == "starts" else [])
+        assert any(i.get("id") == resp["queue_id"] for i in slot._queue) is (
+            outcome == "still busy"
+        )
+
+    async def test_a_steer_queued_on_a_replaced_chat_is_refused(self, tmp_path, monkeypatch, _sel):
+        from kiro_crew.dashboard import agent_steer
+
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = _busy_slot(state)
+        slot._turn_user_sent = slot._turn_owner_sent = False
+
+        async def _steer(st, sl, message):
+            return None, agent_steer.TARGET_MOVED, False
+
+        monkeypatch.setattr(agent_steer, "steer", _steer)
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post(
+                "/api/chat",
+                json={"slot": "s1", "message": "hi", "steer": True, "turn_origin": "agent"},
+            )
+            assert resp.status == 409
+            assert (await resp.json())["code"] == "target_moved"
+        assert slot._queue == []
 
     @pytest.mark.parametrize(("body", "person"), [({"turn_origin": "agent"}, False), ({}, True)])
     async def test_an_auto_steer_asks_jev_only_for_a_person(
@@ -237,7 +427,7 @@ class TestBusySlot:
         state = _make_state(tmp_path)
         state.broadcast_ws = MagicMock()
         slot = _busy_slot(state)
-        slot._turn_user_sent = True
+        slot._turn_user_sent = slot._turn_owner_sent = True
         decide = AsyncMock(return_value=(False, None))
         monkeypatch.setattr("kiro_crew.dashboard.chat_handlers.decided_message_handling", decide)
 
@@ -270,6 +460,42 @@ class TestBusySlot:
         assert resp["queued"] is True
         assert slot._queue[-1].get("_directive_user_origin", False) is False
         assert (slot._queue[-1].get("meta") or {}).get("turnActor") == "crew"
+
+    @pytest.mark.parametrize("drops", [False, True])
+    async def test_a_held_send_is_started_only_when_the_drain_ran_it(
+        self, tmp_path, monkeypatch, _sel, drops
+    ):
+        """An idle worker's sub-agent hold can lift while the send is admitted. The
+        route's own drain then starts the entry, and the reply says so beside
+        ``queued``, so the hub's receipt reads started. When the session store
+        stops answering at that moment, the drain's sweep drops the entry instead:
+        it is gone from the queue, no turn ran, and the reply stays ``queued``."""
+        monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+        state = _make_state(tmp_path)
+        state.broadcast_ws = MagicMock()
+        slot = state.get_or_create_slot("s1")
+        mirror = _mirror_store(monkeypatch)
+        holds = iter([True])  # held at the gate, lifted when the route drains
+
+        def _hold(*_a):
+            held = next(holds, False)
+            if not held and drops:
+                mirror[0] = None
+            return held
+
+        monkeypatch.setattr("kiro_crew.dashboard.chat_handlers.subagents_hold_user_messages", _hold)
+
+        resp, ran = await _send_through_the_drain(state, {"steer": True, "turn_origin": "agent"})
+
+        assert resp.get("queued") is True and "steered" not in resp
+        assert not any(i.get("id") == resp["queue_id"] for i in slot._queue)
+        if drops:
+            assert "started" not in resp
+            assert ran == []
+            assert any(m.get("role") == "notice" for m in slot.messages)
+        else:
+            assert resp["started"] is True
+            assert ran == ["hi"]
 
     @pytest.mark.parametrize(("body", "held"), [({"turn_origin": "agent"}, True), ({}, False)])
     async def test_only_a_persons_steer_skips_the_sub_agent_hold(

@@ -239,10 +239,41 @@ async def background_wake_pending(state: DashboardState, slot: _ChatSlot, operat
     A probe failure RAISES rather than answering False: each caller decides
     which way unknown activity must fail.
     """
-    if slot._pending_synthesis:
-        return True
     session_key = effective_session_key(slot)
-    if await subagents_attached_async(state, slot, session_key, operation):
+    if _wake_pending_beside_children(state, slot, session_key):
+        return True
+    return await subagents_attached_async(state, slot, session_key, operation)
+
+
+def background_wake_pending_now(state: DashboardState, slot: _ChatSlot) -> bool:
+    """:func:`background_wake_pending` for a caller that may read no store.
+
+    The same four owners, read in memory, for a caller that cannot await or
+    take the task store: the event loop, or the crew log's fold worker. The
+    queued children are the count the manager last published
+    (``published_queued_depths``), the reading the slot list shows on the loop,
+    instead of the store count; running and delivering children are read as
+    :func:`subagents_attached_async` reads them. Raises like the coroutine.
+    """
+    session_key = effective_session_key(slot)
+    if _wake_pending_beside_children(state, slot, session_key):
+        return True
+    subs = getattr(state, "subagents", None)
+    if subs is None:
+        return False
+    running = subs.running_agents_for(session_key)
+    queued = int(subs.published_queued_depths().get(session_key, 0) or 0)
+    return _attached_verdict(running, queued, slot)
+
+
+def _wake_pending_beside_children(state: DashboardState, slot: _ChatSlot, session_key: str) -> bool:
+    """The owners of a later turn other than sub-agent children, all in memory.
+
+    A pending post-fan-out synthesis, an unfinished workflow run, an active
+    monitor loop. Both forms of :func:`background_wake_pending` ask these first,
+    so a store read is taken only when none of them answers.
+    """
+    if slot._pending_synthesis:
         return True
     workflows = getattr(state, "workflow_service", None)
     if workflows is not None and workflows.registry.has_pending_work_for(session_key):
@@ -343,24 +374,14 @@ async def chat_done_payload(
     turn = slot._turn_generation
     turn_gen = chunk_generation()
 
-    # Restored cards the user has not sent wait for them: no drain runs them, so
-    # a queue holding only those is not work that continues. Imported here so the
-    # two keys do not become names this facade owner serves.
-    from kiro_crew.dashboard.slot_queue_repository import (
-        RESTORED_QUEUE_KEY,
-        RESTORED_SEND_CHOSEN_KEY,
-    )
+    # Restored cards no send has let go wait for the person: no drain runs them,
+    # so a queue holding only those is not work that continues. Imported here so
+    # the predicate does not become a name this facade owner serves.
+    from kiro_crew.dashboard.slot_queue_repository import restored_card_waits
 
     queue = getattr(slot, "_queue", None)
     only_restored_cards = (
-        isinstance(queue, list)
-        and bool(queue)
-        and all(
-            isinstance(item, dict)
-            and item.get(RESTORED_QUEUE_KEY)
-            and not item.get(RESTORED_SEND_CHOSEN_KEY)
-            for item in queue
-        )
+        isinstance(queue, list) and bool(queue) and all(restored_card_waits(item) for item in queue)
     )
     try:
         continuing = bool(

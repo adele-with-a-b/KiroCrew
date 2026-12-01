@@ -718,6 +718,10 @@ installed one.
 - [ ] A backend that starts a command running content a role session, an agent or a user can write (tests, a server, git in a
       repository they can change) starts it through `kiro_crew.apps.backend_sdk`, stops that step on
       `SandboxUnavailableError`, and sets `minKiroCrewVersion` to `0.13.0` or later
+- [ ] A session control that docks or stays open (`dock`, `stayOpen`) shows only
+      the app's own content: nothing in it looks like one of Kiro Crew's own
+      cards (a tool approval, a question, a sign-in), and it asks for no
+      password or token
 - [ ] The app installs and enables cleanly from a local clone
 
 Reviewers check that the manifest is complete, the permissions are proportionate,

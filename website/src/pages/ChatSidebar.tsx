@@ -59,7 +59,7 @@ import { makeSidebarSearchView, SearchFailedNotice, SearchFolderHits, SearchPend
 import { openCrewWindow, useCrewWindow } from './chat/crew-window/crewWindowStore'
 import { useStableCallbackProps } from './chat/useStableCallbackProps'
 import { isPeerRow, sessionRowIdentity } from './chat-sidebar/rowIdentity'
-import { buildSidebarRows, guideStepOnRowControl, type RowScene, type RowShell, type SidebarRows } from './chat-sidebar/rows'
+import { buildSidebarRows, guideStepOnRowControl, makeWaitsOnPerson, type RowScene, type RowShell, type SidebarRows } from './chat-sidebar/rows'
 import { useSessionSources } from './chat-sidebar/sessionSources'
 import { crewSpaceChain, useCollapsedCrews, useCollapsedCrewSpaces, useCrewEnable } from './chat-sidebar/CrewGroups'
 import { crewOf, type CrewGroup } from '../hooks/useInstanceSessions'
@@ -122,6 +122,9 @@ const NO_FOLDERS: ChatFolder[] = []
 
 import { SIDEBAR_MIN } from './chat/sidebarWidth'
 import { askAppConfirm } from '../lib/appConfirm'
+import { crewWaitingApprovals } from './chat/command-center/model'
+import { useNeedsGroup } from './chat-sidebar/needsGroup'
+import { landOnAsk } from './chat-sidebar/needsYouLanding'
 export { SIDEBAR_MIN, SIDEBAR_MAX } from './chat/sidebarWidth'
 
 /**
@@ -369,10 +372,15 @@ function ChatSidebarBody({
     offer: manualSortOffer, undo: undoManualSort, dismiss: dismissManualSort, bar: manualSortBar,
   } = useManualSessionOrder({ localSlots, pinned, running: runningSet, sortKey, setSortKey, frozen: dragFrozen })
 
+  // What `needsYouOf` reads from the other rows: over every row, crew members included.
+  const crewApprovals = useMemo(() => crewWaitingApprovals(slotsProp), [slotsProp])
+  // Whether a row waits on the person, as every roll-up that stands in for hidden
+  // rows reads it (the sleeping expander, a shut Conductor-lane branch, a folded crew).
+  const waitsOnPerson = useMemo(() => makeWaitsOnPerson(crewApprovals, subagentApprovalCounts), [crewApprovals, subagentApprovalCounts])
   const {
     staleCollapseMs, setStaleCollapseMs, staleExpanded, setStaleExpanded, setStaleRecentlyMoved,
     isStaleExempt,
-  } = useStaleCollapse({ pinned, localSlots, runningSet, subagentCounts, unreadSet })
+  } = useStaleCollapse({ pinned, localSlots, runningSet, subagentCounts, unreadSet, waitsOnPerson })
 
   // Ranks up to the configured count of sessions by settled recency for the sidebar tint —
   // see ../utils/recencyTint. Count = server-side dashboard.recent_tint_count (shared
@@ -571,7 +579,7 @@ function ChatSidebarBody({
     rows: allRows,
     local: {
       folderOf: slotFolders, pinned, pinnedRank, unread: unreadSet, running: runningSet, recent: recentSet,
-      searchRanks: searchRanked, manualRank, drawnIndex, openKey: unreadOpenSlot ?? null,
+      searchRanks: searchRanked, manualRank, drawnIndex, openKey: unreadOpenSlot ?? null, crewApprovals,
     },
     filters: {
       tags: { resolved: activeTagIds, raw: filterTagIds },
@@ -669,6 +677,20 @@ function ChatSidebarBody({
   // where no folder is drawn. The folder order itself is read and offered in
   // every lane.
   const folderRowsDrawn = shownLane === 'tree' || shownLane === 'board'
+  // Where a waiting chat is drawn, once (./chat-sidebar/needsGroup): in its place, or
+  // under its collapsed folder in the tree, or in the oldest-first list while the
+  // "Needs you" filter narrows a list lane. No list on the board, whose columns are
+  // the grouping, nor while a search ranks the list. Every row the rule calls waiting
+  // joins the list, a code-channel crew's folded worker included, so the list counts
+  // what the tab title and the filter chip count.
+  const needsNarrows = activeFilters.has('needs_you') && !pausedFilters.has('needs_you')
+  const needsGroup = useNeedsGroup({
+    listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
+    listOnTop: needsNarrows && !boardLaneActive && !searchRanked,
+    folderTree: shownLane === 'tree' && !searchRanked,
+    frozen: listHovered || dragFrozen || nativeSessionDrag !== null,
+    hiddenByFilter: needsNarrows ? allRows.length - filterCounts.needs_you : 0,
+  })
 
   // Scroll memory for the session lane. Collapsing the sessions sidebar (or
   // closing the mobile drawer) UNMOUNTS ChatSidebar — OverlayDrawer gates its
@@ -906,13 +928,25 @@ function ChatSidebarBody({
   // Rows only ever CALL it, so they get a stable forwarder to the latest one;
   // an absent handler stays undefined, which the chips read as "cannot reveal".
   const { onOpenSource: stableOpenSource } = useStableCallbackProps({ onOpenSource })
+  // A row opened while its chat waits on the person lands on the ask
+  // (./chat-sidebar/needsYouLanding). Read through refs, so the forwarder keeps
+  // one identity and `rowActions` does not rebuild on every slots push.
+  const landingRowsRef = useRef(allRows)
+  landingRowsRef.current = allRows
+  const landingNeedsOfRef = useRef(sidebarRows.needsOf)
+  landingNeedsOfRef.current = sidebarRows.needsOf
+  const selectSlotAtAsk = useCallback((key: string) => {
+    onSelectSlot?.(key)
+    const row = landingRowsRef.current.find(s => !isPeerRow(s) && s.key === key)
+    landOnAsk(key, row ? landingNeedsOfRef.current(row) : null)
+  }, [onSelectSlot])
   // What every session row can do, built once: the row's memo compares this one
   // reference, so none of these may take a new identity per render.
   const rowActions = useMemo(() => ({
     renameInputRef, onRenameStart, onRenameChange, onRenameCommit, onRenameCancel, onAutoTitle, slotRenameEnterRef,
     renameOfflineSlot, renameOfflineScope,
     onDuplicate: sessionActions.duplicate, onCloseSession: sessionActions.close,
-    onMenuCloseAutoFocus, onSelectSlot, onOpenSlotInNewTab, onOpenSource: stableOpenSource,
+    onMenuCloseAutoFocus, onSelectSlot: selectSlotAtAsk, onOpenSlotInNewTab, onOpenSource: stableOpenSource,
     onOpenPeerSession: openPeerSession,
     onNativeDragStart: startBoardCardDrag, onNativeDragEnd: endNativeSessionDrag,
     onPinnedKeyboardReorder: reorderPinnedByKeyboard, onManualKeyboardReorder: reorderManualByKeyboard,
@@ -921,7 +955,7 @@ function ChatSidebarBody({
   }), [
     renameInputRef, onRenameStart, onRenameChange, onRenameCommit, onRenameCancel, onAutoTitle, slotRenameEnterRef,
     renameOfflineSlot, renameOfflineScope,
-    sessionActions.duplicate, sessionActions.close, onMenuCloseAutoFocus, onSelectSlot, onOpenSlotInNewTab,
+    sessionActions.duplicate, sessionActions.close, onMenuCloseAutoFocus, selectSlotAtAsk, onOpenSlotInNewTab,
     stableOpenSource, openPeerSession, startBoardCardDrag, endNativeSessionDrag, reorderPinnedByKeyboard,
     reorderManualByKeyboard, openElsewhere, toggleConductorExpanded,
     onDropSessionRef,
@@ -1065,7 +1099,7 @@ function ChatSidebarBody({
     historySearchScan, hoverPinRef, ime, installedAgents, instanceSessions, instantCloseId, isFolderFilteredOut,
     isFolderHidden, isMobile, isStaleExempt, keepCrewWorkerShown, lane, laneRowWindow, laneScrollMemory, laneSlots,
     laneSwitchLabel, lineage, listNarrowed, localSlots, missingLanes, modelFilterInverted, modelFilterRows,
-    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
+    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
     onDropSessionRef, onShowSessionInPane, onMenuCloseAutoFocus, onOpenSlotInNewTab, onSelectSlot,
     openHistoryPane, orderedColumns, paintedSidebarWidth, pinned, pinnedBandCaption, pinnedOrderError, popoverPos, queryClient, rawColumns,
     recentAmountDraft, recentUnitDraft, recentWindowMs, refetchColumns, refetchFolders, refetchTags,
@@ -1082,11 +1116,11 @@ function ChatSidebarBody({
     manualOrderError, setManualOrderError,
     showAllFolders, shownCrewGroups, shownCrewRowCount, shownCrewRows, sidebarRows, slotFilter, slotFolders,
     sortError, sortKey, staleCollapseMs, staleExpanded, startsAutomaticSection, staticRows, stripEdges,
-    subagentApprovalCounts, suppressMenuRestore, tagById, tagColumnsEnabled, tagFilterRows, tagsData,
+    suppressMenuRestore, tagById, tagColumnsEnabled, tagFilterRows, tagsData,
     tagsQueryFailed, tintAgents, toggleCollapse, toggleColumnCollapse, toggleCrewCollapsed, toggleFilter,
     toggleFolderFilter, toggleFoldersShelved, toggleFoldersUnreadFirst, toggleHideFilter, toggleModelFilter, toggleReveal,
     toggleSaveFailed, toggleSpaceCollapsed, toggleTagFilter, toggleUnfiledAboveFolders, unfiledAboveFolders, unfiledAboveFoldersError, ungroupedSlots, unreadSet, updateColumnMutation,
-    updateFolderMutation, visibleRootFolders, warmCrews }
+    updateFolderMutation, visibleRootFolders, waitsOnPerson, warmCrews }
   const searchDock = renderSearchDock(scope)
   const laneRows = createLaneRows(scope)
   const folderBlocks = createFolderBlocks({ ...scope, ...laneRows })

@@ -42,6 +42,7 @@ from urllib.parse import quote
 from aiohttp import web
 
 from kiro_crew import _facade_mirror, platform_compat, work_ledger
+from kiro_crew.conductor_patrol import PATROL_INTERVAL_SECS
 from kiro_crew.crew_log import emit as crew_log_emit
 from kiro_crew.dashboard.handlers import remote_batch_pull
 from kiro_crew.dashboard.handlers import remote_ingest_peer as peer_ingest
@@ -101,6 +102,11 @@ READ_DEADLINE_SECS = 6.0
 #: overlapping reads can never file snapshots out of the order they were fetched:
 #: a read that finds its board in here serves the stored state instead.
 _PULLING: set[str] = set()
+
+#: Close marks :func:`mark_slot_closed` wrote per board, counted under the board
+#: lock. A pull takes the count before it reads a crew's slot list, which it reads
+#: outside that lock; a mark counted since is newer than the list's answer.
+_CLOSE_MARKS: dict[str, int] = {}
 
 #: The create refusal for a peer whose reply did not echo ``work_item_id``.
 CODE_PEER_LACKS_WORK_ITEMS = "crew_peer_lacks_work_items"
@@ -412,6 +418,11 @@ async def open_unbound_item(board: str, item_id: str) -> work_ledger.WorkItem:
         raise err(409, work_ledger.CODE_ITEM_CLOSED, f"item {item.item_id} is {item.state}")
     if item.worker_session_key:
         raise err(409, "already_bound", f"item {item.item_id} is already bound")
+    try:
+        # Before the peer slot is spawned: the bind would refuse it after.
+        work_ledger.refuse_unbindable(item)
+    except work_ledger.WorkLedgerError as exc:
+        raise err(409, exc.code, str(exc)) from None
     if item.retired_bindings:
         record = await asyncio.to_thread(work_ledger.read_remote_state, board, item.item_id)
         if record is not None and record.binding is not None:
@@ -446,9 +457,9 @@ async def _close_peer_slot(mgr: Any, instance_id: str, slot: str) -> None:
 async def holds_peer_slot(board: str, instance_id: str, slot: str) -> bool:
     """Whether an OPEN item on *board* is bound to *slot* on *instance_id*.
 
-    The target fence for the item pair, which survives a hub restart where the
-    in-memory dispatch record does not. Read under the board lock, so a bind or
-    close still being recorded never opens the fence.
+    The target fence for the item pair, which admits a slot the dispatch record
+    does not hold. Read under the board lock, so a bind or close still being
+    recorded never opens the fence.
     """
     async with _board_lock(board):
         if await _refuse_if_dirty(board, board, "remote_dispatch.fence"):
@@ -463,6 +474,56 @@ async def holds_peer_slot(board: str, instance_id: str, slot: str) -> bool:
         and not item.is_terminal
         for item in items
     )
+
+
+async def holds_finished_slot(board: str, instance_id: str, slot: str) -> bool:
+    """Whether a FINISHED item on *board* is still bound to *slot* on *instance_id*.
+
+    A conductor closes a worker after its item is finished, and by then
+    :func:`holds_peer_slot` does not answer for it. Such a slot keeps only the
+    ``session_close(crew=)`` right, so the worker can still be closed when the
+    dispatch record does not hold it. An unreadable board admits nothing.
+    """
+    async with _board_lock(board):
+        if await _refuse_if_dirty(board, board, "remote_dispatch.fence"):
+            return False
+        try:
+            items = await asyncio.to_thread(work_ledger.list_work_items, board)
+        except (work_ledger.WorkLedgerError, OSError):
+            return False
+    return any(
+        item.worker_instance_id == instance_id
+        and item.worker_session_key == slot
+        and item.is_terminal
+        for item in items
+    )
+
+
+async def mark_slot_closed(board: str, instance_id: str, slot: str) -> None:
+    """Record every item's crew worker on *slot* as closed, once its crew closed it.
+
+    The pull reads open items only, so nothing else ever updates a finished item's
+    record, and the patrol's ``[seats]`` line would name its worker as still open
+    for good. An item still open is marked too: when its session closes first and
+    no pull reads it before the item closes, its record would keep the last open
+    answer a pull read; a later pull reads the same answer from the slot list.
+    Every close the crew confirmed comes here, a retired binding's slot included:
+    another item may still name it. Under the board lock, as every record write
+    is, and counted in :data:`_CLOSE_MARKS`, so a pull whose list read came first
+    files no open answer over it. Never raises.
+    """
+    try:
+        async with _board_lock(board):
+            _CLOSE_MARKS[board] = _CLOSE_MARKS.get(board, 0) + 1
+            items = await asyncio.to_thread(work_ledger.list_work_items, board)
+            for item in items:
+                if not (item.worker_instance_id == instance_id and item.worker_session_key == slot):
+                    continue
+                record = await asyncio.to_thread(_stored, board, item.item_id)
+                record.closed, record.running = True, False
+                await asyncio.to_thread(_store, board, item.item_id, record)
+    except Exception:  # noqa: BLE001 - the close itself already happened
+        logger.warning("could not mark %s on %s closed", slot, instance_id, exc_info=True)
 
 
 def open_remote_bindings() -> dict[str, int]:
@@ -499,6 +560,11 @@ def _store(board: str, item_id: str, record: work_ledger.RemoteState) -> bool:
     except (work_ledger.WorkLedgerError, OSError):
         logger.warning("remote state write failed for %s", item_id, exc_info=True)
         return False
+    from kiro_crew.dashboard import crew_work
+
+    # The conductor's row reads the turn's running answer from this record, and a
+    # pull moves no ledger fold, so the row is told here.
+    crew_work.remote_record_moved(board, item_id, record.running)
     return True
 
 
@@ -551,10 +617,18 @@ def _fresh_record() -> work_ledger.RemoteState:
     return work_ledger.RemoteState(report_floor_known=True)
 
 
-async def _mark_error(board: str, item_id: str, error: str) -> None:
-    """The crew answered but nothing was ingested: keep the answers, record why."""
+async def _mark_error(board: str, item_id: str, error: str, *, answered: bool = False) -> None:
+    """The crew answered but nothing was ingested: keep the answers, record why.
+
+    *answered* is the version read's own verdict that the crew is up (it refused
+    the read, or runs another version): an outage recorded before it ends here.
+    A read that says nothing either way leaves the recorded state as it was.
+    """
     async with _board_lock(board):
         record = await asyncio.to_thread(_stored, board, item_id)
+        if answered:
+            record.crew_state = "connected"
+            record.crew_down_since = None
         record.error = error
         record.attempted_at = _now()
         await asyncio.to_thread(_store, board, item_id, record)
@@ -617,7 +691,7 @@ async def _pull_all(
     remote: list[work_ledger.WorkItem],
 ) -> None:
     mgr = getattr(state, "instances_manager", None)
-    slot_lists: dict[str, dict[str, dict[str, bool]] | None] = {}
+    slot_lists: dict[str, tuple[dict[str, dict[str, bool]] | None, int]] = {}
     loop = asyncio.get_running_loop()
     deadline = loop.time() + READ_DEADLINE_SECS
     rows = await remote_batch_pull.pull_batches(state, mgr, board, remote, deadline)
@@ -682,7 +756,7 @@ async def _ingest_item(
     mgr: Any,
     board: str,
     item: work_ledger.WorkItem,
-    slot_lists: dict[str, dict[str, dict[str, bool]] | None],
+    slot_lists: dict[str, tuple[dict[str, dict[str, bool]] | None, int]],
 ) -> None:
     routes = _routes()
     crew = str(item.worker_instance_id)
@@ -711,13 +785,26 @@ async def _ingest_item(
         await routes.check_version(mgr, crew)
     except routes.CrewCallError as exc:
         if exc.code == "proxy_peer_not_connected":
+            _UNANSWERED.pop(crew, None)
             await _mark_down(board, item.item_id, "disconnected", exc.code)
+        elif isinstance(exc, routes.CrewNoAnswerError):
+            # The tunnel is up and nothing answered behind it: a stopped crew on
+            # a machine that is still reachable. Down for the retire clock, or a
+            # binding to it would never be retired. A crew that answered, even
+            # with a refusal, is not down.
+            _UNANSWERED[crew] = _monotonic()
+            await _mark_down(board, item.item_id, "error", exc.code)
         else:
-            await _mark_error(board, item.item_id, exc.code)
+            answered = isinstance(exc, routes.CrewAnsweredError)
+            if answered:
+                _UNANSWERED.pop(crew, None)
+            await _mark_error(board, item.item_id, exc.code, answered=answered)
         return
+    _UNANSWERED.pop(crew, None)
     if crew not in slot_lists:
-        slot_lists[crew] = await _slot_list(state, crew)
-    listed = slot_lists[crew]
+        marks = _CLOSE_MARKS.get(board, 0)
+        slot_lists[crew] = (await _slot_list(state, crew), marks)
+    listed, marks_at_read = slot_lists[crew]
     # Only for the paging choice; the filing reads the fold again under the lock.
     filed_ids = await _filed_ids_hint(board, item.item_id)
     limit = PULL_EVENT_LIMIT
@@ -745,6 +832,7 @@ async def _ingest_item(
         limit=limit,
         listed=listed,
         trust_active=payload.get("trust_active") if isinstance(payload, dict) else None,
+        marks_at_read=marks_at_read,
     )
 
 
@@ -760,8 +848,13 @@ async def _apply_pull(
     limit: int,
     listed: dict[str, dict[str, bool]] | None,
     trust_active: Any,
+    marks_at_read: int | None = None,
 ) -> None:
     """Store what one read of *item*'s peer copy said and file its news.
+
+    *marks_at_read* is the board's close-mark count (``_CLOSE_MARKS``) taken before
+    *listed* was read; ``None`` when the caller took none, and then no close is
+    judged newer than the list.
 
     *payload* ``remote_batch_pull.UNCHANGED`` is a batch row with no news: the answers are
     stored fresh and nothing is filed.
@@ -789,6 +882,14 @@ async def _apply_pull(
         record.binding = work_ledger.binding_id(item)
         record.crew_state = "connected"
         record.crew_down_since = None
+        if (
+            record.closed
+            and marks_at_read is not None
+            and _CLOSE_MARKS.get(board, 0) != marks_at_read
+        ):
+            # A close was marked after the list was read: its answer is older, and
+            # a finished item is never pulled again, so the close stands.
+            observed = {}
         for name, value in observed.items():
             setattr(record, name, value)
         # Whether this pull read the crew's roster: without it ``closed`` is the last
@@ -890,6 +991,9 @@ CODE_RETIRE_PENDING = "crew_retire_pending"
 #: The refusal for any verb but close on a retired binding's slot.
 CODE_TARGET_RETIRED = "crew_target_retired"
 
+#: The refusal for any verb but close on a retired binding's slot this hub closed.
+CODE_TARGET_DESTROYED = "crew_target_destroyed"
+
 
 def _retire_minutes() -> float:
     from kiro_crew.dashboard.remote_dispatch_headroom import remote_dispatch_settings
@@ -909,6 +1013,30 @@ _monotonic = platform_compat.awake_now
 _DOWN_SEEN: dict[tuple[str, str, str], float] = {}
 
 
+#: ``crew -> awake time`` of the last version read that got no answer through a
+#: connected tunnel. In memory only, and trusted only while fresh: a pull that
+#: stops reaching the version read says nothing about the crew.
+_UNANSWERED: dict[str, float] = {}
+
+#: How long one unanswered version read stands in for the crew's state. Three
+#: pulls: a board whose pull misses this crew for longer reads it as up, which
+#: restarts the retire clock and never retires a crew that came back unseen.
+#: A pull now comes on the patrol tick (the 30 s puller is gone), so that is the interval.
+_UNANSWERED_FRESH_SECS = 3 * PATROL_INTERVAL_SECS
+
+
+def _crew_up(mgr: Any, crew: str) -> bool:
+    """Whether *crew* counts as up for the retire clock and the retired-slot close.
+
+    A connected or reconnecting tunnel, unless the crew behind it just failed to
+    answer its version read (a crew stopped on a machine that is still reachable).
+    """
+    if _crew_state(mgr, crew) not in ("connected", "connecting"):
+        return False
+    seen = _UNANSWERED.get(crew)
+    return seen is None or _monotonic() - seen > _UNANSWERED_FRESH_SECS
+
+
 def _record_down(record: work_ledger.RemoteState) -> bool:
     return record.crew_state not in ("connected", "connecting") and bool(record.crew_down_since)
 
@@ -923,7 +1051,8 @@ async def _retire_overdue(
 
     Never raises. The clock (:data:`_DOWN_SEEN`) starts at the first read in this
     process that sees the crew down, both live and in the record, and stops at any
-    read that sees it ``connected`` or ``connecting``. The item is left open and
+    read that sees it up (:func:`_crew_up`: ``connected`` or ``connecting``, and
+    answering its version read). The item is left open and
     unbound, its pair moved to ``retired_bindings``, so ingest reads nothing more
     from that slot: a late report from it is never applied. The redispatch itself
     is the conductor's ``session_create(work_item=)`` on a turn the owner sent;
@@ -945,8 +1074,7 @@ async def _retire_overdue(
     up = {
         str(item.worker_instance_id)
         for item in open_remote
-        if item.worker_instance_id
-        and _crew_state(mgr, str(item.worker_instance_id)) in ("connected", "connecting")
+        if item.worker_instance_id and _crew_up(mgr, str(item.worker_instance_id))
     }
     for key in [k for k in _DOWN_SEEN if k[2].split("/", 1)[0] in up]:
         _DOWN_SEEN.pop(key, None)
@@ -956,7 +1084,7 @@ async def _retire_overdue(
             continue
         key = (board, item.item_id, pair)
         try:
-            if _crew_state(mgr, str(item.worker_instance_id)) in ("connected", "connecting"):
+            if _crew_up(mgr, str(item.worker_instance_id)):
                 _DOWN_SEEN.pop(key, None)
                 continue
             record = await asyncio.to_thread(_stored, board, item.item_id)
@@ -1055,14 +1183,22 @@ async def _commit_retire(
     """
     from kiro_crew.dashboard.handlers.work_ledger import _record_conductor_write
 
-    # The slot leaves the in-memory dispatch record BEFORE the retire commits, so
+    # The slot leaves the dispatch record and its stored copy BEFORE the retire commits, so
     # no send / read / stop reaches it through the cache while the write is still
     # settling; until then only the item pair admits it, read under the board
     # lock, which waits for the write and then refuses a retired slot. If the
     # retire does not land (refused, failed or cancelled), every caller that held
     # the slot gets it back: the worker is still bound and still counts toward its
     # caller's crew-session cap. No peer call.
+    #
+    # The stored copy fails closed: a retire lands only once the stored record no
+    # longer names the slot, so a hub restart can never hand a retired slot back to
+    # its opener. A record that cannot be read, or an evict that does not store,
+    # makes this a retire that did not land, and the next read tries again.
     routes = _routes()
+    if not await routes.load_record(state):
+        logger.info("remote retire of %s waits: dispatch record unreadable", item.item_id)
+        return False
     # Evict -> write -> restore holds the cap lock, as a create's cap check and
     # record do, so a create never counts the slot as freed mid-retire.
     async with routes.cap_lock(state):
@@ -1070,6 +1206,9 @@ async def _commit_retire(
         routes.forget_dispatched_slot(state, crew, slot)
         landed = False
         try:
+            if not await routes._persist(state, *holders):
+                logger.info("remote retire of %s waits: dispatch record not stored", item.item_id)
+                return False
             resp = await _record_conductor_write(
                 state,
                 board,
@@ -1104,6 +1243,7 @@ async def _commit_retire(
             if not landed:
                 for caller in holders:
                     routes._record_dispatch(state, caller, crew, slot)
+                await routes._persist(state, *holders)
     # The record described the retired crew; a new binding starts its own, with
     # no report floor: the replacement's stamps come from another clock. A store
     # that fails leaves the old record naming the retired pair, which fences the
@@ -1213,7 +1353,11 @@ def _schedule_closes(
             if entry["state"] != "retired":
                 continue
             key = (entry["worker_instance_id"], entry["worker_session_key"])
-            if not _close_due(key) or _crew_state(mgr, key[0]) != "connected":
+            if (
+                not _close_due(key)
+                or _crew_state(mgr, key[0]) != "connected"
+                or not _crew_up(mgr, key[0])
+            ):
                 continue
             failures = _CLOSE_RETRY.get(key, (0, 0.0))[0]
             _CLOSE_RETRY[key] = (failures, float("inf"))
@@ -1239,7 +1383,9 @@ async def _close_retired_slot(
     *,
     only_if_done: bool = False,
 ) -> None:
-    """End one retired peer slot's Trust, close it, then mark it ``destroyed``. Never raises.
+    """End one retired peer slot's Trust, close it, then mark it closed and ``destroyed``.
+
+    Never raises.
 
     The ``trust: false`` PATCH goes first and is best effort, so a worker whose
     DELETE then fails holds no grant while it waits for the retry. A 2xx, or a
@@ -1271,10 +1417,16 @@ async def _close_retired_slot(
                 routes.peer_call(mgr, crew, "DELETE", f"api/chat/slots/{quote(slot, safe='')}"),
                 PULL_TIMEOUT_SECS,
             )
+        except routes.CrewNoAnswerError:
+            # Nothing was asked of the crew: note that it does not answer, so the
+            # reads leave it alone for a while (``_crew_up``). The backoff retries it.
+            _UNANSWERED[crew] = _monotonic()
+            return
         except Exception:  # noqa: BLE001 - a failed close stays fenced and backs off
             logger.info("retired slot %s on %s not closed", slot, crew, exc_info=True)
             return
         if 200 <= status < 300 or slot_gone(status, payload):
+            await mark_slot_closed(board, crew, slot)
             closed = await mark_destroyed(state, board, crew, slot)
     finally:
         if closed:
@@ -1385,12 +1537,14 @@ async def mark_destroyed(state: "DashboardState", board: str, instance_id: str, 
     return resp.status == 200
 
 
-async def holds_retired_slot(board: str, instance_id: str, slot: str) -> bool | None:
-    """Whether an item on *board* holds *slot* on *instance_id* as a retired binding.
+async def retired_slot_state(board: str, instance_id: str, slot: str) -> str | None:
+    """The state an item on *board* holds *slot* on *instance_id* in as a retired binding.
 
-    Such a slot keeps only the ``session_close(crew=)`` right (RFC §5b). ``None``
-    when the board cannot be read (flagged dirty, unreadable); only an explicit
-    ``True`` admits a close, so an unreadable history admits nothing.
+    ``"retired"``: the slot keeps only the ``session_close(crew=)`` right (RFC §5b).
+    ``"destroyed"``: this hub already closed that slot on its crew. ``"retired"``
+    wins when both name the pair, and ``""`` means no entry does. ``None`` when the
+    board cannot be read (flagged dirty, unreadable), so an unreadable history
+    admits nothing.
     """
     async with _board_lock(board):
         if await _refuse_if_dirty(board, board, "remote_dispatch.fence"):
@@ -1399,13 +1553,15 @@ async def holds_retired_slot(board: str, instance_id: str, slot: str) -> bool | 
             items = await asyncio.to_thread(work_ledger.list_work_items, board)
         except (work_ledger.WorkLedgerError, OSError):
             return None
-    return any(
-        b["state"] == "retired"
-        and b["worker_instance_id"] == instance_id
-        and b["worker_session_key"] == slot
+    states = {
+        b["state"]
         for item in items
         for b in item.retired_bindings
-    )
+        if b["worker_instance_id"] == instance_id and b["worker_session_key"] == slot
+    }
+    if "retired" in states:
+        return "retired"
+    return "destroyed" if "destroyed" in states else ""
 
 
 def retired_crews(item: work_ledger.WorkItem) -> set[str]:
@@ -1577,6 +1733,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
 __all__ = [
     "CODE_PEER_LACKS_WORK_ITEMS",
     "CODE_RETIRE_PENDING",
+    "CODE_TARGET_DESTROYED",
     "CODE_TARGET_RETIRED",
     "CLOSE_BY_OWNER",
     "CLOSE_BY_WAKE",
@@ -1586,9 +1743,9 @@ __all__ = [
     "create_bound",
     "forward_decide",
     "holds_peer_slot",
-    "holds_retired_slot",
     "mark_destroyed",
     "ingest_board",
     "remote_row_fields",
     "retired_crews",
+    "retired_slot_state",
 ]

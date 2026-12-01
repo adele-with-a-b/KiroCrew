@@ -35,6 +35,13 @@ from kiro_crew.dashboard.chat_utils import (
     user_text_span,
 )
 from kiro_crew.dashboard.handlers import _prompt_read_within_root
+from kiro_crew.dashboard.held_context import (
+    held_forget_on_command,
+    held_note_prompt,
+    held_open_for_turn,
+    held_settle,
+    stopped_prompt_kept,
+)
 from kiro_crew.dashboard.state import TURN_OPENING_INJECT_KINDS
 from kiro_crew.executors import (
     EmbedAdmissionTimeout,
@@ -662,6 +669,7 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
     if is_slash:
         full_message = message
         turn.full_message = full_message
+        held_forget_on_command(turn)
         sel().log_tool_invocation(
             session_key=session_key,
             agent=slot.agent or "kirocrew",
@@ -678,6 +686,7 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
         # The difference against len(message) at build_message time is how
         # far the user's text was pushed down — its offset for split_blocks.
         _core_msg_len = len(message)
+        _core_message = message
         # Bound ONLY the wait to ENTER the memory embed pool, taken here -- just
         # before the first one-shot input this branch consumes (the replay
         # suppression flag in _session_replay_history, the subagent-failure
@@ -811,6 +820,8 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
                 # otherwise neutralize its own (registered) frame.
                 _interrupted_turn_preamble = preamble
                 turn._interrupted_turn_preamble = _interrupted_turn_preamble
+                # Earlier transcript rows join this prompt: not a bare patrol wake.
+                slot._turn_patrol_wake = False
         logger.info("Chat slot=%s is_new=%s mode=%r", slot.key, is_new, slot.mode)
         # Drain any pending subagent delivery failures so the LLM knows
         # about timed-out results and can read them from disk. Settled or put
@@ -987,6 +998,13 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
             turn.message = message
             _request_prefix_context += persona_context
             turn._request_prefix_context = _request_prefix_context
+        # The patrol mark stands for a wake whose text the gateway wrote alone.
+        # One check for every prepend between the capture and here (a cancelled
+        # turn's rows, a late sub-agent notice, a sender line, pending context),
+        # so one added in that span ends the mark with no edit here. Text that is
+        # not the gateway's own must not be put in front of ``message`` below.
+        if message != _core_message:
+            slot._turn_patrol_wake = False
         # Scale the injected-context budget to the active model's context
         # window so a 200K model gets one-fifth the memory/lessons/history
         # chars a 1M model gets (same share of the window). Resolve from the
@@ -1015,6 +1033,22 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
         # here so this turn re-injects the index exactly once.
         _needs_reinjection = consume_reinjection(state.sessions, session_key)
         turn._needs_reinjection = _needs_reinjection
+        # What this chat's context already holds (``held_blocks``; a Conductor's
+        # only). A wake the fire shortened against a context that turns out to be
+        # gone gets its lines and its ledger snapshot back here, ahead of the
+        # request, and the fixed wake lines and snapshot rows this prompt carries
+        # are recorded until the turn's end settles them.
+        _owed_wake_lines = held_open_for_turn(
+            turn,
+            context_is_new=_context_is_new,
+            provider_has_history=_provider_has_history,
+            needs_reinjection=_needs_reinjection,
+            wake_text=message,
+        )
+        if _owed_wake_lines:
+            _request_prefix_context = f"{_owed_wake_lines}\n\n{_request_prefix_context}"
+            turn._request_prefix_context = _request_prefix_context
+        held_note_prompt(turn, _owed_wake_lines, message)
         # Folder steering directories, resolved LIVE from the committed
         # folder tree rather than from a value cached on the slot, so a
         # folder edit or a re-file reaches the chats already inside it at
@@ -1325,6 +1359,11 @@ async def _turn_settle_debts(turn: _ChatTurn) -> None:
     # A slim resume rides it too: its prompt re-sent the lessons and steering a
     # compacted restored history may have lost, and the next turn is warm, so
     # a resume that never landed would leave the session without them.
+    # A stopped turn whose prompt the harness kept (``stopped_prompt_kept``, the
+    # claude contract) is not re-armed for the compaction re-send: the conversation
+    # holds the copy that prompt carried, and a re-arm would stack another whole
+    # re-send on it with each message waiting behind the Stop. A member's
+    # session-start re-arm is not waived.
     rearm_reinjection(
         state.sessions,
         session_key,
@@ -1335,9 +1374,14 @@ async def _turn_settle_debts(turn: _ChatTurn) -> None:
         ),
         # A slash command's prompt is its own text, so a resume that ran one
         # delivered none of the owed blocks, landed or not.
-        landed=turn._turn_landed and not (turn._slim_resume_pending and turn.is_slash),
+        landed=(
+            turn._turn_landed
+            or (stopped_prompt_kept(turn) and not turn._member_session_start_pending)
+        )
+        and not (turn._slim_resume_pending and turn.is_slash),
     )
     rollback_skill_bodies(state.context_builder, session_key, landed=turn._turn_landed)
+    held_settle(turn)
     if (
         turn._turn_landed
         and not _stop_pressed(turn)
@@ -1413,7 +1457,12 @@ async def _turn_settle_debts(turn: _ChatTurn) -> None:
     # (``not _turn_emitted``: a pre-stream 5xx re-queue, a bare early return)
     # never streamed, so the history did NOT reach the provider and the debt
     # correctly stays armed for the re-queue to rebuild.
-    _first_turn_history_delivered = _kiro_cli_kept_the_prompt(turn)
+    #
+    # A Stop on a harness that keeps a stopped prompt (``stopped_prompt_kept``, the
+    # claude contract) is the opposite of the kiro-cli Stop above: the conversation
+    # holds the prompt and the history it carried, so the debt settles and the next
+    # message is not a second session start on top of the first.
+    _first_turn_history_delivered = _kiro_cli_kept_the_prompt(turn) or stopped_prompt_kept(turn)
     if turn._first_turn_history_assembled and _first_turn_history_delivered:
         try:
             state.sessions.consume_first_turn_history_owed(session_key)

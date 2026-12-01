@@ -135,6 +135,9 @@ async def sweep_closes(state: "DashboardState") -> list[str]:
     boot is closed only at the next boot or patrol tick; add a tunnel-connect hook
     if that wait matters.
 
+    Then each close no crew had settled is made again
+    (``remote_kept_closes.retry``), with nobody watching.
+
     Answers the boards it handed on, for tests and the debug log.
     """
     swept: list[str] = []
@@ -142,6 +145,9 @@ async def sweep_closes(state: "DashboardState") -> list[str]:
         await asyncio.wait_for(_sweep(state, swept), BOARD_TIMEOUT_SECS)
     except Exception:  # noqa: BLE001 - a timeout or scan fault ends this sweep
         logger.debug("remote close sweep stopped early", exc_info=True)
+    from kiro_crew.dashboard.handlers import remote_kept_closes
+
+    await remote_kept_closes.retry(state)
     return swept
 
 

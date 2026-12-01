@@ -19,7 +19,8 @@ Writes: ``_acp_pipe_death_retries``, ``_active_fallback_model``, ``_batch_reject
 ``_last_turn_model_refused_loop_id``, ``_last_turn_structural_terminal``,
 ``_last_turn_structural_terminal_loop_gen``, ``_last_turn_structural_terminal_loop_id``,
 ``_model_access_fallback_used``, ``_native_subagent_output``,
-``_native_subagent_tracker``, ``_pending_steers``, ``_pending_subagent_failures``,
+``_native_subagent_tracker``, ``_owner_steer_turn``, ``_pending_steers``,
+``_pending_subagent_failures``,
 ``_pending_synthesis``, ``_poisoned_reset_used``, ``_posttoken_retry_used``,
 ``_prestream_exhausted_cycles``, ``_prev_turn_ctx_session``, ``_prev_turn_ctx_used``, ``_prev_turn_ended_at``, ``_promise_only_retries``, ``_prompt_busy_retries``,
 ``_refusal_client_pick_epoch``, ``_refusal_fallback_attempted``,
@@ -34,7 +35,7 @@ Writes: ``_acp_pipe_death_retries``, ``_active_fallback_model``, ``_batch_reject
 ``_steer_clear``, ``_steer_confirmed``,
 ``_steer_decision_strips``, ``_steer_delivery_ids``, ``_steer_owner_origin``,
 ``_steer_possibly_delivered``,
-``_steer_retract``, ``_steer_rpc_in_flight``, ``_steer_segment_cut``, ``_steer_send_ids``,
+``_steer_retract``, ``_steer_taken_unconfirmed``, ``_steer_rpc_in_flight``, ``_steer_segment_cut``, ``_steer_send_ids``,
 ``_steer_user_origin``, ``_subagent_deliveries_inflight``,
 ``_subagents_inline_collected``, ``_synthesis_armers``,
 ``_synthesis_completion_turns``, ``_synthesis_final_turn_ran``, ``_synthesis_inflight``,
@@ -43,7 +44,7 @@ Writes: ``_acp_pipe_death_retries``, ``_active_fallback_model``, ``_batch_reject
 ``_transient_ladder_started``, ``_turn_agent_started``, ``_turn_channel_narrowed``,
 ``_turn_channel_origin``, ``_turn_owner_sent``, ``_turn_retries``, ``_turn_row``,
 ``_turn_user_sent``, ``_turn_wrote_text``,
-``_wait_contested``, ``_wait_last_ping``,
+``_wait_contested``, ``_wait_last_ping``, ``_wait_queue_baseline``,
 ``_wait_state``, ``_wait_steer_baseline``, ``replays``.
 """
 
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from kiro_crew.dashboard.chat_delivery_owner_steer import OwnerSteers
 from kiro_crew.dashboard.recovery_replays import RecoveryReplays
 
 if TYPE_CHECKING:
@@ -454,6 +456,17 @@ def init_ladder_fields(self: _ChatSlot) -> None:
     # session reads (`handlers_instances_crew_reads`), whose peer transcripts
     # only the owner may see.
     self._turn_owner_sent = False
+    # Whether the RUNNING turn is a wake of the gateway's own fixed work-ledger
+    # patrol on this slot: the loop fire passes `_run_chat(_directive_patrol_wake=)`
+    # only for a loop that still carries exactly the shipped patrol
+    # (`conductor_patrol.is_fixed_patrol_payload`), so the turn's opener is text
+    # the gateway wrote. Set at the turn's outermost entry, cleared by a steer
+    # admitted into the turn (`chat_delivery`; that patrol's own work-ledger
+    # news and the owner's own typed message leave it standing) and on every turn exit
+    # (`queue_cycle`), as the owner mark is. Read by the remote-dispatch gate
+    # (`remote_dispatch_routes._patrol_wake_admitted`), and only while
+    # `work_ledger.remote_dispatch_patrol_wake` is on.
+    self._turn_patrol_wake = False
     # Set by every outermost turn's open, so it describes the turn running now.
     self._turn_agent_started = False
     # Whether the turn running now has streamed reply text. Reset by every
@@ -488,6 +501,10 @@ def init_ladder_fields(self: _ChatSlot) -> None:
     # turn's teardown requeues them, and that requeue says they may already
     # have been delivered instead of re-sending the text as fresh.
     self._steer_possibly_delivered = set()
+    # Pending peer steers the ending turn's agent took in without confirming
+    # (``steer_queue._mark_taken_steers``): the teardown settles them instead of
+    # requeueing them, so they never run twice.
+    self._steer_taken_unconfirmed = set()
     # Steers whose ``client.steer()`` RPC has not returned yet. A turn that
     # ends meanwhile requeues them as possibly delivered: the frame may
     # already be in the pipe, and the RPC's own verdict arrives too late to
@@ -566,6 +583,11 @@ def init_ladder_fields(self: _ChatSlot) -> None:
     # carries. Requeue stamps the nudge on the entry (``AUTOMATION_STEER_META``),
     # so the drained row is a nudge row too.
     self._steer_automation = {}
+    # The running turn's owner steers taken without the owner's rights, and whether
+    # a gate refused a call in it for those rights (``chat_delivery_owner_steer``).
+    # Emptied at every turn exit by the hand-off, which delivers them again when a
+    # refusal happened, and by a hard Stop.
+    self._owner_steer_turn = OwnerSteers()
     # In-flight `wait` tool sleep, as reported by the tool's own keepalive
     # ping: {"wait_id": str, "seconds": int, "deadline_ts": float}. The
     # deadline is on the dashboard's clock (see api_session_keepalive) so
@@ -592,6 +614,9 @@ def init_ladder_fields(self: _ChatSlot) -> None:
     # what stops ONE unconsumed steer from ending every subsequent sleep in
     # the turn and handing the model a `wait` that returns instantly.
     self._wait_steer_baseline = 0.0
+    # The queue's entry ids as they read when the tracked wait was minted, for the
+    # same reason: only an entry queued after that ends the sleep early.
+    self._wait_queue_baseline = frozenset()
     # True once two sleeps have been seen sharing this slot: neither may be
     # tracked or ended, because there is no way to know which one the user is
     # looking at. Latched for the rest of the turn and cleared by the same

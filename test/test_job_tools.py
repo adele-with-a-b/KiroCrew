@@ -53,15 +53,19 @@ JOB_TOOL_BUDGETS: dict[str, int] = {
     # session_close ``target`` fields (108 measured: 7,733 -> 7,841, the next 50 up),
     # so a fenced caller learns the rule before a refusal teaches it; then +150 for a
     # worker's trigger list, ``skills`` on ``session_create`` and ``work_dispatch``
-    # (137 measured: 7,841 -> 7,978, the next 50 up).
-    "kirocrew-pipeline-conductor": 8_000,
-    "kirocrew-security-conductor": 8_000,
+    # (137 measured: 7,841 -> 7,978, the next 50 up). This fork's row was 115 over
+    # the same base (7,768 against 7,653), 45 of it ``work_ledger_record``'s board
+    # plan (its ``plan`` and ``release`` arguments and actions; their how-to lives in
+    # the goal-conductor skill): 7,978 + 115 = 8,093, the next 50 up.
+    "kirocrew-pipeline-conductor": 8_100,
+    "kirocrew-security-conductor": 8_100,
     # 7,808 with it: the next 50 up; then +50 for the ``git_commit`` shape; then +100
     # for the same reach sentence (7,888 -> 7,996, the next 50 up); then +150 for
-    # ``skills`` (7,996 -> 8,133, the next 50 up).
-    "kirocrew-conductor": 8_150,
-    "kirocrew-ledger-conductor": 8_150,
-    "kirocrew-team-lead": 8_150,
+    # ``skills`` (7,996 -> 8,133, the next 50 up). This fork's 115 (7,923 against
+    # 7,808): 8,248, the next 50 up.
+    "kirocrew-conductor": 8_250,
+    "kirocrew-ledger-conductor": 8_250,
+    "kirocrew-team-lead": 8_250,
 }
 
 

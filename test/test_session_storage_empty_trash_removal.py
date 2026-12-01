@@ -25,6 +25,7 @@ from session_storage_helpers import (  # noqa: F401 -- fixtures are requested by
 
 from kiro_crew import platform_compat, session_storage
 from kiro_crew.session_storage import SessionStorageError
+from kiro_crew.testing.delete_guard import disposable
 from kiro_crew.testing.links import make_dir_link
 
 
@@ -800,7 +801,7 @@ class TestEmptyTrashRemoval:
 
         def _screen_then_swap(target: Path) -> list[Path]:
             found = real_unlisted(target)
-            shutil.rmtree(holder)
+            shutil.rmtree(disposable(holder))
             holder.symlink_to(elsewhere, target_is_directory=True)
             swapped.append(True)
             return found

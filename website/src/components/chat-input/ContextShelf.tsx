@@ -20,6 +20,7 @@ const harnessMarkPlaceholder = <span className="inline-block w-[13px] h-[13px]" 
 import { fmtPercent } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
 import type { ComposerControl } from '../composerControl'
+import { isTrustedClick } from '../trustedClick'
 import { usePressActivation } from '../../hooks/usePressActivation'
 import { useActionShortcutHint } from '../../hooks/useActionShortcutHint'
 import { IS_MAC } from '../../hooks/useKeyboardShortcuts'
@@ -141,7 +142,7 @@ export function SessionControlChips({ sessionControls, shelfCompact, onSessionCo
               ? 'text-warn'
               : 'text-muted hover:text-text'
       }`}
-      onClick={e => onSessionControlClick?.(sc.key, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+      onClick={e => onSessionControlClick?.(sc.key, e.currentTarget.getBoundingClientRect(), e.currentTarget, isTrustedClick(e))}
       // Marks the chip as part of its own popover for dismissal
       // purposes: mousedown fires before click, so without this the
       // host's outside-click closes the popover and the chip's toggle
@@ -149,8 +150,16 @@ export function SessionControlChips({ sessionControls, shelfCompact, onSessionCo
       data-session-control-chip=""
       // Opening a control loads its app bundle, which needs the app registry.
       {...appRegistryPrefetchHandlers}
-      title={chipName}
+      // Which control: an app's open request anchors the popover on this chip.
+      data-session-control-key={sc.key}
+      title={sc.shortcut
+        ? i18nT('components.chatInput.session_control_chip_shortcut', { label: chipName, keys: sc.shortcut.shown })
+        : chipName}
       aria-label={chipName}
+      aria-keyshortcuts={sc.shortcut?.aria}
+      // The chip toggles its box (a popover, or a box docked above the message
+      // box that may stay open while the person works in the chat).
+      aria-expanded={sc.active}
     >
       <AppIcon icon={sc.icon} size={13} />
       {!shelfCompact && <span className="truncate max-w-[140px]">{shown}</span>}
@@ -287,6 +296,8 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
 }) {
   const { autoCompactQuery, autoCompact, autoCompactError, setAutoCompactError, pushAutoCompact } = autoCompactThreshold
   const harnessManagedNote = harnessManagedNoteBackend(autoCompact)
+  // A harness that may still compact first keeps its note beside a threshold set here.
+  const harnessNote = harnessManagedNote ?? (autoCompact?.harness_may_compact_first === true ? autoCompact.harness_managed ?? null : null)
   // The agent default's labels name the crew in mono so it reads as a name, and
   // their tooltip says where that number is set (config only, no UI edits it).
   const agentName = <span className="font-mono">{autoCompact?.agent ?? ''}</span>
@@ -424,7 +435,7 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                       formatValue={v => fmtPercent(v / 100)}
                       aria-label={i18nT('components.chatInput.auto_compact_threshold')}
                     />
-                    {autoCompact.pct != null ? (
+                    {autoCompact.pct != null && (
                       <Btn
                         className="mt-1 px-0 py-0 border-none text-[10px] text-muted underline hover:text-text hover:bg-transparent"
                         onClick={() => pushAutoCompact(null)}
@@ -434,15 +445,22 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                           ? <span><Trans i18nKey="components.chatInput.reset_to_agent_default" values={{ pct: Math.round(autoCompact.agent_pct) }} components={{ agent: agentName }} /></span>
                           : i18nT('components.chatInput.reset_to_global', { pct: Math.round(autoCompact.global_pct) })}
                       </Btn>
-                    ) : harnessManagedNote ? (
-                      <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
-                        {i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })}
-                      </div>
-                    ) : (
+                    )}
+                    {/* Where the number comes from, unless the harness's own value is
+                        shown in its place; a harness that may compact first keeps
+                        its note under this line. */}
+                    {autoCompact.pct == null && !harnessManagedNote && (
                       <div className="mt-1 text-[10px] text-muted" title={agentDefaultSource}>
                         {autoCompact.agent_pct != null
                           ? <Trans i18nKey="components.chatInput.following_agent_default" values={{ pct: Math.round(autoCompact.agent_pct) }} components={{ agent: agentName }} />
                           : i18nT('components.chatInput.following_global', { pct: Math.round(autoCompact.global_pct) })}
+                      </div>
+                    )}
+                    {harnessNote && (
+                      <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
+                        {autoCompact.threshold_compacts === false
+                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessNote.toUpperCase() })
+                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessNote.toUpperCase() })}
                       </div>
                     )}
                   </div>

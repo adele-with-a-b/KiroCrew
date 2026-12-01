@@ -42,7 +42,7 @@ import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.acp import batch_guard, kas_approve_for_me, kas_profile, kas_wire
+from kiro_crew.acp import batch_guard, kas_approve_for_me, kas_profile, kas_wire, reply_end
 from kiro_crew.acp._dispatch import (
     classify_notification,
     is_unattributed_error_candidate,
@@ -533,6 +533,8 @@ async def _run_turn(
     # its first activity frame instead (``_dispatch_events``), and a native
     # command turn not at all (bounded by ``_COMMAND_TURN_TIMEOUT_SECS``).
     self._stale_eligible = not agent_started and not extract_command_result
+    # The last prompt's reply-end state is not this one's (``acp.reply_end``).
+    reply_end.reset(self)
     # Set when a genuine stale turn is probed via session/cancel; read by the
     # unresponsive-cancel branch to distinguish a confirmed wedge (signal
     # auto-recovery) from an ordinary unacked cancel (unblock caller).

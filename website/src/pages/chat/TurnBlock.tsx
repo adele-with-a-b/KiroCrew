@@ -1,5 +1,5 @@
 import { memo, useContext, useState, useRef, useEffect, useMemo, useCallback, type CSSProperties, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, CornerDownRight } from 'lucide-react'
 import { RowActivityContext, type RowActivityReporter } from './rowActivity'
 import type { DisplayItem, TurnItem } from './types'
 import type { ChatMessage } from '../../types'
@@ -15,10 +15,10 @@ import { isWorkflowRunTool } from './WorkflowRunCard'
 import { isSpawnRunTool } from './SubagentRunCard'
 import { isWorkflowCompletionMessage } from '../../lib/workflowCompletion'
 import { isSubagentCompletionMessage } from '../../lib/subagentCompletion'
-import { isReasoningBurst } from './groupDisplayItems'
+import { findContinuedReplies, isReasoningBurst, isReplyEndRow, isReplyText } from './groupDisplayItems'
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
-import { parseRecoveryMessage } from './RecoveryCard'
+import { INJECT_KIND_OPENS_TURN, parseRecoveryMessage, type InjectKind } from './RecoveryCard'
 import { isDiffToolMessage } from './toolDiff'
 import { isAskAnsweredToolMessage } from '../../utils/askQuestionAnswers'
 import { findOptionMarkers, stripOptionMarkers } from '../../app-sdk/protocol/optionMarker'
@@ -126,12 +126,15 @@ const isConclusion = (it: TurnItem) => it.kind === 'single' && (it.msg.role === 
  * mcp_sign_in_unsupported: the session-start notice that an MCP server's sign-in
  * cannot work on this harness. It is the only sign that the server never
  * connects, so it is never folded away either.
+ * restart_receipt: a chat kept running across a restart lands it mid-turn. It is
+ * the counterpart of the "interrupted" error row a cut chat gets, which never
+ * folds by its role, so it does not fold either.
  */
 const isAlwaysVisible = (it: TurnItem) => it.kind === 'single' && (
   it.msg.role === 'mcp_oauth' || it.msg.role === 'error' || it.msg.role === 'card' ||
   it.msg.meta?.kind === 'crew_dispatch_notice' || it.msg.meta?.kind === 'crew_paused_notice' ||
   it.msg.meta?.kind === 'agent_welcome' || it.msg.meta?.kind === 'agent_no_tools' ||
-  it.msg.meta?.kind === 'mcp_sign_in_unsupported' || it.msg.meta?.kind === 'mcp_servers_left_out' ||
+  it.msg.meta?.kind === 'mcp_sign_in_unsupported' || it.msg.meta?.kind === 'mcp_servers_left_out' || it.msg.meta?.kind === 'restart_receipt' ||
   (it.msg.role === 'inject' && it.msg.meta?.injectKind === 'mcp_app')
 )
 
@@ -187,6 +190,19 @@ const isKeepVisible = (it: TurnItem) =>
   it.kind === 'single' && isConclusion(it) && hasKeepVisibleMarker(it.msg.content)
 
 /**
+ * A message the model ENDED on: the backend marks a segment `meta.reply_end`
+ * when the model message its text came from closed on that text with no tool
+ * call after it (`kiro_crew.acp.reply_end`). Such a message is the agent's
+ * answer at the end of a turn. When the turn is then sent back (a Stop hook
+ * blocked it) the agent keeps going and writes a correction, so the answer is
+ * no longer the LAST message and findConclusionIdx alone would fold it. A
+ * mid-turn progress note is always followed by a tool call in its own model
+ * message, so it never carries the flag and keeps folding. Same rule as
+ * isKeepVisible: an explicit signal, never size.
+ */
+const isReplyEnd = isReplyEndRow
+
+/**
  * READ-ONLY COMPAT for transcripts written by the retired Crew Mode: a
  * forwarded topic result, a meta render, or a question back to the user. That
  * mode broke this component's central assumption — that the LAST assistant
@@ -205,7 +221,8 @@ const isCrewReply = (it: TurnItem) =>
   (it.msg.meta?.crew_reply === true || /(^|\s)crew-reply(\s|$)/.test(it.msg.cls || ''))
 
 /** A renderable assistant message (widget/image), a mid-turn hand-back
- *  ([OPTIONS:] marker), a keep-visible-marked deliverable (#7948), a legacy
+ *  ([OPTIONS:] marker), a keep-visible-marked deliverable (#7948), a message
+ *  the model ended on (`meta.reply_end`), a legacy
  *  crew-mode answer, a role that must surface inline (mcp_oauth, error), a
  *  workflow_run / spawn_run / workflow-completion / sub-agent-completion card,
  *  an MCP App-bearing tool call (interactive iframe anchored to the row), a
@@ -215,7 +232,7 @@ const isCrewReply = (it: TurnItem) =>
 const NO_PINNED_ROWS: ReadonlySet<TurnItem> = new Set()
 const isVisibleInline = (it: TurnItem, appToolCallIds: ReadonlySet<string>, pinnedRows = NO_PINNED_ROWS) =>
   pinnedRows.has(it) ||
-  isRenderable(it) || isHandBack(it) || isKeepVisible(it) || isAlwaysVisible(it) || isCrewReply(it) ||
+  isRenderable(it) || isHandBack(it) || isKeepVisible(it) || isReplyEnd(it) || isAlwaysVisible(it) || isCrewReply(it) ||
   isWorkflowRunItem(it) || isSpawnRunItem(it) ||
   isSubagentCompletionItem(it) ||
   isWorkflowCompletionItem(it) || isMcpAppItem(it, appToolCallIds) ||
@@ -242,7 +259,8 @@ type FoldMode = 'interim' | 'collapseAll' | 'default'
  * - Settled, on top: the mode's own collapse. Default folds every tool row;
  *   collapseAll folds what precedes the conclusion, or every working step
  *   when the turn has none (collapseAllFoldRange); an interim fan-out folds
- *   every row. `isVisibleInline` rows never fold.
+ *   every row, and only with "Show Thinking Inline" off (see `mode` in
+ *   TurnBlock). `isVisibleInline` rows never fold.
  *
  * The settled set contains the running set, so completion only ever folds
  * more rows. It never opens a row the window had folded.
@@ -428,13 +446,69 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
   return rows
 }
 
+/**
+ * A reply a run turn ended on (`isTurnEnd`, the runner's stamp), unless that
+ * turn resumed. One block can hold two run turns when the second writes no row
+ * that opens one: a turn the agent started on its own (claude: a background
+ * command exits and Claude Code answers the notice) or a cron row the live
+ * slot refresh served without its kind. The later turn's reply is then the
+ * block's conclusion, which would fold the answer above it as a step, as a
+ * workflow result landing after an answer would. An inject that continues the
+ * turn above it (`recovery`, `user_replay`: the grouper's rule,
+ * `INJECT_KIND_OPENS_TURN`) before the next reply text means the same turn went
+ * on, which `findResumedReplyRows` decides, so stamped narration a resumed
+ * turn's tool calls followed still folds. Any other inject the scan passes
+ * first started a later turn, so a recovery after it resumes that turn, not
+ * the answer's. A stamped row that draws no text (a reply that is only a
+ * steering note) hands the pin to the turn's last visible reply above it, as
+ * the footer moves up to that reply (`replyTurnStats`).
+ *
+ * shortcut: a turn the agent started on its own writes no row, so when it
+ * stalls before writing any text and then resumes, it reads as the answer's own
+ * turn resuming and that answer folds. Rows carry no turn id to tell the two
+ * apart; upgrade if the runner stamps one.
+ */
+function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
+  const rows = new Set<TurnItem>()
+  items.forEach((it, i) => {
+    if (it.kind !== 'single' || !isTurnEnd(it.msg)) return
+    let laterTurn = false
+    for (let k = i + 1; k < items.length; k++) {
+      const next = items[k]
+      if (next.kind === 'single' && next.msg.role === 'inject') {
+        if (!continuesTurn(next.msg)) laterTurn = true
+        else if (!laterTurn) return
+        continue
+      }
+      if (isReplyText(next)) break
+    }
+    rows.add(it)
+    if (substantiveLength(it.msg.content) > 0) return
+    for (let k = i - 1; k >= 0; k--) {
+      const prev = items[k]
+      if (prev.kind !== 'single') continue
+      if (isTurnEnd(prev.msg)) break
+      if (isReplyText(prev) && substantiveLength(prev.msg.content) > 0) { rows.add(prev); break }
+    }
+  })
+  return rows
+}
+
+/** An inject whose stamped kind the grouper reads as continuing the turn above it. */
+function continuesTurn(msg: Extract<TurnItem, { kind: 'single' }>['msg']): boolean {
+  const kind = msg.meta?.injectKind
+  return typeof kind === 'string' && Object.hasOwn(INJECT_KIND_OPENS_TURN, kind) &&
+    INJECT_KIND_OPENS_TURN[kind as InjectKind] === false
+}
+
 /** The rows a turn pins out of the collapse-all fold on top of `isVisibleInline`:
- *  an answer and the tool-refusal card that followed it, and a reply cut short
+ *  an answer and the tool-refusal card that followed it, a reply cut short
  *  and resumed with the recovery row that resumed it and the synthesis row
- *  that led it. */
+ *  that led it, and every reply a turn ended on. */
 function findPinnedRows(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>(findAnsweredRefusalRows(items))
   for (const it of findResumedReplyRows(items)) rows.add(it)
+  for (const it of findEndedTurnReplies(items)) rows.add(it)
   return rows
 }
 
@@ -574,6 +648,7 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
   // turn shows one collapsed "Thought process" instead of a per-burst wall.
   const items = useMemo(() => mergeTurnThinking(turn.items), [turn.items])
   const pinnedRows = useMemo(() => findPinnedRows(items), [items])
+  const continuedReplies = useMemo(() => findContinuedReplies(items), [items])
   const browserLive = useMemo(() => (browserLiveSessionKey ? browserLivePlacement(items) : null), [items, browserLiveSessionKey])
   // One React key per row of `items`, by message identity (see the block
   // comment above); `rowKey(i)` indexes THIS list.
@@ -622,9 +697,12 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
   // every live row. A row that is running, awaiting approval, hosting an app,
   // opened by the user or focused never folds, whatever the disclosure says.
   // A ChatPanel mounted with `expandSteps` shows its working steps inline,
-  // whatever the user's "Show Thinking Inline" setting says.
+  // whatever the user's "Show Thinking Inline" setting says. With steps
+  // inline a fan-out region folds like any other turn, its tool rows only,
+  // so the agent's own text before the wave stays in view.
   const expandSteps = useContext(ExpandStepsContext)
-  const mode: FoldMode = turn.interim ? 'interim' : collapseAll && !expandSteps ? 'collapseAll' : 'default'
+  const foldsSteps = collapseAll && !expandSteps
+  const mode: FoldMode = !foldsSteps ? 'default' : turn.interim ? 'interim' : 'collapseAll'
   // A dismiss drops its notice from the count at once, not on the next flush.
   const isDismissedNotice = useDismissedSpecHooksNotice()
   const candidates = useMemo(
@@ -774,6 +852,9 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
         </div>
       </div>,
     )
+    // Where a reply ended and the turn went on: its own keyed row, outside the
+    // fold (the reply it follows never folds, see isReplyEnd).
+    if (continuedReplies.has(i)) out.push(<ReplyContinuedNote key={`reply-continued-${k}`} />)
     // The live-browser card: its own row, outside the fold (a fold hides working
     // steps; the picture is the turn's result while it runs and its record after).
     if (browserLive && browserLiveSessionKey && i === browserLive.after) {
@@ -785,6 +866,18 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
     }
   })
   return <>{out}</>
+}
+
+/** A step line under a reply the model ended on when the turn then went on. */
+function ReplyContinuedNote() {
+  return (
+    <div className="px-4 py-0 mx-auto w-full" style={{ maxWidth: 'var(--mc-content-width, 900px)' }} data-reply-continued="">
+      <div className="flex items-center gap-2 text-[12px] leading-5 text-muted py-1">
+        <CornerDownRight size={12} aria-hidden="true" />
+        {i18nT('pages.chat.turnBlock.reply_continued')}
+      </div>
+    </div>
+  )
 }
 
 function CollapseToggle({ expanded, onToggle, label }: { expanded: boolean; onToggle: () => void; label: string }) {

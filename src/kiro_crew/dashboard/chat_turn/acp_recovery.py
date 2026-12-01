@@ -90,7 +90,11 @@ if TYPE_CHECKING:
         _requeue_owed_completion,
     )
     from kiro_crew.dashboard.chat_turn.turn_locals import _ChatTurn
-    from kiro_crew.dashboard.chat_turn.turn_reply_seams import _persist_partial_reply
+    from kiro_crew.dashboard.chat_turn.turn_reply_seams import (
+        _handed_to_a_chat_keeper,
+        _persist_partial_reply,
+    )
+    from kiro_crew.dashboard.chat_turn.worker_wait import _note_model_road_down
 
 
 async def _recover_posttoken_transient(
@@ -295,6 +299,13 @@ async def _on_process_died(turn: _ChatTurn, exc) -> None:
         # its prompt, so the teardown requeues each as possibly delivered.
         slot._steer_possibly_delivered.update(slot._pending_steers)
     await _persist_partial_reply(turn, "error: process died")
+    if _handed_to_a_chat_keeper(client):
+        # Detached at a gateway exit, not lost: the turn runs on under its chat keeper
+        # and the next gateway finishes it, so nothing is reset, retried, queued or
+        # announced (runtime-ownership.md, "Chats that outlive the gateway").
+        needs_session_reset = False
+        turn.needs_session_reset = needs_session_reset
+        return
     # WHOSE failure was this? A process this slot was sharing -- with a
     # sub-agent of its own, or with a co-tenant session -- died for reasons
     # this slot has no account of, and charging it to this slot's recovery
@@ -423,6 +434,13 @@ async def _on_acp_retryable(turn: _ChatTurn, exc) -> None:
     needs_session_reset = True  # checked in _turn_release_session (chat_turn/session_reset.py)
     turn.needs_session_reset = needs_session_reset
     await _persist_partial_reply(turn, "error: process died")
+    if _handed_to_a_chat_keeper(client):
+        # Detached at a gateway exit, not lost: the turn runs on under its chat keeper
+        # and the next gateway finishes it, so nothing is reset, retried, queued or
+        # announced (runtime-ownership.md, "Chats that outlive the gateway").
+        needs_session_reset = False
+        turn.needs_session_reset = needs_session_reset
+        return
     # Option Y: pipe-death ("process exited"/"not running") shares the
     # _acp_pipe_death_retries counter with the AcpProcessDied handler;
     # genuine "already in progress" busy uses _prompt_busy_retries.
@@ -635,6 +653,9 @@ async def _on_acp_session_not_found(turn: _ChatTurn, exc) -> None:
             f"Error: {credential_give_up_text(exc)} Then send your message again.",
             "msg msg-err",
         )
+        # The turn ends here on credentials no restart could load: a bound
+        # worker's item is marked blocked so its conductor wakes on the ledger.
+        _note_model_road_down(turn, exc)
     else:
         slot.append(
             "error",
@@ -1048,7 +1069,22 @@ def _announce_fallback_swap(turn: _ChatTurn, exc, _fb_candidate: str) -> None:
             return None
         return gn.gateway_notice_meta(token, primary=_fb_primary_safe, fallback=_fb_cand_safe)
 
-    if slot._fallback_walk_server_error:
+    from kiro_crew.llm_helpers import model_road_down_cause
+
+    if slot._fallback_primary_model and model_road_down_cause(exc):
+        # The retries were spent on the model account, which reads as a
+        # transient 5xx. Say the account, never a throttle. The cause is the
+        # one classification the work ledger reads; nothing of the provider's
+        # own wording is carried.
+        slot.append(
+            "notice",
+            f"⚠️ {_fb_primary_safe} could not be used: its model account could not sign in. "
+            f"This chat is running on {_fb_cand_safe} until the next turn starts, "
+            f"when {_fb_primary_safe} is tried again.",
+            "msg msg-info",
+            meta=_fb_meta(gn.GATEWAY_NOTICE_MODEL_ACCOUNT_FALLBACK),
+        )
+    elif slot._fallback_walk_server_error:
         slot.append(
             "notice",
             f"⚠️ {_fb_primary_safe} keeps returning server errors — running on "

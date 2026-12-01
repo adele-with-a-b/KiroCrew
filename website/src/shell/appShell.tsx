@@ -6,7 +6,9 @@ import { useAppSelector, useAppDispatch, useAppStore } from '../store'
 import { fetchSlots, sseStatus, setEnabledAppIds } from '../store/dashboardSlice'
 import { isRelayCrewPane, isRelayCrewPaneHeader, isRelayCrewWindow, offlineCover, offlineReason } from '../utils/offlineReason'
 import { useHostOfflineCover } from './useHostOfflineCover'
-import { selectAllSurfacesAttention, surfaceLabel, surfaceMachineValue } from '../surfaces/registry'
+import { surfaceLabel, surfaceMachineValue } from '../surfaces/registry'
+import { selectChatsWaitingOnYou } from '../lib/needsYouCount'
+import { fmtNumber } from '../i18n/format'
 import { switchSlot, selectActiveSlotProject, stageToMainComposer, setPendingInput } from '../store/chatSlice'
 import { setNavIntentHandler as setArtifactNavIntentHandler } from '../utils/artifactPopout'
 import { setNavIntentHandler as setAppNavIntentHandler } from '../utils/appPopout'
@@ -24,6 +26,7 @@ import { useWebSocket } from '../hooks/useWebSocket'
 import { useDashboardHealthProbe } from '../hooks/useDashboardHealthProbe'
 import { useGatewayConnecting } from '../hooks/useConnected'
 import { useConfigAutolinkRules } from '../hooks/useConfigAutolinkRules'
+import { useConfigFileLinkTarget } from '../hooks/useConfigFileLinkTarget'
 import { usePreviewFlagServerSync } from '../hooks/usePreviewFlagServerSync'
 import { useInternalNavHandler } from '../hooks/useInternalNavHandler'
 import { useOpenInAppPath } from './nav/openInAppPath'
@@ -172,7 +175,7 @@ function ShellTabTitle({ isChat, isPopout, panelLabel, instanceName, tabProduct,
   useEffect(() => {
     if (isPopout) return
     const base = tabLabel ? i18nT('app.tab_title', { label: tabLabel, productName: tabProduct }) : tabProduct
-    document.title = totalAttention > 0 ? `(${totalAttention}) ${base}` : base
+    document.title = totalAttention > 0 ? `(${fmtNumber(totalAttention)}) ${base}` : base
   }, [isPopout, totalAttention, tabProduct, tabLabel])
   // Name the history entry on screen for the Back/Forward arrows' history
   // menu (#17453): the session on chat, the page anywhere else, and nothing on
@@ -218,6 +221,8 @@ export function useAppShell() {
   // after a chat page has rendered. Owns the registry; the chat page reuses
   // the same ['dashboardConfig'] query for its source hosts.
   useConfigAutolinkRules()
+  // Where a click on a chat file link opens it (dashboard.file_links_open_default_app).
+  useConfigFileLinkTarget()
   // The slice also carries the slot list and the subagent maps, so selecting all of
   // it would re-render the root on dashboard traffic neither of these fields reads.
   const connected = useAppSelector(s => s.dashboard.connected)
@@ -360,12 +365,9 @@ export function useAppShell() {
       window.removeEventListener('mc-auth-cleared', onCleared)
     }
   }, [])
-  // Sum across every registered built-in surface — Chat (slot-based),
-  // Notifications (notifications slice), Secretary
-  // (attention slice), etc. App badges (dynamic, via `mc:app:badge` and the
-  // global-approvals query below) are added below since they live outside
-  // the Redux store and outside the registry.
-  const builtinAttention = useAppSelector(selectAllSurfacesAttention)
+  // The browser tab's number: the chats that wait on the person (lib/needsYouCount).
+  // The rail badges keep their own counts; none of them, unread included, reaches the tab.
+  const chatsWaitingOnYou = useAppSelector(selectChatsWaitingOnYou)
   const approvalCount = useGlobalApprovalCount()
   const terminalEnabled = useTerminalRestoreProbe()
   // True while the terminal panel lives in its own popped-out window: the
@@ -1037,11 +1039,6 @@ export function useAppShell() {
   const updateFlow = useUpdateFlow()
   const { updating, setUpdating, showUpdateModal, setShowUpdateModal, showChangelog, updateError, setUpdateError } = updateFlow
 
-  // Browser tab title badge — sums every built-in surface's badge (chat,
-  // orchestrated, notifications, secretary, ...) plus the orthogonal
-  // `mc:app:badge`-driven dynamic app counts. Secretary's badge flows through
-  // the surface registry.
-  const totalAttention = builtinAttention + Object.values(appBadges).reduce((a, b) => a + b, 0)
 
   // Browser push notification on new notification — see src/hooks/useNativeNotification.ts
   useNativeNotification(botName, avatar)
@@ -1109,9 +1106,11 @@ export function useAppShell() {
   })
   const instanceName = instancesData?.instances.find(i => i.id === activeInstanceId)?.name || ''
   const tabProduct = instanceLabel ? i18nT('app.tab_title', { label: instanceLabel, productName: botName }) : botName
+  // The count is the chats that wait on the person (`selectChatsWaitingOnYou`), not
+  // the unread ones: with none waiting, the tab carries no number.
   const tabTitle = (
     <ShellTabTitle isChat={isChat} isPopout={isPopout} panelLabel={panelLabel} instanceName={instanceName}
-      tabProduct={tabProduct} totalAttention={totalAttention} locationKey={location.key} />
+      tabProduct={tabProduct} totalAttention={chatsWaitingOnYou} locationKey={location.key} />
   )
   // Phone chat page: the header is ONE bar for both the shell and the
   // conversation. The chat page fills `#mobile-topbar-slot` (sessions toggle,

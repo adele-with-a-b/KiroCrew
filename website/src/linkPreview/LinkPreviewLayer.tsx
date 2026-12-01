@@ -14,7 +14,7 @@
  *
  * @module linkPreview/LinkPreviewLayer
  */
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RotateCw } from 'lucide-react'
 import { api } from '../api/client'
@@ -26,10 +26,17 @@ import { i18nT } from '../i18n/t'
 import { resolveLinkPreviews, providerFor, setServedLinkPreviews, type ResolvedLinkPreview } from './linkPreviewRegistry'
 import { withoutQuery } from '../appFrame/hosts'
 import { currentTheme } from '../appFrame/sandboxFrame'
-import { FrameHost, mintFrame, type FailureCause, type FrameHostOptions } from './linkPreviewFrames'
+import { FrameHost, mintFrame, READY_TIMEOUT_MS, type FailureCause, type FrameHostOptions, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
 import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff } from './textPatterns'
+import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
+import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe } from './linkPreviewNav'
+import { runStep, wholeInView } from './linkPreviewStep'
+import { currentAnsweringMode } from './answering/answeringLayer'
+import AnsweringBar from './answering/AnsweringBar'
 
 const HOVER_DELAY_MS = 300
+/** The scope attribute's session key is `dashboard:<slot>` (`MarkdownRenderer`). */
+const SESSION_PREFIX = 'dashboard:'
 /** A provider whose frame failed to load or activate is tried again on a hover this long after. */
 export const RETRY_AFTER_MS = 30_000
 /** The failure card's height, for placing it above the link when it does not fit below. */
@@ -128,12 +135,19 @@ export default function LinkPreviewLayer() {
   // The live frames, for the link bridge: a card's links open through it.
   const [frameRefs, setFrameRefs] = useState<RefObject<HTMLIFrameElement | null>[]>([])
   const hostRef = useRef<FrameHost | null>(null)
+  // What Crew draws under a card is kept free there when the card is placed.
+  const reserveBelow = useCallback((frame: PreviewFrame, px: number) => hostRef.current?.setBelow(frame, px), [])
   const hideAllRef = useRef<(reason: string) => void>(() => {})
+  // Set by the hover effect: a card closed itself.
+  const closedRef = useRef<(key: string) => void>(() => {})
   // The hover in progress and its provider: a frame's failure is shown only under
   // its own hover, and nothing is shown once the user has left it.
-  const anchorRef = useRef<{ el: HTMLElement; key: string; appName: string; link: { url?: string; text?: string } } | null>(null)
+  const anchorRef = useRef<{ el: HTMLElement; key: string; appName: string; link: PreviewLink; scope: ShowScope } | null>(null)
 
   const chip = useFrameLinkBridge(frameRefs)
+  // The answering mode a pinned card may start (`answering/answeringMode.ts`).
+  const [answering] = useState(() => currentAnsweringMode(() => providersRef.current))
+  useEffect(() => answering.start(), [answering])
 
   useEffect(() => {
     const host = new FrameHost({
@@ -149,18 +163,40 @@ export default function LinkPreviewLayer() {
         }
       },
       onTextPatternsOff: (app, ids) => setTextPatternsOff(app, ids),
-      onEscape: () => hideAllRef.current('escape'),
+      // Escape in a card leaves its answering mode first, like Escape on the page.
+      onEscape: () => { if (!answering.escape()) hideAllRef.current('escape') },
+      onClosed: (key) => closedRef.current(key),
       onFramesChanged: (els) => setFrameRefs(els.map((el) => ({ current: el }))),
+      // A card's asks reach only the chat its show sat in (`scope.slot`); the chat
+      // page acts only when that chat is the one on screen.
+      onOpen: (appName, target, payload, scope) =>
+        scope.slot ? sendAppNav({ kind: 'open', slot: scope.slot, appName, target, payload, via: 'link' }) : 'not_on_screen',
+      // The chat scrolls away under the card, so a card that is not pinned goes.
+      onJump: (_appName, target, scope) => {
+        if (scope.slot && sendLinkPreviewNav({ kind: 'jump', slot: scope.slot, target, from: scope.origin })) hideAllRef.current('scroll')
+      },
+      // A pinned card's step to another of its labels: the jump, then the label
+      // centred, and the card shown again beside it (`linkPreviewStep.ts`).
+      onStep: (key, ask, hooks) => runStep({ key, ...ask }, hooks),
+      // A card's answering-mode messages; none of them sends (`answeringMode.ts`).
+      onAnswering: (frame, msg, gate, reply) => answering.onFrameMessage(frame, msg, gate, reply),
+      onCardGone: (frame) => answering.cardGone(frame),
+      // A step or jump of the card whose answering mode is on, right after Crew
+      // relayed the person's Enter, declared key or button to it: one move a press.
+      relayedPress: (frame) => answering.takePress(frame),
     })
     hostRef.current = host
+    // A popover a press on a label would close waits while that click may still open it.
+    const unprobe = setClickOpenProbe(() => host.clickOpenEnd())
     const themeWatch = new MutationObserver(() => host.setTheme(currentTheme()))
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
     return () => {
+      unprobe()
       themeWatch.disconnect()
       host.disposeAll()
       hostRef.current = null
     }
-  }, [])
+  }, [answering])
 
   // Dispose the frames of providers whose app went away (disabled / uninstalled),
   // and of those whose app was updated: a frame keeps the module it loaded, so the
@@ -202,18 +238,41 @@ export default function LinkPreviewLayer() {
     // pointer has not moved since. The pointer-out the browser fires for that
     // scroll is not the user leaving; the next real move outside the link is.
     let kept = false
+    // The card on screen was opened by a click or a tap: leaving its link does
+    // not end it, so the pointer can reach its buttons. Escape, a click or tap
+    // outside it, or another on its link closes it.
+    let stuck = false
+    // When that click or tap was (`Date.now()`): a card not up by the frame's
+    // ready timeout after it is no longer on its way.
+    let clickedAt = 0
+    // That clicked card is still up, or still loading. Pinned (it left the hover),
+    // it no longer holds hover back, and a click on its link shows it anew; one
+    // the app closed is let go by `onClosed`.
+    const stuckUp = () => stuck && current !== null && host.hasHoverFrame(current.key)
+    // A click on its own link closes it, unless it is an overlay drawing nothing
+    // (the app closed its window): that click shows it again.
+    const stuckDrawn = () => stuckUp() && current !== null && !host.drawsNoRegions(current.key)
 
     const linkOf = (e: Event) => {
       const path = e.composedPath()
       // Chat messages only: a link elsewhere in the dashboard (Connections, an
       // OAuth approval, Settings) never reaches an app.
-      if (!path.some((n) => n instanceof HTMLElement && n.hasAttribute('data-link-preview-scope'))) return null
+      const scope = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.hasAttribute('data-link-preview-scope'))
+      if (!scope) return null
+      // Which chat and message the text is in: told to an app the owner approved
+      // for it, and always the bound of what any card may ask of the chat.
+      const session = scope.getAttribute('data-link-preview-session') || undefined
+      const where = {
+        session,
+        slot: session?.startsWith(SESSION_PREFIX) ? session.slice(SESSION_PREFIX.length) || undefined : undefined,
+        message: readMessageRef(scope.getAttribute('data-link-preview-ts'), scope.getAttribute('data-link-preview-mid')) ?? undefined,
+      }
       // composedPath, so a link inside an open shadow root (a rendered widget)
       // is seen, not only its retargeted host.
       const el = path.find((n): n is HTMLAnchorElement => n instanceof HTMLAnchorElement && Boolean(n.href))
       if (el) {
         const p = providerFor(el.href, providersRef.current)
-        return p ? { a: el as HTMLElement, url: (p.fullUrl ? el.href : withoutQuery(el.href)) as string | undefined, text: undefined as string | undefined, p } : null
+        return p ? { a: el as HTMLElement, url: (p.fullUrl ? el.href : withoutQuery(el.href)) as string | undefined, text: undefined as string | undefined, p, ...where } : null
       }
       // A plain-text match: the owner is re-derived from the span's own text, and
       // the provider gets that text and nothing else.
@@ -222,12 +281,14 @@ export default function LinkPreviewLayer() {
       const text = sp.textContent ?? ''
       const hit = resolveTextPreview(text)
       const p = hit ? providersRef.current.find((x) => x.key === hit.owner) : undefined
-      return p ? { a: sp, url: undefined as string | undefined, text: text as string | undefined, p } : null
+      return p ? { a: sp, url: undefined as string | undefined, text: text as string | undefined, p, ...where } : null
     }
 
     const moved = (e: PointerEvent) => Math.abs(e.clientX - pointer.x) >= 1 || Math.abs(e.clientY - pointer.y) >= 1
 
     const onOver = (e: PointerEvent) => {
+      // A finger has no hover: a tap opens the card instead (`onTap`).
+      if (e.pointerType === 'touch' || stuckUp()) return
       if (kept && current) {
         // A link the scroll slid under a still pointer is not a hover. A real
         // move off the kept link is a leave first, so its card gets `leave`.
@@ -237,18 +298,32 @@ export default function LinkPreviewLayer() {
       }
       const hit = linkOf(e)
       if (!hit) return
+      begin(hit, e, HOVER_DELAY_MS, 'hover')
+    }
+    /** Start showing `hit`'s card after `delay`: a hover's short wait, or none for a
+     *  tap or click. `again`: show it even when this span's card is already up, so
+     *  a click on a hovered span still reaches the app as a click. */
+    const begin = (hit: NonNullable<ReturnType<typeof linkOf>>, e: MouseEvent, delay: number, trigger: ShowTrigger, again = false) => {
       // Back on a link (its own or another): a close pending from leaving goes.
       cancelGraceOf(graceRef)
-      if (hit.a === current?.a) return
+      if (hit.a === current?.a && !again) return
       const key = hit.p.key
       const lastFailed = failedAt.current.get(key)
-      const link = hit.url ? { url: hit.url } : { text: hit.text }
+      const approved = Boolean(hit.p.sessionKey && hit.session)
+      const link: PreviewLink = {
+        ...(hit.url ? { url: hit.url } : { text: hit.text }),
+        ...(approved ? { sessionKey: hit.session } : {}),
+        ...(approved && hit.message ? { message: hit.message } : {}),
+      }
+      const scope: ShowScope = { slot: hit.slot, origin: hit.message, messages: approved }
       // A different link ends the earlier hover here, whether or not its own
       // pointerout ended it (the failure card's leave grace defers that): its
       // pending show, a Retry's included, is dropped and its app told `leave`.
-      if (current) host.leave(current.key)
+      if (current && current.a !== hit.a) host.leave(current.key)
       current = { a: hit.a, key }
-      anchorRef.current = { el: hit.a, key, appName: hit.p.appName, link }
+      stuck = trigger !== 'hover'
+      if (stuck) clickedAt = Date.now()
+      anchorRef.current = { el: hit.a, key, appName: hit.p.appName, link, scope }
       kept = false
       // No move seen yet (a link slid under a still pointer): this hover's own
       // spot is the baseline, so a later move still counts.
@@ -265,7 +340,7 @@ export default function LinkPreviewLayer() {
           pending = false
           if (current?.a !== hit.a || !hit.a.isConnected) return
           setNotice({ key, cause: lastFailed.cause, ...spotFor(hit.a), retrying: false })
-        }, HOVER_DELAY_MS)
+        }, delay)
         return
       }
       // Create the frame during the delay, so the first card is not late by the load.
@@ -277,16 +352,59 @@ export default function LinkPreviewLayer() {
         if (current?.a !== a || !a.isConnected) return
         host.hideUnpinned('other-provider', key)
         const r = a.getBoundingClientRect()
-        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers).then((ok) => {
+        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers, { trigger, scope }).then((ok) => {
           if (ok) failedAt.current.delete(key)
         })
-      }, HOVER_DELAY_MS)
+      }, delay)
+    }
+    // Touch: a tap on a matched span opens its card now, and the card stays until
+    // the next tap (on it again, or anywhere else in this document). A link keeps
+    // its own tap, which follows it. A drag that scrolls ends in `pointercancel`,
+    // never here.
+    const onTap = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      // The failure card is this document's: its Retry is a tap on the card.
+      if (e.target instanceof Node && cardRef.current?.contains(e.target)) return
+      const hit = linkOf(e)
+      // Its own span's card is shown anew when it is no longer up (closed by the
+      // app, pinned away).
+      if (hit && hit.url === undefined && (hit.a !== current?.a || !stuckDrawn())) { begin(hit, e, 0, 'tap', true); return }
+      if (current) closeStuck()
+    }
+    // Mouse: a click on a matched span opens its card now, without the hover
+    // wait; hover itself is unchanged. A link keeps its own click. A drag that
+    // selected text across the span is a selection, not a click on it. A touch
+    // tap's own click is `onTap`'s.
+    let downType = ''
+    const onDown = (e: PointerEvent) => { downType = e.pointerType }
+    const onClick = (e: MouseEvent) => {
+      // The second click of a double-click (selecting the label) neither closes
+      // the card the first opened nor opens it again.
+      if (downType === 'touch' || e.button !== 0 || e.detail > 1) return
+      if (e.target instanceof Node && cardRef.current?.contains(e.target)) return
+      const hit = linkOf(e)
+      // A click on a clicked card's link again, or anywhere outside the card (a
+      // click inside its frame never reaches this document), closes it. A card
+      // that is not up (pinned away, an overlay drawing nothing) is shown again instead.
+      if (stuck && current) {
+        const again = e.composedPath().includes(current.a)
+        if (!again || stuckDrawn()) {
+          closeStuck()
+          if (again) return
+        }
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+      if (!hit || hit.url !== undefined) return
+      const sel = window.getSelection?.()
+      if (sel && !sel.isCollapsed && sel.containsNode(hit.a, true)) return
+      begin(hit, e, 0, 'click', true)
     }
     const endHover = () => {
       setNotice(null)
       window.clearTimeout(timer)
       pending = false
       kept = false
+      stuck = false
       if (!current) return
       const key = current.key
       current = null
@@ -294,7 +412,7 @@ export default function LinkPreviewLayer() {
       host.leave(key)
     }
     const onOut = (e: PointerEvent) => {
-      if (!current || kept) return
+      if (e.pointerType === 'touch' || !current || kept || stuck) return
       const to = e.relatedTarget instanceof Element ? e.relatedTarget.closest('a[href], [data-link-preview-text]') : null
       if (to === current.a) return
       // Into the failure card: the hover goes on, so its Retry can be pressed.
@@ -305,7 +423,7 @@ export default function LinkPreviewLayer() {
       else endHover()
     }
     leaveCardRef.current = (to) => {
-      if (current && to instanceof Node && current.a.contains(to)) return
+      if (stuck || (current && to instanceof Node && current.a.contains(to))) return
       closeAfterGraceOf(graceRef, endHover)
     }
     closeCardRef.current = () => {
@@ -315,11 +433,12 @@ export default function LinkPreviewLayer() {
     // A move inside a card's frame never reaches this document, so a move seen
     // here is outside every card.
     const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return
       // While a card is kept, the baseline stays where the pointer was when the
       // scroll kept it, so many tiny moves still add up to a real one.
       if (kept && current && !moved(e)) return
       pointer = { x: e.clientX, y: e.clientY }
-      if (!kept || !current) return
+      if (!kept || !current || stuck) return
       if (e.composedPath().includes(current.a)) { kept = false; return }
       endHover()
       // The pointer may be resting on a link whose hover was skipped above.
@@ -330,12 +449,31 @@ export default function LinkPreviewLayer() {
       window.clearTimeout(timer)
       pending = false
       kept = false
+      stuck = false
       current = null
       anchorRef.current = null
       watched = null
       host.hideUnpinned(reason)
     }
     hideAllRef.current = hideAll
+    // A clicked card the app closed itself is over: the next click on its span
+    // opens it again, and other links hover again.
+    closedRef.current = (key) => {
+      if (!stuck || current?.key !== key) return
+      window.clearTimeout(timer)
+      pending = false
+      kept = false
+      stuck = false
+      current = null
+      anchorRef.current = null
+    }
+    // A clicked or tapped card closed by a click or tap: the app hears `leave`
+    // as for any card, then the dashboard hides it, so it closes whatever the
+    // app does with `leave`.
+    const closeStuck = () => {
+      endHover()
+      hideAll('click')
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { hideAll('escape'); return }
       // A card's own shortcuts (pin, copy): only a plain key, only while the
@@ -349,16 +487,35 @@ export default function LinkPreviewLayer() {
     // Scrolling inside a card happens in its frame and never reaches this window.
     // A scroll that leaves the link where it was (the sidebar, a transcript
     // settling after load) leaves its card. A scroll that moves the link (the
-    // chat, or a streaming reply pulling it along) cancels a show still in its
-    // delay, but a card already shown stays where it is: it closes when the
-    // pointer moves off, through the usual leave. Only the latest hover's link
-    // is known, so a card from an earlier hover (pinned, then unpinned) still
-    // goes on any scroll.
+    // chat, or a streaming reply pulling it along) cancels a hover's show still
+    // on its way (in its delay, or its frame loading), but a card already shown
+    // stays where it is: it closes when the pointer moves off, through the usual
+    // leave. A click's or tap's card is kept from the click on: it has no delay,
+    // and its frame's load is not one. Until it is up, that holds only in card
+    // mode and only for the frame's ready timeout from the click: an overlay is
+    // told the scroll, and a click no card came for ends, so hover works again.
+    // A clicked card kept on its way opens beside its link where the link is
+    // now; with its link out of view it would stand over other text, so that
+    // click ends as a scroll would.
+    // Only the latest hover's link is known, so a card from an earlier hover
+    // (pinned, then unpinned) still goes on any scroll; the latest click's card
+    // the app pinned for the answering mode is that click's card again once
+    // unpinned (`linkPreviewFrames.ts`, `pin`).
+    // shortcut: a scroll that moves the link while the clicked card is pinned
+    // away still ends the click, so once unpinned that card goes on the next
+    // scroll; keep the click there too (`stuck`) if a mode is used mid-stream.
     const onScroll = () => {
       if (watched && watched.el.isConnected && !host.hasUnpinnedDetached()) {
         const r = watched.el.getBoundingClientRect()
         if (Math.abs(r.left - watched.left) < 1 && Math.abs(r.top - watched.top) < 1) return
-        if (!pending && host.isShown(watched.key)) {
+        const shown = host.isShown(watched.key)
+        const coming = !shown && !host.isOverlay(watched.key) && Date.now() - clickedAt < READY_TIMEOUT_MS
+        if ((stuckUp() && (shown || (coming && wholeInView(watched.el)))) || (!pending && shown)) {
+          if (coming) {
+            host.moveAnchor(watched.key, { left: r.left, top: r.top, width: r.width, height: r.height })
+            // Its new place: a later scroll that leaves it there is not a move.
+            watched = { ...watched, left: r.left, top: r.top }
+          }
           // The pointer is still where the link was: what the browser reports
           // for this scroll is not the user leaving.
           if (current?.a === watched.el) kept = true
@@ -378,6 +535,9 @@ export default function LinkPreviewLayer() {
     doc.addEventListener('pointerover', onOver, true)
     doc.addEventListener('pointerout', onOut, true)
     doc.addEventListener('pointermove', onMove, true)
+    doc.addEventListener('pointerup', onTap, true)
+    doc.addEventListener('pointerdown', onDown, true)
+    doc.addEventListener('click', onClick, true)
     doc.addEventListener('keydown', onKey)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('blur', onBlur)
@@ -396,11 +556,15 @@ export default function LinkPreviewLayer() {
       anchorRef.current = null
       setNotice(null)
       hideAllRef.current = () => {}
+      closedRef.current = () => {}
       leaveCardRef.current = () => setNotice(null)
       closeCardRef.current = () => setNotice(null)
       doc.removeEventListener('pointerover', onOver, true)
       doc.removeEventListener('pointerout', onOut, true)
       doc.removeEventListener('pointermove', onMove, true)
+      doc.removeEventListener('pointerup', onTap, true)
+      doc.removeEventListener('pointerdown', onDown, true)
+      doc.removeEventListener('click', onClick, true)
       doc.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('blur', onBlur)
@@ -489,7 +653,7 @@ export default function LinkPreviewLayer() {
     host.hideUnpinned('other-provider', n.key)
     const frame = host.retryFrame(n.key, a.appName)
     const r = a.el.getBoundingClientRect()
-    void host.show(frame, a.link, { left: r.left, top: r.top, width: r.width, height: r.height }).then((ok) => {
+    void host.show(frame, a.link, { left: r.left, top: r.top, width: r.width, height: r.height }, undefined, { scope: a.scope }).then((ok) => {
       if (!ok) {
         // Dropped (a newer hover, a provider refresh): Retry can be pressed again.
         setNotice((cur) => (cur?.key === n.key && cur.retrying ? { ...cur, retrying: false } : cur))
@@ -507,6 +671,7 @@ export default function LinkPreviewLayer() {
   return (
     <>
       {chip}
+      <AnsweringBar mode={answering} reserve={reserveBelow} />
       {notice ? (
         <div
           ref={cardRef}

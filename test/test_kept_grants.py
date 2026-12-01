@@ -169,6 +169,41 @@ class TestTheUserStopMark:
         _new_process()
         assert kept_grants.boot_verdict() == kept_grants.VERDICT_KEPT
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+    def test_the_mark_is_sealed_to_the_owner(self, home: Path) -> None:
+        assert kept_grants.mark_user_stop("cli")
+        mark = _record_path(home, kept_grants.USER_STOP_FILE)
+        assert stat.S_IMODE(mark.stat().st_mode) == 0o600
+        assert stat.S_IMODE(mark.parent.stat().st_mode) == 0o700
+
+    def test_a_mark_that_cannot_be_written_never_fails_the_stop(self, home: Path) -> None:
+        # A file where the directory must be: the stop still stops, and the grants
+        # are kept as after any other exit.
+        (home / kept_grants.KEPT_GRANTS_LEAF).write_text("", encoding="utf-8")
+        assert kept_grants.mark_user_stop("cli") is False
+
+    def test_the_clear_is_audited(self, home: Path) -> None:
+        kept_grants.write_record(kept_grants.CHATS_RECORD, "chats", {"chats": [1]})
+        assert kept_grants.mark_user_stop("cli")
+        audit = MagicMock()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("kiro_crew.sel.sel", audit)
+            assert kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+        assert ("kept_grants:cleared", "disabled", "reason:user_stop, via:cli") in _audits(audit)
+
+    @requires_symlinks
+    @pytest.mark.parametrize("shape", ["directory", "link"])
+    def test_any_mark_but_a_clean_absence_counts(self, home: Path, shape: str) -> None:
+        # A mark that cannot be read falls toward ending the grants, never toward
+        # keeping them.
+        mark = _record_path(home, kept_grants.USER_STOP_FILE)
+        mark.parent.mkdir(exist_ok=True)
+        if shape == "directory":
+            mark.mkdir()
+        else:
+            mark.symlink_to(home / "nowhere")
+        assert kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+
     def test_a_guarded_write_lands_only_while_still_current(self, home: Path) -> None:
         # A write sampled before a revocation must not be put in place after it.
         import threading
@@ -341,6 +376,15 @@ class TestYoloIsKept:
         # the next boot has, and it is enough.
         _boot_and_arm()
         _grant(600)
+        _new_process()
+        assert _boot_and_arm() is not None
+        assert so.safety_override().is_active()
+
+    def test_a_restored_grant_is_kept_again_by_the_next_restart(self, home: Path) -> None:
+        _boot_and_arm()
+        _grant(600)
+        _new_process()
+        assert _boot_and_arm() is not None
         _new_process()
         assert _boot_and_arm() is not None
         assert so.safety_override().is_active()
@@ -570,6 +614,31 @@ class TestEveryUserStopMarks:
         monkeypatch.setattr("sys.argv", ["kirocrew", "stop"])
         cli.main()
         assert _record_path(home, kept_grants.USER_STOP_FILE).exists()
+
+    def test_a_plain_stop_marks_before_it_stops(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Marked already when the gateway is signalled, so a stop that lands
+        # mid-shutdown still counts.
+        from kiro_crew import cli, cli_server
+
+        mark = _record_path(home, kept_grants.USER_STOP_FILE)
+        seen: list[bool] = []
+        monkeypatch.setattr(cli_server, "_stop", lambda *a, **k: seen.append(mark.exists()))
+        monkeypatch.setattr("sys.argv", ["kirocrew", "stop"])
+        cli.main()
+        assert seen == [True]
+
+    def test_a_port_probe_that_fails_is_not_this_home(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from kiro_crew import port_resolution
+
+        def _boom(port: int) -> bool:
+            raise OSError("lsof")
+
+        monkeypatch.setattr(port_resolution, "_gateway_owns_port", _boom)
+        assert kept_grants.port_in_this_home(18977) is False
 
     def test_the_desktop_stop_and_restart_keeps_the_grants(
         self, home: Path, monkeypatch: pytest.MonkeyPatch

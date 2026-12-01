@@ -162,15 +162,24 @@ session does.
 |---|---|---|
 | `target` | yes | Session key, or its exact title |
 | `message` | yes | Becomes the target's next user-role turn |
-| `steer` | no (default `false`) | Cut into the turn already running |
+| `steer` | no (see below) | `true` cuts into the turn already running, `false` queues behind it |
 
 Three outcomes, and the reply tells you which one happened:
 
 | Target state | `steer` | What happens |
 |---|---|---|
-| idle | either | It starts a turn on your message straight away |
+| idle | any | It starts a turn on your message straight away |
 | busy | `false` | Queued; it runs when the current turn ends |
 | busy | `true` | Injected into the running turn, so the target reads it mid-work |
+
+**Leaving `steer` out cuts in where a queue would strand the message.** It
+steers when the target is your own session (one you created, on this machine or
+on another crew, or the worker bound to your work-ledger item), and when you are replying to a session whose running
+turn messaged you and is still going: a conductor waiting on its worker's answer
+reads the reply now instead of after its turn ends. Each message it sent you buys
+one such reply. Neither cuts into a turn the person is driving: there the message
+queues until that turn ends. To any other session it queues. Pass `steer=false` to queue a note
+for the turn boundary on purpose.
 
 A steer that cannot be injected at the instant of the send is **held as a
 pending steer** and injected at the target's next tool-call boundary in the same
@@ -191,18 +200,45 @@ sender is told it may not have run and the receipt reads `unconfirmed@<time>`. A
 steer sent while the target's turn is ending is queued
 for its next turn, not held, and so is a steer to a target whose harness cannot
 take one. `steer` is ignored on an idle target, because
-the message starts a turn either way.
+the message starts a turn either way. A target's
+`session_status` row and its `session_read_message` reply say how many messages
+are queued and how long the oldest has waited.
+
+**A message that cuts in takes your earlier queued ones with it.** If messages
+you sent to that session are still waiting in its queue, they go into the running
+turn first, oldest first, and then the new one, so the session reads everything
+you sent in the order you sent it. They leave the queue, so none of them runs
+later as a stale turn. The reply says how many went in. Only your own queued
+sends move: never the person's, another session's, a cron or app message, or one
+restored after a restart. If an older one cannot go in, it and the ones behind it
+stay queued, and when the reason is the turn itself the new message queues behind
+them. This works the same for a session on another crew. A worker's reply into
+the turn of the session that asked it goes in alone: its earlier queued reports
+wait in the queue.
+
+**Queued messages from sessions run together.** When the current turn ends, the
+messages other sessions queued for it, with any work-ledger wakes it did not get
+to, run as one turn in the order they arrived. Each still shows as its own message,
+tagged with the session that sent it. A message the person typed, a cron or app
+message, or a sub-agent result is not part of that turn: it runs on its own.
 
 A queued message is checked again just before it runs. If the target gained a
 channel link or mirror in the meantime, the message is dropped instead of run,
 and your own transcript gets a notice saying so — unless your session was closed
 or replaced while it waited, when there is nowhere to write it.
 
-Use `steer=true` only when waiting would waste the work in flight — the target
-is heading the wrong way, or the thing it is grinding on is already done.
-
 The message lands in the target's transcript tagged as sent by your session, so
 the person reading it can tell it from their own typing.
+
+A session an agent created may send to the one session that created it, to report
+back. A plain message only, with one exception: a reply while the creator's turn
+that messaged it is still running cuts into that turn, as described above. An
+explicit `steer=true` and every other verb on that session are refused
+`not_creator`, and a broadcast does not reach it.
+
+A send to a busy session whose queue already holds 50 waiting messages is refused
+`queue_full` (429); send again once it drains. A send to an idle session always
+starts its turn.
 
 ### `work_dispatch`
 
@@ -250,7 +286,7 @@ every worker rather than of one: the base moved, the approach changed, stop.
 | Argument | Required | Meaning |
 |---|---|---|
 | `message` | yes | Becomes each target's next user-role turn |
-| `mode` | yes | `queue` or `steer`. No default |
+| `mode` | no | `queue` or `steer` for every target. Omit it for `session_send`'s default per target |
 | `targets` | one of `targets` / `all` | Session keys or titles. Name at least one, or pass `all: true` instead. An empty list counts as no list |
 | `all` | one of `targets` / `all` | `true` reaches every session you created. Not together with `targets` |
 
@@ -262,12 +298,27 @@ that names `all: true`. While a tool and a gateway of different versions meet,
 the tool never sends a body without a target list unless `all: true` is set, so an
 older gateway cannot read an empty audience as every session you created.
 
-`mode` is required because the two are different instructions, not two settings
-of one. `queue` lets every target finish what it is doing; `steer` cuts into
-every running turn. "The base moved, rebase before you push" is the first. "Stop,
+`queue` lets every target finish what it is doing; `steer` cuts into every
+running turn. "When you finish, rebase before you push" is the first. "Stop,
 that issue is already fixed" is the second, and it is worth interrupting eight
-turns for. A default either way would silently pick one of those for a caller who
-meant the other.
+turns for. Leave `mode` out and each target gets what a plain `session_send`
+would give it: a busy worker you created, were handed, or bound is cut into (it
+reads the note at its next step), unless a person is driving that turn; any other
+target queues. Each row says which happened and why.
+
+**A newer note replaces your older unread one.** When a broadcast queues on a
+target that still holds an unread broadcast note from you, the new note takes
+its place instead of stacking behind it, so a worker never wakes to five "main
+moved" notes. It keeps the older note's place in the queue and how long it has
+waited, so the unread age you are shown still counts from the first note, and a
+worker that has not read it wakes you about it once, not once per note. The note it
+delivers ends with one line saying how many earlier notes from you it replaced,
+and the row says the same (`replaced 2 older unread
+note(s) of yours there`). Write each broadcast so it stands alone: the current
+state, not a change relative to the last note. Only your own unread broadcast
+notes are replaced: never another session's, never the person's, never a
+`session_send` you sent by name, never one a person has open to edit, and never
+one a turn has already read.
 
 Each delivery goes through the same checks a single `session_send` does, so a
 broadcast can reach nothing a `session_send` could not — including the ownership
@@ -336,6 +387,11 @@ Takes no arguments. The roster of sessions you stood up, and what each is doing.
 An `idle` or `queued` session with no process running (the idle sweep released
 it, or it never started) also says `released`. The next message starts a process
 for it and keeps its conversation.
+
+Right after the app restarts, a session that kept running through the restart
+says so until the app has reconnected to it: `kept running through the restart,
+waiting for the app to reconnect`. Wait and read the status again; do not message
+it. Its row's `process` is `kept`.
 
 `closed`, `lost` and `unknown` are why this tool exists rather than reading
 sessions one at
@@ -756,8 +812,11 @@ comes back when two sleeps share the target's session key: the dashboard cannot
 tell which one to wake, and hides the button for the same reason.
 
 Compared with the verbs next to it: `session_stop` discards the turn's work,
-and `session_send` to a sleeping target also ends its wait (as a steer) but
-delivers text the target then acts on. `session_end_wait` does neither.
+and `session_send` to a sleeping target also ends its wait but delivers text
+the target then acts on: as a steer it comes into the turn, and queued it ends
+the sleep with a result that counts who waits in the queue (counts and session
+keys, never the text), so the target can end its turn to read it.
+`session_end_wait` does neither.
 
 ### `session_set_model`
 
@@ -1277,7 +1336,7 @@ gateway-issued key counts. Refusals you should expect, by code:
 | `target_already_live` | session_revive only: the session is open already. The message carries its live key — address it directly |
 | `ambiguous_target` | The string matches more than one session across the three forms below. Address it by its session key |
 | `self_target` | A session cannot control itself. session_close and session_release are the exceptions: both accept the caller as the target |
-| `not_creator` | The caller is fenced to sessions it created itself (a Bot's DM slot, a scheduled run, and anything either of them created) |
+| `not_creator` | The caller is fenced to sessions it created itself (a Bot's DM slot, a scheduled run, and anything either of them created). The session that created the caller takes a plain session_send and nothing else |
 | `workspace_mismatch` | Peers must be in the same workspace — that is the memory boundary. When you are also fenced from the target, the message names that reason too, since moving workspaces would not clear it |
 | `ephemeral_target` | Incognito and temporary sessions are not addressable |
 | `app_scoped_target` | App-scoped sessions are not addressable, in either direction |
@@ -1288,7 +1347,7 @@ gateway-issued key counts. Refusals you should expect, by code:
 | `target_busy` | Model change and reload: the target has a turn, queued messages (reload) or sub-agents in flight, so nothing was changed |
 | `target_changed_during_reload` | Reload: the target left your reach while its process was being reset. The process was reset; no reload notice was written |
 | `reload_failed` | Reload: the teardown failed before the target's process was removed. Nothing was torn down |
-| `invalid_broadcast_mode` | `session_broadcast` needs `mode` to be `queue` or `steer`; there is no default |
+| `invalid_broadcast_mode` | A `mode` given to `session_broadcast` must be `queue` or `steer`. Leave it out for the per-target default |
 | `caller_changed_mid_broadcast` | The calling session moved workspace while a broadcast was in flight, so its per-target report is withheld. The deliveries already happened — do not re-send |
 | `too_many_targets` | A broadcast reaches at most 50 sessions. Refused, never truncated — name a subset |
 | `target_required` | The broadcast selected no session. Name the sessions, or pass `all: true`. Leaving the target list out, or sending an empty one, reaches nobody |

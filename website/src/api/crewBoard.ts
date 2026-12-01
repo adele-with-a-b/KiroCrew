@@ -36,7 +36,7 @@ export interface WorkBoardEvent {
   id: string
   ts: string
   item_id: string
-  kind: 'create' | 'bind' | 'report' | 'decision' | 'steer' | 'verdict' | 'close' | 'ask'
+  kind: 'create' | 'bind' | 'report' | 'decision' | 'steer' | 'verdict' | 'close' | 'ask' | 'plan'
   /** Present on a `report` line: the status the worker reported. */
   status: WorkReportStatus
   /** Blanked by the server on a `bind` line, whose text is a session key. */
@@ -105,6 +105,21 @@ export interface WorkBoardItem {
   ask?: WorkItemAsk
   terminal: boolean
   alive: AliveState
+  /** A worker is bound to the item: what a seat on the board counts. Derived
+   *  server-side, since the page never gets the worker's key. Absent on an older
+   *  gateway. */
+  has_worker?: boolean
+  /** Which machine the bound worker runs on: another crew's name, or this
+   *  machine's own name. Absent with no worker and on an older gateway. */
+  runs_on?: string
+  /** The item is a backlog row, as `work_plan_vocab.in_backlog` reads it: an open
+   *  story marked `plan.backlog`, or one with no worker the conductor has not
+   *  marked `backlog: false`. Absent on an older gateway. */
+  in_backlog?: boolean
+  /** Where the item sits on the board's plan. On the Board's read an item never
+   *  planned still carries the `step` its facts reach (never stored); absent on
+   *  an older gateway. */
+  plan?: WorkItemPlan
   events: WorkBoardEvent[]
   /** Where a discussion this item's worker hosts stands, from its last report
    *  (`work_vocab.coerce_discussion`). Absent when the worker hosts none. */
@@ -128,6 +143,37 @@ export interface WorkDiscussion {
   rounds?: { round: number; lines: { who: string; text: string }[] }[]
 }
 
+/** An item's size on the plan. No level reads as a story. */
+export type PlanLevel = 'epic' | 'story' | 'task'
+/** Where the item is in the process, in order. */
+export type PlanStep = 'todo' | 'mocks' | 'build' | 'review' | 'merged' | 'released'
+export const PLAN_STEPS: readonly PlanStep[] = ['todo', 'mocks', 'build', 'review', 'merged', 'released']
+
+/** `work_plan_vocab.coerce_plan`'s shape: every key optional. */
+export interface WorkItemPlan {
+  level?: PlanLevel
+  /** The `it_` id of its epic (a story) or its story (a task). */
+  parent?: string
+  /** Lower is sooner. The person's drag writes it. */
+  rank?: number
+  /** `true`: stored, not started, in the backlog. `false`: in the sprint before
+   *  its worker binds. Absent: a worker puts it in the sprint, none in the backlog
+   *  (the row's `in_backlog`). */
+  backlog?: boolean
+  step?: PlanStep
+  /** The release it ships in, by name. */
+  release?: string
+  tags?: string[]
+}
+
+/** One entry of the board's release list. */
+export interface WorkBoardRelease {
+  name: string
+  state: 'planned' | 'shipped'
+  note?: string
+  shipped_at?: string
+}
+
 /** The conductor's own record. No `worker_session_key` anywhere in it. */
 export interface WorkBoardConductor {
   schema: number
@@ -137,6 +183,17 @@ export interface WorkBoardConductor {
   depth: number
   parent_item: string | null
   created_at: string
+  /** The goal's cap on items working at once. Absent on an older gateway. */
+  concurrency_cap?: number
+  /** The board's releases, oldest first. Absent when it has none. */
+  releases?: WorkBoardRelease[]
+  /** The backlog item the conductor dispatches next: the lowest rank. Derived
+   *  server-side on every read; absent on an older gateway. */
+  next_pick?: string | null
+  /** The seats the goal's cap admission counts, which can exceed the stories with a
+   *  worker (a story with no plan and no worker holds one). `null` where no cap is
+   *  enforced; absent on an older gateway. */
+  seats_held?: number | null
 }
 
 export interface WorkBoardResponse {
@@ -182,9 +239,10 @@ export interface CrewPrFacts {
   reads: { warm_brief?: CrewPrRead }
 }
 
-/** The two affordances Phase 4 names for an orphaned item, and the person's
- *  dismiss of an ask that waits on them (until a newer report asks again). */
-export type CrewBoardAction = 'stop' | 'take_over' | 'dismiss'
+/** The two affordances Phase 4 names for an orphaned item, the person's
+ *  dismiss of an ask that waits on them (until a newer report asks again), and
+ *  the person's drag of a backlog row (`rank`, which moves only `plan.rank`). */
+export type CrewBoardAction = 'stop' | 'take_over' | 'dismiss' | 'rank'
 
 /**
  * What an action answers. Deliberately narrow: the server allow-lists its reply

@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any, NamedTuple
 
+from kiro_crew.dashboard.needs_you import ReplyAsk, reply_ask_of
 from kiro_crew.dashboard.system_notices import is_speech_row
 from kiro_crew.messaging.alternation_echo import is_stored_echo_row
 
@@ -119,6 +120,8 @@ class RowSummary(NamedTuple):
     #: The newest durable row that badges any other chat: not a prompt or a recycle notice.
     last_unread_ts: str = ""
     unread_failed: bool = False
+    #: What the newest reply asks (``needs_you``), ``None`` when it asks nothing.
+    reply_ask: ReplyAsk | None = None
 
 
 def is_posted_note_row(row: Any) -> bool:
@@ -186,7 +189,8 @@ def summarize_rows(
     # ``nothing_to_do`` writes no reply after it. The loop has run past an
     # ``[OPTIONS:]`` ask older than that row, so that ask does not hold it.
     cycle_after_reply = False
-    for message in reversed(rows):
+    reply_ask: ReplyAsk | None = None
+    for back, message in enumerate(reversed(rows)):
         # Sent as the say-nothing reply: no preview, reply, unread mark or activity.
         # ``last_ts`` above still counts it, so the unread watermark covers it.
         if is_stored_echo_row(message):
@@ -237,6 +241,14 @@ def summarize_rows(
                             prompt_preview = (
                                 stripped[:240] + "…" if len(stripped) > 240 else stripped
                             )
+                        reply_ask = reply_ask_of(
+                            message,
+                            text,
+                            back=back,
+                            options=has_options,
+                            redact=redact,
+                            strip_options=strip_options,
+                        )
                 if not last_msg:
                     # Stripped, redacted and cut by the caller, which strips
                     # before redacting so markdown cannot split a credential
@@ -265,6 +277,7 @@ def summarize_rows(
         last_reply_ts=last_reply_ts,
         last_unread_ts=last_unread_ts,
         unread_failed=unread_failed,
+        reply_ask=reply_ask,
     )
 
 

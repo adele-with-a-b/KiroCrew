@@ -165,11 +165,15 @@ _BASE_REACHED_IMPORTS = frozenset(
 #: twelve hex digits of the SHA-256 of ``_signature_text`` -- every parameter, ``self``/``cls``
 #: included, with its kind, default and annotation, and the return annotation.
 _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
-    "__init__": ("method", "67b999495d71"),
+    # ``worker_unread`` answers a fourth field, the unconfirmed steers, and a fifth,
+    # the queued part alone; ``worker_idle_since`` is injected after it, the same way.
+    "__init__": ("method", "463d4352fa29"),
     "_acquire_mutation_lock": ("method+async", "34bd8c98b4d6"),
-    "_add_locked": ("method+async", "71d798975d9e"),
-    "_add_monitor_locked": ("method+async", "b4507b9f02c8"),
-    "_add_unserialized": ("method+async", "71d798975d9e"),
+    # The five add members take ``precondition``, a caller's check of the slot's row
+    # re-taken under the lock that writes, as ``update`` and ``remove`` take theirs.
+    "_add_locked": ("method+async", "7d65fd036a06"),
+    "_add_monitor_locked": ("method+async", "ea8f758e749f"),
+    "_add_unserialized": ("method+async", "7d65fd036a06"),
     "_admit_mutation": ("method", "f52a8c13366d"),
     "_append_judge_labels": ("method", "05f9e694d3d7"),
     "_apply_monitor_budget_stop": ("method", "c05b26fec956"),
@@ -252,6 +256,13 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     # The loop side of the same liveness question, read from this service's own table.
     "_worker_loop_held": ("method", "490393185551"),
     "_worker_looping": ("method", "490393185551"),
+    # A bound worker's queued messages from its conductor, injected like the two
+    # liveness reads, for the probe's unread-message wake; its answer carries the
+    # unconfirmed steers as a fourth field and the queued part alone as a fifth.
+    "_worker_unread": ("method", "c472020693c6"),
+    # When a bound worker's chat went idle with nothing of its own to wake it, injected
+    # like the liveness reads, for the probe's ``reason=worker_idle`` wake.
+    "_worker_idle_since": ("method", "410b57f55c1c"),
     # Reads one loop's monitor kind: the startup resume treats a work-ledger
     # watch differently, because its news arrives by a push a restart loses.
     "_observes_work_ledger": ("method", "3a33d55b099b"),
@@ -260,8 +271,8 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     "_write_quarantine_sidecar": ("method", "35d06f40fb45"),
     "_write_quarantine_sidecar_locked": ("method", "35d06f40fb45"),
     "_write_state": ("method", "b02c548f23ec"),
-    "add": ("method+async", "85b1ff9d88ec"),
-    "add_monitor": ("method+async", "cce6b5b1161a"),
+    "add": ("method+async", "e226fbb0b9c2"),
+    "add_monitor": ("method+async", "ffa04a192dbb"),
     "apply_monitor_probe": ("method+async", "50806bdda985"),
     "clear_terminal_monitor": ("method+async", "82db71923663"),
     "commit_monitor_replacement": ("method", "f7956b1e6531"),
@@ -282,7 +293,9 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     "monitor_dispatch_is_authorized": ("method+async", "909258b72a58"),
     "notify_approval_stalled": ("method", "2a34976b11b0"),
     "notify_cycle_failed": ("method+async", "64f8660b7bbb"),
-    "notify_cycle_landed": ("method", "2a34976b11b0"),
+    # ``succeeded`` says the turn ended ok: only that restarts a loop already
+    # stopped for a failure stand-down, where any landed turn clears the streaks.
+    "notify_cycle_landed": ("method", "6481abcd98cf"),
     "notify_cycle_start_failed": ("method", "2a34976b11b0"),
     "notify_turn_complete": ("method", "295ffab180e4"),
     "notify_user_input": ("method", "fad3ce03aadf"),

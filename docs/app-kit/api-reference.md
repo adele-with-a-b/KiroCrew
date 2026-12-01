@@ -1544,6 +1544,270 @@ helps an honest app; it is not a security boundary, because your page runs in th
 dashboard. Reading, clicking and typing from your backend are `ctx.browser`, with their own
 checks in the gateway.
 
+## Panel Tab Requests
+
+`usePanelTabRequest()` reads what this app's own link-preview card opened its side-panel
+tab with (`link.card.openPanelTab(tab, payload)`, see
+[`contributes.linkPreviews`](manifest-reference.md#contributeslinkpreviews--hover-cards-for-links)):
+`{ seq, payload }` for the latest open in this chat, kept until the tab is closed (a body
+mounted again reads the same one, so act on a `seq` you have not handled), or `null` before
+any and outside a side-panel tab. `seq` grows with every open, so the same payload sent
+twice still reads as new. A tab only ever reads requests sent to itself, in its own chat. A
+card shown by a click or tap on its link may make one such open right away, with no click
+inside the card (manifest reference, "Reaching into the chat"). Read it off a namespace
+import, since an older host does not have it:
+
+```tsx
+import * as sdk from '@kirocrew/app-sdk'
+
+const usePanelTabRequest = (sdk as Record<string, unknown>).usePanelTabRequest as
+  (() => { seq: number; payload: unknown } | null) | undefined
+
+// Inside the tab body (call it only when it is there):
+const req = usePanelTabRequest?.()
+useEffect(() => { if (req) focusQuestion(req.payload) }, [req?.seq])
+```
+
+A status item's row or `go` (`contributes.statusItems`, see
+[the route's places](manifest-reference.md#contributesstatusitems--a-readout-in-the-top-bar))
+opens a tab the same way: its `target.arg` arrives as the `payload`.
+
+`useStatusGoBack()` returns the way back after such a go: a function while the chat it
+went to is on screen and it left another chat, else `null`. Call it once the tab has done
+what it was opened for (say, the question was answered); the dashboard switches back to
+the chat the operator left, as the "Back to <chat>" chip in the chat header does. Read it
+off the namespace import too:
+
+```tsx
+const useStatusGoBack = (sdk as Record<string, unknown>).useStatusGoBack as
+  (() => (() => void) | null) | undefined
+
+const back = useStatusGoBack?.() ?? null
+// After the answer was sent:
+back?.()
+```
+
+## Session Control Requests
+
+`useSessionControlRequest()` is the same reader for a session control (the chip's popover
+under the message box, [`contributes.sessionControls`](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer)):
+`{ seq, payload, via }` for the latest open of THIS control in THIS chat, or `null` when the
+person opened the chip by hand and outside a session control. `via` says who asked:
+`'link'` for this app's own link-preview card (`link.card.openSessionControl(control,
+payload)`), `'status'` for one of its status rows or its `go` (`target.sessionControl`,
+with `target.arg` as the payload), `'key'` for one of the control's own
+[`keys`](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer)
+(its `arg` as the payload; level 25), `'control'` for this control's own box in another
+chat ([`useSessionControlGo`](#session-control-go); level 28). A request sent before the control's module loaded is
+read on its first render, and an open while the popover is already open keeps it mounted
+and only raises `seq`, so act on a `seq` you have not handled. A key that declares
+`keepOpen: true` (level 30) is such an open on every press while the box is open: the
+same `arg` comes again with a higher `seq`, and the box stays open, so a "Next question"
+key moves one row per press. The request is dropped when
+the popover closes. A card's open resolves with the dashboard's answer, `{ ok: true }` or
+`{ ok: false, reason }` (the reasons are listed under "Reaching into the chat" in the
+manifest reference). Needs `APP_SDK_LEVEL >= 22`; read it off the namespace import:
+
+```tsx
+const useSessionControlRequest = (sdk as Record<string, unknown>).useSessionControlRequest as
+  (() => { seq: number; payload: unknown; via: 'link' | 'status' | 'key' | 'control' } | null) | undefined
+
+// Inside the control (call it only when it is there):
+const req = useSessionControlRequest?.()
+useEffect(() => { if (req) showQuestion(req.payload) }, [req?.seq])
+```
+
+## Opening a local file
+
+`useOpenFile()` returns a function that opens a local file in the operator's default app
+when they click a path your UI shows. The function goes through the route the chat's own
+"Open with default app" row uses (`POST /api/reveal` with `action: "open"`). It works in
+your pages, side-panel tabs, desktop windows and session controls. It does not work in
+link-preview cards, which run in a sandboxed frame. Declare
+[`permissions.openFiles: true`](manifest-reference.md#permissions--declared-capabilities),
+then call it from the click handler of something you drew:
+
+```tsx
+import * as sdk from '@kirocrew/app-sdk'
+
+type OpenFileResult = { ok: true } | { ok: false; reason: string; message?: string }
+const useOpenFile = (sdk as Record<string, unknown>).useOpenFile as
+  (() => (path: string) => Promise<OpenFileResult>) | undefined
+
+function MockLink({ path }: { path: string }) {
+  const openFile = useOpenFile?.()
+  const [note, setNote] = useState('')
+  if (!openFile) return <code>{path}</code>
+  return (
+    <>
+      <button type="button" onClick={async () => {
+        const r = await openFile(path)
+        setNote(r.ok ? '' : (r.message ?? r.reason))
+      }}>{path}</button>
+      {note && <span>{note}</span>}
+    </>
+  )
+}
+```
+
+`openFile(path)` takes an absolute path (`/Users/me/mocks/look.html`) or a `file://` URL
+of one on this machine (`file:///Users/me/My%20Mocks/look.html`, or with the host
+`localhost`). It resolves to `{ ok: true }` once the gateway has handed the file to the
+OS. Otherwise it resolves to `{ ok: false, reason, message? }`, where `message` is the
+dashboard's own text for the operator, in their language, when there is one. It never
+throws. The reasons:
+
+| `reason` | When |
+|---|---|
+| `not_granted` | The owner has not approved `permissions.openFiles` for your app. This includes an update that adds it, which waits for approval on the app's page. Also returned by a surface that does not serve the call. |
+| `not_absolute` | The path is relative or starts with `~`, has a `..` segment (`%2e%2e` too) or control characters, is a URL of any other scheme (`https:`, `javascript:`, a `file:` URL with another host, without `//`, with a query or a fragment), or is over 4096 characters. |
+| `no_click` | No real click inside your app's own UI in the last `CLICK_GRANT_MS` (3 seconds), or that click has already opened a file. One click opens one file. A click in your own portal (a `Modal`, a menu) counts; a click in the host's chrome around your UI does not. |
+| `unavailable` | This browser is not on the gateway's machine, the machine cannot open apps right now, or the gateway runs Windows. When the gateway offers the path instead, it is copied to the clipboard and `message` says so. |
+| `blocked` | The gateway never opens this path: its sensitive-path rule (credential folders, the data home's private files, `.env`) refuses it with `403`. |
+| `failed` | Anything else, such as a missing file or a directory. |
+
+The path rules belong to the gateway's route, and the hook adds none of its own. It
+opens the file in the default app only: it does not open the Kiro Crew file viewer. The
+default app of a script or a launcher file runs it, as it does from the chat, and the
+owner is told so when they approve the permission. The click is not tied to the path:
+open the one the person clicked. `openFiles` is its own grant: in a desktop window,
+`desktopCapabilities` `localFiles` does not limit it. Like
+every `useAppApi` check, this one runs in the dashboard document, so it guards an app that
+follows the rules but does not isolate it from other code in the dashboard
+([trust model](../architecture/app-platform-trust-model.md)). Needs `APP_SDK_LEVEL >= 23`.
+Read it off a namespace import, as above, when your UI must also load on an older host.
+
+## Session Control Jump
+
+`useSessionControlJump()` lets a session control scroll the chat it is open in to one
+of that chat's messages and light it, as a link-preview card's `card.jumpTo` does. It
+returns `jumpTo(message)`, or `null` outside a session control. `message` is the
+card's shape, `{ ts, id? }` (a card's `link.message`, or one your backend kept); the
+`id` is the message's `mid` and wins over `ts` when given; one that is not a string
+(a `null` for a row with no mid) is left out, as the card's jump does. Pass the
+message's own `ts` with its `id`: it decides at once whether the message can be in
+this chat. Only the
+control's own chat can be named.
+
+`jumpTo` resolves once the jump has ended, never on a timer. A refusal is yours to
+say: the chat shows no notice of its own for it.
+
+| Answer | When |
+|---|---|
+| `{ ok: true }` | the message is on screen and lit; one older than the loaded window is paged in first |
+| `{ ok: false, reason: 'not_found' }` | this chat has no such message: a `ts` that is not a string of 1 to 128 characters, one newer than the oldest loaded message but not loaded (answered at once, as for a chat with no older history), or one older than that once the chat's history is read to its start without it. Nothing moves |
+| `{ ok: false, reason: 'load_failed' }` | a page of older history failed to load |
+| `{ ok: false, reason: 'not_on_screen' }` | the control's chat is not the one drawn (Split View), or it was left before the message landed |
+| `{ ok: false, reason: 'replaced' }` | a newer jump (yours or any other) took its place before it landed |
+
+The popover stays open, so whatever the person typed in it is kept. A pill above the
+message box offers "Back to where you were" and returns the chat to the view it showed
+before the first jump (the bottom, following new replies again, if it rested there).
+Further jumps keep that spot unless the person moved the chat by hand since, a jump that does
+not land leaves the pill as it was, and a press on the pill leaves the popover open. A popover as wide as the message box covers the pill, which shows once
+the popover closes. Switching chats, or scrolling back to the bottom by hand, drops
+the pill. Needs `APP_SDK_LEVEL >= 24`; read it off the namespace import:
+
+```tsx
+type JumpResult = { ok: true } | { ok: false; reason: 'not_found' | 'load_failed' | 'not_on_screen' | 'replaced' }
+const useSessionControlJump = (sdk as Record<string, unknown>).useSessionControlJump as
+  (() => ((message: { ts: string; id?: string }) => Promise<JumpResult>) | null) | undefined
+
+// Inside the control (call it only when it is there):
+const jumpTo = useSessionControlJump?.() ?? null
+<button disabled={!jumpTo} onClick={async () => {
+  const r = await jumpTo!({ ts: row.ts, id: row.mid })
+  if (!r.ok) setNote(r.reason)
+}}>Go to it in the chat</button>
+```
+
+## Session Control Go
+
+`useSessionControlGo()` lets a session control send the person to another chat and
+open its own box there, as a status item's row does (`target.sessionControl`). It
+returns `go(sid, payload?)`, or `null` outside a session control. `sid` is the chat's
+slot key, as `/chat?sid=` takes it, or its session key (`dashboard:<slot>`, the
+`session.sessionKey` each box is handed). The box in that chat reads `payload` from
+`useSessionControlRequest()` with `via: 'control'`, and `useStatusGoBack()` there is
+the way back to the chat the person left.
+
+- **Only your own box.** The control is the one the hook is called in; nothing you
+  pass can name another app's control, or another control of yours.
+- **Only on a click.** A go needs a real click (or a key that clicks a button)
+  inside your module in the last few seconds, and one click is good for one go. A
+  call with no such click, or a second call on the same click, is `no_click`. The
+  grant is the click's, not the handler's: call `go` from the click handler of the
+  row the person pressed, never from a timer or an effect, which would spend a
+  click meant for something else. The host's own header and buttons never grant.
+- **Like any switch.** It goes behind the unsaved-draft guard (the person may stay),
+  reopens a closed chat from its history, and does nothing when the chat is gone.
+- **The window.** A real click in your box grants one go for 3 seconds.
+- **Archived chats.** A go to an archived chat brings it back: it is reopened from
+  its history, as a status row's go does.
+
+| Answer | When |
+|---|---|
+| `{ ok: true }` | the switch began; the box opens in that chat once its composer is on screen |
+| `{ ok: false, reason: 'no_click' }` | no real click in your box just before the call |
+| `{ ok: false, reason: 'bad_chat' }` | `sid` is not a chat key |
+| `{ ok: false, reason: 'not_json' }` | `payload` cannot be written as JSON |
+| `{ ok: false, reason: 'too_large' }` | `payload` is over 4 KB as JSON |
+
+A refused call sends nothing and spends no click. Needs `APP_SDK_LEVEL >= 28`; read
+it off the namespace import:
+
+```tsx
+type GoResult = { ok: true } | { ok: false; reason: 'no_click' | 'bad_chat' | 'not_json' | 'too_large' }
+const useSessionControlGo = (sdk as Record<string, unknown>).useSessionControlGo as
+  (() => ((sid: string, payload?: unknown) => GoResult) | null) | undefined
+
+// Inside the control (call it only when it is there):
+const go = useSessionControlGo?.() ?? null
+<button disabled={!go} onClick={() => {
+  const r = go!(row.chat, { label: row.label })
+  if (!r.ok) setNote(r.reason)
+}}>Answer it in its chat</button>
+
+// In the box that opens there:
+const req = useSessionControlRequest?.() ?? null
+if (req?.via === 'control') { /* came from this app's box in another chat */ }
+```
+
+## Insert Into Composer
+
+`useInsertIntoComposer()` lets a docked session control that declares `composerInsert` ([manifest reference](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer)) put text in its chat's message box. It returns `insertIntoComposer(text)`, or `null` outside a session control and while the control has no approved `composerInsert`, so your box knows the grant state when it opens.
+
+- **Where.** At the person's caret in the message box, or at the end when they placed none, after one space when the text before it is not empty and does not end in a space or a newline. Your text's trailing space stays, except before a space or newline already there. A caret inside, or at the start of, something of the person's that resolves (a mention, a `$skill`, a command, a path, a pasted chip, a marker) moves to its end. The draft stays; focus moves to the message box with the caret after your text. Nothing is sent. Two calls in one handler both land, in order.
+- **When.** While your box is open, docked, in the chat it was opened in, and within **5 seconds** of the person's last act on this control: opening the box with its chip or its key, pressing that key again (a request with `via: 'key'`), or a real key press or click inside the box. The newest act restarts the 5 seconds; events your module dispatches do not count, and neither does an open your app asks for (a card, a status go, `useSessionControlGo`) or one Kiro Crew restores on its own. No click is needed: call it from a click or a key handler, or on the key's request.
+- **What comes back.** Only whether it went in, and nothing of the message box: not the draft, the caret, the selection or a send. No SDK call reads it. A refusal of text that passes the rules on its own says one thing about the box at that moment: `stale`, that it could not take text then; `not_literal`, that the characters next to the caret would have joined your text into something that resolves. At most one bit about the draft per call, and only while the person acts.
+
+Your text is judged on its own first: a text refused on its own gets the same code whatever the message box holds.
+
+| Answer | When |
+|---|---|
+| `{ ok: true }` | the text is in the message box |
+| `{ ok: false, code: 'not_allowed' }` | the text is not a string or is blank once cleaned; or the box is drawn as a popover (a narrow window), or the owner withdrew the grant while it was open |
+| `{ ok: false, code: 'too_large' }` | the text is over 32,000 characters |
+| `{ ok: false, code: 'not_literal' }` | the text would be read as more than text (a command, a mention, a `$skill`, a path, a marker, a tag), alone or joined with the characters next to the caret |
+| `{ ok: false, code: 'no_gesture' }` | no act of the person on this control in the last 5 seconds |
+| `{ ok: false, code: 'stale' }` | your box is closed, its chat is gone from the screen, or the message box takes no text now (another tab holds the typing lock, the prompt optimizer is rewriting it, terminal-command mode, disabled) |
+
+A refused call changes nothing. Needs `APP_SDK_LEVEL >= 29`; read it off the namespace import:
+
+```tsx
+type InsertResult = { ok: true } | { ok: false; code: 'stale' | 'not_allowed' | 'too_large' | 'not_literal' | 'no_gesture' }
+const useInsertIntoComposer = (sdk as Record<string, unknown>).useInsertIntoComposer as
+  (() => ((text: string) => InsertResult) | null) | undefined
+
+// Inside the docked box (null until the owner approves composerInsert):
+const insertIntoComposer = useInsertIntoComposer?.() ?? null
+<li tabIndex={0} onKeyDown={(e) => {
+  if (e.key !== 'Enter' || !insertIntoComposer) return
+  const r = insertIntoComposer(`${row.label} agreed`)
+  if (!r.ok) setNote(r.code)
+}}>{row.label}</li>
+```
+
 ## Chat Marker Protocol
 
 An agent encodes UI affordances inline in the prose it streams. A surface that renders a transcript
@@ -1835,6 +2099,31 @@ applies to both HTTP requests and WebSocket handshakes created by `create_ws()`.
 | `delete_slot(slot_id)` | `—` (no body) | Remove a session |
 | `get_slot_history(slot_id, limit=50)` | `{messages, total}` | Get slot message history |
 | `send_message(slot_id, message)` | `—` (no body) | Send a message (validates length, auto-flushes pending context) |
+
+#### A chat's session ids (`GET /api/chat/slots/{slot}/sids`)
+
+A chat moves to a new native session on a context trim, a reset or a provider
+switch. Data your app keyed on a session id stays the chat's if you read the
+chat's whole list. Call it with your app token from your backend:
+
+```json
+{"key": "dashboard:chat-23", "title": "Blick",
+ "sid": "<current, or empty>", "provider": "claude_code",
+ "history": [{"sid": "...", "provider": "claude_code", "until": "2026-11-21T21:42:07Z"}],
+ "cap": 32, "full": false}
+```
+
+`history` is oldest first and never holds `sid`. A reset's id stays in it. Past
+`cap` the oldest is dropped and `full` reads `true`. A row from before this field
+lists its one older id with an empty `provider` and `until`. `title` is the
+sidebar's title, `New Session…` while untitled, with credentials masked as in
+the slot list; a rename is not pushed, so read it again.
+
+Grants: `permissions.api` covering `/api/chat/slots`, and a slot scope that shows
+the chat, as the slot list does: your own chats, `"events": ["slots:user"]` for
+the person's chats, `slots:all`, or `slots:app:<x>` with x's opt-in. The person
+approves an added scope on update. Any other chat, a closed one included, is
+`404 slot_not_found`.
 
 ### WebSocket Events
 
@@ -2850,8 +3139,39 @@ its outbound URL check (`vet_public_url`, `UrlRejectedError` and
 with [`runRecipe`](#browser-recipes) and the marker protocol's `isStatusRow`, and level 18 adds the backend SDK's trusted tool
 lookups, host agent-template values, `address_covers_loopback` and `extra_hidden_dirs` on
 its spawns, and level 20 adds the [verified download](#verified-download-ctxverified_download)
-(`ctx.verified_download` and the backend SDK's `verified_download`); each level includes
-every level below it. Several seams
+(`ctx.verified_download` and the backend SDK's `verified_download`), and level 21 adds
+[app status refresh](#app-status-refresh) (`useAppStatusRefresh`,
+`POST /api/apps/<app>/status-changed`), level 22 adds
+[session control requests](#session-control-requests) (`useSessionControlRequest`,
+`link.card.openSessionControl`, a status target's `sessionControl`, the answer an open
+resolves with) and `contributes.sessionControls[].width`, and level 23 adds the
+manifest's `permissions.openFiles` with the dashboard's
+[`useOpenFile`](#opening-a-local-file), and level 24 adds the
+[session control jump](#session-control-jump) (`useSessionControlJump`), and level 25
+adds `contributes.sessionControls[].keys` with a request's `via: 'key'`, and level 26
+adds a session control status answer's `replyChips` (the strings of the reply chips
+above the message box, [manifest reference](manifest-reference.md)), and level 27
+adds `contributes.sessionControls[].dock` and `stayOpen` (a box docked above the
+message box that may stay open, [manifest reference](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer)), and level 28
+adds the [session control go](#session-control-go) (`useSessionControlGo`, a request's
+`via: 'control'`), and level 29 adds `contributes.sessionControls[].composerInsert` with
+the [insert into composer](#insert-into-composer) (`useInsertIntoComposer`: a docked box
+puts text in its chat's message box and reads nothing back), and level 30 adds
+`contributes.sessionControls[].keys[].keepOpen` (each press on the open box hands it
+the key's `arg` again as a new [request](#session-control-requests) and never closes
+it; an older host ignores it on an app it does not verify, and its key closes the box on
+the second press, and refuses a signed app that sets it where signatures are required,
+[manifest reference](manifest-reference.md#admission-metadata)), level 31 adds a
+link-preview card's `card.step` (a pinned card moves to another of its provider's
+labels in the same chat, [manifest reference](manifest-reference.md)), and level 32 adds
+a provider's `answering` and a pinned card's `card.answering` (Crew draws the answer
+line, the card hands over the message, and the person's Shift+Enter sends it once as
+their message, [manifest reference](manifest-reference.md)), and level 33 lets that
+card move while the person answers (one `card.step` or `card.jumpTo` right after Crew
+tells it their Enter, declared key or button, [manifest reference](manifest-reference.md)), and level 34
+adds the answering setup's `question` (the card's own key for the question it is at:
+Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)).
+Levels 21 to 34 are this fork's; each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it
@@ -3959,6 +4279,52 @@ the one behind your sidebar badge; another app's note reads as `404`. The dashbo
 gets the same list from `useAppNotifications()`. Both need `APP_SDK_LEVEL >= 4`: an
 older host answers the routes with `404`, and a page that must also load there reads
 the hook through a namespace import (`sdk.APP_SDK_LEVEL >= 4 && sdk.useAppNotifications`).
+
+## App status refresh
+
+The dashboard re-reads a session control's `statusPath` when its popover closes and
+when a turn ends ([manifest-reference.md](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer)),
+and a status item's `statusPath` about once a minute
+([manifest-reference.md](manifest-reference.md#contributesstatusitems--a-readout-in-the-top-bar)).
+When your app changes what those routes answer some other way, tell the dashboard, and
+every owner window re-reads your app's status at once: all of your top-bar items, and
+your chips for the chat you name (or for every chat).
+
+From your page, side-panel tab or control:
+
+```tsx
+import { useAppStatusRefresh } from '@kirocrew/app-sdk'
+
+const refreshStatus = useAppStatusRefresh()
+await be.answerLater(label)
+await refreshStatus({ sessionKey })   // one chat; refreshStatus() for every chat
+```
+
+From your backend, with your app token sent as the gateway's session cookie, the
+same way as the [Bots example](#bots-permissionsbots-from-your-backend)
+(`KiroCrewClient` does this for you; in-gateway hooks get the token from
+`await ctx.app_token()`):
+
+```python
+cookie = {f"mc_token_{urlsplit(origin).port}": app_token}
+async with http.post(
+    f"{origin}/api/apps/{name}/status-changed",
+    json={"session_key": "dashboard:chat-7"},
+    cookies=cookie,
+) as r:
+    print(r.status, await r.json())  # 200 {"ok": true}
+```
+
+The body is optional; without `session_key` every chat's chips for your app are
+re-asked. Your top-bar items are re-asked either way: they are not per chat. Answers `{"ok": true}`. Refused with `403` when the token
+is another app's (the app-scope check refuses it before the route runs), `404 app_status_not_declared` when your app is disabled or declares
+no `statusPath` in `sessionControls` or `statusItems`, and `400 app_status_bad_session_key` for a key outside
+`[A-Za-z0-9:._-]{1,200}`. The hook takes no app name: the host binds it to your app,
+and the dashboard re-reads only your app's routes. Every call is delivered; there is
+no dedupe or rate limit, so two changes seconds apart are two re-reads. Needs
+`APP_SDK_LEVEL >= 21`; read the hook through a namespace import
+(`sdk.APP_SDK_LEVEL >= 21 && sdk.useAppStatusRefresh`) when the page must also load
+on an older host.
 
 ## App Dev Mode (live reload)
 

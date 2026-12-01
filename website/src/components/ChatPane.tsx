@@ -808,6 +808,7 @@ export default function ChatPane({
     onCancel: onCancelQueued,
     onCancelAll: onCancelAllQueued,
     onInterrupt: onInterruptQueued,
+    onSendAllHeld: onSendAllHeldQueued,
     onEdit: onEditQueued,
     onEditOpen: onEditOpenQueued,
     onReorder: onReorderQueued,
@@ -1195,6 +1196,7 @@ export default function ChatPane({
                       browserSessionKey={slotKey}
                       waitingOnUser={!!paneSlot?.pending_approval || !!paneSlot?.needs_input}
                       toolsReturned={toolsReturned}
+                      modelWaitSince={paneSlot?.model_wait_since ?? null}
                     />
                     <PreparingReplyBubble caption={preparingCaption} shown={preparing && !crewmateLive} testId="chat-pane-preparing-catch-up" />
                     </>
@@ -1254,7 +1256,7 @@ export default function ChatPane({
             bubble in the thread instead (`withQueuedAsBubbles`), all but a
             held entry, which waits here for the person to act on it. */}
         {(crewmate ? crewmateHeldQueue : queuedMessages).length > 0 && (
-          <QueueStack key={slotKey} messages={crewmate ? crewmateHeldQueue : queuedMessages} onCancel={onCancelQueued} onCancelAll={onCancelAllQueued} onInterrupt={onInterruptQueued} onEdit={onEditQueued} onEditOpen={onEditOpenQueued} onReorder={onReorderQueued} pendingIds={queuePendingIds} />
+          <QueueStack key={slotKey} messages={crewmate ? crewmateHeldQueue : queuedMessages} onCancel={onCancelQueued} onCancelAll={onCancelAllQueued} onInterrupt={onInterruptQueued} onSendAllHeld={onSendAllHeldQueued} onEdit={onEditQueued} onEditOpen={onEditOpenQueued} onReorder={onReorderQueued} pendingIds={queuePendingIds} />
         )}
 
         {/* The pending ask_question card shares the message column's gutter and

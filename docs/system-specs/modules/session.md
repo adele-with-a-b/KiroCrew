@@ -166,6 +166,125 @@ history-cache owners are listed in
 sub-agent and MCP App state in [side](side.md), [subagent](subagent.md) and
 [mcp-apps](mcp-apps.md).
 
+## Waiting on the model: a running turn that is silent
+
+A running turn can wait on a model call that sends nothing for many minutes, and
+`running: true` alone reads the same as a dead chat. Every `slots` row carries
+`model_wait_since`: `null`, or the epoch milliseconds at which the running turn
+began waiting on the model, that is silent past the turn-anomaly line's
+`slow_model_gap` bar (`MODEL_GAP_SLOW_SECS`, 60 s) with no tool call and no ask
+open. The client's prompt loop computes it, and nothing else does
+([acp-client](acp-client.md#waiting-on-the-model-acpclient));
+`dashboard/slot_model_wait.py` only reads it for a running slot, and the loop's
+watcher pushes the slot list when the answer changes, so the row turns true and
+false again without a poll. The chat's working indicator (`ChatFooter`) then
+reads "Waiting on the model for 1m 5s", ticking, in place of "Thinking…"; the
+quiet-turn stall notice shows and counts beside it exactly as without the wait,
+since a hung backend reads the same. A chat on the shared-runtime arm never
+shows the line (its read loop keeps its own clocks). The
+session-control read and status replies carry the same fact as `model_wait_s`
+(whole seconds, absent when not waiting), and `session_read_message` and
+`session_status` render it: `still working, waiting on the model for 1m`, and
+`working, waiting on the model for 1m` on a status row. Nothing here changes a
+cutoff or ends a turn, and no transcript row is written.
+
+## Needs you: what a chat waits on its owner for
+
+Every `slots` row carries `needs_you`, projected by `SlotProjection.to_dict`
+beside `pending_approval`, `needs_input` and `has_options`, so it rides the same
+frames and `slots_diff` deltas the sidebar already applies; no route or poll is
+added, and the client counts the waiting chats from the list. The value is
+`null` when nothing in the chat waits on the owner, else
+`{count, oldest_ts, first_words, row_id, kinds}`: the number of open asks, the
+epoch seconds at which the oldest began, that ask's first words (markdown
+stripped, then redacted with the display battery, then cut to 80 characters
+with `…`; `""` when the ask has none), the `meta.mid` of the transcript row
+holding it (`null` for a question card, a coordinator approval, or an approval
+shown on another chat's row), and the open kinds in the order `approval`,
+`question`, `options`, `labelled`. `dashboard/needs_you.py` owns the rule:
+
+| Kind | Counts while | Clears when |
+|---|---|---|
+| `approval` | a tool approval is pending: one per live slot future (matched to its permission row for time, words and row) and per live coordinator record | it is decided, expires or is withdrawn |
+| `question` | a question card is open (`_question_pending`, the record `needs_input` reads); the words are its first question, which a blocking ask's record now carries too | it is answered, dismissed or withdrawn |
+| `options` | the newest finished reply ends in an `[OPTIONS: ...]` line | the owner's next message, or any newer reply |
+| `labelled` | the newest finished reply has lines that open (after list, heading or emphasis marks) with a question label: `Q`, digits and one lower-case letter in square brackets, such as `[Q7a]`; each distinct label is one ask | the owner's next message, or any newer reply |
+
+The two reply kinds follow the newest-reply-only decision
+([2026-09-13](../../decisions/2026-09-13-options-are-read-from-the-newest-reply-only.md)):
+only the newest assistant reply is read, never tool output, a user row, a quote
+or a fenced code block (found by the control-tag strip's walker,
+`constants._FenceWalk`, which also reads everything after a fence it cannot
+parse as code); a plain `?` counts nothing. A reply with labels and an
+options line counts its labels, since the choices answer them. They count only
+while no turn runs, the last turn was not interrupted, no goal-loop cycle ran
+past the reply, and the reply is inside `OPTIONS_WAITING_MAX_AGE_SECS`.
+
+**Asked of the owner.** A reply ask counts only when a person started the turn
+that wrote it: walking back from the reply, the first `user` row must carry
+`meta.human` (`history.HUMAN_TURN_META_KEY`, the allowlist marker the send
+paths a person reaches stamp). Rows the gateway writes itself (a nudge, an
+inject, a sub-agent event) carry that person's turn on; any other `user` row,
+such as another session's `session_send` relay, an app's send or a gateway
+wake, means the reply asked someone else. A person's row further back than
+`STARTER_SCAN_ROWS` rows reads as no person. A Crew Mode worker (a row with
+`crew_root`) never asks the person, since its questions go to its conductor:
+`needs_you.settle_crew_rows`, run in `serialize_slots` after
+`crew_mode.stamp_rows`, keeps only a worker's approvals and question cards, and
+while the worker's conductor is a row of the list it moves the approvals onto
+the conductor's row, the one card they are decided on. With its conductor
+closed, the worker's own row keeps them.
+
+`needs_you` is derived, never stored. A reply's labels and words are read
+inside the row summary (`slot_row_memo.summarize_rows`), memoized on the
+transcript tail, so an unchanged chat costs a compare; who started its turn is
+read only while its ask is open, outside the memo, so a long row before the
+reply does not push the summary past its bound. The rest reads the in-memory
+approval and question records the row already reads. After a gateway restart the value is
+what the restored transcript and state still ask. A row restored without its
+window reads the tail the restore keeps (`restore_drivers._read_display_tail`:
+the newest `LAZY_TAIL_ROWS` rows, each cut to `TAIL_TEXT_BOUND` characters,
+start and end kept), which keeps the `human` and `mid` markers this rule reads.
+When those rows hold a reply but no `user` row, a long turn pushed the row that
+began it further back, so the tail also keeps, in front of them, the newest
+`user` row within `needs_you.STARTER_SCAN_ROWS` rows of the end: the same row
+the walk meets in a loaded window, at the cost of one row rather than a tail as
+long as the look-back. A label in the cut middle of a longer reply is read once
+the window loads. Approvals and question cards that died with the old process
+are gone from it, as they are from the chat.
+
+The words of an `[OPTIONS:]` ask are its last paragraph's lines, each redacted
+before they are joined into one line, as an approval's tool and purpose are, so
+a credential the redactor matches at a line's start is masked in `first_words`
+as it is in the chat.
+
+### Not now: setting a reply ask aside
+
+The owner can set the open reply ask (`options` or `labelled`) aside without
+answering it. Each row carries `reply_ask`: `null`, or
+`{row_id, first_words, set_aside}` for the reply ask the rule above counts,
+whether or not it is set aside; `dashboard/needs_you_aside.py` owns it. While
+`set_aside` is true that ask is left out of `needs_you`, so the row, the "Needs
+you" group, its count and every badge read it as settled; approvals and question
+cards are never part of `reply_ask` and keep counting. The chat draws "Not now"
+under the reply `row_id` names, and, once pressed, "Not now · set aside by you."
+with "Bring back"; the sidebar row shows a muted "Not now · <first words>" line
+in place of its waiting line. A Crew Mode worker's `reply_ask` is `null`, as its
+reply asks are not the person's.
+
+`PATCH /api/chat/slots/{slot}/set-aside` with `{row_id, set_aside}` is the only
+writer. It is a dashboard-user action behind the same fences as the per-row mute
+(`chat_folders.user_owned_slot`): an app, an agent's tool call or another chat
+gets `403 set_aside_user_only`. Setting aside lands only while the row's
+`reply_ask.row_id` is still the one named, checked under the slot-metadata lock;
+otherwise `409 not_waiting`, and the client draws the row it has. Bring back
+clears the mark only when it names that row. The mark is the slot field
+`needs_you_set_aside` (the row id), saved in the slot metadata before the
+`slots` frame is pushed, so it survives a reload and a restart and reaches every
+window. A newer reply has a new `row_id`, so a new ask lights again even with
+the same label; the old mark then matches nothing. The press sends the agent
+nothing, writes no transcript row and changes nothing the agent reads.
+
 ## Return-triggered warm task brief
 
 The owner-only `slot_focused` WebSocket frame also drives the warm task brief.
@@ -1774,23 +1893,51 @@ against sweep completeness, and are torn down at `close_all`.
   privacy-safe WARNING (`Turn-end contract violation`, counts and the directive
   kind only); it does not fail the turn and does not re-arm recovery, because
   re-arming would turn the quiet end the model asked for into a notice card.
-  Late TEXT is dropped at arrival: not accumulated, not streamed as a
-  `chat_chunk`, not persisted as an assistant row, so a quiet end renders no
-  assistant bubble whatever the model goes on to say.
-  The drop keys on the structured `ends_turn`
-  signal, never on the text's wording. Late text that arrives while a
-  person's steer is still pending (`slot._pending_steers`) may be their answer,
-  so it is held instead: the backend's consumption echo releases it as the
-  reply, and every later chunk is kept (codex echoes only at the terminal, so
-  there the reply appears at the turn's end instead of streaming); a turn that
-  ends without that echo requeues the steer as its own turn, which answers it,
-  so the held text stays dropped and counted. Tool calls are never held: the
-  text held so far goes out just before the next tool call renders
-  (`_release_held_text(before_tool=True)`), so the transcript keeps the model's
-  order. Text written before a tool call is the model's work, not the
-  placeholder, so it is kept even when the echo never comes; only text with no
-  tool call after it is dropped. That is a known trade-off: a turn whose steer
-  is requeued keeps the text it wrote before a tool call.
+  Late TEXT is held at arrival (`turn._held_after_terminal`): not accumulated,
+  not streamed as a `chat_chunk`, never an assistant row, so a quiet end
+  renders no assistant bubble whatever the model goes on to say. The common
+  field source of such text is not the model's own words: a quiet end leaves
+  the backend's history ending on a tool result, the backend's alternation
+  repair fabricates a self-describing assistant placeholder (`(No assistant
+  response was recorded...)`) to fill that gap on the next request, and the
+  model reads it back as its own prior reply and repeats it after each later
+  quiet end. But it can also be a real answer the person would otherwise never
+  see, so it is not dropped. Text no person's steer was pending for is saved
+  as ONE `notice` row (`stream_chunks._keep_text_after_quiet_end`,
+  `meta.notice = "text_after_quiet_end"`, a marker like the compaction cards',
+  not a gateway-notice token) where its run ends: the next tool call, a
+  person's steer becoming pending, that steer's echo, or the turn's end, an
+  early exit included. Its `content` is the held chunks joined, with the
+  backend's placeholder taken out (`stream_chunks._ALTERNATION_PLACEHOLDER`, its
+  long and short forms: no one wrote it, and kept it would be one folded line
+  per patrol wake), and redacted as one text by the segment's credential pass
+  (`_redact_segment_text`), so a credential cut across two chunks is whole when
+  the redactor reads it. A run that is only the placeholder saves no row; the
+  WARNING still counts it. The
+  dashboard draws it as one line with the text in a closed fold that one click
+  opens (`messageRenderers` `text_after_quiet_end`: plain text, never rendered
+  markdown), a collapsed turn keeps it in view as the turn's outcome, and the
+  unread rule never badges it (`unreadOnAttention.TEXT_AFTER_QUIET_END_NOTICE`).
+  It is not the turn's reply: `quiet_end` stays True, so a Bot's worker files no
+  report and nothing wakes, no mirror posts it, the empty-response ladder stays
+  off, and the turn-end WARNING still counts the chunks. The Bot chat draws no
+  notice row, this one included; the chat's Sessions view does. The hold keys
+  on the structured `ends_turn` signal, never on the placeholder's wording.
+  Late text that arrives while a person's steer is still pending
+  (`slot._pending_steers`) may be their answer, so it is held for that steer
+  instead (`turn._held_for_steer`): the text held before the steer went
+  pending is kept as its notice first, the backend's consumption echo
+  releases the rest as the reply, and every later chunk is kept (codex echoes
+  only at the terminal, so there the reply appears at the turn's end instead of
+  streaming); a turn that ends without that echo requeues the steer as its own
+  turn, which answers it, so the text held for it stays dropped and counted.
+  Tool calls are never held: the text held so far goes out just before the
+  next tool call renders (`_release_held_text(before_tool=True)`), streamed when
+  held for a steer and as its notice otherwise, so the transcript keeps the
+  model's order. Text written before a tool call is the model's work, not the
+  placeholder, so it is kept even when the echo never comes; only text held for
+  a steer with no tool call after it is dropped. That is a known trade-off: a
+  turn whose steer is requeued keeps the text it wrote before a tool call.
   **The end token.** The `nothing_to_do` result asks the model to reply with
   exactly `session_directive.QUIET_END_TOKEN` and nothing else, so
   the backend's history ends on an assistant message. A history that ends on
@@ -1822,12 +1969,19 @@ against sweep completeness, and are torn down at `close_all`.
   variant of it. The page and the crew window draw no Regenerate for such a
   turn: the reply above it belongs to an older turn and a press re-runs the
   newest one. The backend's own history keeps its placeholder.
-  **Who may end quietly.** The applier's one gate is who opened the turn: a
+  **Who may end quietly.** The applier's first gate is who opened the turn: a
   monitor wake (`_directive_self_wake`) or a headless producer (cron, crew, app,
   task runner — `_directive_user_origin` False) may; a turn a person opened
   (`_directive_user_origin` True, or any channel turn) is REFUSED
   (`QUIET_END_REFUSED_USER_TURN`), so the ladder, Resume and the channel notice
   run as before and a model that dodged a question fails VISIBLY, not silently.
+  Its second gate is a person still waiting on a turn nobody opened: on a Bot's
+  thread whose worker, sent from a person's turn, has reported, the quiet end is
+  REFUSED (`QUIET_END_REFUSED_ANSWER_OWED`) until a turn there writes reply
+  text, for the report wake and one turn after it
+  (`mate_thread_wakes.answer_owed`; crew-mode.md, "A report wake for a person's
+  question owes them the answer"). Every other turn ends quietly as the first
+  gate decides.
   A quiet end is also a FINISHED turn for the interrupted-turn scan: its tail
   (`[nudge, tool…]`) is shape-identical to a gateway that died mid-turn, so
   `state.is_turn_interrupted` and its mirror `selectTurnInterrupted` treat the
@@ -2064,13 +2218,14 @@ against sweep completeness, and are torn down at `close_all`.
   normal Stop, user-follow-up, pending-steer, approval/refusal,
   and one-shot gates remain unchanged; trusted or global auto-approve sessions
   retain the existing notice-only downgrade.
-- **Compaction threshold precedence** (`SessionManager.effective_autocompact_pct`): the session's own override (the context popover slider, `set_autocompact_pct`), else the default the session's crew member declares (`agents.<name>.autocompact_pct`; 0 or a negative value inherits, a positive value is held to the global's 5–90 range at load), else the global `session.autocompact_pct`. The crew is the identity the allocation resolved (`_Session.capability_member`), read against the manager's live `_cfg`, so a config edit reaches running sessions on their next reading and a session with no crew follows the global. The value cannot live in the kiro agent JSON, which kiro-cli rejects on any unknown field. `GET/POST /api/chat/slots/{slot}/autocompact` report it as `agent_pct` with the crew's redacted name as `agent` (both null when none is declared; a slot with no live session answers for the crew its next session starts under, resolved as that session's first turn resolves it (its execution record, else the namespace the slot was stamped in), so a template pick names no crew even when a crew shares its name) so the popover shows which default a cleared slider returns to. GET also reports `harness_managed`: the backend id when the session compacts on its own (a member of `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, KAS), else null, read off the live provider's `harness_managed_compaction_backend` or, with no live session, from `select_provider_backend` for the session's next start. Only while the session follows the global (no override and no agent default, `harnessManagedNoteBackend`), the popover shows a note that the backend compacts on its own and that setting a threshold there compacts sooner, in place of the "Following global" line, and the threshold reads "Set by <backend>" rather than the global's number, because the turn-end gate declines Crew's `/compact` for such a backend at the global threshold and honours an explicit one (the global is not shown as if it applied). The `kirocrew chat` REPL compacts at the same number for the crew its run resolves to.
+- **Compaction threshold precedence** (`SessionManager.effective_autocompact_pct`): the session's own override (the context popover slider, `set_autocompact_pct`), else the default the session's crew member declares (`agents.<name>.autocompact_pct`; 0 or a negative value inherits, a positive value is held to the global's 5–90 range at load), else the global `session.autocompact_pct`. The crew is the identity the allocation resolved (`_Session.capability_member`), read against the manager's live `_cfg`, so a config edit reaches running sessions on their next reading and a session with no crew follows the global. The value cannot live in the kiro agent JSON, which kiro-cli rejects on any unknown field. `GET/POST /api/chat/slots/{slot}/autocompact` report it as `agent_pct` with the crew's redacted name as `agent` (both null when none is declared; a slot with no live session answers for the crew its next session starts under, resolved as that session's first turn resolves it (its execution record, else the namespace the slot was stamped in), so a template pick names no crew even when a crew shares its name) so the popover shows which default a cleared slider returns to. GET also reports `harness_managed`: the backend id when the session compacts on its own (a member of `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, KAS and claude), else null, read off the live provider's `harness_managed_compaction_backend` or, with no live session, from `select_provider_backend` for the session's next start; and `threshold_compacts`: whether an explicit threshold makes Crew compact the session, meaningful only when `harness_managed` is set (a backend Crew compacts itself, kiro-cli and the rest, reads false, though a threshold there always acts), the gate's own `explicit_threshold_compacts` read off the live provider (true on a KAS session whose engine advertised `_kiro/session/compact`, and on claude, which Crew hands `/compact` as a prompt). With no live session (before the first turn, after a restart, a reset or the idle timeout) it is true for a backend in `ACP_BACKENDS_HARNESS_COMPACT_PROMPT` (claude), which needs no engine answer; null for a backend in `ACP_BACKENDS_HARNESS_COMPACT_VERB` (KAS), whose engine has not answered `initialize` yet and may list the verb; and false otherwise. The turn-end gate declines Crew's `/compact` for such a backend at the global threshold, so the popover shows a note that the backend compacts on its own in place of the "Following global" line, and the threshold reads "Set by <backend>" rather than the global's number (the global is not shown as if it applied). Where `threshold_compacts` is true or null the note adds that a threshold set there compacts sooner, and an override or agent default hides the note and shows its number (`harnessManagedNoteBackend`); an absent field reads as null. The GET adds `harness_may_compact_first: true`, and no such key elsewhere, for a backend in `ACP_BACKENDS_HARNESS_COMPACT_PROMPT` (claude): set above its own point the harness still compacts first, so with a threshold set the popover shows its number and keeps that note. With no override but an agent default, it also keeps the "Following the <agent> agent's default" line, the note under it. Where it is false a threshold changes nothing, so the note says so and stays with one set, under the reset link. The `kirocrew chat` REPL compacts at the same number for the crew its run resolves to.
+- **A conversation that starts past its threshold says so** (`dashboard/chat_turn/base_load_notice.py::_notice_base_load`). The turn body awaits it on every event of its stream, beside the live meter's `_broadcast_live_context`, and again before each `_finish_harness_notices` (the normal end and the turn's teardown), so the row lands as the first reading arrives and a first turn that fails, is stopped or is cut still writes it. On a new conversation's first turn (`is_new`, not `resumed`, and a sent prompt with no replay block, `context_blocks.REPLAY_LABELS` in `turn.slot_ctx_blocks`: a moved, forked or handed-over chat or a resume that fell back to replay starts with more than its instructions), the first pair of the provider's `context_used_tokens()` and `context_window_tokens()` the turn reads with both counts set (what the live meter reads on each event, from every backend) is judged once (`turn._base_load_judged`) against this threshold (`effective_autocompact_pct`). At or past the threshold, the row names, by size in bytes, the instruction files of the folder the harness runs in (`client.cwd`) that the owners of each load say this chat's harness loads, read off its context label (`served_provider_label`) with positive sets only: `AGENTS.md` on KAS and on a harness that reads it itself (`reads_project_agents_md`); on kiro-cli only while the folder inherits its default resources (`acp_driver.inherits_default_resources`); on a harness Crew's steering load serves (`crew_loads_spec_steering`) only when this turn's prompt carried that load (a `steering` block in `turn.slot_ctx_blocks`), the chat has not switched the file off (`steering_off_for`), the loader admits its target (`steering_target_admissible`) and its inclusion rule keeps the body (`folder_steering.every_session_body`); Claude Code's own `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` on claude alone (the in-folder half of `steering_plan._claude_memory_targets`), one whose every line is an `@` import counted as the files it imports. Each file is named once. The row shows only when those files can hold what sits above the threshold, at the context breakdown's own ratio (`crew_log.projection.CHARS_PER_TOKEN`, 4 characters per token, a file's bytes standing in for its characters): a first message that pastes a large log fills the window too, and compacting frees it, so a chat whose files are small next to that is not told to shorten them. Besides those files the gates read, read-only and showing nothing of them, kiro-cli's settings file in the folder (`.kiro/settings/cli.json`) and the user-level one in the kiro home (`kiro_home()`) and Crew's steering-off store; all of it only after the rule fired, in a thread bounded by the spec notice's wait (`_SPEC_NOTICE_TIMEOUT_SECS`). The row says only what the first reading and the file sizes show, and the two ways out: "ℹ This chat started with 266,664 of its 300,000 tokens already used, before any work. This folder's instruction file AGENTS.md (481,155 bytes) is loaded on every turn. If this chat runs short of room, open it outside this folder, or shorten that file." With several files it reads "This folder's instruction files A (n bytes) and B (m bytes) are loaded on every turn" and ends "or shorten those files." It says nothing of compacting or of what will happen. With no window, no reading, no file the harness loads, files too small to explain the load or a harness named in no set there is no row. The row is held while a reply segment is open and released with the harness notices (`_release_harness_notices`). It shows once per conversation (`_session_notice_is_new`, keyed by the session id, as the effort notice in [providers](providers.md) is). At the default 70%, a first reading of 266,664 of 300,000 tokens shows it for a 481,155-byte `AGENTS.md` but not for a 2,048-byte one, and a first reading of 80,103 of 300,000 does not, however full the turn ends.
 - **Idle compaction before cache expiry** (`session.idle_compaction`, off by default; `session_idle_compaction.py::IdleCompaction`, held by the coordinator as `CompactionCoordinator.idle`, which owns the timer, the generation check, the live-signal probes and `compact_if_idle`): a dashboard chat that goes quiet is compacted once, a little before its backend's prompt cache expires, so the next turn does not re-send the whole history at the uncached rate. Each idle compaction is an extra model call and loses detail, which the setting's help says.
   - **Lifetime per backend** (`agent_sdk.backends_turns.PROMPT_CACHE_LIFETIMES`): kiro 300 s, codex 1800 s, claude 300 s or 3600 s only when the backend's launch environment names `CLAUDE_CODE_PROMPT_CACHE_TTL` `5m` or `1h` (300 s whenever `FORCE_PROMPT_CACHING_5M=1`), every other backend skipped. The claude launch records the lifetime its final environment named, Crew's own `session.claude_prompt_cache_ttl` default included, as `prompt_cache_lifetime_secs` on its adapter (`ClaudeLaunch` on the per-chat client's `_process_adapter`, `ClaudeHarness` on the shared runtime), and `provider_prompt_cache_lifetime` reads that record (the decision and its cost: [rfc-idle-compaction-before-cache-expiry](../../request-for-change/rfc-idle-compaction-before-cache-expiry.md) section 5.2.1); without one it rebuilds the environment from the gateway environment, then the client's `agent.env` snapshot, then the session's own variables. The timer fires at the lifetime minus 45 s for a lifetime of 600 s or less (255 s on kiro), else at 90% of it (27 minutes on codex, 54 on a one-hour claude cache), counted from the start of the turn's last model request, not from the turn end.
   - **Anchor** (`session_idle_compaction.provider_request_floor`, reading `EssentialDelivery.request_floor`): the provider's prompt delivery records the start of each stream before its send and keeps it only once the stream yields model output (a stream with none, such as `/context`, leaves the previous value, and a stream the caller marks `requests_model=False`, kiro's native `_kiro.dev/commands/execute` path, never moves it), and moves it to the moment a tool call ended once model output follows that end, so it is never later than the last request's start. `arm_after_turn` arms for `floor + fire time - now`; when that is not positive, or the provider has no floor, it arms nothing and logs it.
   - **Arm**: `check_context_usage` calls `IdleCompaction.arm_after_turn`, which arms one per-session timer at turn end, after ending the previous one, when the setting is on, the key is `dashboard:`, the threshold check declined with `below_threshold` or `cooldown` (so a threshold compaction started on this reading is never followed by an idle one), the reading is confirmed and at least `session.idle_compaction_min_context_pct` (default 50, clamped at load to 40 through 90), and the backend's lifetime is known. The timer uses an injectable monotonic clock and scheduler (`CompactionDeps.idle_clock` / `idle_schedule`; default the loop's `call_later`).
   - **Cancel**: every `get_or_create` and `try_acquire` on the key (a claim), every `_advance_session_generation` (reset, recycle, removal), and a config change that leaves the setting off (`config_apply._on_config_change` calls `IdleCompaction.cancel_all`). Each arm takes the next number from one counter shared by every key and records it as the key's generation; a cancel drops the key's entry, so the table holds only keys in an idle stretch. A fire names the generation it was armed with, so a stale fire returns `stale`. A fired timer is consumed before its check runs, and the idle compaction's own `/compact` never reaches `check_context_usage`, so an idle stretch is compacted at most once.
-  - **Fire** (`compact_if_idle`): the asynchronous sub-agent probe runs first (an error reads as attached). Then, with no await before the commit: the setting and generation; the coordinator's own gate ladder called as `_gate_rung(..., skip_threshold=True)`, which drops only `below_threshold` and still answers `cc_managed`, `compact_unsupported`, `unconfirmed`, `in_progress` and `cooldown`; then `pending_verdict` and `unmanaged`, so the idle trigger never reaches the recycle arm; the minimum context; and the live signals: a held turn permit, a live `turn_owner`, `lifecycle_turn_active`, a non-empty session queue, a recycling marker, `provider.has_active_turn()`, the completion-injection probe, and the dashboard's idle probe (`set_idle_compaction_probe`, installed with the sub-agent probe by `wire_session_subagent_probe`; `dashboard.chat_utils_completion.idle_compaction_blocker` refuses a session with no open tab, a running or reserved slot turn, a starting wake, a slot queue, an open question card, a slot compaction, synthesis or sub-agent delivery in flight, a pending approval naming the slot, an unfinished workflow run for the session (`workflow_service.registry.has_pending_work_for`), or an active auto-nudge or monitor loop due before the prompt cache expires: the manager calls the probe as `probe(key, cache_left_secs)` with the seconds `IdleCompaction._cache_left` reads off the same anchor as the expiry recheck, and the loop refuses when its `next_due_ts` is within them on the dashboard's wall clock, when it has no deadline (`next_due_ts` 0) or when the time left is unknown, so a loop due after expiry lets the chat compact between ticks). A missing or raising probe answers busy. Last, the cache anchor is rechecked (`_cache_expired_ago`): when `provider_request_floor + prompt_cache_lifetime_secs` is no longer in the future on the timers' clock, a callback the event loop delivered late declines as `expired` (the age adds the time the host spent suspended since the arm, `IdleCompactionTimers.suspended_since_arm`, read from `platform_compat.boottime_now` beside the monotonic clock), logged once at INFO, because a compaction after the cache expired saves nothing and its notice would be false; an unreadable floor or lifetime is not read as expiry. Any decline ends the stretch; the next turn re-arms. On success it commits `_set_compacting` with `compaction_triggers[key] = "idle"` and awaits the owner's `_compact_session(key, pct)`, whose arms read the trigger from `compaction_triggers`.
+  - **Fire** (`compact_if_idle`): the asynchronous sub-agent probe runs first (an error reads as attached). Then, with no await before the commit: the setting and generation; the coordinator's own gate ladder called as `_gate_rung(..., skip_threshold=True)`, which drops only `below_threshold` and still answers `cc_managed`, `compact_unsupported`, `unconfirmed`, `in_progress` and `cooldown`, and which answers `compact_unsupported` for a backend in `ACP_BACKENDS_HARNESS_COMPACT_PROMPT` (claude) whatever its own threshold, so no claude chat is compacted while idle: a turn Claude Code starts on its own may go unread then, and an idle `/compact` would take it in; then `pending_verdict` and `unmanaged`, so the idle trigger never reaches the recycle arm; the minimum context; and the live signals: a held turn permit, a live `turn_owner`, `lifecycle_turn_active`, a non-empty session queue, a recycling marker, `provider.has_active_turn()`, the completion-injection probe, and the dashboard's idle probe (`set_idle_compaction_probe`, installed with the sub-agent probe by `wire_session_subagent_probe`; `dashboard.chat_utils_completion.idle_compaction_blocker` refuses a session with no open tab, a running or reserved slot turn, a starting wake, a slot queue, an open question card, a slot compaction, synthesis or sub-agent delivery in flight, a pending approval naming the slot, an unfinished workflow run for the session (`workflow_service.registry.has_pending_work_for`), or an active auto-nudge or monitor loop due before the prompt cache expires: the manager calls the probe as `probe(key, cache_left_secs)` with the seconds `IdleCompaction._cache_left` reads off the same anchor as the expiry recheck, and the loop refuses when its `next_due_ts` is within them on the dashboard's wall clock, when it has no deadline (`next_due_ts` 0) or when the time left is unknown, so a loop due after expiry lets the chat compact between ticks). A missing or raising probe answers busy. Last, the cache anchor is rechecked (`_cache_expired_ago`): when `provider_request_floor + prompt_cache_lifetime_secs` is no longer in the future on the timers' clock, a callback the event loop delivered late declines as `expired` (the age adds the time the host spent suspended since the arm, `IdleCompactionTimers.suspended_since_arm`, read from `platform_compat.boottime_now` beside the monotonic clock), logged once at INFO, because a compaction after the cache expired saves nothing and its notice would be false; an unreadable floor or lifetime is not read as expiry. Any decline ends the stretch; the next turn re-arms. On success it commits `_set_compacting` with `compaction_triggers[key] = "idle"` and awaits the owner's `_compact_session(key, pct)`, whose arms read the trigger from `compaction_triggers`.
   - **Idle arm of `_compact_session`**: never waits for a held permit (`busy`), never recycles an unmanaged backend, and never takes `_await_cotenants` or the history-dropping `_restart_held` on a failed in-place `/compact`. It also skips `_reset_still_critical` on a still-critical reading. A reported `failed` status arms the ordinary cooldown and fires the callback with `success=False` and the `compacted_idle` outcome through `_settle_idle_failure`. The dashboard notice says that the idle compaction changed nothing. A user Stop settles through `_settle_cancelled`.
 
     A `/compact` that reports no terminal status enters `_settle_idle_unconfirmed` with the permit held. `IdleCompaction.quiesce` cancels it through `provider.cancel` and drains a late status through `provider.wait_for_compaction`. `IDLE_COMPACT_CANCEL_ACK_SECS` bounds the cancel acknowledgement at 5 seconds. The drain uses the lower value of `IDLE_COMPACT_DRAIN_SECS` and `compact_wait_timeout_secs()`. This is 10 seconds unless the configured compaction budget is lower. A late `completed` status is success. A late `failed` status is failure. If no terminal arrives, Crew keeps the session, arms the cooldown, reports `unconfirmed`, fires the `compacted_idle` failure callback, and releases the permit. Crew does not tear down or restart the session because those actions can lose conversation history.
@@ -2095,7 +2250,7 @@ against sweep completeness, and are torn down at `close_all`.
   - **Restart**: nothing is persisted. A restored session has no timer until its first turn ends, so its idle clock runs from after the restore.
 - **Crossing the threshold mid-turn** (`SessionManager.compaction_due_after_turn`, `chat_turn.recovery._notice_compaction_after_turn`): compaction still runs only after a turn ends. A dashboard turn whose reading crosses the effective threshold while it is still working gets, ONCE per turn, at the first tool-result boundary where every tool row above is done and no text segment is pending, one `kind="compaction"` row marked `meta.notice="compact_after_turn"` ("Context at N% (limit M%) — will compact after this turn", rendered by `CompactionCard` from the catalog as a calm info row with a clock glyph). It is a display row only: the model is not told anything and the turn runs on unchanged. `compaction_due_after_turn` reads the gate's own side-effect-free rungs (`CompactionCoordinator._gate_rung`, which `_compaction_gate_decision` delegates to after settling a pending verdict) and changes nothing; it is False while a pending verdict waits (its settlement can arm a cooldown) and on the recycle arm (a restart, not a compaction), so Claude-Code backends, harness-managed backends at the global threshold, uncompactable backends, an unconfirmed reading, a compaction in flight and an active cooldown get no row. Slash-command turns are skipped. The threshold and the end-of-turn trigger are unchanged.
 - **Context compaction**: at ≥ configured threshold (`session.autocompact_pct`, default 70%, valid 5–90), compacts **in place** on a member of
-  `ACP_BACKENDS_COMPACT` — kiro-cli, claude, codex, opencode, mimocode, goose, pi and copilot, plus KAS,
+  `ACP_BACKENDS_COMPACT` — kiro-cli, codex, opencode, mimocode, goose, pi and copilot, plus KAS and claude,
   whose harness-managed case is the first bullet below. They divide by WHERE
   the
   done signal lands, which is `ACP_BACKENDS_INLINE_COMPACTION`: kiro-cli sends a
@@ -2131,9 +2286,13 @@ against sweep completeness, and are torn down at `close_all`.
   membership so that an unclassified harness cannot fall into a claim by
   accident:
 
-  - `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION` (KAS) is **declined** at the
+  - `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION` (KAS, claude) is **declined** at the
     global threshold (`"compact_unsupported"`, see the gate ladder below), read
-    through `harness_managed_compaction_backend`. KAS is also in
+    through `harness_managed_compaction_backend`. claude compacts at Claude Code's
+    own `autoCompactWindow`, the number its terminal sessions use too (a
+    Conductor chat at `session.conductor_context_window` instead), and its
+    `compaction_update` resets the meter; it is in `ACP_BACKENDS_COMPACT`, so a
+    manual `/compact` is served as a prompt. KAS is also in
     `ACP_BACKENDS_COMPACT`, so a user's manual `/compact` is served (the session
     handle sends KAS's `_kiro/session/compact` verb), but at the global
     `session.autocompact_pct` Crew leaves it alone: it summarizes on its own
@@ -2144,13 +2303,39 @@ against sweep completeness, and are torn down at `close_all`.
     `autocompact_pct`, and the backend is also in `ACP_BACKENDS_COMPACT`, the gate
     does not decline. The reading goes on to the `unconfirmed`, `in_progress` and
     `cooldown` rungs, and Crew compacts at that threshold through
-    `_compact_session` and `_compact_in_place` like any member backend. The
-    explicit-threshold path also requires the provider's
+    `_compact_session` like any member backend. The explicit-threshold path also
+    requires that Crew can hand the backend `/compact`
+    (`explicit_threshold_compacts`): on KAS the provider's
     `harness_compact_verb_advertised` (the engine listed `_kiro/session/compact`
-    at `initialize`); without it the reading is declined as at the global
-    threshold. While that compaction runs the key is in `compacting`, so a
+    at `initialize`; without it the reading is declined as at the global
+    threshold), and on claude nothing more, because claude is in
+    `ACP_BACKENDS_HARNESS_COMPACT_PROMPT`: Crew sends `/compact` as a prompt that
+    Claude Code runs as its own compaction (`acp_frames/claude/compact-live.jsonl`),
+    through the claude branch of `_compact_session` (`provider.compact()`). A
+    claude chat with no threshold of its own is still left to Claude Code's own
+    window. A slider set below Claude Code's own point compacts the chat at the
+    first turn end at or past it; one set above it changes nothing, because
+    Claude Code compacts first and its `compaction_update` resets the meter, so
+    the turn-end reading is below the threshold and one fill is never compacted
+    twice. That road sends no `/compact` while a turn Claude Code started on its
+    own (`ACP_BACKENDS_AGENT_STARTED_TURNS`) waits unread
+    (`provider.agent_turn_pending()`, read with the permit held): such a turn
+    holds no permit until the dashboard's run of it claims the session, and a
+    prompt sent then would be folded into it and read its frames as its own. The
+    compaction answers `busy` with no cooldown and no callback, and that turn's
+    own end runs the check again. `provider.compact(stand_down_for_agent_turn=True)`
+    reads it again after its readiness wait, right before it writes the prompt,
+    and sends nothing then either (`AgentTurnPending`, the same `busy`); only this
+    arm passes the flag, so every other caller of `compact()` sends as before. A
+    turn whose first frame Claude Code has written but the client has not parsed
+    when the prompt goes out is still not seen. A turn that holds the permit past
+    `compact_wait_timeout_secs` before anything was sent is a deferral the same
+    way: `busy`, no cooldown and no callback, so the next turn's end tries again.
+    While that compaction runs the key is in `compacting`, so a
     reading taken meanwhile, including one after a summarization KAS ran itself,
-    is answered `in_progress`. A `/compact` that fails on this path (KAS refuses
+    is answered `in_progress`. A failed claude `/compact` on this road (it raised,
+    or the budget ran out after it was sent) arms the
+    failure cooldown and reports `success=False`; it is not recycled. A `/compact` that fails on this path (KAS refuses
     the verb while its own summarization runs) is not recycled: the failure
     cooldown is armed and the callback reports `success=False`, because KAS's
     own summarization still bounds the context. When that failure carries no
@@ -2918,10 +3103,36 @@ against sweep completeness, and are torn down at `close_all`.
   default. When the idle sweep does reset a session whose newest launch is past
   the hold, on either axis, it logs a warning naming the launch, its age and the
   hold (`hold_expired_reason`), and after a successful `reset` fires the recycle
-  callback with that reason, so the chat says the work may have been stopped. An
+  callback with that reason followed by what the reset stopped (below). An
   expiry with no recorded launch, or a declined reset, stays silent as before.
   The RSS recycle past the hold keeps the plain memory-limit notice: there the
   memory ceiling, not the hold, is the stated cause.
+  **What the notice says was stopped** (`session_recycle_jobs`): the launch record
+  holds a label and a time, never a process, so both notices that name launched
+  work (the idle sweep past the hold, the hard-ceiling RSS recycle) read the
+  machine instead of saying the work "may" have been stopped. `before_reset`
+  runs ahead of the last synchronous guards, because it suspends, and only for a
+  session with a recorded launch. It keeps no record of its own: it reads the
+  kill path's identity-pinned descendant record
+  (`session_pid._provider_descendant_records`, the spawn-time snapshot merged
+  with a live walk) and the session leftovers (`find_session_leftovers`). Of the
+  descendants only those outside the runtime's process group are listed: the
+  group is the harness and the servers it started, while a command it ran leads
+  a group of its own (measured on claude-agent-acp, macOS). `after_reset` reads
+  each start identity again through `platform_compat.get_process_start_id`
+  (never a signal): the same identity that is not a zombie is `still running`,
+  anything else, a reused pid included, is `stopped`. A descendant still read as
+  running once the root is gone is read once more after `SETTLE_SECS` (0.5 s),
+  since the kill waits for the root and not for each descendant it signals. The
+  clause names the runtime pid and whether it was ended (a co-tenant can keep
+  it), then each list as `pid <n> <name>`, cut at `NOTICE_MAX_LISTED` with a
+  count. It always ends by saying that a job which had detached from its command
+  (`nohup`, `setsid`) is not tracked and is checked by its pid or its exit file:
+  such a job left the tree and the session before the read, so neither record
+  holds it. With no runtime pid, on Windows, or when the process table cannot be
+  read, the clause says the read could not be made and gives the same check. The
+  recycle itself signals exactly what it did before. The text is composed here in
+  English and stored as a transcript row; it is not drawn from the i18n catalog.
 
 ## APIs
 
@@ -3569,6 +3780,30 @@ each one `rewind` does not carry, so nobody reads it as already shared:
   a later `begin_close` read as not-closing. The sweep additionally skips a slot
   that is already closing, BEFORE raising its own fence, since after that it
   could not tell its acquisition from the other holder's.
+  A closed chat starts no queued turn. The close cancels the running turn, and
+  that turn's tail still runs its hand-off: it requeues the steer it never
+  confirmed at the queue head and drains. A committed close leaves the popped
+  slot with its fence up, so `_start_next_queued_turn`, the one door every drain
+  goes through, starts nothing while `slot.is_closing`. It reads the fence alone,
+  not the registry: the turn-end drain runs while the ending turn still holds
+  `slot.task`, and on slots that were never registered. Turn admission backs it
+  for a door that holds a slot across an await without passing the drain (a loop
+  fire waiting for its permit, say): `_require_current_binding` refuses a slot
+  whose fence is up and that is not the slot registered under its key at
+  admission, whether the key is empty or a reopen already holds it. The put-back
+  message stays in the popped slot's queue, and the archive save, which runs
+  after the close's bounded wait for the cancelled turn, writes it as a queued
+  prompt; a reopen restores it as a waiting queue card, which nothing drains
+  until the person sends, runs or deletes it. A tail that outlasts that wait puts
+  the message back after the archive was written, so it is not kept, as it was
+  not before (the drain then ran it unseen). A turn that ends during a close that
+  does not happen (refused before the pop, or rolled back after a failed archive
+  save) keeps its queue while the fence is up; the refused drain marks the slot
+  (`_close_held_queue`), and once the chat is back under its name with its fence
+  down, `close_slot`'s `finally` (and the sweep's restore arms) hand it to the
+  idle drain (`queue_edit_hold.drain_if_idle`), so its waiting messages drain as
+  on an idle chat. A queue no drain was refused on keeps waiting as it was, and a
+  close that commits starts nothing.
   The bulk stale-slot sweep pops each slot itself and is fenced too, but it
   DEFERS instead of waiting. Staleness is judged from last recorded activity,
   and a truncating save's HANDLER can be in flight far longer than its worker
@@ -3801,6 +4036,42 @@ learn-cron-dashboard.md, `dashboard/slot_row_memo.py`). The invariant has a sour
 or writes an entry read out of them, must call `_save()` or `_touch()`, apart from `_load`
 and the helpers `_evict_rival_claimants` and `_rebuild_thread_index`, whose callers save or
 touch after them.
+
+### Past session ids (`sid_history`)
+
+A row's `sid` names only its current native session and `discarded_sid` only the
+last one emptied in place, so a chat that moved (a context-cap trim, a reset, a
+provider switch, a poisoned discard, a stale repair) loses the ids it ran on
+before. `sid_history` keeps them, oldest first, each `{"sid", "provider",
+"until"}`: the id, the row's provider while it was current, and the UTC time it
+stopped being current. One entry is pushed whenever a non-empty `sid` leaves the
+field, whether `set()` replaces it with a different id or `_stash_and_clear_sid`
+empties it, so a reset's id stays in the list. The writer is
+`session_map_sid_history.record_departure`, called before the field changes. An
+id already listed keeps its first place and is not added again; an id that fails
+`bounded_session_id` is not recorded. The current `sid` is never listed, even
+when a row returns to an older id. Past `SID_HISTORY_CAP` (32) the oldest entry
+is dropped and `sid_history_full: true` is set on the row. A row holding a past
+id is one `_survives_prune` keeps, so the startup prune and the per-read stale
+repair clear only its dead `sid` (pushing it onto the list) instead of removing
+the row: a reset followed by a restart keeps the chat's ids. A row still on its
+first session, with no past id and nothing else `_survives_prune` keeps, is
+removed whole by a stale path, so its dead id is not recorded. A row with a past
+id stays until it is removed by name, as when the chat is deleted; that is the
+cost of keeping the ids, one small row per chat that moved.
+
+`discarded_sid` keeps its meaning and writer, and its readers are unchanged. A
+row written before the field existed reads its `discarded_sid` as its one past
+id, with an empty provider and time; nothing is rewritten on load, and the first
+push folds it into the stored list. An older build ignores the field.
+
+`SessionMap.sid_record(key)` reads `{sid, provider, history, cap, full}` under
+the map lock as one unit, alias-folded like `mapped_sid`. `sid_history(key)` is
+its `history`; `conversation_sids(key)` is every id oldest first, the current one
+last. Apps read it through `GET /api/chat/slots/{slot}/sids`
+(`dashboard/handlers/slot_sids.py`), which adds the slot's session `key` and its
+sidebar `title` (`display_title`); who may call it is the `SLOT_SCOPE` row of
+`SLOT_ROUTE_POLICIES` ([app-kit-platform](app-kit-platform.md)).
 
 ### Asking for a fresh conversation on a slot that stays open
 
@@ -4443,7 +4714,8 @@ when a switch is detected (stored SID exists AND providers differ).
    during allocation and consume the lease directly. Cancelled, failed, empty, or
    synthetic terminals leave it armed for the next prompt. One of those that kept
    its prompt on the live session (`_kiro_cli_kept_the_prompt`, the first-turn
-   history rule below) also notes the replay delivered to the provider's
+   history rule below; on Claude Code `stopped_prompt_kept`, a Stop there keeps
+   a prompt Claude Code had started in the conversation) also notes the replay delivered to the provider's
    current `context_incarnation` (`note_provider_switch_replay_delivered`):
    later prompts on that native conversation do not rebuild it, and the next
    landed non-slash `end_turn` commits the SID. A respawned process reloading
@@ -4535,7 +4807,8 @@ prefetch loads the id again
 **The session-head record.** Every claim runs `SessionManager.note_session_head`
 (`session_parts/claims.get_or_create`), so every surface that starts or resumes a
 session takes one path. A fresh session whose agent prompt carries a session head
-(the blocks KAS keeps in its first message, `session_head.py`) writes the mapped
+(the blocks KAS keeps in its first message, `session_head.py`, or the ones a claude
+session holds as its system prompt, `claude_session_head.py`) writes the mapped
 sid's `head_sid` field (`SessionMap.mark_sid_head`, written only over the sid the
 entry holds; `set` drops a field that names a different sid). A resumed one is told
 whether it started with a head (`LLMProvider.session_head_started`). `build_message`
@@ -4637,7 +4910,7 @@ prunes on directly and `session_files_resumable(sid, provider)` wraps together w
 the `.json` and provider checks for a reader outside the module (the sub-agent
 orphan notice's resume hint), so the two cannot drift. Both stale paths (`get()`
 and `prune()`) ask `_keeps_entry`: an entry carrying a durable setting,
-a generation floor, a channel binding (`_survives_prune`), or a `temporary` /
+a generation floor, a channel binding, a past session id (`_survives_prune`), or a `temporary` /
 `incognito` privacy flag loses only its dead `sid` and keeps the rest -- with no
 transcript read, because both run under the map lock on the event loop. A
 privacy-flagged row is removed by NO path, whatever its transcript header says:
@@ -5086,6 +5359,189 @@ to the queue. Cancellation can leave an original shell or external side effect
 running: there is no automatic replay, rollback, operation transfer or completion
 claim. Background worker results retain their existing delivery ownership.
 
+### Agents' rows drain as one turn
+
+While a turn runs, a conductor's queue fills with rows no person sent: other
+sessions' `session_send` notes (queued, or steered and then requeued because the
+turn ended before reading them) and requeued work-ledger wakes. When the next row
+the drain may run is one of these, `_dequeue_agent_run` (`chat_utils_injected_rows`)
+takes the whole leading run of them as ONE turn, in queue order, whatever
+`dashboard.merge_queued_messages` says. An agent row has no `kind`, no person's or
+channel's origin mark, and carries either a peer's gateway-stamped sender
+(`meta.relay`) or a requeued wake's `AUTOMATION_STEER_META`; an edit drops both.
+The run stops at the first other entry the drain may run: a person's row (the
+owner's words never share a turn with an agent's), a cron, app or sub-agent row, a
+card a person chose to send after a restart, an entry carrying attachments, a quote
+or a banner, a possibly-delivered steer, a decision's receipt or a source channel.
+It also stops where the stamped turn actor, the Shared Crew author
+(`turn_gate.queued_initiator`) or the channel challenge mark changes, as a merge
+does, so the turn has one actor and one budget; at a second loop's wake; and at
+`MAX_LIVE_QUEUE_ENTRIES` (50) rows. A restored card no person sent neither joins
+nor stops the run: it keeps its place, and the live rows behind it still drain
+together. A run of one drains as before.
+
+The model reads the run as one prompt (`agent_run_prompt`); in a Conductor chat
+the texts first lose every repeated copy of a fixed work-ledger wake line, and
+keep the newest `[seats]` lines only (`held_blocks.one_copy`), since each wake
+was written for a turn of its own. A queued wake is a steer's text and carries
+no session-ledger snapshot, and `one_copy` reads no text for one: a message in
+the run that quotes a snapshot block keeps it whole. The prompt is a header, then each
+text between `[message N/M <id>]` and `[end N/M <id>]`, with an id drawn fresh for
+the run, so a text cannot close its own message early or pass a line of its own
+(a forged `[work-ledger wake]` line; a forged sender line is already defused at
+send) off as another message. The transcript keeps one row per entry: the drain
+writes each entry's `queue_pop` frame and row in order
+(`drained_rows._write_drained_row`), so every note keeps its `[sent by session …]`
+line, its sender card (`meta.relay`) and its drop-notice address
+(`SEND_ORIGIN_META_KEY`), and every wake its `nudge` row. Each row carries the run's
+id (`meta.agentRun`). A requeued steer's old row is superseded by its own new row,
+and the turn opens on the last row. One merged row would keep none of a mixed run's
+per-sender addresses. The rows go to disk at once (`start_queue_persist`), so a
+restart mid-turn keeps all of them where the in-flight marker copies only the last.
+
+The drain's opening containment sweep (`_drop_stale_admissions`) judges every live
+entry; between it and the run the drain awaits only
+`_purge_superseded_continuations` and `_drop_revoked_replays`, which never suspend,
+so a note whose admission lapsed is dropped with its notice and the rest still join.
+
+A run turn that fails before it lands puts its own entries back on the queue, in
+order, each with its own text, meta and origin flags (`turn_ledgers._requeue_agent_run`,
+from the entries the drain handed the turn as `_agent_run_entries`), where any other
+turn's verbatim retry is one recovery entry. So every note keeps its sender card and
+its drop-notice address, each is judged by the containment sweep again, and a restart
+before the retry keeps each one: a note steered in comes back as its requeued steer
+(its receipt is written again on the insert), one `session_send` queued as a card for
+a person (`peer_note_receipts.note_requeued` gives it none, since the failed turn may
+have read it). The entries name one retry id
+(`AGENT_RUN_RETRY_KEY`), so they re-form that run alone: a note sent since waits for
+the next turn, and the owner's message queued since goes behind them, as behind any
+retry of a turn that already ran (`slot_queue_repository._front_parts`). The drain runs the run as the turn's recovery (`_synthetic_recovery_turn`,
+so the budget is unchanged). A replay family armed on the retry (a lost session or
+credential reload, a thinking-binding rebuild, the content-filter fallback, the
+model-access swap) names the whole run: the retry id is the queue id its record
+holds, so every entry of the run answers to it (`recovery._replay_ids`). The record
+stays while any of them is queued and the drain claims it for the run. While the
+retry is queued or its turn has not read it, no agent's row is a newer message
+(`steer_queue._has_user_queued_followup`): the run's own entries are that retry, and
+another session's note or a wake sent since waits behind it for the next turn. A
+Stop, a rebind or the owner's message that does revoke it cancels the retry, with
+one cancellation notice, but never the notes (`recovery._drop_queued_replay`): they
+lose the retry's mark and stay queued as agents' rows, behind the owner's entries,
+so the owner's message runs first and they run right after it. Each entry names the row it
+already has (`AGENT_RUN_ROW_KEY`), and while that row is still in the window the
+drain that runs it opens on it again (`responsive_chat.reusable_row`) instead of
+writing a second one.
+
+A run is delivered once the model starts to answer it: a text chunk, a tool call or
+a permission request (a thought alone is not). Until then the turn's exit record
+holds it (`_TurnExit.unread_run`), marked by the exit guard before Shared Crew
+admission, and every exit settles it once, at the tail
+(`turn_ledgers._settle_unread_run`), by one rule: a run whose turn ends before the
+model starts to answer goes back on the queue at most once, and every other ending
+tells each sender and consumes the notes. The put-back count rides in each entry's
+meta (`AGENT_RUN_PUT_BACKS_META`), so the durable queue copy keeps it; the one
+put-back owner, `_requeue_agent_run`, ends an entry already put back instead. The
+entries go back, each with its own meta and row, behind the owner's entries, when
+the turn never reached its `try`, a Stop was pressed, or a person's message, a
+pending steer or another session's note waits; a retry an arm queues is the same
+put-back. The run ends, through its one owner `turn_ledgers._end_agent_run`
+(`SEND_DISCARD_UNREAD_RUN` to each sender), on its second such ending, on a refusal
+(the content-filter refusal an arm declines to retry), on an admission that refused
+or expired or any exit while admission waited, and on a failure with nothing
+waiting, which a retry would repeat. A hard Stop ends the unread run with the queue
+it clears, through the same owner with its own notice (`turn_stop`). An ended run is
+never queued again: an arm's verbatim retry (`_queue_recovery`) takes the run path
+only while the run is unread, so the killed stream's empty-response replay or
+"Connection lost" retry queues nothing for it, not even one entry of every text. A
+turn that queues a continuation before the model answers ends its run there, and the
+tail puts nothing back. On the session that holds the run (the empty-response
+"continue" rung) the continuation may answer it, so no sender is told. On a reset
+session (an ambiguous process death, a stalled turn's recovery) the reload lacks the
+prompt (`_native_session_lacks_the_prompt`), so each sender is told the model may or
+may not have read its note and it is not queued again, so it may send it again
+(`SEND_DISCARD_CUT_OFF_RUN`): the notice does not say the model cannot see it, as the
+continuation's interrupted-turn preamble can still carry the run's last row. A
+retry that puts nothing back resets the
+empty-response and lost-session rungs, since no retry turn lands to reset them.
+
+Only a run of one loop's wakes alone is that loop's cycle
+(`_recovered_wake`, the newest wake's): a run that also holds notes is not the
+loop's own turn, so its fault is not charged to the loop. Regenerate on a run's
+reply re-runs the whole run, read back from its rows (`chat_regenerate._agent_run_span`),
+and replaces only what follows the run's last row. It holds no queue entries to put
+back, so a Regenerate turn that fails before it lands retries as one recovery entry
+of the run's whole prompt.
+
+With `dashboard.merge_queued_messages` on, a person's row queued behind agents' rows
+no longer goes first inside a merge run: the agents' run drains first, as it does
+with the setting off. A merge run (`_dequeue_next_message`) also stops at the first
+entry a person sent whose Shared Crew author (`turn_gate.queued_initiator`) differs
+from the run's first such entry, so two named people's queued words are never one
+turn: each person's entries drain next, alone, in queue order, under their own
+author. The owner is one author for this compare (`owner.is_owner_principal`: the
+local subjects and the tailnet login), so the owner's own messages still merge;
+entries no person sent, and a person's entry that names no author (a steer put
+back), are not compared: the first still wait behind the person's, and the second
+merges with its neighbours.
+The Shared Crew startup drain of accepted parked cards still picks one entry per
+turn.
+
+The owner's words never read as part of another sender's text. Queued, the owner's
+row ends a run and drains first, alone, as above. Typed while a turn runs, they are
+steered in and read at its next step, and a harness reads the texts written between
+two steps as one input (kiro-cli joins them, claude joins adjacent user text). So
+when the running turn holds another sender's text (it lacks `_turn_owner_sent`: a
+note, a wake, a cron or an app opened it, or a steer of theirs joined it), the
+owner's steer goes in between `[The owner's own message <mark>: …]` and
+`[end of the owner's message <mark>]` (`chat_delivery_owner_steer.steer_wire`); bare,
+the words would read as the last lines of that note, under its `[sent by session …]`
+tag. The frames are trusted by their mark, not their shape. A turn that lacks
+`_turn_owner_sent` when its prompt streams gets one mark, 16 hex from `secrets`, and
+the gateway states it in the prompt's first text, ahead of every body and prefix
+(`chat_delivery_owner_steer.announce`, prepended at `chat_runner._run_chat`'s stream
+call, the one point every route's prompt passes: the queued-note and run drains, a
+`session_send` to an idle chat, work-ledger wakes, patrol nudges, crons, sub-agent
+notes and a hub conductor's agent-origin `POST /api/chat`). The opening says a frame
+with any other mark, or none, is quoted text from whoever sent it. Every owner steer
+of the turn carries that one mark. The owner's own turn announces none; the first
+steer of another sender that joins it draws the mark, and that steer and every later
+one of another sender lead with the gateway's join note (`TURN_MARK_JOIN`), ahead of
+their text (`without_turn_mark`). So the owner's steers after it are framed with that
+mark and go in at the next step, in the order typed. In a Bot conversation (the
+responsive path) the steer seam still refuses his steer there
+(`steer_refusal.NOT_OWNERS_TURN`, the same arm as in a turn he did not start), and its
+queue arm stops the turn and runs his message at once as his own turn. The turn is
+still his (`OwnerSteers.owners_turn`, `owners_own_turn`): his row carries no
+`steerWithoutOwnerRights`, yet the steer is still recorded as taken without his
+rights (`note_taken`), so a step a gate refuses there for want of the owner's mark
+(the joined text ended `_turn_owner_sent`) gains `OWN_TURN_REFUSAL_NOTICE` instead of
+`REFUSAL_NOTICE`: it never tells the agent to end his turn nor calls it one he did not
+start, the turn runs to its own end, and `deliver_again` then runs his message once
+more as his own turn. A turn the owner did not start that announced
+none (a slash command, an agent-started turn, a nested prompt) gets no frame: the
+steer seam refuses the owner's steer (`steer_refusal.NOT_OWNERS_TURN`) and it runs
+next as the owner's own turn. Both notes say the mark counts only in a message to the model, never
+inside a tool result or a file. Every steer that is not the owner's has the live mark
+replaced by `(mark withheld)` (`without_turn_mark`), one exact token. The mark lives
+in process memory (`OwnerSteers.mark`), cleared at the turn's entry and every exit; no row, queue
+entry, audit row or gateway log carries it, so `session_read_message` of the chat
+never shows it. The row keeps the words as typed. The marked text is the steer's
+wire form in the one raw-to-wire map (`responsive_chat.turn_state(slot).steers`) the
+echo settle, the held-write and taken-unconfirmed reads and a take-back's resend
+translate through, so its echo settles it, and a turn that ends before reading it
+requeues the words as typed, as the owner's own turn (`forget_steer` answers
+"responsive" only for a responsive steer). In the owner's own turn with no other
+sender's text the text goes as it is. A `session_send` or `session_broadcast` body
+still has the plain spellings of either frame quoted (`session_messaging._FORGED_FRAMES`,
+the cleanup that quotes `[sent by session`), a courtesy to the reader, not the guard.
+Pinned by `test/test_owner_words_never_under_another_tag.py`.
+
+The stated limit, which this does not defend:
+
+- The harness saves each prompt, the opening included, in its own transcript on disk (`~/.claude/projects/…`, kiro-cli's store), which any chat with a shell can read.
+- The model is told the mark and could repeat it in a reply or a note, which other chats can read.
+- The exact-match swap stops a sender that does not know the mark. A sender that read the mark from disk is not stopped: any other spelling of it (upper case, spaces, an invisible character, a look-alike letter) goes into the turn unchanged, and so does a tool result or a file that carries it.
+
 ### Queued prompt durability
 
 A prompt admitted while the slot is busy is answered `{"ok": true, "queued":
@@ -5199,7 +5655,10 @@ so absence clears it.
 - **An agent-origin send is not a person's.** A `POST /api/chat` body that
   carries the key `turn_origin` (`dashboard/agent_origin.py`; `"agent"` is the one defined value
   and any other value reads the same) is how a hub conductor's send to a remote
-  worker arrives (rfc-conductor-remote-dispatch §4). `chat_send` folds it into
+  worker arrives (rfc-conductor-remote-dispatch §4). It reaches only a chat that
+  is open: a `slot` key this crew does not hold answers 404 `slot_not_found` and
+  mints no chat, where a person's send by key still opens one, so a conductor's
+  message never brings back a worker chat this crew closed. `chat_send` folds it into
   one `_person_send` value with the app-token test, so the send is handled as
   a send no person typed: `_directive_user_origin` False on the started turn,
   the queued entry and the sub-agent hold, the `crew` actor on the turn, the
@@ -5209,10 +5668,14 @@ so absence clears it.
   note, Slack auto-link, edition observer or user-session count. Its text gets
   the credential and exfiltration-URL redaction the queue drain gives a
   non-user entry, on the `user` row and the turn input alike. A `steer` on
-  it is refused as an app's is: it queues without the act-now intent and does
-  not skip the sub-agent hold, because a steer would put its text inside the
-  person's running turn, whose own `_directive_user_origin` the turn's
-  directives keep reading. The mark only removes; app-scope checks still read
+  it never takes the composer's steer and does not skip the sub-agent hold. Into
+  a turn a person is driving (`holds_persons_standing`) it is not steered at
+  all: it queues without the act-now intent and the reply carries
+  `heldForPerson`, because a steer would put its text inside the person's
+  running turn, whose own `_directive_user_origin` the turn's directives keep
+  reading. Into any other running turn, a worker's among them, it goes in as a
+  peer's steer (`dashboard/agent_steer.py`, `user_origin=False`; session-control,
+  "A steer on the crew"). The mark only removes; app-scope checks still read
   the app token. Because the mark only removes, it needs no switch and no
   proof of its writer; a body without the key takes exactly the path it always
   did.
@@ -5272,6 +5735,130 @@ so absence clears it.
   sidebar row, board lane and command center count only
   `queue_depth - queue_held_depth` (`readyQueueDepth`), and a restored card's
   hourglass stands still, chosen or not.
+- **Send all held lets every held card the person counted go, and stops no
+  turn.** `POST /api/chat/slots/{slot}/queue/send-held` (`queue_send_held`)
+  takes `{"queue_ids": [...]}`, the held cards the stack's confirm box counted.
+  Owner only (`require_owner_dashboard_request`): no app token, agent tool or
+  other signed-in person lets a held card go. A relay archive is refused as
+  Send now refuses it. Each named entry still held (`is_held_queue_entry`) gets
+  the "run this next" mark (`RESTORED_SEND_CHOSEN_KEY`), except one whose open
+  editor holds it (`edit_held`), which stays held and is answered in `refused`
+  with `queue_item_editing`, and one the drain would drop if it ran now, which
+  stays held, words and all, and is answered with `queue_item_contained`. That
+  test is the drain's own (`steer_queue.drain_would_drop`, the containment
+  re-check `_drop_stale_admissions` runs), asked before the mark. A restore
+  strips each card's admission snapshot, so in a chat linked or mirrored to a
+  channel (or incognito, or app-scoped) every held card is such a card and none
+  is let go. Send now asks the same test before it stops, promotes or starts
+  anything, and answers 409 `queue_item_contained` with the card left queued
+  and the running turn left running. An entry gone, already chosen or never held
+  is skipped. The marked ids go to open tabs in one `queue_release` frame. A
+  running turn is never stopped: its end drains the queue, which runs the marked
+  cards where they stand, in queue order, one per turn, rows queued since the
+  restart in their places, and judges each against the slot's constraints when
+  its turn comes. A restored card of the owner's that judgement stops is never
+  removed, whenever its limit came (after Send all or Send now, or a mirror-store
+  read that did not answer): `_drop_stale_admissions` clears its send marks and
+  sets `RESTORED_HELD_AGAIN_KEY`, so it is held again in its place with its words,
+  and the next card goes. One `held_message_kept` notice and one SEL row
+  (`audit_queued_keep`, outcome `held`) cover the cards one pass keeps; the
+  startup drain's accepted cards are judged in one pass. The mark outlives every
+  later drain, the startup drain's chain of accepted ids included, and a limit
+  that lifts: no drain judges, notices or picks a marked card again (the sweep,
+  the accepted-id pick, the chosen pick, the sub-agent hold's dequeue and
+  `_chosen_restored_head` pass over it, a drain asked for it refuses, and Resume
+  does not mark it chosen). Only the owner's own Send all or Send now clears it,
+  and the card then goes as any card they send; an app's press leaves it held.
+  The readers that count queued work (`restored_card_waits` in
+  `slot_queue_repository.py`: `is_held_queue_entry`, the completion sound's
+  "work continues", `_has_user_queued_followup`) treat a marked card as held
+  even when a press marked it chosen; every reader asks that one function, and
+  `test_kept_card_restart.py` fails when another function reads the chosen
+  mark. A held card has one way out, the owner's press, across a restart too,
+  and no write has to land for that. A parked work row proves a send for one
+  start only: the start whose own reconciliation ended the row as never started
+  (the reconcile listener records those ids in memory,
+  `host_hooks.restart_unstarted`), and the startup scan
+  (`_drain_restored_parked_work`) spends that proof when it accepts the card. At
+  any later start the row reads the same whether its card was sent, kept or
+  never started, so the scan does not accept it: a card still in the queue line
+  comes back as an ordinary held card with its words, also a card that was sent
+  when the save of its removal never landed. The durable writer
+  (`durable_queue_entries`) leaves a restored card's parked-work link out of the
+  line and the restore stamps the line as read, so the next flush writes the
+  card without it; a start that finds admission off closes the proof for its
+  whole run (`host_hooks.close_restart_unstarted`). The mark is for this
+  process's drains, the startup drain's accepted ids among them. A restored
+  peer's note (it
+  carries its sender's address) and a card queued since the restart are still
+  dropped with the drop notice, the sender told. Known limit: Send now on a
+  running chat promotes its card to the front, and a card held again there stays
+  at the front. A drain whose opening pass holds chosen cards and whose accepted-id
+  pick then holds the startup drain's cards posts two notices, one per pass. A
+  gateway that starts with admission off and stops before its first queue flush
+  leaves the link in the line, so the next start with admission on resumes that
+  card as the first start after its park would. On an
+  idle slot the route starts the drain through Send now's own start (`turn_stop.start_queued_card`, its checks
+  under the slot's lock) with no card named, so the queue's holds still apply.
+  The marked cards keep their restored provenance. A mark set while the
+  ending turn reads its done payload is found after the slot is released
+  (`queue_cycle._chosen_restored_head` passes over held cards nobody chose). The
+  marks live only in this process, so a restart holds every unsent card again.
+- **A peer's note is the one restored card sent without a person, and only on
+  proof the line cannot hold.** A `session_send` note that queued behind a turn
+  has nobody at its card, so held like the rest it was never delivered and its
+  sender waited. `dashboard/peer_note_receipts.py` keeps a receipt for each such
+  note in `queued_peer_notes.json` under the data home's `crew-log` root, which
+  is hidden from every sandboxed process and fenced from the file tools: the
+  entry id, the target's key and `_tab_id`, a digest of the text, the sender's
+  key and tab, the sender label, and the admission snapshot the entry carried.
+  Of these the digest and the receipt's existence are what the gateway vouches
+  for; the id, the key and the tab are read from the line and only have to
+  agree with it. The queue's own append writes it (`queue_append`, for an entry
+  carrying `session_send_queued` and a whole sender stamp), and so does its
+  insert for a peer's steer the turn ended without taking (`queue_insert`,
+  `note_requeued`: a whole sender stamp, no `session_send_queued` mark, no kind
+  or payload, no person, channel or loop mark), with `requeued` and the steer
+  row's id on the receipt. That entry is restored as the requeued steer it was:
+  no `session_send_queued` mark, so its sender still cannot move it, and its row
+  id, so the drained turn retires the old steer row. A requeued steer marked
+  possibly delivered gets no receipt; that includes one whose steer RPC was
+  still out when the turn ended (`_steer_rpc_in_flight`), so its later stalled
+  answer finds no receipt to take back. Nor does a steer the harness took on a
+  backend that reports a steer read only when its turn ends cleanly
+  (`steer_needs_loss_recovery`, the Claude backend), whose turn did not end
+  cleanly (an error, a stop, the gateway going away): the model may have read
+  it (`queue_age.steer_read_unreported`). The cost is that a steer that backend
+  held for a running tool and never wrote gets none either, and waits for a
+  person. A queued note a later steer tried to carry and put back
+  (`steer_carry._put_back`) gets its receipt again, since that steer was
+  refused; a refusal can hide a frame written with no answer read before the
+  turn ended (`_send_steering_request` returns None), which the model may have
+  read. The queue's
+  pop, remove and edit, the drain's dequeue, a hard stop, a rewind, a close
+  of the session (single or by cleanup) and a permanent delete of it drop it
+  synchronously, with the file and its directory entry synced, before the
+  entry's turn exists; a removal that cannot be written deletes the file. After a restore (`deliver_restored`, run
+  by `drain_restored_parked_sends` after the parked-work pass) a restored entry
+  that a receipt from the previous process names by id, target, tab and digest,
+  whose id no other entry in that queue shares (the drain finds a chosen card
+  by id), that carries no source-channel restriction (a peer's note never has
+  one), and that the target's containment at that moment would not refuse,
+  gets the "run this next" mark (`RESTORED_SEND_CHOSEN_KEY`), its `meta`
+  rebuilt from the receipt, and the ordinary drain: it stays restored, so it
+  carries no actor and no directive authority, and the drain judges it again
+  against the slot's constraints with the receipt's snapshot, as it judges a
+  note that never left memory. The rebuilt `meta` carries the sender's address
+  from the receipt, so a proven note discarded before it runs (a hard stop, a
+  rewind, a containment change before the drain) tells its sender through the
+  notices a live note gets. `sanitize_restored_queue` is unchanged. The
+  no-resend rule above holds with one limit, the carried note behind such a
+  refused frame: a note whose turn may have started has no receipt, so after a
+  crash between the drain and the save it comes back as a waiting card. A receipt whose target and sender are both open and whose entry
+  is gone, changed, doubled or refused by the target's containment puts one
+  fixed notice in the sender's chat, quoting none of the note; the entry, if
+  there is one, stays a card. A writer of the line can still drop or change a note, as before; it
+  cannot make one run, move one, or run one twice.
 - **Durability does not depend on the mutation site.** `_queue_persisted_sig`
   records what the last committed save wrote and `slot.queue_persist_pending`
   compares it against the live queue, so an in-place rewrite — a reorder, a
@@ -5820,6 +6407,14 @@ second sid and the live render-duplication it can cause, at the cost of a
 dashboard-turn-loop refactor.
 
 ## Session Lifecycle at Startup
+
+With `agent.chat_keeper` on, the dashboard restore is followed by the chat keeper's
+adopt pass (`dashboard.chat_keeper_adopt`). For each live keeper record that names a
+restored persistent slot, the pass starts that slot's session through the eager
+spawn. `AcpClient._spawn` then attaches to the keeper instead of launching a new
+process. At shutdown, `close_all` detaches those sessions instead of shutting them
+down. See
+[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
 
 ```
 start_pool()

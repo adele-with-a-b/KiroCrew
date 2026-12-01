@@ -255,7 +255,22 @@ async def _fire_dashboard_nudge(
         if self._work_ledger_wake_loop(loop, wake_message)
         else ""
     )
+    # And this cycle's seat facts (``dashboard/patrol_seats.py``): tasks with no
+    # worker, room here and on each crew, finished workers still open. Last in the
+    # prompt, so the turn still opens with its own header, and empty when the board
+    # has nothing to say.
+    _seats = ""
+    if self._work_ledger_wake_loop(loop, wake_message) and self.dashboard_state is not None:
+        from kiro_crew.dashboard import patrol_seats
+
+        _seats = await patrol_seats.seats_text(self.dashboard_state, loop.slot_key)
     _terminal_line = ""
+    _fixed_patrol = False
+    from kiro_crew import held_blocks
+    from kiro_crew.dashboard.chat_utils import effective_session_key
+
+    _held_key = effective_session_key(slot)
+    _held_snapshot = None
     if wake_message is None:
         # Snapshot message, sentinel AND config generation TOGETHER, before
         # the compose_nudge_body() await: a concurrent PATCH during that
@@ -267,8 +282,20 @@ async def _fire_dashboard_nudge(
         _fired_message = loop.message
         _fired_sentinel = loop.stop_sentinel_path
         _fired_generation = loop.config_generation
+        # Judged on the same row the message is snapshotted from, before any
+        # await: a row changed during the compose below is not what this is.
+        from kiro_crew import conductor_patrol
+
+        _fixed_patrol = conductor_patrol.is_fixed_patrol_payload(loop)
         msg = await compose_nudge_body(_fired_message, _fired_sentinel, loop.slot_key)
+        # The body opens with the session-ledger snapshot or has none. A Conductor's
+        # context holds the rows an earlier wake carried, so ``held_blocks`` sends
+        # the snapshot whole once per context and then the rows that differ. It is
+        # read here, where the composer put it, and never looked for in a text.
+        msg, _held_snapshot = held_blocks.lean_snapshot(_held_key, msg)
         tagged = f"{nudge_cycle_header(loop)}\n{msg}"
+        if _seats:
+            tagged = f"{tagged}\n\n{_seats}"
         if _wake_text:
             # The news FIRST, then the standing patrol instruction. Without this
             # the delivered turn carried the cycle header and the loop's own
@@ -294,10 +321,22 @@ async def _fire_dashboard_nudge(
         # charge) must scope to the generation this turn fired under here as
         # well -- otherwise the read below is unbound on this path.
         _fired_generation = loop.config_generation
+    # A Conductor's context holds the fixed lines an earlier wake carried (the
+    # how-to lines of a work-ledger wake, the patrol instruction, the ``[seats]``
+    # instruction, a ``[seats]`` fact line whose numbers have not moved), and its
+    # harness replays them with every request. ``held_blocks`` leaves those out, so
+    # a later wake is its header and its news; they go out again once the context
+    # is compacted, reset or replaced. A chat with no record there (every chat that
+    # is not a Conductor's, and every harness whose compaction Crew cannot see)
+    # gets the text below unchanged.
+    if not _seats and self._work_ledger_wake_loop(loop, wake_message):
+        held_blocks.seats_silent(_held_key)
+    tagged = held_blocks.lean_wake(_held_key, tagged, starts_turn=True)
     # ONE STRING, TWO CONSUMERS, and only an opt-in ``banner`` splits them.
-    # ``tagged`` is the PROMPT and is never shortened — re-delivering the
-    # whole instruction every cycle is the guarantee the nudge exists to
-    # provide. ``visible`` is the transcript row, which a reader consults
+    # ``tagged`` is the PROMPT. Its news and its cycle header are never
+    # shortened, and the standing instruction reaches every context once (above):
+    # a context always holds the whole instruction, which is the guarantee the
+    # nudge exists to provide. ``visible`` is the transcript row, which a reader consults
     # only to learn that a cycle happened. Without a banner it IS ``tagged``,
     # so an existing loop's row is byte-identical to today's.
     #
@@ -338,7 +377,15 @@ async def _fire_dashboard_nudge(
 
     async def _start_turn() -> MonitorDispatchResult:
         return await self._start_dashboard_wake_turn(
-            loop, slot, wake_message, tagged, visible, trigger_text, _fired_generation
+            loop,
+            slot,
+            wake_message,
+            tagged,
+            visible,
+            trigger_text,
+            _fired_generation,
+            fixed_patrol=_fixed_patrol,
+            held_snapshot=_held_snapshot,
         )
 
     # The session picks idle vs running: an idle slot runs the wake through the
@@ -360,7 +407,11 @@ async def _fire_dashboard_nudge(
     # event-driven watch. Everything else still declines -- queueing a
     # multi-kilobyte instruction payload behind a turn would stack identical
     # copies and blow out the context window.
-    if _wake_text and await self._steer_work_ledger_wake(loop, slot, _wake_text):
+    # Only a wake with news is steered; its seat lines ride with it.
+    _steer_text = held_blocks.lean_wake(
+        _held_key, f"{_wake_text}\n\n{_seats}" if _seats else _wake_text
+    )
+    if _wake_text and await self._steer_work_ledger_wake(loop, slot, _steer_text):
         # DISPATCHED, because the news reached a model turn: that is what the
         # fire exists to do, and the loop must not re-owe a wake it has
         # delivered. It also charges the cycle, which is the honest direction
@@ -389,12 +440,19 @@ async def _start_dashboard_wake_turn(
     visible: str,
     trigger_text: str | None,
     fired_generation: int,
+    *,
+    fixed_patrol: bool = False,
+    held_snapshot: Any = None,
 ) -> MonitorDispatchResult:
     """Start *loop*'s wake turn on idle *slot*: the fire's turn starter.
 
     ``session_deliver.deliver`` calls it for an idle slot. *tagged* is the
     prompt, *visible* the nudge row, and *fired_generation* the config
-    generation the fire snapshotted with the message.
+    generation the fire snapshotted with the message. *fixed_patrol* says the
+    row that message was snapshotted from carried exactly the shipped patrol.
+    *held_snapshot* is what the ledger snapshot in *tagged* leaves the context
+    holding (``held_blocks.lean_snapshot``), kept for the turn's build once the
+    turn is on its way.
     """
     from kiro_crew import crew_pause
     from kiro_crew.dashboard.chat import (
@@ -413,6 +471,13 @@ async def _start_dashboard_wake_turn(
         return MonitorDispatchResult.UNAVAILABLE
     # A turn of the conductor's work-ledger watch (tracing: its patrol turn).
     patrol = self._work_ledger_wake_loop(loop, wake_message)
+    # The patrol mark, for the shipped work-ledger patrol alone and only when
+    # the keystone-gated record says the owner dispatched under it: the loop
+    # store is agent-writable, so the stored row by itself proves nothing.
+    # Read here because it awaits, and nothing may suspend past the check below.
+    patrol_wake = fixed_patrol and bool(
+        await asyncio.to_thread(autonudge_selfarm.is_recorded_owner_patrol, loop.id, loop.slot_key)
+    )
     # Asked again after the last await before the turn is spawned: a Pause all
     # that landed during the body's ledger read or the admission check holds it.
     # From here to the spawn nothing suspends, and a spawned turn is one Pause
@@ -579,6 +644,7 @@ async def _start_dashboard_wake_turn(
     # every self-wake fire passes its true generation here.
     run_kwargs["_directive_loop_gen"] = fired_generation
     run_kwargs["_skill_trigger_text"] = trigger_text
+    run_kwargs["_directive_patrol_wake"] = patrol_wake
     if owed_terminal:
         # The runner marks this accepted only past its last refusing gate, right
         # before provider entry, so a turn refused while it is being prepared (a
@@ -668,6 +734,11 @@ async def _start_dashboard_wake_turn(
             turn_slot,
             _run_dashboard_turn(),
         )
+    if held_snapshot is not None:
+        from kiro_crew import held_blocks
+        from kiro_crew.dashboard.chat_utils import effective_session_key
+
+        held_blocks.keep_fired(effective_session_key(turn_slot), tagged, held_snapshot)
     task = spawn_guarded_turn(dashboard_state, turn_slot, turn_coro)
     # Mirror dashboard /api/chat/send path so slot.running == True and sidebar
     # shows the "turn active" three-dots indicator immediately.
@@ -829,6 +900,16 @@ async def _steer_work_ledger_wake(
             exc_info=True,
         )
         return False
+    # Whether this news may join a running patrol wake without ending that
+    # wake's `crew=` mark: the proof the fire needs to declare the mark at all,
+    # the fixed patrol on the stored row and the keystone-gated owner-dispatch
+    # record. The text is this slot's own ledger's briefs and a read pointer,
+    # none of it a worker's words or the row's. Read here because it awaits.
+    from kiro_crew import conductor_patrol
+
+    patrol_news = conductor_patrol.is_fixed_patrol_payload(loop) and bool(
+        await asyncio.to_thread(autonudge_selfarm.is_recorded_owner_patrol, loop.id, loop.slot_key)
+    )
     # NO AUDIENCE FENCE HERE, and its absence is the point rather than an
     # omission: this delivery carries structural briefs and a read pointer only,
     # so there is nothing a fence would withhold. A fence recorded on the running
@@ -844,7 +925,10 @@ async def _steer_work_ledger_wake(
             slot,
             text,
             session_deliver.automation(
-                loop.cycle_count + 1, loop.id, generation=loop.config_generation
+                loop.cycle_count + 1,
+                loop.id,
+                generation=loop.config_generation,
+                patrol_news=patrol_news,
             ),
             admission=admission,
         )
@@ -878,6 +962,12 @@ async def _steer_work_ledger_wake(
             outcome,
         )
         return False
+    # The harness accepted it: a later steer into this turn leaves the same fixed
+    # lines out, and the turn's reading of this one makes them the context's.
+    from kiro_crew import held_blocks
+    from kiro_crew.dashboard.chat_utils import effective_session_key
+
+    held_blocks.steer_sent(effective_session_key(slot), text)
     logger.info(
         "AutoNudge: loop %s steered its work-ledger wake into the turn already "
         "running on slot %s",

@@ -1,15 +1,24 @@
 """Tests for ACP types."""
 
+import typing
+
 from kiro_crew.acp.types import (
     JSONRPC_METHOD_NOT_FOUND,
+    AcpEvent,
     AcpPromptStats,
     JsonRpcMessage,
     JsonRpcRequest,
+    RefusalInfo,
 )
 
 
 def test_jsonrpc_method_not_found_is_reserved_code():
     assert JSONRPC_METHOD_NOT_FOUND == -32601
+
+
+def test_acp_event_type_hints_resolve_at_its_import_path():
+    # Its string annotations name types its own module imports only for type checks.
+    assert typing.get_type_hints(AcpEvent)["refusal"] == RefusalInfo | None
 
 
 class TestJsonRpcRequest:

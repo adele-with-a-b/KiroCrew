@@ -403,6 +403,10 @@ def split_blocks(
     return {label: size for label, size in out.items() if size > 0}
 
 
+#: The blocks that replay earlier turns into a prompt: the ``replay`` domain.
+REPLAY_LABELS = frozenset({"conversation_replay", "thread_history", "history_prefix"})
+
+
 def _block_domain(label: str) -> str:
     """Group one assembled block by what the provider is being asked to do with it.
 
@@ -421,7 +425,7 @@ def _block_domain(label: str) -> str:
         return "request"
     if label in {"agent_instructions", "critical_rules"}:
         return "contract"
-    if label in {"conversation_replay", "thread_history", "history_prefix"}:
+    if label in REPLAY_LABELS:
         return "replay"
     if label == REPLY_FORMAT_LABEL:
         return "following_interaction"

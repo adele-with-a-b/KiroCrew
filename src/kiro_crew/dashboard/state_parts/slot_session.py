@@ -7,7 +7,7 @@ bookkeeping, deferred resets, eager spawn and the MCP report.
 
 Instance fields of ``_ChatSlot`` this module reads and writes:
 
-Writes: ``_app``, ``_auto_tagged``, ``_binding``, ``_channel_runtime_origin``, ``_created_by``,
+Writes: ``_app``, ``_auto_tagged``, ``_awaiting_replies``, ``_binding``, ``_channel_runtime_origin``, ``_created_by``,
 ``_created_by_sid``, ``_crew_log_opened_sid``, ``_crew_log_pending_channel``,
 ``_crew_log_previous_from_mapping``, ``_crew_log_previous_sid``,
 ``_crew_log_previous_undecided``, ``_detail_render_lock``, ``_eager_spawn_failures``,
@@ -16,7 +16,7 @@ Writes: ``_app``, ``_auto_tagged``, ``_binding``, ``_channel_runtime_origin``, `
 ``_hidden_scratch_notice_shown``, ``_human_seen``, ``_last_stop_reason``, ``_lineage_minted``,
 ``_mcp_banner_shown``, ``_mcp_report``,
 ``_mcp_report_session_id``, ``_mcp_sign_in_notice_shown``, ``_memory_assignment_from_history``, ``_model_pick_gen``,
-``_model_pick_lock``, ``_model_runtime_pick_gen``, ``_model_withheld``,
+``_model_pick_dropped``, ``_model_pick_lock``, ``_model_runtime_pick_gen``, ``_model_withheld``,
 ``_model_withheld_for``, ``_origin``, ``_pending_discard_conversation_key``,
 ``_deferred_model_switch_key``, ``_pending_discard_from_wake``, ``_pending_discard_drops_plan``,
 ``_pending_memory_mode``, ``_pending_model_pick``,
@@ -357,6 +357,11 @@ def init_session_fields(self: _ChatSlot) -> None:
     #: A code-channel conductor's work at a glance (``work_aggregate``), written by
     #: the channel's work board on each refresh; ``None`` when it has no workers.
     self._work_aggregate = None
+    #: ``{target slot key: _turn_generation}`` for each session this slot sent a
+    #: session-control message to during a turn. A reply from that target while
+    #: the same turn still runs cuts into it (``session_messaging.awaits_reply``).
+    #: In-process only.
+    self._awaiting_replies = {}
     #: Slot key of the session-control caller that REVIVED this slot from
     #: history, or "". Cap attribution only: ``creator_slot_count`` counts it
     #: beside ``_created_by`` for the per-caller slot cap, since a revive keeps
@@ -381,6 +386,9 @@ def init_session_fields(self: _ChatSlot) -> None:
     self._telemetry_notice_shown = ""
     self._project_hook_files_notice_shown = ""
     self._session_notice_marks = []
+    # The reply ask the owner set aside with "Not now", by its ``meta.mid``; ""
+    # for none (``dashboard.needs_you_aside``). Saved on the metadata line.
+    self._needs_you_set_aside = ""
     # Set by api_chat_slot_project; consumed in _run_chat instead of
     # inline because the endpoint can be reached from inside the kiro-cli
     # process group via the set_project MCP tool.
@@ -402,6 +410,10 @@ def init_session_fields(self: _ChatSlot) -> None:
     # the caller's authorization and commits the model in one synchronous
     # step. Runtime only: a pick does not survive a gateway restart.
     self._pending_model_pick = None
+    # The last drop of each half of such a pick, by half ("model",
+    # "reasoning_effort"): {"value", "code", "stage"}, so the caller's
+    # session_read_message can say so. Cleared by the next pick.
+    self._model_pick_dropped = {}
     # Set by api_chat_slot_model when the pick arrives while a turn is in
     # flight: slot.model is already committed, and this names the session the
     # live session was on, so the turn boundary knows which session still runs

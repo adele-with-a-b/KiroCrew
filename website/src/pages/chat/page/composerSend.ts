@@ -334,7 +334,9 @@ export function useComposerSend({
   // `ownFiles` is for an isolated send that carries its own uploaded files (a
   // discussion card's pictures): only these paths go with it, never what the
   // composer has staged. Ignored on a composer send.
-  const send = useCallback(async (optionText?: string, targetSlot?: string, steerNow?: boolean | 'auto', isolated = false, sendNow = false, onUndelivered?: (kind: 'refused' | 'indeterminate', reason?: string) => void, reportConfirmed?: (confirmed: boolean) => void, ownFiles: readonly string[] = []): Promise<boolean> => {
+  // `rowMeta`: row meta an isolated caller adds to the sent row (the answering
+  // mode's `answers` fold); never the keys this function sets itself.
+  const send = useCallback(async (optionText?: string, targetSlot?: string, steerNow?: boolean | 'auto', isolated = false, sendNow = false, onUndelivered?: (kind: 'refused' | 'indeterminate', reason?: string) => void, reportConfirmed?: (confirmed: boolean) => void, ownFiles: readonly string[] = [], rowMeta?: Record<string, unknown>): Promise<boolean> => {
     const ownsFailureReport = !!onUndelivered
     // Defense-in-depth: ChatInput already gates Send/Optimize buttons and
     // the keyboard Enter shortcut on `connected`, but a future caller (a
@@ -841,7 +843,7 @@ export function useComposerSend({
     setPendingAgent(''); setPendingModel(''); setPendingProject('')
     // Meta for persistence (files, folders, pastes, quote, knowledge), in the
     // turn's wire order.
-    const meta: Record<string, unknown> = { ...turn.meta }
+    const meta: Record<string, unknown> = { ...(isolated ? rowMeta : undefined), ...turn.meta }
     if (widgetOrigin) meta.origin = 'widget'
     if (challengeOrigin) meta.origin = CHANNEL_CHALLENGE_ORIGIN
     // A client-generated correlation ID so the server echo can be matched

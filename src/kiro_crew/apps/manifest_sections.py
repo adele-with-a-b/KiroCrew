@@ -745,6 +745,10 @@ class Permissions:
     #: none, which is the default. Never approved by an install: the owner approves
     #: each verb on the app's page. Behind the ``app_browser_sdk`` feature preview.
     browser: list[str] = field(default_factory=list)
+    #: May open a local file in the OS default app from its dashboard UI, on the
+    #: person's click (``useOpenFile``; ``apps/open_files.py``). Shown at the trust
+    #: prompt and held back on a widening update like a new API path.
+    openFiles: bool = False  # noqa: N815
     #: Takes inbound webhook deliveries on its own routes, governed as the
     #: ``webhooks`` source named by the app's name (``webhook_sources``) and asked
     #: through ``ctx.webhook_source``. Reaches nothing new: it lets the policy
@@ -810,6 +814,8 @@ class Permissions:
             d["browserRecipes"] = list(self.browserRecipes)
         if self.browser:
             d["browser"] = list(self.browser)
+        if self.openFiles:
+            d["openFiles"] = True
         if self.webhookSource:
             d["webhookSource"] = True
         if self.bots:
@@ -899,6 +905,7 @@ class Permissions:
             browserRecipes=list(raw_recipes) if recipes_ok else [],  # noqa: N815
             bad_browser_recipes=not recipes_ok,
             browser=browser_verbs(data.get("browser")),
+            openFiles=data.get("openFiles") is True,  # noqa: N815
             webhookSource=data.get("webhookSource") is True,  # noqa: N815
             bots=_bot_scopes(data.get("bots")),
             exposeToApps=_granted_list(data.get("exposeToApps")),  # noqa: N815

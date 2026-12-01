@@ -260,6 +260,33 @@ describe('a target outside the loaded rows', () => {
     expect(result.current.pinError).toBeNull()
   })
 
+  it("a link-preview card's jump pages older history for its target and lands on it", async () => {
+    const dispatch = pagingDispatch(async () => ({}))
+    const navToMessage = vi.fn(() => true)
+    const base = { slotHasMore: true, slotOldestIndex: 40, dispatch: dispatch as never, navToMessage }
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins(props({ ...base, ...over })), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    act(() => { result.current.handleJumpToPinnedMessage('old', 'm_old', { origin: 'link' }) })
+    await waitFor(() => expect(dispatch.mock.calls.some(([a]) => typeof a === 'function')).toBe(true))
+    expect(navToMessage).not.toHaveBeenCalled()
+    const paged = [msg('assistant', 'old', 'm_old'), msg('user', 't1', 'm1'), msg('assistant', 't2', 'm2')]
+    rerender({ messages: paged })
+    await waitFor(() => expect(navToMessage).toHaveBeenCalledWith(paged[0], expect.anything()))
+    expect(result.current.pinStatus).toBeNull()
+  })
+
+  it("a link-preview card's jump to a message that is not there says so in the chat", async () => {
+    const p = props({ slotHasMore: false })
+    const { result } = renderHook(() => useTranscriptPins(p), { wrapper: withQueryClient() })
+    act(() => { result.current.handleJumpToPinnedMessage('gone', 'gone', { origin: 'link' }) })
+    expect(result.current.pinStatus).toBe(i18nT('pages.chat.deepLink.message_unavailable'))
+    const more = props({ slotHasMore: true, slotOldestIndex: 40, dispatch: pagingDispatch(async () => null) as never })
+    const paged = renderHook(() => useTranscriptPins(more), { wrapper: withQueryClient() })
+    act(() => { paged.result.current.handleJumpToPinnedMessage('gone', 'gone', { origin: 'link' }) })
+    await waitFor(() => expect(paged.result.current.pinStatus).toBe(i18nT('pages.chat.deepLink.message_unavailable')))
+  })
+
   it('reports a failed page as a load error for the earlier-messages entry point, never as not-found', async () => {
     const p = props({ slotHasMore: true, slotOldestIndex: 40, dispatch: pagingDispatch(async () => { throw new Error('502') }) as never })
     const { result } = renderHook(() => useTranscriptPins(p), { wrapper: withQueryClient() })
@@ -298,6 +325,372 @@ describe('a target outside the loaded rows', () => {
     rerender({ cursorIsForActiveSlot: true, loadingOlder: true })
     expect(dispatch.mock.calls.some(([a]) => typeof a === 'function')).toBe(false)
     expect(result.current.pinStatus).toBeNull()
+  })
+})
+
+describe('a jump that asked to be told how it ended (a session control’s)', () => {
+  it('a loaded target answers true at once; a target with no older history answers not_found at once', () => {
+    const { result } = renderHook(() => useTranscriptPins(props()), { wrapper: withQueryClient() })
+    const done = vi.fn()
+    act(() => { result.current.handleJumpToPinnedMessage('t2', 'm2', { origin: 'link', onDone: done }) })
+    act(() => { result.current.handleJumpToPinnedMessage('gone', 'gone', { origin: 'link', onDone: done }) })
+    expect(done.mock.calls).toEqual([[true], ['not_found']])
+    // The caller says it: no chat notice claims the message left this chat.
+    expect(result.current.pinStatus).toBeNull()
+  })
+
+  it('a paged target answers once it lands, and once only, while the bounded page re-resolves', async () => {
+    const dispatch = pagingDispatch(async () => ({}))
+    const base = { slotHasMore: true, slotOldestIndex: 40, dispatch: dispatch as never, activeViewIsBoundedPage: true }
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins(props({ ...base, ...over })), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const done = vi.fn()
+    act(() => { result.current.handleJumpToPinnedMessage('old', 'm_old', { origin: 'link', onDone: done }) })
+    await waitFor(() => expect(dispatch.mock.calls.some(([a]) => typeof a === 'function')).toBe(true))
+    expect(done).not.toHaveBeenCalled()
+    const landed = [msg('assistant', 'old', 'm_old'), msg('user', 't1', 'm1')]
+    rerender({ messages: landed })
+    await waitFor(() => expect(done).toHaveBeenCalledWith(true))
+    rerender({ messages: [msg('user', 't0', 'm0'), ...landed] })
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+
+  it('history read to its start answers not_found; a failed page load_failed; neither writes a chat notice', async () => {
+    const gone = renderHook(() => useTranscriptPins(props({ slotHasMore: true, slotOldestIndex: 40, dispatch: pagingDispatch(async () => null) as never })), { wrapper: withQueryClient() })
+    const notFound = vi.fn()
+    act(() => { gone.result.current.handleJumpToPinnedMessage('x', 'x', { origin: 'link', onDone: notFound }) })
+    await waitFor(() => expect(notFound).toHaveBeenCalledWith('not_found'))
+    const broken = renderHook(() => useTranscriptPins(props({ slotHasMore: true, slotOldestIndex: 40, dispatch: pagingDispatch(async () => { throw new Error('502') }) as never })), { wrapper: withQueryClient() })
+    const failed = vi.fn()
+    act(() => { broken.result.current.handleJumpToPinnedMessage('x', 'x', { origin: 'link', onDone: failed }) })
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('load_failed'))
+    expect(gone.result.current.pinStatus).toBeNull()
+    expect(broken.result.current.pinError).toBeNull()
+  })
+
+  it('a failed page answers load_failed once and is not asked for again, though its own dispatch flips loadingOlder', async () => {
+    let fail: (e: Error) => void = () => {}
+    const dispatch = pagingDispatch(() => new Promise((_, reject) => { fail = reject }))
+    const base = { slotHasMore: true, slotOldestIndex: 40, dispatch: dispatch as never }
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins(props({ ...base, ...over })), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const done = vi.fn()
+    const pages = () => dispatch.mock.calls.filter(([a]) => typeof a === 'function').length
+    act(() => { result.current.handleJumpToPinnedMessage('old', 'm_old', { origin: 'link', onDone: done }) })
+    await waitFor(() => expect(pages()).toBe(1))
+    // The store marks the page in flight, which re-runs (and cleans up) the effect.
+    rerender({ loadingOlder: true })
+    await act(async () => { fail(new Error('502')) })
+    rerender({ loadingOlder: false })
+    await waitFor(() => expect(done).toHaveBeenCalledWith('load_failed'))
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(pages()).toBe(1)
+    // A pin's jump, the same path without an answer, shows its load error.
+    act(() => { result.current.handleJumpToPin('old', 'm_old') })
+    await waitFor(() => expect(pages()).toBe(2))
+    rerender({ loadingOlder: true })
+    await act(async () => { fail(new Error('502')) })
+    rerender({ loadingOlder: false })
+    await waitFor(() => expect(result.current.pinError).not.toBeNull())
+  })
+
+  it('a pending jump answers replaced when a newer jump takes over, and not_on_screen when the chat is left', async () => {
+    const dispatch = pagingDispatch(() => new Promise(() => {}))
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins(props({ slotHasMore: true, slotOldestIndex: 40, dispatch: dispatch as never, ...over })), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const first = vi.fn()
+    const second = vi.fn()
+    act(() => { result.current.handleJumpToPinnedMessage('old', 'a', { origin: 'link', onDone: first }) })
+    act(() => { result.current.handleJumpToPinnedMessage('t2', 'm2', { origin: 'link' }) })
+    expect(first).toHaveBeenCalledWith('replaced')
+    act(() => { result.current.handleJumpToPinnedMessage('old', 'b', { origin: 'link', onDone: second }) })
+    rerender({ activeSlot: 'slot-b' })
+    await waitFor(() => expect(second).toHaveBeenCalledWith('not_on_screen'))
+    expect(first).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a page of history that has landed but is not drawn yet', () => {
+  // The transcript draws a deferred frame (`useTranscriptRows`): while a landed
+  // page renders, the list leads the rows on screen by the page's length.
+  it('waits while the rows on screen trail the list, then jumps once they draw the message', () => {
+    const navToMessage = vi.fn(() => false)
+    const markJump = vi.fn()
+    const base = props({ navToMessage, markJump })
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins({ ...base, ...over }), {
+      initialProps: { rowsTrailList: true } as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const done = vi.fn()
+    act(() => { result.current.handleJumpToPinnedMessage('t2', 'm2', { origin: 'link', onDone: done }) })
+    expect(navToMessage).toHaveBeenCalledWith(base.messages[1], expect.anything())
+    expect(markJump).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+    expect(result.current.jumpLooking).toBe(true)
+    // The rows catch up.
+    navToMessage.mockReturnValue(true)
+    rerender({ rowsTrailList: false })
+    expect(markJump).toHaveBeenCalledWith('t2', true, 'm2')
+    expect(done.mock.calls).toEqual([[true]])
+    expect(result.current.jumpLooking).toBe(false)
+    expect(result.current.pinStatus).toBeNull()
+  })
+
+  it('a jump that pages the oldest page in waits for that page to draw, instead of reporting the message gone', async () => {
+    const loaded = [msg('user', 't1', 'm1'), msg('assistant', 't2', 'm2')]
+    const navToMessage = vi.fn(() => false)
+    const dispatch = pagingDispatch(async () => ({}))
+    const base = props({ messages: loaded, navToMessage, dispatch: dispatch as never, slotHasMore: true, slotOldestIndex: 40 })
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins({ ...base, ...over }), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const done = vi.fn()
+    const pages = () => dispatch.mock.calls.filter(([a]) => typeof a === 'function').length
+    act(() => { result.current.handleJumpToPinnedMessage('o1', 'om1', { origin: 'link', onDone: done }) })
+    await waitFor(() => expect(pages()).toBe(1))
+    // The oldest page lands: the list holds the message, the rows do not yet.
+    const landed = [msg('user', 'o1', 'om1'), ...loaded]
+    const afterLanding = { messages: landed, messagesRef: { current: landed }, slotHasMore: false, slotOldestIndex: 0 }
+    rerender({ ...afterLanding, rowsTrailList: true })
+    expect(done).not.toHaveBeenCalled()
+    expect(result.current.jumpLooking).toBe(true)
+    // The rows catch up.
+    navToMessage.mockReturnValue(true)
+    rerender({ ...afterLanding, rowsTrailList: false })
+    expect(done.mock.calls).toEqual([[true]])
+    expect(pages()).toBe(1)
+    expect(result.current.jumpLooking).toBe(false)
+  })
+
+  it('history read to its start without the message still answers not_found once the rows have caught up', async () => {
+    const loaded = [msg('user', 't1', 'm1'), msg('assistant', 't2', 'm2')]
+    const dispatch = pagingDispatch(async () => ({}))
+    const base = props({ messages: loaded, dispatch: dispatch as never, slotHasMore: true, slotOldestIndex: 40 })
+    const { result, rerender } = renderHook((over: Partial<Props>) => useTranscriptPins({ ...base, ...over }), {
+      initialProps: {} as Partial<Props>, wrapper: withQueryClient(),
+    })
+    const done = vi.fn()
+    act(() => { result.current.handleJumpToPinnedMessage('never', 'never', { origin: 'link', onDone: done }) })
+    await waitFor(() => expect(dispatch.mock.calls.some(([a]) => typeof a === 'function')).toBe(true))
+    const landed = [msg('user', 'o1', 'om1'), ...loaded]
+    const afterLanding = { messages: landed, messagesRef: { current: landed }, slotHasMore: false, slotOldestIndex: 0 }
+    rerender({ ...afterLanding, rowsTrailList: true })
+    expect(done).not.toHaveBeenCalled()
+    rerender({ ...afterLanding, rowsTrailList: false })
+    expect(done.mock.calls).toEqual([['not_found']])
+    expect(result.current.jumpLooking).toBe(false)
+  })
+})
+
+// The jump and the rows it scrolls, both real: the pins' jump through the
+// page's own scroll-to-a-message (`useChatPageTranscriptEarlyController`), over
+// a scroller whose rows the test draws. Frames and the clock are the test's.
+describe('a jump stays on its message while a landing page renumbers the rows', () => {
+  let frames: FrameRequestCallback[] = []
+  let restore: () => void = () => {}
+  beforeEach(() => {
+    frames = []
+    const raf = globalThis.requestAnimationFrame
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => frames.push(cb)) as typeof requestAnimationFrame
+    // A fixed clock: the poll neither settles nor reaches its backstop.
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+    restore = () => { globalThis.requestAnimationFrame = raf; now.mockRestore() }
+  })
+  afterEach(() => {
+    restore()
+    document.body.replaceChildren()
+  })
+  const flush = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      const batch = frames
+      frames = []
+      act(() => { batch.forEach((cb) => cb(0)) })
+    }
+  }
+
+  const older = [msg('user', 'o1', 'om1'), msg('assistant', 'o2', 'om2'), msg('user', 'o3', 'om3')]
+
+  function mount(loaded: ChatMessage[]) {
+    const scroller = document.createElement('div')
+    document.body.append(scroller)
+    const scrollToDisplayIndex = vi.fn(() => true)
+    const mountIndex = vi.fn(() => false)
+    const page = {
+      activeTip: null,
+      mountIndexRef: { current: mountIndex },
+      estimateRowTopRef: { current: () => null },
+      scrollerRef: { current: scroller },
+      scrollToDisplayIndex,
+      slotRunningRef: { current: false },
+      vGetFollowRef: { current: () => false },
+      vScrollToBottomRef: { current: () => {} },
+    }
+    // `list` is the store's; `drawn` the rows on screen, which trail it while a landed page renders.
+    const hook = renderHook(({ list, drawn }: { list: ChatMessage[]; drawn: ChatMessage[] }) => {
+      const early = useChatPageTranscriptEarlyController(page as never)
+      early.displayItemsRef.current = rows(drawn)
+      const pins = useTranscriptPins(props({
+        messages: list, navToDisplayIndex: early.navToDisplayIndex, navToMessage: early.navToMessage,
+        renderedDisplayItems: rows(drawn), renderedTranscript: { messages: drawn, displayItems: rows(drawn) }, rowsTrailList: drawn !== list,
+      }))
+      return { early, pins }
+    }, { initialProps: { list: loaded, drawn: loaded }, wrapper: withQueryClient() })
+    /** A commit of the transcript: the hooks get `list`, and the rows on screen are `drawn`'s (the same list unless told). */
+    const draw = (list: ChatMessage[], drawn: ChatMessage[] = list) => act(() => {
+      hook.rerender({ list, drawn })
+      scroller.replaceChildren(...drawn.map((_, i) => {
+        const row = document.createElement('div')
+        row.dataset.displayIndex = String(i)
+        return row
+      }))
+    })
+    draw(loaded)
+    /** The virtualizer dropped row `di`: the rows on screen still list it, its element is gone. */
+    const unmountRow = (di: number) => act(() => { scroller.querySelector(`[data-display-index="${di}"]`)?.remove() })
+    /** The display row each step of the poll scrolled to, so far. */
+    const aims = () => scrollToDisplayIndex.mock.calls.map(([di]) => di as number)
+    /** The display row each mount asked for, so far. */
+    const mounts = () => mountIndex.mock.calls.map(([di]) => di as number)
+    return { pins: () => hook.result.current.pins, draw, unmountRow, aims, mounts, scrollToDisplayIndex, mountIndex }
+  }
+
+  const loaded = () => [msg('user', 't1', 'm1'), msg('assistant', 't2', 'm2')]
+
+  // The fault a card's step to a far label met: the page that holds the target
+  // is in the list and not on screen yet. The jump took the target's index in
+  // the list for a row on screen, scrolled to the reply that sat there (a
+  // page's length later) and said it had arrived.
+  it('a target in a landed page that is not drawn yet: nothing scrolls and nothing is answered until its own row is on screen', () => {
+    const shown = loaded()
+    const view = mount(shown)
+    const landed = [...older, ...shown]
+    view.draw(landed, shown)
+    const done = vi.fn()
+    act(() => { view.pins().handleJumpToPinnedMessage('o2', 'om2', { origin: 'link', onDone: done }) })
+    flush(2)
+    // Row 1 on screen is still `t2`: the jump must not take it for `o2`.
+    expect(view.aims()).toEqual([])
+    expect(done).not.toHaveBeenCalled()
+    expect(view.pins().jumpLooking).toBe(true)
+    view.draw(landed)
+    flush(1)
+    expect(view.aims()).toEqual([1])
+    expect(done.mock.calls).toEqual([[true]])
+    expect(view.pins().jumpLooking).toBe(false)
+  })
+
+  it('a target the rows on screen do not reach yet is not reported gone', () => {
+    const shown = loaded()
+    const view = mount(shown)
+    const landed = [...older, ...shown]
+    view.draw(landed, shown)
+    const done = vi.fn()
+    act(() => { view.pins().handleJumpToPinnedMessage('o3', 'om3', { origin: 'link', onDone: done }) })
+    flush(1)
+    expect(done).not.toHaveBeenCalled()
+    view.draw(landed)
+    flush(1)
+    expect(view.aims()).toEqual([2])
+    expect(done.mock.calls).toEqual([[true]])
+  })
+
+  it.each([
+    ['a pin', (p: ReturnType<typeof useTranscriptPins>) => p.handleJumpToPin('t2', 'm2')],
+    ['a quote card', (p: ReturnType<typeof useTranscriptPins>) => p.handleJumpToQuote({ role: 'assistant', content: 'x', ts: 't2', mid: 'm2' } as never)],
+    ['a link from another surface', (p: ReturnType<typeof useTranscriptPins>) => p.handleJumpToPinnedMessage('t2', 'm2', { origin: 'link' })],
+  ] as const)('%s: the poll follows the message to its new row', (_name, jump) => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    act(() => { jump(view.pins()) })
+    flush(1)
+    expect(view.aims()).toEqual([1])
+    view.draw([...older, ...rowsNow])
+    flush(2)
+    expect(view.aims()).toEqual([1, 4, 4])
+    expect(view.scrollToDisplayIndex).toHaveBeenLastCalledWith(4, { behavior: 'auto', align: 'center' })
+  })
+
+  it('finds the message by its key when the landing replaced its object, as the store does on an update', () => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    act(() => { view.pins().handleJumpToPin('t2', 'm2') })
+    flush(1)
+    view.draw([...older, ...rowsNow.map((m) => ({ ...m }))])
+    flush(1)
+    expect(view.aims()).toEqual([1, 4])
+  })
+
+  it('the Cmd/Ctrl+Up edit request scrolls to the newest user message after the landing too', () => {
+    const rowsNow = [msg('user', 'u1'), msg('assistant', 'a1'), msg('user', 'u2'), msg('assistant', 'a2')]
+    const view = mount(rowsNow)
+    act(() => { view.pins().handleEditLastRequest() })
+    flush(1)
+    view.draw([...older, ...rowsNow])
+    flush(1)
+    expect(view.aims()).toEqual([2, 5])
+  })
+
+  it('a turn marker keeps its start alignment on the turn it named', () => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    act(() => { view.pins().navigateToTurn(1) })
+    flush(1)
+    expect(view.scrollToDisplayIndex).toHaveBeenLastCalledWith(1, { behavior: 'smooth', align: 'start', offset: -24 })
+    view.draw([...older, ...rowsNow])
+    flush(1)
+    expect(view.scrollToDisplayIndex).toHaveBeenLastCalledWith(4, { behavior: 'auto', align: 'start', offset: -24 })
+  })
+
+  it('waits, scrolling nothing, while the message has no row on screen, then aims at its row', () => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    act(() => { view.pins().handleJumpToPin('t2', 'm2') })
+    // The rows on screen stop drawing the message for a while.
+    view.draw([rowsNow[0]])
+    flush(2)
+    expect(view.aims()).toEqual([])
+    view.draw([...older, ...rowsNow])
+    flush(1)
+    expect(view.aims()).toEqual([4])
+  })
+
+  // A landing that commits in the jump's frame recomputes the window from the
+  // scroll position the jump has not moved yet, and unmounts the far row the
+  // jump had just mounted. The poll mounts it again instead of idling out.
+  it('mounts the row again when it is gone before the first step, then scrolls to it', () => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    view.mountIndex.mockClear()
+    act(() => { view.pins().handleJumpToPin('t2', 'm2') })
+    expect(view.mounts()).toEqual([1])
+    // The row's element is not in the scroller: the window moved on without it.
+    view.unmountRow(1)
+    flush(1)
+    expect(view.aims()).toEqual([])
+    expect(view.mounts()).toEqual([1, 1])
+    // The mount took: the row is back, and the poll scrolls to it.
+    view.draw(rowsNow)
+    flush(1)
+    expect(view.aims()).toEqual([1])
+  })
+
+  // The commit that draws a far page's rows can hold the thread for seconds. On
+  // the wall clock the poll's 2 s were gone at the first frame after it, before
+  // the row had a frame to be scrolled to in, and the jump moved nothing.
+  it('a commit that holds the thread past the backstop before the row is drawn does not end the jump', () => {
+    const rowsNow = loaded()
+    const view = mount(rowsNow)
+    act(() => { view.pins().handleJumpToPin('t2', 'm2') })
+    view.unmountRow(1)
+    // 3 s pass with no frame run; the row is not drawn in the first frame after them.
+    vi.spyOn(performance, 'now').mockReturnValue(3000)
+    flush(1)
+    expect(view.aims()).toEqual([])
+    view.draw(rowsNow)
+    flush(1)
+    expect(view.aims()).toEqual([1])
   })
 })
 
@@ -389,6 +782,17 @@ describe('the Cmd/Ctrl+Up edit request', () => {
     act(() => { result.current.handleEditLastRequest() })
     expect(p.navToMessage).toHaveBeenCalledWith(p.messages[2], { behavior: 'auto', align: 'center' })
     expect(p.setEditLast).toHaveBeenCalledWith({ seq: 1, ts: 'u2', index: 2 })
+  })
+
+  it('opens no editor while the newest user message has no row on screen', () => {
+    const p = props({
+      messages: [msg('user', 'u1'), msg('assistant', 'a1'), msg('user', 'u2'), msg('assistant', 'a2')],
+      navToMessage: vi.fn(() => false),
+    })
+    const { result } = renderHook(() => useTranscriptPins(p), { wrapper: withQueryClient() })
+    act(() => { result.current.handleEditLastRequest() })
+    expect(p.navToMessage).toHaveBeenCalledWith(p.messages[2], { behavior: 'auto', align: 'center' })
+    expect(p.setEditLast).not.toHaveBeenCalled()
   })
 
   it('does nothing while a turn runs', () => {

@@ -68,6 +68,7 @@ from kiro_crew.sandbox import (
     wrap_argv_async,
     wrapped_by_crew_sandbox,
 )
+from kiro_crew.session_agent_env import KIROCREW_SESSION_AGENT_ENV
 
 if TYPE_CHECKING:
     from kiro_crew.acp.client import AcpClient
@@ -988,6 +989,10 @@ def _apply_session_identity_env(self: AcpClient, env: dict[str, str]) -> None:
         env["KIROCREW_SESSION_KEY"] = self._session_key
     else:
         env.pop("KIROCREW_SESSION_KEY", None)
+    # One session's agent is named per session, on claude's envelope
+    # (``client_claude_session._name_the_session_agent``), never by a process:
+    # a value inherited from the gateway's own parent names another session's.
+    env.pop(KIROCREW_SESSION_AGENT_ENV, None)
 
 
 def _resolve_spawn_agent_argv(self: AcpClient) -> str:

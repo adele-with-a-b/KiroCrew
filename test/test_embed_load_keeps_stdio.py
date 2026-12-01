@@ -353,6 +353,12 @@ _ALLOWED_REDIRECTS: dict[str, tuple[int, str]] = {
         "a detached gateway's descriptors 1 and 2 already point at gateway.log and"
         " follow it across a rename; the null device only once the log cannot be written",
     ),
+    "chat_keeper/keeper.py": (
+        3,
+        "the keeper's own process, for good, once its one ready line is written:"
+        " stdin and stdout leave the launcher's pipes, which carry nothing after it,"
+        " and stderr goes to the keeper's log, so nothing written is discarded",
+    ),
     "connected_computers/desktop_host.py": (
         1,
         "dedicated desktop-host CLI child: stdout is duplicated for JSON-line replies,"

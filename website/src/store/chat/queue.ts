@@ -6,7 +6,7 @@ import type { ChatMessage } from '../../types'
 import type { ChatState } from './state'
 import { messageAuthor, queueEntryAuthor } from '../../api/sharedCrewUi'
 import { quoteBlock } from '../../chat-core/composer/messageQuote'
-import { isUnsafeKey, queueEntryAttachments, queueEntryBanner, queueEntryDecisionStrip, queueEntryKnowledgeEnvelope, queueEntryPastes, queueEntryQuote, queueEntryRelay, queueEntrySendId, safeKey, type QueueEntryAttachments, type SlotQueueItem } from './wire'
+import { isUnsafeKey, queueEntryAttachments, queueEntryBanner, queueEntryDecisionStrip, queueEntryKnowledgeEnvelope, queueEntryPastes, queueEntryQuote, queueEntryRelay, queueEntrySendId, queueEntrySteerRefusal, safeKey, type QueueEntryAttachments, type SlotQueueItem } from './wire'
 import type { PasteBlock } from '../../utils/pasteTokens'
 
 /** A queued row's paste blocks (`queueEntryPastes` put them there): what the
@@ -314,6 +314,23 @@ export const queueReducers = {
     const next = [...ordered, ...remaining]
     queuedIdx.forEach((msgIdx, k) => { msgs[msgIdx] = next[k] })
   },
+  /** Held queued rows a person let go ("Send all held…": the send-held answer or
+   *  the `queue_release` frame) no longer wait for them: drop their `held` mark.
+   *  They stay queued, and the drain sends them in queue order. */
+  releaseHeldQueued(state: ChatState, action: PayloadAction<{ slot: string; queue_ids: readonly string[] }>) {
+    const { slot, queue_ids } = action.payload
+    if (isUnsafeKey(slot) || !Array.isArray(queue_ids)) return
+    const released = new Set(queue_ids)
+    const apply = (msgs: ChatMessage[] | undefined) => {
+      for (const m of msgs ?? []) {
+        if (m.role !== 'queued' || m.meta?.held !== true || !released.has(m.meta?.queueId as string)) continue
+        const { held: _h, ...rest } = m.meta
+        m.meta = rest
+      }
+    }
+    if (slot === state.activeSlot) apply(state.messages)
+    apply(state.slotMessages[safeKey(slot)])
+  },
   /** Add a queued message (from backend queue_push WS event). */
   appendQueuedMessage: {
     reducer(state: ChatState, action: PayloadAction<{ slot: string; content: string; ts: string; queueId: string; meta?: unknown }>) {
@@ -330,7 +347,7 @@ export const queueReducers = {
       // `durable: false` too: the card's "won't survive a restart" label, and
       // `written`, so a requeued send whose row is written offers only Send now.
       const tags = (meta ?? {}) as Record<string, unknown>
-      appendCorrelatedQueue(msgs, { role: 'queued', content, cls: 'msg msg-queued', ts, meta: { queueId, ...(typeof tags.kind === 'string' && tags.kind ? { kind: tags.kind } : {}), ...(typeof tags.appLabel === 'string' && tags.appLabel ? { appLabel: tags.appLabel } : {}), ...(tags.requeuedSteer === true ? { requeuedSteer: true } : {}), ...(tags.automationSteer === true ? { automationSteer: true } : {}), ...(tags.durable === false ? { durable: false } : {}), ...(tags.written === true ? { written: true } : {}), ...queueEntryAttachments(meta), ...queueEntryQuote(meta), ...queueEntryBanner(meta), ...queueEntrySendId(meta), ...queueEntryKnowledgeEnvelope(meta), ...queueEntryAuthor(meta), ...queueEntryPastes(content, queueEntrySendId(meta).sendId) } })
+      appendCorrelatedQueue(msgs, { role: 'queued', content, cls: 'msg msg-queued', ts, meta: { queueId, ...(typeof tags.kind === 'string' && tags.kind ? { kind: tags.kind } : {}), ...(typeof tags.appLabel === 'string' && tags.appLabel ? { appLabel: tags.appLabel } : {}), ...(tags.requeuedSteer === true ? { requeuedSteer: true } : {}), ...(tags.automationSteer === true ? { automationSteer: true } : {}), ...(tags.durable === false ? { durable: false } : {}), ...(tags.written === true ? { written: true } : {}), ...queueEntryAttachments(meta), ...queueEntryQuote(meta), ...queueEntryBanner(meta), ...queueEntrySteerRefusal(meta), ...queueEntrySendId(meta), ...queueEntryKnowledgeEnvelope(meta), ...queueEntryAuthor(meta), ...queueEntryPastes(content, queueEntrySendId(meta).sendId) } })
     },
     prepare(payload: { slot: string; content: string; ts: string; queue_id?: string; meta?: unknown }) {
       return { payload: { ...payload, queueId: payload.queue_id || crypto.randomUUID() } }

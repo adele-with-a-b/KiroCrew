@@ -8,7 +8,8 @@ import { OverlayPortal } from '../overlayRoot'
 import FilePathMenu, { useCanReveal, useRevealFailure } from '../FilePathMenu'
 import { i18nT } from '../../i18n/t'
 import { InsideLinkCtx, PathActionCtx, PathProbeCtx, SessionActionCtx, SidebarFolderCtx } from './contexts'
-import { activatePath, basenameOf, usePathResolution } from './pathReferences'
+import { activatePath, basenameOf, openInPanel, usePathResolution } from './pathReferences'
+import { fileLinksOpenOutside, outsideRoute } from './fileLinkOutside'
 import { folderSegmentsOf, resolveFolderChip, useSessionChip } from './linkTargets'
 import { ClosedSessionNotice } from './ClosedSessionNotice'
 import { SESSION_REF_TRAILING } from './treeTransforms'
@@ -88,8 +89,16 @@ function codeTextOf(node: React.ReactNode): string | null {
  *  class adds its own (`CHIP_ACTIONABLE` below, or the plain code look of
  *  `CopyableCode`). One constant carried both for a long time, which dressed
  *  every copy chip as a link: readers clicked expecting navigation and got a
- *  silent clipboard write. */
-const CHIP_BASE = 'bg-bg-elevated px-1.5 py-0.5 rounded text-sm font-mono'
+ *  silent clipboard write.
+ *
+ *  The fill reads `--inline-code-bg` first, so a theme pack can set it (and
+ *  `--inline-code-fg`, the plain chip's colour) as custom properties on `body`
+ *  in its overrides.css; unset, the stock look is unchanged. */
+const CHIP_BASE = 'bg-[var(--inline-code-bg,var(--bg-elevated))] px-1.5 py-0.5 rounded text-sm font-mono'
+
+/** A chip that only copies: plain code, in the pack's inline-code colour when it
+ *  sets one, else the surrounding text's. */
+const CHIP_PLAIN = `${CHIP_BASE} text-[color:var(--inline-code-fg,currentColor)]`
 
 /** The look of a chip whose click NAVIGATES or OPENS something — a confirmed
  *  path, a session, an autolinked work item: the accent colour and the hover
@@ -593,7 +602,7 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
     // raw child, an image), or there is no visible text at all (an image-only
     // span, where a button would write '' — clearing the clipboard — and then
     // confirm it). Stay an inert, selectable code span.
-    if (visibleText === null || raw === '') return keep(<code className={CHIP_BASE} {...safeProps}>{reserve}{children}</code>)
+    if (visibleText === null || raw === '') return keep(<code className={CHIP_PLAIN} {...safeProps}>{reserve}{children}</code>)
     // A path-shaped span (a separator plus an extension or a root) waits for its
     // probe's answer, held or in flight; no `chat-<n>-<ts>` key or short name is
     // path-shaped, so theirs never waits.
@@ -665,7 +674,7 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
     // to it, and becomes the path chip below if it names a file or directory.
     // Until then it is a copy chip, and its click copies.
     const onIntent = !probeEnabled && pathResolution.shaped ? () => setAsked(true) : undefined
-    return keep(<CopyableCode className={CHIP_BASE} safeProps={safeProps} text={codeStr} onIntent={onIntent}>{reserve}{children}</CopyableCode>)
+    return keep(<CopyableCode className={CHIP_PLAIN} safeProps={safeProps} text={codeStr} onIntent={onIntent}>{reserve}{children}</CopyableCode>)
   }
   const isDir = pathResolution.kind === 'dir'
   const { path, splitPath, kind, line: targetLine, endLine: targetEndLine } = pathResolution
@@ -693,8 +702,23 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
     // Where no reveal can land, Shift+click copies the path, as the hint says,
     // rather than asking the gateway for a file manager it cannot show.
     if (e.shiftKey && !canReveal) { shiftCopy.press(e.currentTarget); return }
-    activatePath(path, kind, e.shiftKey, actions, reveal.onError, targetLine, targetEndLine)
+    // A notice from an earlier click goes, so one click shows one result.
+    reveal.clear()
+    activatePath(path, kind, e.shiftKey, actions, reveal.onError, targetLine, targetEndLine, e.altKey)
   }
+  // A file the default app can open says so, and names the other action
+  // (Alt/Option+click) and, for a copy, that edits do not save back.
+  const route = !isDir && targetLine == null && actions.onFileOpen ? outsideRoute(path, actions.slot) : null
+  const outsideHint = route
+    ? [
+        i18nT(fileLinksOpenOutside()
+          ? 'components.markdownRenderer.alt_click_opens_side_panel'
+          : 'components.markdownRenderer.alt_click_opens_default_app'),
+        ...(route === 'page-copy' || route === 'file-copy'
+          ? [i18nT('components.markdownRenderer.opens_a_copy_edits_do_not_save_back')]
+          : []),
+      ].map(s => `\n${s}`).join('')
+    : ''
   // Right-click opens the shared file-path menu (Open in default app / reveal /
   // copy path), additive to the existing click/shift-click activation. The
   // native items self-gate on the shared reveal gate; the in-app items ("Open in
@@ -704,8 +728,9 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
   // `kind` is threaded through so a directory chip hides "Open with default
   // app" — the reveal endpoint 400s an `open` on a directory, which would land
   // the user on an error for a click they cannot fix.
+  // The row says "Open in side panel", so it opens there whatever a click does.
   const openFileFromMenu = actions.onFileOpen
-    ? () => activatePath(path, kind, false, actions, reveal.onError, targetLine, targetEndLine)
+    ? () => openInPanel(path, actions, reveal.onError, targetLine, targetEndLine)
     : undefined
   return (
     <>
@@ -746,7 +771,7 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
         // instead; this title is also the target disclosure above.
         title={pathCopy.copied || shiftCopy.copied
           ? i18nT('components.markdownRenderer.copied')
-          : `${raw}\n${revealHint}\n${i18nT('components.markdownRenderer.ctrl_click_to_copy')}`}
+          : `${raw}\n${revealHint}${outsideHint}\n${i18nT('components.markdownRenderer.ctrl_click_to_copy')}`}
       >
         <Glyph size={CHIP_GLYPH_SIZE} aria-hidden="true" className={`${CHIP_GLYPH_GEOMETRY} opacity-70`} />
         {targetLine != null && raw.length > splitPath.length

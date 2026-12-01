@@ -441,6 +441,13 @@ each replaced field with its old and new value (a WARNING line ending in
 | `contributes.sessionControls[].label` | string | | Accessible name, and the chip's tooltip |
 | `contributes.sessionControls[].icon` | string | | Icon name. Only `Shield`, `Bot`, `Search`, `Tag`, `Users`, `Zap`, `Star`, `Package`, `Cat`, `AudioLines` and `Mic` are rendered; any other name falls back to `Package`. Use `AudioLines` for a control that starts a voice conversation and `Mic` only for voice input: the composer's own dictation button already draws `Mic`, so a conversation chip with that glyph reads as a second dictation button |
 | `contributes.sessionControls[].statusPath` | string | | Optional backend route reporting per-session chip state (see below) |
+| `contributes.sessionControls[].width` | integer | | Optional popover width in CSS px on a desktop window, from 340 (the default) to 396; any other value (`0` and `null` included) is refused at install. A window under 768 px wide keeps 340 |
+| `contributes.sessionControls[].dock` | boolean | `false` | Optional (level 27). `true` opens the box in the composer dock, between the chat and the message box and as wide as the message box, instead of as a popover on the chip; `width` does not apply. It docks on a wide screen; a phone keeps the popover. Anything but `true` or `false` is refused at install (see below) |
+| `contributes.sessionControls[].stayOpen` | boolean | `false` | Optional (level 27), with `dock: true` only; without it the install is refused. A press outside the docked box leaves it open, so the chat above can be read, scrolled and clicked; on a phone the popover closes on an outside press as before (see below) |
+| `contributes.statusItems[].id` | string | | Item id, kebab-case; addressed as `<appName>:<id>` |
+| `contributes.statusItems[].label` | string | | Accessible name and the detail card's row heading, at most 40 characters, with no control, format or separator character (the zero-width joiners are allowed); never drawn on the pill |
+| `contributes.statusItems[].icon` | string | | Icon name from the app icon set listed under `contributes.panelTabs`; any other name draws the generic panel glyph |
+| `contributes.statusItems[].statusPath` | string | | Required backend route answering `{text, tone, tooltip}` (see below) |
 
 ### `ui.loading` — Loading Placeholder Shape
 
@@ -845,7 +852,8 @@ makes the user leave the conversation to configure it.
         "entryPoint": "dist/session-control.mjs",
         "label": "Environment",
         "icon": "Tag",
-        "statusPath": "session-status"
+        "statusPath": "session-status",
+        "width": 396
       }
     ]
   }
@@ -871,6 +879,209 @@ import map `ui.pages` uses, so React stays a single instance.
 The control is remounted when the session changes, so per-chat state cannot leak
 across a switch, and a control that throws renders an inline notice instead of
 disturbing the chat.
+
+**Width.** The popover is 340 px wide unless the control asks for more with
+`width`, at most 396: the composer's box at the narrowest desktop window (768 px
+wide), so the popover anchored on its chip stays over the composer.
+A phone-width window (under 768 px) always draws 340, and any window draws no
+wider than itself less 16 px.
+
+**`dock` and `stayOpen` — a box above the message box that stays open.** A
+popover closes on any press outside it, and Kiro Crew unmounts it. For a box the
+person keeps open while reading the chat (an inbox, a checklist, a running
+log), declare both:
+
+```json
+{ "id": "inbox", "entryPoint": "dist/inbox.mjs", "label": "Inbox", "icon": "Tag",
+  "dock": true, "stayOpen": true }
+```
+
+- **Where.** The box docks on a wide screen; a phone keeps the popover. In the
+  dashboard's wide form, `dock: true` draws the box in the composer dock, between the chat and
+  the message box, under Kiro Crew's own progress bars and above your queued
+  messages, Crew's question and approval cards and the message box itself. It
+  never covers them, and it never covers the chat: the chat's bottom padding
+  grows with the box, so the newest reply scrolls into view above it.
+- **Size.** As wide as the message box (the chat column, at most 900 px; `width`
+  does not apply), and at most 40% of the window's height or 560 px, whichever is
+  less. Crew's bars and the queued messages above and below it share half the
+  window with it, and the box is the one that gives way: on a short window it is
+  shorter, never scrolled out of view. Your module scrolls inside it; give it
+  something focusable, or keep it short, so a keyboard can reach all of it.
+- **Header.** Crew draws a header over your module: your app's name, the
+  control's label and a close button. Do not draw a second title or close button.
+- **One per chat.** Only one session control box is open in a chat at a time.
+  Opening another one, yours or another app's, closes it, as a click on another
+  chip always has, even a box that stays open, and with no prompt: whatever the
+  person typed in it goes with it unless your module keeps it (a module-level
+  `Map` keyed by chat, as above).
+- **Closing.** The chip, the header's close button, your `onClose`, the key that
+  opened it (`keys`; a box opened another way stays open on a key, which hands it
+  the key's `arg`, and a `keepOpen` key never closes it), and Escape while focus
+  is inside the box. A docked box
+  without `stayOpen` also closes on any press outside it and on any Escape, as a
+  popover does. Switching to another chat closes it.
+- **One Escape, one owner.** An Escape is used once. Without `stayOpen`, the box
+  owns Escape while it is open, as a popover does: an Escape in the message box
+  closes the box and does not also stop a running reply or discard a dictation.
+  With `stayOpen`, the box owns Escape only while focus is inside it: there it
+  closes the box and nothing else; in the message box it is the message box's
+  (stop the reply, discard the dictation) and the box stays. An Escape your
+  module takes itself (`preventDefault`) leaves the box open.
+- **Keyboard and screen readers.** Nothing traps focus. The box is a region named
+  `<label> — <app>` in the page's tab order between the chat and the message box,
+  and the chip carries `aria-expanded` (every chip does, docked or not). Closing
+  it from inside, its key included, hands focus back to its chip.
+- **Narrow windows.** Below the width where the dashboard switches to its phone
+  form (the same switch the rest of the page uses), `dock` and `stayOpen` do not
+  apply: the control is the ordinary popover on its chip, and it closes on a press
+  outside it as any popover does. There is no field to choose otherwise; one
+  `app.json` serves both sizes. A window resized, or a phone rotated, across that
+  width while the box is open moves the box between the two forms without
+  remounting your module, so its state, its fields and its focus are kept, and
+  the dock gives back its height.
+- **Refused at install.** A value that is not `true` or `false`, and `stayOpen`
+  without `dock: true`: a popover that stayed open would float over the reply
+  being read.
+
+Needs `APP_SDK_LEVEL >= 27`; an older host ignores both and opens a popover that
+closes on an outside press, so say so in your box when `APP_SDK_LEVEL` is lower.
+See [`examples/docked-control-app`](examples/docked-control-app/).
+
+**Opened by the app, with a payload.** The app's own link-preview card
+(`link.card.openSessionControl`, under
+[`contributes.linkPreviews`](#contributeslinkpreviews--hover-cards-for-links))
+and its status rows and go (`target.sessionControl`, under
+[`contributes.statusItems`](#contributesstatusitems--a-readout-in-the-top-bar))
+can open the control in a chat and hand it a JSON payload. The control reads it
+with the SDK's `useSessionControlRequest()`: `{ seq, payload, via }` for the latest
+open, where `via` is `'link'` or `'status'` (or `'key'` and `'control'`, below) and `seq` grows with each open, so the
+same payload twice still reads as new; `null` when the person opened the chip by
+hand. It lasts until the popover closes, and a request sent before the module
+loaded is still there when it mounts. An open while the popover is already open
+keeps it mounted (no remount, no lost draft) and only hands over the new payload.
+A press on a label a link-preview card answers (a `textPatterns` match) does not
+close the popover at once: it waits 3 seconds, and longer while the button is
+still down or that click's card may still open it (its frame is still loading, or
+its allowance is unspent), and closes soon after, only if no open came in. A press back in the popover ends the wait,
+and any other press outside it, a link included, closes it at once. Needs
+`APP_SDK_LEVEL >= 22`.
+
+**Scrolling its chat to a reply.** The control can scroll the chat it is open in
+to one of its messages, with the Back pill a card's `jumpTo` gives, and stay open:
+the SDK's `useSessionControlJump()`, in the
+[API reference](api-reference.md#session-control-jump). Needs `APP_SDK_LEVEL >= 24`.
+
+**Opening its box in another chat.** On a click in its box, the control can send
+the person to another chat and open its own box there with a payload, as a status
+row does; that box reads it with `via: 'control'`, and `useStatusGoBack()` is the
+way back. No manifest field: the SDK's `useSessionControlGo()`, in the
+[API reference](api-reference.md#session-control-go). Needs `APP_SDK_LEVEL >= 28`.
+
+**`composerInsert` — putting text in the message box.** A docked control may put text in its chat's message box, for an Inbox whose rows answer a question, say. Declare it on the control, with `dock`:
+
+```json
+{ "id": "inbox", "entryPoint": "dist/inbox.mjs", "label": "Inbox", "icon": "Tag",
+  "dock": true, "stayOpen": true, "composerInsert": true }
+```
+
+The box calls the SDK's `useInsertIntoComposer()` (in the [API reference](api-reference.md#insert-into-composer)) and gets `insertIntoComposer(text)`, or `null` while the control has no approved `composerInsert`:
+
+- **Where it goes.** At the caret the person left in the message box, or at the end when they placed none; after a selection, which stays. What they typed stays. When the text before that point is not empty and does not end in a space or a newline, Kiro Crew puts one space first. Your text's own trailing space stays, except before a space or newline already there, so there is never a double space. A caret inside something of the person's that resolves (a mention, a `$skill`, a command, a path, a pasted chip, a marker), or at its first character, moves to its end: your text never splits or sticks to it.
+- **Then.** Focus moves to the message box, with the caret after your text. Nothing is sent: the person reads it, edits it and sends it. Two calls in a row both land, the second after the first.
+- **Only just after the person acts.** A call is taken within **5 seconds** of the person's last act on this control: opening the box with its chip or its [key](#contributessessioncontrols--a-per-chat-control-in-the-composer), pressing that key again (a request with `via: 'key'`), or a key press or click inside the box. The newest act restarts the 5 seconds. Only real events count; an event your module dispatches does not. The box opening is no act by itself: a box your app opens (a card's `openSessionControl`, a status go, `useSessionControlGo`), one Kiro Crew opens again on its own, and one whose module is still loading or suspended when the 5 seconds end wait for the person's next key or click in it. Closing the box ends its 5 seconds. Later, the call answers `no_gesture`, so a timer in a box nobody touched writes nothing into a draft being typed. A key handler in the box works as a click does.
+- **The answer.** `{ ok: true }`, or `{ ok: false, code }`. Your text is judged on its own first, and a text refused on its own gets the same code whatever the message box holds: `not_allowed` (not a string, or blank once cleaned), `too_large` (over 32,000 characters), `not_literal` (read as more than text, by the same rule as a [composer action](#contributescomposeractions--buttons-that-put-text-in-the-composer)). Then: `no_gesture` (no act in the last 5 seconds), `not_allowed` (the box is drawn as a popover on a narrow window, or the owner withdrew the grant while it was open), `stale` (the box is closed, its chat is no longer on screen, or the message box takes no text now: another tab holds its typing lock, the prompt optimizer is rewriting it, it is in terminal-command mode, or it is disabled), `not_literal` (the text would join the characters next to the caret into something that resolves: a `$` before a word, a `/` before a file name). Nothing is put in when the answer is a refusal. Text is cleaned the way a composer action's is.
+- **What the answer can tell your app.** Nothing of the message box is handed to the app: not the draft, not the caret or the selection, not a send, and no call reads the box. For text that passes the rules on its own, the answer does say one thing about the box at that moment: `stale`, that it could not take text then; `not_literal`, that the characters next to the caret would have joined your text into something that resolves. That is at most one bit about the draft per call, and only while the person acts. This is the security line of the seam: an app that needs the person's words asks for them in its own box.
+- **Approval.** `composerInsert` is part of what the owner approves for the app, per control. An update that adds it waits on the app's page until the owner approves it, as a new composer action does; until then `useInsertIntoComposer()` is `null`.
+- **Refused at install.** A value that is not `true` or `false`, and `composerInsert` without `dock: true`.
+
+Needs `APP_SDK_LEVEL >= 29`; an older host ignores the field and has no `useInsertIntoComposer`, so feature-detect it by name. A signed app is the exception: that host signs the control without the field, so a signature over `composerInsert: true` fails there, and where signatures are required the install is refused ([admission metadata](#admission-metadata)); set `minKiroCrewVersion` so the refusal names the floor.
+
+**`keys` — a key that opens the box.** A control can declare up to **4** keys,
+each opening its box in the chat on screen with its own `arg`:
+
+```json
+"keys": [
+  { "id": "questions", "label": "Open Questions", "default": "Alt+Shift+Q", "arg": { "view": "questions" } },
+  { "id": "references", "label": "Open References", "default": "Alt+Shift+L", "arg": { "view": "references" } }
+]
+```
+
+| Field | Rule |
+|-------|------|
+| `id` | kebab-case, unique within the control |
+| `label` | required; Settings shows it as `<app> · <label>` |
+| `default` | optional. `Mod`, `Ctrl`, `Alt`, `Shift`, each at most once, joined by `+`, then one key: a letter, a digit, US punctuation (`` , . / \ [ ] ` - = ; ' ``), `Enter` or an arrow (`ArrowUp` …). It must hold `Mod`, `Ctrl` or `Alt`. `Mod` is ⌘ on a Mac and Ctrl elsewhere. With none, the key is unbound until the person records one |
+| `arg` | optional, any JSON value of at most 4 KB serialized; it is the request's `payload` |
+| `keepOpen` | optional boolean, default `false` (level 30). `true`: a press while the box is open hands it the `arg` again, as a new request, and never closes it (see below). Anything but `true` or `false` refuses the install |
+
+A key that breaks a rule refuses the install with the reason. The person changes
+or clears each key in **Settings → Shortcuts → Apps**, and their choice is kept
+in the browser; the recorder takes only the keys `default` may name. A key acts
+only while the chat's chip is drawn and on screen; elsewhere (a terminal in
+focus, a recorder listening, a modal dialog open, shortcuts turned off, another
+page, AltGr typing) it passes on. A held key opens or closes once, and its
+repeats type nothing. It opens the box with
+`useSessionControlRequest()` reading `via: 'key'`. The same key again closes the
+box; another key of the same control, or a key while the box was opened another
+way, keeps it open and hands over the new `arg`.
+
+**`keepOpen` — a key pressed again and again.** For a key that is an action in
+the box, not a way in and out of it (an Inbox's "Next question"), declare
+`"keepOpen": true`:
+
+```json
+"keys": [
+  { "id": "next", "label": "Next question", "default": "Ctrl+Shift+N", "arg": { "go": "next" }, "keepOpen": true }
+]
+```
+
+- **Box closed.** The key opens it, as any key does.
+- **Box open.** However it was opened (this key, another key, the chip, a card, a
+  status row), each press hands the box the key's `arg` again as a new request:
+  `useSessionControlRequest()` returns a new object whose `seq` is higher than
+  the last, so the same `arg` twice still reads as two presses. Act on each `seq`
+  you have not handled. The box stays open and mounted; the key never closes it.
+  The chip, the header's close button, `onClose` and Escape still do. Each real
+  press is the person's act for `useInsertIntoComposer`, so a box that declares
+  `composerInsert` may answer it with an insert; a key event your module
+  dispatches does nothing at all.
+- **Held down.** One press: the repeats are taken (nothing is typed) and hand
+  nothing over.
+- Everything else is as for any key: Crew's own keys win, the person changes it
+  in Settings → Shortcuts → Apps, and it passes on where a key is not heard.
+
+Needs `APP_SDK_LEVEL >= 30`. An older host ignores `keepOpen` on an app it does
+not verify, so there the key closes the box it opened on its second press. A
+signed app is refused there instead where signatures are required: that host
+signs the key without the field, so a signature over `keepOpen: true` fails
+([admission metadata](#admission-metadata)); set `minKiroCrewVersion` so the
+refusal names the floor. Feature-detect it by the level: when `APP_SDK_LEVEL` is
+lower, give the box its own button for the action, or say in the box that the
+key must be pressed twice.
+
+**Typing in the message box.** A key is heard while focus is in the chat's
+message box: the person can type a question and press `Ctrl+Shift+N` without
+leaving it. The box takes the key and focus stays in the message box; every key
+that is not a live app key reaches the message box as before. Every key holds
+`Mod`, `Ctrl` or `Alt` (the grammar requires it), so a plain or a Shift-only
+keystroke is never one. `Ctrl+Shift+N` and `Ctrl+Shift+G` are free of Crew's
+own keys on every platform: Crew's `Ctrl` + letter chat jumps (on a Mac) and
+its `Ctrl+G` agent monitor do not answer a chord with Shift. Off a Mac, a
+browser keeps a few chords for itself and never hands them to the page:
+`Ctrl+Shift+N` opens a private window in Chrome and Edge, so there the key works
+only in the desktop app, whose menu leaves that chord to the page;
+`Ctrl+Shift+G` reaches the page. Pick a `default` a browser does not keep, or
+let the person record another in Settings.
+
+**Who keeps a key.** Crew's own keys always win: a `default` that one of them
+holds (a shortcut, a panel toggle, the search key, ⌥ with a letter or a digit,
+find, the message box's ⌘/Ctrl+Enter, and copy, cut, paste, undo, redo and
+select all) is off, and its Settings row names the holder. Between two apps declaring the
+same key, the app installed first keeps it and the other's is off, named the same
+way. Settings refuses to record a key that is in use and names who has it. The
+chip's hover shows its first live key. Needs `APP_SDK_LEVEL >= 25`; an older host
+ignores `keys`.
 
 **Two caps, and the second one drops.** The backend allows at most **2** controls
 per app. The dashboard renders at most **2** across all apps, and controls past
@@ -902,10 +1113,61 @@ before any request rather than sanitized -- so a control with an invalid
 `statusPath` is simply never polled. Polling fails closed: an app that is down is
 not retried, and an unrecognized payload is treated as `none`.
 
-**When the status is re-asked.** Once when the chat opens, again when the user
-closes the control's popover, and again each time a turn in that chat finishes.
-A change the app makes between turns (a cron job, another session) shows on the
-next of those moments, not before: there is no polling interval.
+**`replyChips` — the strings of Crew's reply chips.** The same answer may carry the
+strings Crew shows as its reply chips above the message box for that chat, in
+place of the newest reply's `[OPTIONS:]` line. Crew draws them in its own bar, with
+its own look and click: a click fills the message box, a double-click sends.
+
+```json
+{ "state": "warn", "tooltip": "One question waits", "detail": "Q4a",
+  "replyChips": { "options": ["Q4a agreed", "Q4a no, keep it"], "multi": false } }
+```
+
+- `options`: 1 to 8 strings, each 1 to 80 characters (code points) after control,
+  format, bidi, zero-width and line-separator characters are removed and the ends
+  trimmed. Plain text; a repeat keeps the first. Put the question's label in each
+  string (`Q4a agreed`): the string is exactly what a click puts in the box.
+- `multi`: `true` lets several picks compose, as `[OPTIONS:]` does; absent or
+  `false`, a pick replaces the last, as `[OPTION:]` does.
+- Anything else (`options` not an array, empty, over 8, an entry that is not a
+  string, blank or over 80, `multi` not a boolean) drops the whole list: Crew
+  shows the reply's own chips as if you had sent none. A list is never cut down.
+- While you supply a list it replaces the reply's `[OPTIONS:]` line and stays up
+  through later rows in the chat (a wake, a note, a queued message) and through a
+  running turn (streaming text, tool steps). It hides only while an
+  `ask_question` card waits. To take it away, answer without `replyChips` and call
+  `status-changed` (below) for that chat.
+- Once a chip from your list is sent (a double-click, a quick send, or the box
+  sent with one of your strings in it), Crew hides that list in that chat until
+  you answer a status call made after the send, so one answer is not sent twice. A click
+  that only fills the box hides nothing, and neither does a send that never went
+  out (offline, say). Your next answer shows whatever it says: if the question
+  still waits when the turn ends, answer with the list again.
+- Crew offers a list only from an answer given since the user came into the chat:
+  on a switch back the bar stays empty until you answer again, and a failed
+  status call drops the list. Right after the page loads, before your first
+  answer, the reply's own chips may show.
+- The picks reset when the strings change, so put the question's label in each
+  string and a new question gets fresh picks.
+- When two apps supply a list, only the earliest-installed app's shows; lists are
+  never merged.
+
+Needs `APP_SDK_LEVEL >= 26`; an older host ignores the field.
+
+**When the status is re-asked.** Each time the user switches into the chat, again
+when the user closes the control's popover, and again each time a turn in that
+chat finishes. There is no polling interval. A change the app makes between turns (the person
+answers in the app's own tab, a cron job, another session) shows at once only
+when the app says so: its page calls `useAppStatusRefresh()` from
+`@kirocrew/app-sdk`, or its backend calls
+`POST /api/apps/<app>/status-changed` with its app token, optionally with
+`{"session_key": "dashboard:chat-7"}` to name one chat. Every owner window then
+re-reads that app's status for that chat (or for every chat, with no
+`session_key`). An app can only refresh its own: the token must be the named
+app's, and the dashboard re-reads no other app's routes. Every call is
+delivered, with no dedupe. Needs `APP_SDK_LEVEL >= 21`; an older host answers
+the route `404`. See
+[api-reference.md](api-reference.md#app-status-refresh).
 
 The route base follows how the app serves its backend, and the dashboard derives
 it -- an app declaring `backend.entryPoint` runs its own process and is
@@ -914,6 +1176,106 @@ reverse-proxied at `/apps/<app>/api/`, while one declaring only
 prefixes are built by the host from the app name, so `statusPath` stays the only
 app-authored part of the URL. Declaring the wrong one is not possible: an app
 does not choose.
+
+### `contributes.statusItems` — A Readout in the Top Bar
+
+A status item is a small pill the dashboard draws on the desktop top bar, left of
+the readout capsule, and in the phone chat header after the chat title. It is for
+a value the operator wants in view on every page -- a countdown, a health word --
+not for a control: a tap or hover opens one card saying what each value means, and
+nothing else.
+
+```json
+{
+  "contributes": {
+    "statusItems": [
+      { "id": "disk", "label": "Disk free", "icon": "Database", "statusPath": "status/disk" },
+      { "id": "sync", "label": "Last sync", "icon": "Shield", "statusPath": "status/sync" }
+    ]
+  }
+}
+```
+
+**What the route answers.** The dashboard GETs `statusPath` under the app's own
+route base (the same derivation as a session control's `statusPath`, below: a
+process-backed app at `/apps/<app>/api/`, a hook app at `/api/apps/<app>/`) with no
+query parameters, about once a minute, and reads:
+
+```json
+{ "text": "54 GB", "tone": "ok", "tooltip": "54 GB free on the data volume." }
+```
+
+| Field | Meaning |
+|-------|---------|
+| `text` | Drawn on the pill. Cut to 24 characters after control, format, bidi, zero-width and line-separator characters are removed. An empty or missing `text` hides the pill: that is how an item says there is nothing to show |
+| `tone` | `ok`, `warn`, `danger` or `muted`; the pill tints with the theme's ok, warn or danger colour, or draws plain for `muted`. Any other value draws `muted` |
+| `tooltip` | The explanation line under the item in the card, cut to 200 characters |
+
+The host draws the pill: the icon comes from the fixed app icon set, the colour
+from one of the four tones and the accessible name from `label`. An app cannot put
+its own markup in the bar.
+
+**Places to go.** The same answer may list places the card offers, and one
+primary place the operator's go key (`⌥⇧G` / `Alt+Shift+G` by default,
+rebindable in Settings → Shortcuts) takes them to:
+
+```json
+{
+  "text": "Blick 1h 12m +3",
+  "tone": "danger",
+  "tooltip": "Tap a row to answer it there.",
+  "heading": "Waiting on you · 4",
+  "rows": [
+    { "lead": "1h 12m", "text": "Blick Q3a", "detail": "Ship Blick 0.9 tonight?", "tone": "danger",
+      "target": { "sid": "chat-4", "panelTab": "questions", "arg": { "view": "waiting", "label": "Q4a" } } }
+  ],
+  "go": { "label": "Go to oldest", "target": { "sid": "chat-4", "panelTab": "questions" } }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `heading` | The card's line over the rows, cut to 48 characters |
+| `rows[]` | At most 10, drawn in the order given. `lead` (12) is drawn in the row's `tone` with the item's icon, `text` (48) bold, `detail` (160) under it on one line. A row with neither `text` nor `detail` is skipped |
+| `rows[].target`, `go.target` | `sid`: the chat's session key, as `/chat?sid=` takes it. `panelTab`: optional, a side-panel tab id THIS app declares in `contributes.panelTabs`. `sessionControl`: optional instead, a session control id THIS app declares in `contributes.sessionControls` (level 22); a target naming both keeps `panelTab`. `arg`: what that tab or control is opened with, any JSON value of at most 4 KB serialized. A target with a bad `sid` is dropped (the row is drawn, not clickable); a bad tab or control id opens the chat alone; an oversized `arg` opens the tab or control with none |
+| `go` | `{label, target}`: the button under the rows, and what the go key fires. `label` is cut to 24 characters; empty draws the host's own "Go". The key fires the first item's `go`, in bar order, that offers one |
+
+A tap on a row or the button closes the card and switches to the target's chat,
+behind the same unsaved-draft guard as any "go to chat" button, then opens the
+tab: the tab reads `arg` with `usePanelTabRequest()`, as a tab opened from a link
+preview does. A `sessionControl` target opens that control's popover on its chip
+instead, and the control reads `arg` with `useSessionControlRequest()` (`via` is
+`'status'`). When the chat cannot open it (the control is not drawn there, for
+example past the composer's cap), the chat still opens and the refusal is
+written to the browser console with its reason. The chat the operator left is kept, and the chat header shows a
+"Back to <chat>" chip; `useStatusGoBack()` returns that way back to a tab that
+wants its own button, or `null`. A target chat that is closed is reopened from
+its history; one with no history is not opened, and the operator is told it is
+gone.
+
+**A link that opens the card.** `/chat?sid=<key>&status=<appName>:<id>` opens
+that chat and then the item's card, once the item has something to show (it waits
+at most 15 seconds). It only ever opens the card; a URL never fires a go.
+
+**One control, and two caps.** Every app's items share ONE button, so the bar
+gains one control however many apps declare items; the card lists them all, a
+section per app. The backend allows at most **2** items per app. The dashboard
+draws at most **4** across all apps, in `<appName>:<id>` byte order, counting only
+items with something to show, and drops the rest.
+
+**Failure.** An unreachable app list draws no pills. An item whose route fails is
+drawn muted with `?`, and its row in the card says the read failed, with the
+error; it never keeps showing the last good value. A failed route is not retried
+until the next poll, but returning to the tab re-reads any value older than a
+minute.
+
+**A change between polls.** When the app changes what the route answers (the
+person answers in the app's own tab, a cron job), it can have the pill re-read at
+once instead of at the next poll: its page calls `useAppStatusRefresh()` from
+`@kirocrew/app-sdk`, or its backend calls `POST /api/apps/<app>/status-changed`
+with its app token. Every owner window then re-reads all of that app's items
+(and its session-control chips). Needs `APP_SDK_LEVEL >= 21`. See
+[api-reference.md](api-reference.md#app-status-refresh).
 
 ### `contributes.fileMenuItems` — Rows in File / Tree / Folder Menus
 
@@ -1122,7 +1484,7 @@ icon; an unrecognised or absent name renders a generic panel glyph.
 
 `Activity`, `AudioLines`, `Bell`, `BookOpen`, `Bot`, `Boxes`, `Bug`, `Cloud`, `Code`,
 `Database`, `FileText`, `Files`, `Folder`, `FolderTree`, `GitBranch`, `Globe`,
-`Inbox`, `Layers`, `Link`, `ListTodo`, `Mic`, `MessageSquare`, `Package`, `PanelRight`,
+`Inbox`, `Key`, `Layers`, `Link`, `ListTodo`, `Mic`, `MessageSquare`, `Package`, `PanelRight`,
 `Pin`, `Search`, `Settings`, `Shield`, `Sparkles`, `Star`, `Table`, `Tag`,
 `Terminal`, `Users`, `Wrench`, `Zap`
 
@@ -1153,16 +1515,21 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 |-------|------|-------------|
 | `id` | string | Storage-safe slug, unique within the app |
 | `entry` | string | ESM module, relative to `ui/` (same base as `ui.entry`) |
-| `hosts` | string[] | At least one hostname, with no upper limit; a leading dot means the domain and every subdomain. Only `https:` links match. Stored lowercased, in IDNA (punycode) form and without a trailing dot. A public suffix (`co.uk`, `.github.io`) or a bare TLD (`com`) is refused |
+| `hosts` | string[] | Hostnames with no upper limit, at least one unless `textPatterns` is set (a text-only provider lists none); a leading dot means the domain and every subdomain. Only `https:` links match. Stored lowercased, in IDNA (punycode) form and without a trailing dot. A public suffix (`co.uk`, `.github.io`) or a bare TLD (`com`) is refused |
 | `textPatterns` | object[] | Optional. Plain text in chat messages that also opens a card; see below |
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
+| `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
+| `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
 
-**Approval.** The hosts, the text patterns (id, flags and source) and `fullUrl` are
-part of what the owner approves for the app, like `permissions.api`. An update that
-adds a host, changes a pattern or turns `fullUrl` on waits on the app's page until
+**Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
+`sessionKey` and `answering` are part of what the owner approves for the app, like
+`permissions.api`. An update that adds a host, changes a pattern or turns `fullUrl`,
+`sessionKey` or `answering` on waits on the app's page until
 the owner approves it, and
 until then the app previews only what was approved before. An update that only
-removes entries needs nothing. When no host and no pattern is approved, the
+removes entries needs nothing. A `sessionKey` approved before cards learned the
+message and gained `openPanelTab` / `jumpTo` covered only the chat, so it waits for
+the owner's approval once more. When no host and no pattern is approved, the
 provider is off: no frame is made, and a live frame's capability stops renewing and
 its fetches are refused.
 
@@ -1181,7 +1548,9 @@ network on the gateway only, images from any `https:` host, no workers, frames,
 objects, forms or `<base>`), and it sends no referrer. A frame that navigates itself
 away is removed. The frame imports `entry` and calls
 `activate(ctx)` once. The dashboard sends it only the hovered URL or text, the
-anchor's rect, the theme and the modifier keys, over `postMessage`, and it
+anchor's rect, the theme, the modifier keys and how the card was asked for (and,
+with an approved `sessionKey`, the chat's session key and the message), over
+`postMessage`, and it
 positions and sizes the frame itself.
 
 ```ts
@@ -1196,8 +1565,21 @@ export function activate(ctx: {
   setRegions(rects: { left: number; top: number; width: number; height: number }[]): void
 }): {
   // A link: `url`. A `textPatterns` match: `text`. `rect` is where it is on screen.
+  // `sessionKey` and `message`: the chat and the message the link or text is in,
+  // only with an approved `sessionKey`, and only in the dashboard's own chats
+  // (absent in another gateway's rows). `message.id` is the message's id; an
+  // older message has only `ts`.
   show(link: {
-    url?: string; text?: string; theme: 'dark' | 'light'
+    url?: string; text?: string; sessionKey?: string; theme: 'dark' | 'light'
+    message?: { ts: string; id?: string }
+    // 'hover': the hover delay ran out; 'click': a mouse click on a text span;
+    // 'tap': a touch tap on a text span; 'step': this card's own `card.step`
+    // moved it here (level 31).
+    trigger?: 'hover' | 'click' | 'tap' | 'step'
+    // Card mode: which side of the link the dashboard put the card on, from the
+    // card's size at the time of the show; `placement` below says when the card's
+    // own size moves it to the other side. Absent in overlay mode.
+    placement?: 'above' | 'below'
     rect: { left: number; top: number; width: number; height: number }
     modifiers?: { alt: boolean; shift: boolean; ctrl: boolean; meta: boolean }
     // Card mode: the controls for THIS show's card, placed next to its link.
@@ -1208,11 +1590,52 @@ export function activate(ctx: {
       pin(pinned: boolean): void          // a pinned card stays on leave and chat scroll
       dragBy(dx: number, dy: number): void
       dock(edge: 'left' | 'right' | null): void
+      // Open this app's own side-panel tab (a `contributes.panelTabs[].id`) in
+      // the chat this show came from, handing it `payload` (JSON). Resolves with
+      // the dashboard's answer (level 22; an older dashboard returns nothing).
+      openPanelTab(tab: string, payload?: unknown): Promise<OpenResult>
+      // Open this app's own session control (a `contributes.sessionControls[].id`)
+      // on its chip under that chat's message box, handing it `payload` (JSON).
+      openSessionControl(control: string, payload?: unknown): Promise<OpenResult>
+      // Scroll the chat this show came from to one of its messages and light it
+      // (an approved `sessionKey` only); a Back pill returns to where it was.
+      jumpTo(message: { ts: string; id?: string }): void
+      // Move this PINNED card to another of this provider's labels in the same
+      // chat: the span whose whole text is `text` in `message`. The chat brings it
+      // into view and the card is shown again beside it (`trigger: 'step'`);
+      // `line` is said by the chat's live region (level 31).
+      step(to: { message: { ts: string; id?: string }; text: string; line?: string }): Promise<StepResult>
+      // The answering mode, for a provider approved for `answering` (level 32).
+      // Crew draws the answer line and sends; the card only hands text over.
+      answering: {
+        enter(setup: AnsweringSetup): Promise<AnsweringResult>   // a click or key in this PINNED card
+        update(setup: Partial<Omit<AnsweringSetup, 'keys'>>): Promise<AnsweringResult>
+        hand(h: { text: string; count: number; rev?: number }): Promise<AnsweringResult>
+        leave(): void
+      }
     }
   }): void
+  // The answering mode's events: what the person did in Crew's line, and why it ended.
+  answering?(event:
+    | { kind: 'draft' | 'kept'; text: string; rev: number }
+    | { kind: 'key'; key: string }
+    | { kind: 'button'; id: string }
+    | { kind: 'ended'; why: 'sent' | 'escaped' | 'left' | 'chat' | 'closed' }): void
+  // AnsweringSetup = { place?: string; hint?: string; keys?: { key: string; label?: string }[];
+  //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
+  //   question?: string }   // your own key for the question the card is at (level 34)
+  // AnsweringResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
+  //   'not_approved' | 'not_on_screen' | 'not_granted' | 'busy' | 'not_on' | 'not_literal' |
+  //   'too_large' | 'bad_count' | 'stale' | 'not_json' | 'no_answer' }
+  // OpenResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' |
+  //   'not_approved' | 'not_on_screen' | 'not_declared' | 'too_large' | 'not_json' | 'no_answer' }
+  // StepResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
+  //   'not_approved' | 'not_on_screen' | 'not_found' | 'load_failed' | 'replaced' | 'no_answer' }
   leave(): void              // the pointer left the link; the card may hold itself open
-  hide(reason: string): void // 'scroll' | 'escape' | 'blur' | 'other-provider' | 'disabled'
+  hide(reason: string): void // 'scroll' | 'escape' | 'blur' | 'click' | 'other-provider' | 'disabled'
   theme?(theme: 'dark' | 'light'): void
+  // Card mode: the latest show's card now sits on this side of its link.
+  placement?(side: 'above' | 'below'): void
   dispose?(): void           // the app was disabled
 }
 ```
@@ -1222,7 +1645,14 @@ Two ways to draw:
 - **Card mode** (the default). The module renders its card into the frame's
   `document.body`, reports the size with `link.card.resize`, and shows it with
   `link.card.open`. The dashboard places the frame below the link (above when there is
-  no room) and keeps it on screen. `card.pin(true)` keeps the card when the
+  no room) and keeps it on screen, clear of the chat's header, its message box and
+  what Kiro Crew stacks on the message box (queued messages, question and approval
+  cards, the jump-to-bottom pill).
+  When neither side of the link has room for the height you asked for, the frame is
+  shorter than that: let the card's body scroll (`overflow-y: auto` under a
+  `max-height: 100vh` card) rather than assume the frame is as tall as `resize`
+  asked, and keep reporting the height the content wants, so the card grows back
+  when there is room. `card.pin(true)` keeps the card when the
   pointer leaves or the chat scrolls; the next hover then gets a fresh frame, and
   at most 8 cards stay pinned. `card.dragBy` moves it (use `screenX`/`screenY`
   deltas: the frame moves under the pointer) and `card.dock` sticks it to an edge.
@@ -1230,8 +1660,16 @@ Two ways to draw:
   elsewhere never closes a card that is already open, even when it moves the
   hovered link (a streaming reply pulling the chat along): the card stays where
   it is, and the module gets `leave` on the first pointer move outside the card
-  and the link. A scroll that moves the link while its show is still in the
-  hover delay cancels that show.
+  and the link. A scroll that moves the link before a hover's card is open (its
+  show still in the hover delay, or its frame still loading) cancels that show;
+  a show a click or tap made is not cancelled while its card is on its way: in
+  card mode, and for up to 10 s from the click (the frame's ready timeout). Its
+  card then opens beside the link where the link is now (the module's `show`
+  `rect` is that place when the frame was still loading). A click kept so ends
+  as the scroll would end it when the scroll takes the link out of view. Only a
+  card-mode click is kept: an overlay is told `hide('scroll')` as before, and a
+  click whose card is not open by the 10 s ends on the next scroll that moves
+  the link.
 - **Overlay mode**, for a provider that keeps windows of its own (pinned cards, a
   dock, a settings dialog). Its first `ctx.setRegions` makes the frame cover the
   viewport, clipped to the rects it reports; outside them the page stays
@@ -1244,6 +1682,172 @@ Every `show` starts a new invocation, and its `link.card` is bound to it. Keep t
 example from a slow fetch that finished after the user moved to another link, is
 dropped. A message over 8 KB, or
 past a burst of 120 messages refilled at 60 a second, is dropped unread.
+
+**Reaching into the chat.** Four card calls act outside the frame, and only on the
+chat the show came from, while that chat is the one on screen and the card is
+showing (in card mode, for the latest show only), and only for an app the owner
+approved for `sessionKey`. Each also needs the person's own click in the card a
+moment before: the dashboard has a live user activation and its focus is in the
+card's frame. So call them from a button's click handler. A call on hover, or with
+no click in the card, is dropped, and so is one made from a key the dashboard
+passes to the card (focus is then not in the frame).
+
+One exception, for the two opens only: a show whose `trigger` is `'click'` or
+`'tap'` was the person's own click or tap on the link, so that show may open ONE
+target (a tab or the session control, never both) with no click in the card.
+Call `card.open()` first (the card must be showing), then `card.openPanelTab` or
+`card.openSessionControl`, within 3 seconds of the show: before any slow read,
+since the 3 seconds count from the show. The first open of either kind that
+reaches the dashboard uses the allowance up whether it opens anything or not;
+so do `leave`, `hide`, pinning the card and the next show.
+A hover show has no allowance, and `jumpTo`, `step` and links in the card always
+need a click (or a key) in the card. The one other press that counts, for `jumpTo`
+and `step` only, is the one Crew tells the card about while its answering mode is
+on (level 33, below):
+
+- `card.openPanelTab(tab, payload)` opens `tab`, one of this app's own
+  `contributes.panelTabs`, in that chat's side panel. Another app's tab, or a tab the
+  app does not declare, is refused. It needs `sessionKey` because a tab body is told
+  its chat: opening one from a card says which chat the card's text was in. The tab
+  reads the payload with the SDK's `usePanelTabRequest()`: `{ seq, payload }` for
+  the latest open (`seq` grows with each one, so the same payload twice still reads
+  as new), until the tab is closed; `null` before any or outside a side-panel tab.
+  A payload that is not JSON is dropped.
+- `card.openSessionControl(control, payload)` opens `control`, one of this app's
+  own `contributes.sessionControls`, on its chip under that chat's message box,
+  and the control reads the payload with `useSessionControlRequest()` (`via` is
+  `'link'`); see [`contributes.sessionControls`](#contributessessioncontrols--a-per-chat-control-in-the-composer).
+  Another app's control, one the app does not declare, or one the composer does
+  not draw in that chat is refused. Asking again while the popover is open keeps
+  it open and hands it the new payload. The payload is at most 4 KB as JSON, the
+  same cap as a status target's `arg`; a larger one is refused `too_large` before
+  it is sent, so the click's allowance is kept for a smaller open.
+- Both opens resolve with what the dashboard did: `{ ok: true }`, or `{ ok: false,
+  reason }`, where `reason` is `no_click` (no click in the card and no allowance
+  left: a hover show, a second open, or past the 3 seconds), `not_shown` (the card
+  is not showing, or the call is from an earlier show), `not_approved` (no
+  approved `sessionKey`), `not_on_screen` (that chat is not on screen, or the
+  control's chip is not drawn), `not_declared` (no such tab or control of this app
+  in that chat; a misspelled id reads this too), `too_large` (a session control's
+  payload over 4 KB; nothing was sent), `not_json` (the payload is not JSON;
+  nothing was sent) or `no_answer` (no answer within 5 seconds: a dashboard older
+  than level 22, or a message the dashboard dropped unread for its size or the
+  burst limit below).
+- `card.jumpTo({ ts, id? })` scrolls to that message in the same chat (paging back
+  for one not loaded yet, as a `?msg=` link does) and lights it. Any `ts` or `id` of
+  that chat may be named (each at most 128 characters); one that is not there shows
+  the "message unavailable" notice. A card that is not pinned gets `hide('scroll')`
+  once the chat takes the jump. In split view the jump is not taken. While the chat
+  stays on, a pill above the composer offers "Back to where you were" and returns
+  to the message the card's link or text sat in; a newer jump replaces it, and
+  switching chats or scrolling back to the bottom by hand drops it.
+
+- `card.step({ message, text, line? })` moves a card that is PINNED to another of
+  this provider's own labels in the same chat: the `textPatterns` span whose whole
+  text is `text` (at most 128 characters) in `message`, which may be any message of
+  that chat, loaded or far up. A label already in view: the card moves to it and
+  the chat stays still. Otherwise the chat scrolls there as `jumpTo` does (paging
+  back, lighting the message, the Back pill; successive steps keep the Back spot of
+  the first) and centres the label. Either way the card is shown again beside the
+  label: a new `show` with `trigger: 'step'` and a new `link.card` for that
+  message, so the card's next step goes from there. Keep the card pinned across
+  that show: the dashboard keeps it, and the app's own state should too. `line`,
+  your words for the person (`"[Q4a] · 4 of 8"`, at most 160 characters,
+  cleaned of control characters), is said once by the chat's polite live region,
+  the one Alt+↑ / Alt+↓ speaks in; nothing is drawn. A key in the card counts as
+  the click, so an arrow-key handler inside the card may call it; a key the
+  dashboard passes to the card never does (arrows are never passed), except a key,
+  Enter or button told to the card whose answering mode is on (level 33). It resolves
+  `{ ok: true }` once the card is shown at the label, after that show, or `{ ok:
+  false, reason }`: `not_pinned` (pin it first), `no_click`, `not_shown`,
+  `not_approved`, `not_on_screen` as for the opens, `not_found` (no such message,
+  or no such label of this provider in it; also a `message` or `text` the frame
+  refuses unsent), `load_failed` (a page of older history failed), `replaced` (a
+  newer step, another jump, or the person's own scroll took its place) or
+  `no_answer` (no answer within 30 seconds: a dashboard older than level 31). A
+  step never reads or writes the message box and sends nothing: it changes only
+  where the card sits and what is in view. A step that ends `not_found` or
+  `load_failed` leaves the chat where it was before the step, the card still
+  pinned where it was; while a far step pages older history in, the chat shows
+  its own loading sign.
+
+**The answering mode** (level 32, `answering: true` approved). A card that asks the
+person several questions can let them answer from Crew's own line and send every
+answer kept so far in one press:
+
+- `card.answering.enter(setup)`, right after a click or key in a PINNED card on the
+  chat on screen, starts the mode. Crew then draws, under the card and in its
+  width, an answer line (Crew's input, not the card's), a preview line and a button
+  row, and a mode line under the message box naming the app. Focus moves to the
+  line; the message box's draft is left as it is. `setup.place` (at most 40
+  characters, e.g. `"Q4a · 2 of 3"`) is shown in the mode line, `hint` (at most
+  120) in the empty line. `buttons` (up to 4, each `{ id, label, hint? }`) are drawn
+  by Crew in the row and a click on one is told to the card as `{ kind: 'button',
+  id }`; Crew's own "keep, next" sits at `keepAt` among them (`null` for none).
+  `keys` (up to 8) are the keys the card is told about as `{ kind: 'key', key }`
+  while the mode holds the keys: `Tab`, `ArrowUp`, `ArrowDown` (each with `Shift+`
+  or not), or a letter or digit with `Ctrl+` and/or `Alt+` (and `Shift+` or not),
+  written `Ctrl+Alt+Shift+K` in that order; Enter, Shift+Enter, Escape and Meta are
+  Crew's. A `label` shows the key in the mode line. One mode at a time: another
+  card's `enter` is answered `busy`.
+- What the person types in Crew's line reaches the card as `{ kind: 'draft', text,
+  rev }`; Enter keeps it (`{ kind: 'kept', text, rev }`, and the line empties). The
+  card keeps its own answers, builds the message they make, and calls
+  `card.answering.hand({ text, count })` after every change: the whole message
+  text (at most 32,000 characters, plain text only: a leading `/` or `!`, an `@`
+  mention, a `$skill`, a marker or a tag is answered `not_literal`) and how many
+  answers it holds (0 to 999; `bad_count` otherwise). `hand` names the line text it
+  was built from: by default the latest `rev` the card was told; pass `rev` when you
+  build later. A message for an older line is answered `stale` and not kept.
+- Crew shows, while one or more answers are kept, the count, the chat's name and the
+  exact message in one line, cut with "…"; a click opens it whole. With none it says
+  so. The person's Shift+Enter, in Crew's line or anywhere on the page but a text
+  field, or a Shift+click on "keep, next" (which reads "send prompt" while Shift is
+  held), sends that exact text to the chat as their own message, once, and ends
+  the mode (`{ kind: 'ended', why: 'sent' }`). It goes out like a message they typed
+  (steered or queued while a turn runs), never touches their draft, and their row is
+  folded as "N answers sent" with the app's name, the whole message behind "Show
+  full message". With nothing kept, or while the card has not yet handed a message
+  for the line as it stands, Shift+Enter sends nothing and the line says why.
+- Moving while the person answers (level 33). Focus is in Crew's line, not in your
+  card, so a `card.step` or `card.jumpTo` would be `no_click`. Instead, each
+  `kept`, `key` or `button` event Crew tells you about is the person's press for
+  your card: call `card.step(...)` or `card.jumpTo(...)` from your `answering(event)`
+  handler, at once, on the latest show's `link.card`. One event allows ONE move, the
+  first you ask for (a refused one uses it up too), within 1 second of the event:
+  move first, then do any slow work. A `draft` (typing) and `ended` allow none, and
+  nothing your card posts makes a press. Only the card whose mode is on may use it,
+  and it ends with the mode. A dashboard at level 32 answers such a `step`
+  `no_click` and drops the `jumpTo`.
+- Going back to a kept answer (level 34). Name the question your card is at with
+  `question`, your own key for it (a string of at most 64 characters, e.g. the
+  label's id; never shown and never sent), in `enter(setup)` and in
+  `update({ question })` each time the card moves. Crew's line then goes with the
+  question. While this mode is on Crew keeps, under that key, the words the person
+  kept in its line (Enter), and the words they typed there and had not kept when
+  your card moved on. When `update` names another question, Crew's line shows what
+  they left unkept at it, else the words they kept at it, else nothing, and when
+  the line changed you are told it as a `{ kind: 'draft', text, rev }`: hand your
+  message again, as after any draft. Words typed and not kept are no answer: you
+  are told `kept` only on their Enter. Enter keeps the line's words and drops the
+  unkept ones for that question; Enter on an emptied line forgets both. Naming the
+  same question again changes nothing. If your card names its first question only
+  after the person typed, the line stays as it is and is that question's line. You supply the key only: no call puts text
+  in Crew's line, and what Shift+Enter sends is still the text you handed, as the
+  preview shows it. Without `question` the line is one line for the whole mode, as
+  at level 33; a dashboard older than level 34 ignores `question`.
+- No message from the card ever sends: the card cannot press, and a key or click the
+  card's own frame saw is never Crew's. The mode ends with nothing sent on Escape
+  (`escaped`), on `card.answering.leave()` (`left`), when the chat on screen changes
+  (`chat`), and when the card closes, is unpinned or goes (`closed`).
+- `update(setup)` changes `place`, `hint`, `buttons`, `keepAt` or `question` while the mode is on.
+  `update`, `hand` and `leave` act only on the mode this card started (`not_on`).
+  Each call resolves `{ ok: true }` or `{ ok: false, reason }`; `no_answer` after
+  5 seconds means a dashboard older than level 32: keep your card's own field there.
+
+Feature-detect the calls (`'jumpTo' in link.card`, `'step' in link.card`, `'answering' in link.card`,
+`'openSessionControl' in link.card`) and the hooks (`usePanelTabRequest`, `useSessionControlRequest` in the
+SDK's exports): a dashboard older than these has neither.
 
 Links in a card open through the dashboard's link bridge, only right after a click
 in the card. A plain key pressed in the dashboard while a card shows is passed to
@@ -1298,7 +1902,7 @@ open the app's card:
 
 ```json
 "textPatterns": [
-  { "id": "ticket", "pattern": "(?<![\\w-])(TK-\\d{4,})(?![\\w-])", "flags": "g" },
+  { "id": "ticket", "pattern": "(?<![\\w-])(TK-\\d{4,})(?![\\w-])", "flags": "g", "tone": "info" },
   { "id": "team", "pattern": "(?<![\\w.-])(team\\.[a-z0-9]+)", "flags": "gi", "defaultOff": true }
 ]
 ```
@@ -1309,13 +1913,36 @@ open the app's card:
 | `flags` | Optional. A subset of `giu`; `g` is implied |
 | `id` | Optional slug the module names in `ctx.setTextPatternsOff` |
 | `defaultOff` | Optional. Not drawn until the module reports it on |
+| `tone` | Optional. The span's colour, one of `accent`, `info`, `ok`, `warn`, `danger`, `muted`: the theme's token of that name |
 
 - In chat messages only, the host wraps each match in
   `<span class="link-preview-text" data-link-preview-text>`. It is never a link,
   and never drawn inside code, inline code, math, raw HTML or an existing link. A
   token an edition's autolink rule already linked stays that link.
+- A `tone` adds `data-tone="<tone>"` to the span, and the host colours it with that
+  theme token, so it follows the theme. An app supplies no CSS of its own. Changing
+  a tone is cosmetic: it is signed with the manifest but does not ask for consent
+  again, because what the pattern can reach is unchanged.
 - Hovering the span calls `show({ text, rect })` on the app whose pattern matches
-  the span's whole text. The span carries no owner: the host re-derives it from the
+  the span's whole text. A mouse click on the span calls it at once, with
+  `trigger: 'click'`, even when its hover card is already up; a click with a
+  modifier key, or a drag that selects text across the span, does not. A clicked
+  card stays when the pointer leaves the span and the card (no `leave`), so its
+  buttons can be reached: Escape, a click outside the card, or a second click on
+  the span closes it: `hide('escape')`, or `leave` then `hide('click')`. The second
+  click of a double-click does neither. Once the app closed or pinned the card, a
+  click on the span shows it again and other spans hover as usual; while an overlay
+  reports no regions, a click on its span shows it again. A clicked card you pin to
+  ask for the answering mode (`card.answering.enter`) and unpin when the mode is
+  refused or ends is the clicked card again, unless a span was hovered or another
+  clicked, or the card dismissed, meanwhile: it stays on a scroll and closes as
+  above. A card pinned and unpinned without asking for the mode closes on the next
+  scroll, as before, and so does one pinned after its click's open grant was spent
+  (it opened a tab or a session control first). A card back from a sent answer
+  stays too: send `card.close()` then if it is done. A hover card behaves as before. On touch, where nothing hovers, a tap on the span calls it
+  at once, and the card stays until the next tap (on the span again, or anywhere
+  else in the dashboard), which closes it the same way; a tap on a link
+  still follows the link. The span carries no owner: the host re-derives it from the
   text, so a span written in raw message HTML reaches nothing a pattern would not.
 - `ctx.setTextPatternsOff(ids)` reports which ids the app's own settings turn off.
   The host remembers it across reloads, so the first paint after a reload already
@@ -2152,6 +2779,7 @@ packages at all.
     "browserRecipes": [],
     "browser": [],
     "webhookSource": false,
+    "openFiles": false,
     "bots": [],
     "exposeToApps": []
   }
@@ -2185,6 +2813,7 @@ packages at all.
 | `permissions.kiroOperations` | string[] | The Kiro BFF operations the gateway may call for your app as the signed-in person, by exact name, at most 64: `["GetWidget", "ListWidgets"]`. A name is an upper-case letter then letters or digits, at most 64 characters; no wildcard or service name. Installing approves none: the trust prompt lists them and the owner approves them on the app's page; an update that adds one waits there too, and dropping one needs nothing. Your backend calls `POST /api/apps/<name>/kiro/<operation>` with its app token (no `permissions.api` entry needed), and an in-gateway hook calls `await ctx.kiro_call(operation, input)`. The gateway sends the call with the person's Kiro sign-in to the BFF of their profile's region and returns only the output; your app never sees the token. See [Kiro calls](api-reference.md#kiro-calls). Seam level 12. |
 | `permissions.browser` | string[] | What your app may do on the browser tabs of its own chat slots: `"view"` (show the live view of its own slot and draw over it), `"read"` (read that page) and `"act"` (open pages, click and type there). Empty by default; other entries are ignored. Shown at the trust prompt, but install approves no verb: the owner approves each on the app's page, and an update that adds one holds that one back while the others keep working. Has an effect only while **App browser access** (`dashboard.feature_previews.app_browser_sdk`) is on; off, the app still installs and [`ctx.browser`](api-reference.md#browser-ctxbrowser) is absent |
 | `permissions.webhookSource` | boolean | Takes inbound webhook deliveries on the app's own routes, governed by the security policy's `webhooks` scope as the source named by the app's name ([`ctx.webhook_source`](api-reference.md#webhook-source-ctxwebhook_source), seam level 7). Absent unless the value is literally `true`; shown, with the source id, at the trust prompt. Grants no route or authentication of its own |
+| `permissions.openFiles` | boolean | Lets the app's UI open a local file of its choosing in the operator's default app after they click in that UI ([`useOpenFile`](api-reference.md#opening-a-local-file), seam level 23). The open goes through the chat's own "Open with default app" route, so that route's rules apply: sensitive paths are refused, and so is a browser that is not on the gateway's machine. A script or launcher file runs when its default app opens it. The hook serves an absolute path or a local `file://` URL, one open per real click inside the app's own UI. It is its own grant: `desktopCapabilities` `localFiles` does not limit it. Absent unless the value is literally `true`. Shown at the trust prompt and on the app's page; an update that adds it waits for the owner's approval there. Pages, side-panel tabs, desktop windows and session controls get it; link-preview cards do not |
 | `permissions.exposeToApps` | string[] | App names (or `"*"`) allowed to request cross-app visibility into this app's slots/subagents |
 
 #### `permissions.spawn` — Background Agents
@@ -2881,6 +3510,10 @@ before it runs your command, which is the same silent failure:
   whichever host installs the app.
 - `version` must start with `MAJOR.MINOR.PATCH`; a pre-release (`-`) or build
   (`+`) suffix may follow it
+- `contributes.statusItems`: at most 2 per app; `id` kebab-case and unique,
+  `label` non-blank and at most 40 characters, and `statusPath` required and a
+  relative backend route under the same grammar as a session control's
+  `statusPath`. A non-array value, or a non-object entry, fails the install
 - Paths in `agents`, `skills`, `sops`, `ui.entry`, `ui.pages[].entryPoint`,
   `contributes.sessionControls[].entryPoint`, `contributes.panelTabs[].entry`, the
   `entry` of every `linkPreviews`, `messageActions`, `linkOpen`, `composerActions` and

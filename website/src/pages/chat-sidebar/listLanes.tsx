@@ -28,6 +28,7 @@ import type { LaneRows } from './laneRows'
 import type { FolderBlocks } from './folderBlocks'
 import type { SidebarScope } from './scope'
 import { KindSectionHeader, sectionHeaders, sectionRankOf, sectionRows } from './kindSections'
+import { createNeedsGroup } from './needsGroup'
 
 /** Move only the visual SESSION preview away from a pointer-owned destination
  * cue. Collision detection continues to use the real pointer coordinates; this
@@ -77,7 +78,16 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
     renderOlderSessionsHint, renderSessionRow, renderStaleSection, reportDndActive, rootFolderIds,
     rootFolders, rowAnimEnabled, searchHeader, searchLaneActive, searchRanked, setLaneScrollEl, shownCrewGroups, shownCrewRowCount,
     sidebarRows, slotFilter, slotFolders, sortKey, splitStale, staleExpanded, startsAutomaticSection,
-    subagentApprovalCounts, unfiledAboveFolders, ungroupedSlots, unreadSet, visibleRootFolders, pinnedBandCaption } = shell
+    unfiledAboveFolders, ungroupedSlots: ungroupedAll, unreadSet, visibleRootFolders, pinnedBandCaption, waitsOnPerson } = shell
+  // While the "Needs you" filter narrows the list, its oldest-first list draws on top
+  // of every list lane and the lane leaves those rows out; otherwise a waiting chat is
+  // drawn in its place (./needsGroup). A code-channel worker the root bucket's fold
+  // hides stays folded under its conductor too.
+  const { renderNeedsGroup, withoutGroup } = createNeedsGroup(shell)
+  const { drawnElsewhere } = shell.needsGroup
+  const rootFoldsCrews = !(listNarrowed || slotFilter.trim() !== '')
+  const ungroupedSlots = withoutGroup(ungroupedAll)
+  const flatRest = withoutGroup(flatSlots)
   // True while actively dragging a session that currently lives in a folder.
   // Used to reveal the empty-state drop placeholder inside the "No folder"
   // group so there's always a reachable ungroup target.
@@ -111,11 +121,13 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
   const renderRootBucketRows = (): React.ReactNode => {
     const rootSplit = splitStale(ungroupedSlots)
     // Slack code channel crews among the ungrouped rows fold
-    // under their conductor, as they do inside a folder.
-    const rootFold = foldCodeChannelCrews(ungroupedSlots, rootSplit.fresh, rootSplit.stale, {
-      narrowed: listNarrowed || slotFilter.trim() !== '', expanded: conductorExpanded,
+    // under their conductor, as they do inside a folder. The fold reads the whole
+    // membership, waiting workers included, so it alone decides which of them hide
+    // under a conductor; the rest are drawn in the "Needs you" group only.
+    const rootFold = foldCodeChannelCrews(ungroupedAll, rootSplit.fresh, rootSplit.stale, {
+      narrowed: !rootFoldsCrews, expanded: conductorExpanded,
       keepShown: keepCrewWorkerShown,
-      signals: crewSignalsFrom({ isRunning: sidebarRows.isRunning, subagentApprovalCounts, unreadSet }),
+      signals: crewSignalsFrom({ isRunning: sidebarRows.isRunning, waitsOnPerson, unreadSet }),
     })
     const freshRootRaw = rootFold.fresh
     const staleRoot = rootFold.stale
@@ -208,6 +220,7 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
             {folderCreateError && renderFolderCreateError(folderCreateError.folderId, folderCreateError.columnId)}
             {searchHeader}
             {localGroupHeader}
+            {renderNeedsGroup()}
             {(() => {
               const tree = lineage
               if (!tree) return null
@@ -223,7 +236,9 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
               // and scattered to the top level, which is what switching on Unread did.
               const kept = new Set<string>()
               for (const id of conductorMatching) {
-                if (!byKey.has(id)) continue
+                // The "Needs you" list on top draws it, so the nesting does not, nor
+                // hangs an ancestor in for it.
+                if (!byKey.has(id) || drawnElsewhere.has(id)) continue
                 kept.add(id)
                 for (const up of ancestorsOf(id, tree.parentOf)) kept.add(up)
               }
@@ -232,27 +247,22 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
               const rootHeaderAt = new Map<number, ReturnType<typeof sectionHeaders>[number]>()
               const rows: Array<{ id: string; slot: Slot; depth: number; childCount: number; expanded: boolean; orphanOf: string | null; citesParent?: string | null; anchorOnly: boolean; aggregate: { needsYou: number; running: number } | null }> = []
 
-              /** Does this row want the user? The same two signals the row itself
-               *  renders as a dot or a subtitle, so a collapsed conductor's badge and
-               *  its children's badges can never disagree. */
+              /** Does this row want the user? The same signals the row itself
+               *  renders as its loud wait, a dot or a subtitle, so a collapsed
+               *  conductor's badge and its children's badges can never disagree. */
               // Both predicates are derived from the state the CHILD ROWS themselves
               // render from, because the collapsed aggregate claims to be the same fact
               // at a coarser zoom: a count that disagrees with the glyphs it stands for
               // is worse than no count. `runningSet` is the widened signal -- own turn,
               // a live workflow, or a loop -- so a workflow-active child is counted the
-              // way its own row is drawn, and a subagent awaiting approval is an ask
-              // even though the slot itself carries no `pending_approval`.
+              // way its own row is drawn. Whether a child waits on the person is the
+              // roll-ups' one reading (`waitsOnPerson`): the wait the "Needs you" chip
+              // counts, a card, or a subagent awaiting approval.
               const isRunning = sidebarRows.isRunning
-              // The approval counts and the unread set are LOCAL state keyed by
-              // local slot key; a peer row's raw key can spell a local one, so
-              // only a local row reads them.
+              // The unread set is LOCAL state keyed by local slot key; a peer row's
+              // raw key can spell a local one, so only a local row reads it.
               const wantsUser = (s: Slot) =>
-                !!(
-                  s.pending_approval
-                  || s.needs_input
-                  || (!isPeerRow(s) && (subagentApprovalCounts[s.key] || 0) > 0)
-                  || (!isPeerRow(s) && unreadSet.has(s.key) && !isRunning(s))
-                )
+                waitsOnPerson(s) || (!isPeerRow(s) && unreadSet.has(s.key) && !isRunning(s))
 
               const emit = (key: string, depth: number) => {
                 const slot = byKey.get(key)
@@ -413,8 +423,9 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
               {folderCreateError && renderFolderCreateError(folderCreateError.folderId, folderCreateError.columnId)}
               {searchHeader}
               {localGroupHeader}
+              {renderNeedsGroup()}
               {/* Caption header before the pinned band when a property filter narrows the list. */}
-              {pinnedBandCaption && flatSlots.length > 0 && sidebarRows.isPinned(flatSlots[0]) && (
+              {pinnedBandCaption && flatRest.length > 0 && sidebarRows.isPinned(flatRest[0]) && (
                 <PinnedSessionDivider caption={pinnedBandCaption} />
               )}
               {(() => {
@@ -430,7 +441,7 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
                 // Hoisted above the hold so the pixel anchor can count header heights.
                 const baseSeg = (s: Slot) => (isDateSort && !undated(s) ? dateSegment(slotActivityTs(s)) : '')
                 // "Group by kind": the unpinned rows by section, each in lane order.
-                const flatOrdered = sectionRows(flatSlots, sidebarRows.isPinned, kindSections)
+                const flatOrdered = sectionRows(flatRest, sidebarRows.isPinned, kindSections)
                 const { rows: flatRows, navScope: flatLaneScope, container: flatHoldContainer } = heldLane(flatOrdered, 'flat', 'flat', baseSeg, sectionRankOf(sidebarRows.isPinned, kindSections))
                 const flatHeaders = sectionHeaders(flatRows, sidebarRows.isPinned, kindSections)
                 // Reads the flag holdHovered just set for THIS lane, so the header
@@ -524,6 +535,7 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
                 {({ setNodeRef }) => (
                   <div ref={setNodeRef} className="flex flex-col flex-1 min-h-0">
                     {localGroupHeader}
+                    {renderNeedsGroup()}
                     {/* Unfiled sessions ABOVE the folders (dashboard.unfiled_sessions_above_folders).
                      *  The bucket renders first, at natural height, and only when it has
                      *  rows. The lane tail below the folders is then the whole-lower-area

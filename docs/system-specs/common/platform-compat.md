@@ -79,7 +79,10 @@ is defined in an owner module beside it. Import and patch every one as
     `rss_kb` is the summed working sets in KiB, `jiffies` the summed
     `GetProcessTimes` in 100 Hz ticks. `procs`, `matched` and `pss_kb` stay at their
     sentinels there. A root that cannot be anchored, a recycled root PID or a failed
-    enumeration measures the root alone, and no readable member reads `rss_kb=-1`.
+    enumeration measures the root alone, and no readable member reads `rss_kb=-1`;
+  - `platform_compat_cputimes`: the whole machine's CPU time as `(busy, total)`
+    counters (`system_cpu_times`), which the remote-dispatch `crew_busy` gate turns
+    into a busy share.
 
   No carved module imports the facade. The facade installs `kiro_crew._facade_mirror`,
   so a write through it (`monkeypatch.setattr`, `mock.patch`) lands on every carved
@@ -958,6 +961,18 @@ record nobody claimed, and a `preparing` record whose dead producer left a HOME,
 still need the manual retirement in `pod/README.md`.
 Native tests exercise owner-only access, descendant containment,
 nested resource jobs and breakaway refusal; injected failures run on all hosts.
+
+## The chat keeper is POSIX only
+
+The chat keeper (`kiro_crew/chat_keeper/`) is POSIX only: it reads peer credentials
+by pid on an AF_UNIX socket, and it relies on process groups and on the session that
+`start_new_session` gives it. `chat_keeper.supported()` returns
+`platform_compat.IS_POSIX`. On Windows, `agent.chat_keeper` is ignored (`client_keeper.eligible`
+answers False), and a chat's process is the gateway's child as before. The keeper signals its
+own process group through `platform_compat.signal_own_process_group`, the one kill
+helper that may address the caller's group. It sits with the other kill helpers in
+`platform_compat_kill`, the file the kill-chokepoint ratchet exempts. Design:
+[runtime-ownership § Chats that outlive the gateway](../modules/runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
 
 ## Verifying a change
 

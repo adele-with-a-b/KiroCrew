@@ -139,7 +139,7 @@ class TestBillingHistograms:
         assert _emit(cost_usd=0.0).named(TURN_COST_METRIC) == []
 
     def test_a_backend_emits_one_of_the_two_never_both(self):
-        """``acp/types.py``: "Consumers read whichever is non-zero"."""
+        """``acp/types_usage.py``: "Consumers read whichever is non-zero"."""
         acp = _emit(credits=6.75, cost_usd=0.0)
         assert [c["name"] for c in acp.hist] == [TURN_CREDITS_METRIC]
         cc = _emit(credits=0.0, cost_usd=1.25)

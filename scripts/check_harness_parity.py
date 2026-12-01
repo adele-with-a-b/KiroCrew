@@ -454,6 +454,11 @@ X_FEATURE_SETS: dict[str, frozenset[str] | None] = {
     "ACP_BACKENDS_OPEN_EXTERNAL_URL": None,
     # KAS 0.66.70: summarization_* sent on its own once a turn crosses the threshold.
     "ACP_BACKENDS_HARNESS_MANAGED_COMPACTION": None,
+    # KAS 0.66.43: initialize lists _kiro/session/compact, the verb a threshold rides.
+    "ACP_BACKENDS_HARNESS_COMPACT_VERB": None,
+    # claude-agent-acp 0.94.0: a `/compact` prompt run as Claude Code's own compaction,
+    # the next turn's `used` below the one before it.
+    "ACP_BACKENDS_HARNESS_COMPACT_PROMPT": None,
     # Every member: kiro-cli and KAS credits, claude/opencode/goose prompt-result tokens.
     "ACP_BACKENDS_REPORT_USAGE": None,
     # Strands CLI 0.2.3: the -32603 a disposed backend answers, then a load in a
@@ -475,6 +480,10 @@ X_FEATURE_SETS: dict[str, frozenset[str] | None] = {
     # The set above under the name of what it means; the same three captures.
     "ACP_BACKENDS_COMPACTION_REPORTED": frozenset({"codex", "kas", "kiro"}),
     "ACP_BACKENDS_APPROVE_FOR_ME": None,
+    # claude-agent-acp 0.109.0: a second initialize on one process answers the same
+    # capabilities, and session/status answers open for the session it holds
+    # (acp_frames/claude/chat-keeper-adopt-live.jsonl).
+    "ACP_BACKENDS_CHAT_KEEPER": None,
 }
 
 # Coverage is opt-out: every ``ACP_BACKENDS_*`` set is in X_FEATURE_SETS, here, or

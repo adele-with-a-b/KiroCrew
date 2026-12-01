@@ -17,7 +17,9 @@ from kiro_crew.dashboard.deny_override import (
     client_accepts_deny_waivers,
     deny_key_family,
     deny_key_note_label,
+    no_override_offer,
     override_offer_key,
+    owner_rights_deny_reason,
     slot_deny_waivers,
 )
 from kiro_crew.dashboard.state import DENY_CAUSE_POLICY
@@ -78,13 +80,17 @@ if TYPE_CHECKING:
     )
     from kiro_crew.dashboard.chat_turn.deny_chokepoints import (
         _redact_display_text,
+        _refuse_conductor_long_shell,
         _reject_attributed,
         _reject_hook_blocked,
         _reject_hook_error,
         _reject_invalid_tool,
         _steer_policy_notice,
     )
-    from kiro_crew.dashboard.chat_turn.native_cards import _safe_native_crew_debug_title
+    from kiro_crew.dashboard.chat_turn.native_cards import (
+        _native_child_step,
+        _safe_native_crew_debug_title,
+    )
     from kiro_crew.dashboard.chat_turn.tool_rows import _tcid_identity_key, _tool_meta
     from kiro_crew.dashboard.chat_turn.turn_ledgers import _wt_note_approved
     from kiro_crew.dashboard.chat_turn.turn_locals import _ChatTurn, _Flow
@@ -669,7 +675,11 @@ async def _on_permission_request(turn: _ChatTurn, event) -> Literal[_Flow.CONTIN
         _selectors = getattr(turn, "_send_receipt_selectors", None)
         if _selectors is not None:
             session_send_receipts.note_call(_selectors, event, initial=False)
-    if turn.assistant_text and not open_construct_at_end(turn.assistant_text):
+    if (
+        turn.assistant_text
+        and not open_construct_at_end(turn.assistant_text)
+        and not _native_child_step(turn, event)
+    ):
         slot._owed_segment_cut = functools.partial(_pay_permission_cut, turn)
     try:
         flow = await _decide_permission_request(turn, event)
@@ -758,6 +768,18 @@ async def _decide_permission_request(turn: _ChatTurn, event) -> Literal[_Flow.CO
     # to this request (``deny_override``): the gate and every transport approval
     # of the request below carry the same keys.
     turn._session_deny_waivers = _request_deny_waivers(slot, event, client)
+    # A Conductor's shell call that declares a wait past one step, before any rung.
+    if await _refuse_conductor_long_shell(
+        client,
+        slot,
+        event,
+        session_key=session_key,
+        backend=capabilities_of(client).backend,
+        state=state,
+        refusal_reasons=_refusal_reasons,
+        refusal_notices=_refusal_notices,
+    ):
+        return _Flow.CONTINUE
     # The turn runs a Dashboard card's reply: words a page chose. It never inherits an
     # auto-approval, so every rung below that approves without asking anyone (the
     # hook auto-approve list, native crew, trusted patterns, trust-reads, session
@@ -939,7 +961,7 @@ async def _decide_permission_request(turn: _ChatTurn, event) -> Literal[_Flow.CO
                     tool_result,
                     slot,
                     event,
-                    on_queue_timeout=_no_override_offer,
+                    on_queue_timeout=no_override_offer,
                 )
                 if client_accepts_deny_waivers(client)
                 else None
@@ -951,6 +973,9 @@ async def _decide_permission_request(turn: _ChatTurn, event) -> Literal[_Flow.CO
                     detail=deny_key_description(_override_key),
                 )
                 return None
+            _deny_msg = await owner_rights_deny_reason(
+                state, client, slot, event, tool_result, _deny_msg
+            )
             # Audit FIRST, before any wire I/O for this decision
             # (see _reject_hook_blocked): a stalled ACP reader
             # cancels this coroutine at the turn deadline, and an
@@ -1790,11 +1815,6 @@ def _request_deny_waivers(slot: Any, event: Any, client: Any) -> frozenset[str]:
     if not client_accepts_deny_waivers(client):
         return frozenset()
     return slot_deny_waivers(slot, event)
-
-
-def _no_override_offer(_waited: float) -> str | None:
-    """The offer when no gate worker took the lookup in time: none, so the refusal stands."""
-    return None
 
 
 def _deny_waiver_kwargs(turn: Any) -> dict[str, frozenset[str]]:

@@ -65,6 +65,7 @@ import { clearDictated, isDictated, markDictated, noteComposerEdit, takeDictated
 import { announcementTail, pendingApprovalsOf, useTranscriptAnnouncement, type AnnouncementTail } from '../../../hooks/useTranscriptAnnouncement'
 import { useUserRowSpeaker } from '../shared-crew/MessageByline'
 import { TranscriptLiveRegion } from '../TranscriptLiveRegion'
+import { isEmbeddableLoopbackOrigin } from '../../../lib/tunnelOrigin'
 
 interface PeerApproval { origin?: string; request_id?: string; request_mid?: string; request_instance?: string; tool?: string; tool_purpose?: string }
 interface PeerSlot extends PeerModelFields, PeerAgentModeFields {
@@ -129,6 +130,16 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
   const instancesQ = useQuery({ queryKey: ['instances'], queryFn: () => api.listInstances() })
   const name = instancesQ.data?.instances.find(i => i.id === instanceId)?.name || instanceId
   const { selectInstance } = useSelectInstance(instancesQ.data?.instances ?? NO_INSTANCES)
+  // The way to the crew's own tab, which reconnects it. On an address that cannot
+  // embed the crew's pane that tab lists the crew's chats instead of its
+  // dashboard (RemoteCrewChatList), so the button names the list.
+  const crewTabButton = (
+    <Btn onClick={() => selectInstance(instanceId)}>
+      {isEmbeddableLoopbackOrigin(window.location.protocol, window.location.hostname)
+        ? i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })
+        : i18nT('pages.chat.crewWindow.crew_chats', { name })}
+    </Btn>
+  )
   // A tunnel that is down answers `version: ""`, which reads as a mismatch;
   // re-ask until the versions match so a reconnect unlocks the window.
   const capsQ = useQuery({
@@ -226,6 +237,18 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
     writeCrewDraft(target, next)
     setDraftState(next)
   }, [target])
+  /** A held rewind edit into the ordinary draft, its dictation record with it. */
+  const keepHeldRewind = useCallback(() => {
+    const held = heldRewind.current
+    if (!held.ts || !held.text.trim()) return
+    if (isDictated(rewindVoiceKey)) markDictated(draftVoiceKey)
+    recoverIntoDraft(held.text)
+  }, [rewindVoiceKey, draftVoiceKey, recoverIntoDraft])
+  // A close (the Close button, Back, a sidebar pick) keeps a held rewind in the
+  // saved draft; an open bubble editor's text gets there by `onEditUnmount`.
+  const keepOnClose = useRef(keepHeldRewind)
+  keepOnClose.current = keepHeldRewind
+  useEffect(() => () => keepOnClose.current(), [])
   // A failed send from an earlier mount of this session writes the store;
   // follow it so the reopened composer shows the recovered text.
   useEffect(() => subscribeCrewDraft(target, setDraftState), [target])
@@ -516,13 +539,9 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
       // Busy: refuse, and the bubble keeps its editor open with the text.
       if (!gate.connected || gate.running || gate.actionPending) return false
       // A refused edit this one replaces is kept in the ordinary draft.
-      const held = heldRewind.current
       // Its dictation record moves with it: a refused dictated rewind is still
       // dictated once it lands in the draft.
-      if (held.ts && held.text.trim()) {
-        if (isDictated(crewWindowSlot(instanceId, key) + ':rewind')) markDictated(crewWindowSlot(instanceId, key))
-        recoverIntoDraft(held.text)
-      }
+      keepHeldRewind()
       heldRewind.current = { ts: null, text: '' }
       clearDictated(crewWindowSlot(instanceId, key) + ':rewind')
       setRewindTs(null)
@@ -531,9 +550,11 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
       speakSent(message)
       return true
     },
+    // Words typed into a bubble's editor survive the window closing under it.
+    onEditUnmount: recoverIntoDraft,
     regenerateRow,
     onRegenerate: () => mutate({ path: slotPath + '/regenerate' }),
-  }), [instanceId, key, name, running, actionPending, connected, slotPath, mutate, regenerateRow, recoverIntoDraft, speakSent])
+  }), [instanceId, key, name, running, actionPending, connected, slotPath, mutate, regenerateRow, recoverIntoDraft, speakSent, keepHeldRewind])
   const picker = useCrewWindowModelPicker({
     instanceId, slotKey: crewWindowSlot(instanceId, key), slotPath, slot: slotQ.data, caps: capsQ.data, enabled: versionOk, onWritten: settle,
   })
@@ -672,7 +693,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               testId="crew-window-unreachable"
               message={i18nT('pages.chat.crewWindow.unreachable', { name })}
               onDismiss={() => action.reset()}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {action.error && !isUnreachable(action.error) && (
@@ -680,7 +701,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               title={i18nT('pages.chat.crewWindow.action_failed', { name })}
               message={errMessage(action.error)}
               onDismiss={() => action.reset()}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {/* No hand-off: the composer below may hold an unsent draft. */}
@@ -689,7 +710,7 @@ export default function CrewChatWindow({ target, onClose = closeCrewWindow }: { 
               title={i18nT('pages.chat.crewWindow.action_failed', { name })}
               message={errMessage(picker.error)}
               onDismiss={picker.clearError}
-              footer={<Btn onClick={() => selectInstance(instanceId)}>{i18nT('pages.chat.crewWindow.open_crew_dashboard', { name })}</Btn>}
+              footer={crewTabButton}
             />
           )}
           {/* Opaque under the warn tint: the column floats over the transcript. */}

@@ -3,19 +3,24 @@ steer arm (``_on_steer_consumed``)."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.dashboard.chat_delivery import (
     STEER_STATE_CONSUMED,
     STEER_STATE_REQUEUED,
+    STEER_STATE_UNCONFIRMED,
     attachment_meta,
     find_written_steer_row,
     knowledge_meta,
     queue_author_meta,
     queued_text_for_display,
     quote_meta,
+    start_queue_persist,
 )
+from kiro_crew.dashboard.chat_delivery_owner_steer import DELIVERED_AGAIN_KEY
+from kiro_crew.dashboard.chat_delivery_owner_steer import forget as forget_owner_steer
 from kiro_crew.dashboard.chat_utils import (
     AUTOMATION_NOTICE_KIND,
     COMPOSER_SEND_META,
@@ -29,18 +34,27 @@ from kiro_crew.dashboard.chat_utils import (
     is_system_injection_item,
 )
 from kiro_crew.dashboard.chat_utils_injected_rows import (
+    AGENT_RUN_RETRY_KEY,
     AUTOMATION_STEER_META,
     AUTOMATION_STEER_WIRE_KEY,
     REQUEUED_STEER_ROW_MID_META,
     RESOURCE_WAKE_KIND,
+    _is_agent_row,
 )
 from kiro_crew.dashboard.session_deliver import WAKE_GENERATION
 from kiro_crew.dashboard.slot_queue_repository import (
+    RESTORED_BOOT_ACCEPTED_KEY,
+    RESTORED_HELD_AGAIN_KEY,
     RESTORED_QUEUE_KEY,
     RESTORED_SEND_CHOSEN_KEY,
     SOURCE_CHANNELS_KEY,
+    after_owner_front,
+    broadcast_queue_order,
+    is_owner_queue_entry,
+    restored_card_waits,
     source_channels_of,
 )
+from kiro_crew.held_blocks import steer_read as held_steer_read
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.chat_runner import (
@@ -253,15 +267,23 @@ def _settle_consumed_steers(
     from kiro_crew.dashboard.chat_handlers import crew_steer_consumed
 
     consumed_wake = None
+    settled_msgs = [m for m in dict.fromkeys(previous) if m not in remaining]
+    # An owner's unread steer is on disk with the queue (``chat_delivery_owner_steer``):
+    # read now, it leaves that copy at once, so a restart cannot hand it back.
+    owner_read = any(slot._steer_owner_origin.get(m) for m in settled_msgs)
     # Send order, so the newest settled wake is the one kept.
-    for settled_msg in [m for m in dict.fromkeys(previous) if m not in remaining]:
+    for settled_msg in settled_msgs:
         # A person's steer into a Crew Mode crew member lands on its ledger now.
         crew_steer_consumed(state, slot, settled_msg)
         responsive_chat.forget_steer(slot, settled_msg)
         slot._steer_attachment_meta.pop(settled_msg, None)
         slot._steer_act_now.discard(settled_msg)
-        wake = _steered_wake(slot._steer_automation.pop(settled_msg, None))
+        _automation = slot._steer_automation.pop(settled_msg, None)
+        wake = _steered_wake(_automation)
         consumed_wake = wake or consumed_wake
+        if _automation is not None:
+            # The turn read a steered wake: its fixed lines are in the context now.
+            held_steer_read(effective_session_key(slot), settled_msg)
         # Consumed by this turn, so no requeue will read them. The successful steer
         # RPC leaves the admission and both origin marks in place for that requeue.
         slot._steer_admissions.pop(settled_msg, None)
@@ -274,6 +296,8 @@ def _settle_consumed_steers(
         from kiro_crew.dashboard import steer_retract
 
         steer_retract.on_settled(slot)
+    if owner_read and state is not None:
+        start_queue_persist(state, slot)
     return consumed_wake
 
 
@@ -288,8 +312,12 @@ def _mark_held_steers_possibly_delivered(slot: "_ChatSlot", client: object) -> N
     compared through its wire form; a client without the accessor marks nothing.
     A pending held steer the client reports unsent loses its delivered mark here
     too (:func:`_unmark_unsent_held_steers`).
+    The steers the client took into the turn without confirming them are read
+    here too (:func:`_mark_taken_steers`), for the owner's own steer that comes
+    back (``DELIVERED_AGAIN_KEY``).
     """
     _unmark_unsent_held_steers(slot, client)
+    _mark_taken_steers(slot, client)
     unanswered = getattr(client, "held_steers_possibly_delivered", None)
     if not unanswered or not isinstance(unanswered, (set, frozenset)):
         return
@@ -326,17 +354,26 @@ def _tell_sender_unconfirmed(state: "DashboardState", slot: "_ChatSlot", steer_m
         notify_send_origin_discarded,
     )
 
+    admission = slot._steer_admissions.get(steer_msg)
     deferred_steer.mark_unconfirmed(slot, steer_msg)
     try:
-        notify_send_origin_discarded(
+        told = notify_send_origin_discarded(
             state,
-            entry_meta=slot._steer_admissions.get(steer_msg),
+            entry_meta=admission,
             target_slot=slot,
             text=steer_msg,
             cause=SEND_DISCARD_UNCONFIRMED_STEER,
         )
     except Exception:  # noqa: BLE001 - the teardown must finish; the notice is best-effort
         logger.warning("unconfirmed-steer notice failed (slot %s)", slot.key, exc_info=True)
+        told = False
+    if told is True:
+        # The sender's work-ledger watch gets its wake once the notice landed, so a
+        # conductor learns its note may not have run without waiting for its tick.
+        from kiro_crew.dashboard import queue_age
+
+        queue_age.note_unconfirmed(slot, steer_msg, admission)
+        _push_unconfirmed_wake(slot, admission)
 
 
 def _release_delivered_peer_steer(slot: "_ChatSlot", steer_msg: str) -> None:
@@ -355,6 +392,55 @@ def _release_delivered_peer_steer(slot: "_ChatSlot", steer_msg: str) -> None:
         getattr(slot, name).pop(steer_msg, None)
     slot._steer_act_now.discard(steer_msg)
     slot._steer_possibly_delivered.discard(steer_msg)
+    stamps = getattr(slot, "_steered_at", None)
+    if isinstance(stamps, dict):
+        stamps.pop(steer_msg, None)  # its send instant, kept only for a requeue
+
+
+def _mark_taken_steers(slot: "_ChatSlot", client: object) -> None:
+    """Record each pending steer *client* took into the ending turn unconfirmed.
+
+    claude's ``injected`` put the text on the running turn's input, and a turn that
+    then fails reports nothing consumed (``steers_taken_unconfirmed``). Read before
+    the turn drops its client, through each entry's wire form, so
+    :func:`_requeue_unconsumed_steers` can say on the owner's requeued steer that
+    the failed turn took it in. A peer's steer is settled by the held-steer mark
+    alone (:func:`_tell_sender_unconfirmed`). A client without the accessor marks
+    nothing.
+    """
+    taken = getattr(client, "steers_taken_unconfirmed", None)
+    if not taken or not isinstance(taken, (set, frozenset)):
+        slot._steer_taken_unconfirmed = set()
+        return
+    from kiro_crew.dashboard import responsive_chat
+
+    wires = responsive_chat.turn_state(slot).steers
+    slot._steer_taken_unconfirmed = {
+        message
+        for message in slot._pending_steers
+        if (wires.get(message, message) or "").strip() in taken
+    }
+
+
+def _push_unconfirmed_wake(slot: "_ChatSlot", admission: Any) -> None:
+    """Pull the sender's work-ledger tick forward when it is this worker's conductor
+    (``conductor_wake.wake_for_unconfirmed_note``), off the event loop: the push
+    reads the worker's binding file. Best-effort: the sender's scheduled tick reads
+    the same record."""
+    from kiro_crew import conductor_wake
+    from kiro_crew.dashboard.session_control_parts.delivery_containment import (
+        send_origin_slot,
+    )
+
+    origin = send_origin_slot(admission)
+    if not origin:
+        return
+    try:
+        asyncio.get_running_loop().run_in_executor(
+            None, conductor_wake.wake_for_unconfirmed_note, str(slot.key), origin
+        )
+    except Exception:  # noqa: BLE001 - the teardown must finish
+        logger.debug("unconfirmed-note wake not scheduled (slot %s)", slot.key)
 
 
 def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> None:
@@ -368,6 +454,12 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
     Requeues at the HEAD of the slot queue — steers were meant to be injected
     before any queued item ran — preserving their relative order, and
     broadcasts a ``queue_push`` per message so open clients render the card.
+    The owner's messages run in the order he sent them: his own unread steer
+    goes back behind the entries of his already waiting at the front, and any
+    other (a peer's note, a loop wake) behind all of his
+    (``after_owner_front``), so text no person sent never runs ahead of the
+    owner's waiting message. One ``queue_reorder`` frame then tells open tabs,
+    which draw each pushed card last, where the cards really are.
     The card is visible and individually cancellable: a user whose STOP meant
     "discard" dismisses it with one click; nothing is ever silently lost.
     A hard kill never reaches here with pending steers (the force-stop
@@ -376,23 +468,34 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
     A steer the person is taking back is settled first
     (``steer_retract.on_turn_ending``): an Unsend or an Edit never reached the
     turn, so it is not requeued, and a Queue instead is left to this requeue.
+
+    A held peer steer marked delivered before its injection
+    (``dashboard.deferred_steer``) is not requeued either: its sender is told it
+    may not have run, its row reads ``unconfirmed``, and the sender's work-ledger
+    watch is woken (:func:`_tell_sender_unconfirmed`). It never runs twice.
     """
     from kiro_crew.dashboard import steer_retract
 
+    taken = set(slot._steer_taken_unconfirmed)
+    slot._steer_taken_unconfirmed = set()
     steer_retract.on_turn_ending(state, slot)
     if not slot._pending_steers:
         return
-    from kiro_crew.dashboard import deferred_steer, responsive_chat
+    from kiro_crew.dashboard import deferred_steer, queue_age, responsive_chat
 
     requeued = slot._pending_steers[:]
     slot._pending_steers.clear()
+    # Past the owner's entries already waiting at the front: his requeued
+    # steers go here, after the messages he sent before them.
+    owner_at = after_owner_front(slot._queue)
     for steer_msg in reversed(requeued):
         if steer_msg in slot._deferred_steer_delivered.values():
             # A held peer steer marked delivered before its injection
             # (``dashboard.deferred_steer``): the harness may have acted on it, so it
             # is not queued back -- it never runs a second time. Its sender is told
-            # it may not have run, its receipt reads "unconfirmed", and its per-text
-            # records are released with it.
+            # it may not have run, its receipt and its row read "unconfirmed", and
+            # its per-text records are released with it.
+            _mark_steer_row_state(state, slot, steer_msg, STEER_STATE_UNCONFIRMED, requeued)
             _tell_sender_unconfirmed(state, slot, steer_msg)
             _release_delivered_peer_steer(slot, steer_msg)
             continue
@@ -546,6 +649,9 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
         _channels: dict[str, Any] = (
             {"source_channels": _source_channels} if _source_channels else {}
         )
+        # A peer's steer wanted this turn and got the queue: its sender is woken if
+        # it sits, counted from when it was sent (``queue_age``).
+        _meta.update(queue_age.requeued_steer_meta(_recorded))
         qid = slot.queue_insert(
             0,
             steer_msg,
@@ -555,6 +661,19 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
             directive_owner_origin=_owner and _requeue_user_origin,
             **_channels,
         )
+        # The owner's steer taken without their rights comes back here, unread, as
+        # their own turn, so the turn's end does not queue it again. One the agent
+        # took into the failed turn unconfirmed went in, and its turn says so.
+        if forget_owner_steer(slot, steer_msg) and steer_msg in taken:
+            slot._queue[0][DELIVERED_AGAIN_KEY] = True
+        # The loop runs newest first, so each lands ahead of the ones already
+        # put back and they keep their order: the owner's after his waiting
+        # entries, any other after all of his.
+        _entry = slot._queue.pop(0)
+        slot._queue.insert(
+            owner_at if is_owner_queue_entry(_entry) else after_owner_front(slot._queue), _entry
+        )
+        queue_age.carry_steered(slot, steer_msg, qid)
         if _wake is not None:
             # The turn this entry drains into carries the loop's wake, so its fault
             # is charged to that loop; not a durable queue key, so never persisted.
@@ -633,6 +752,10 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
                 slot.key,
                 exc_info=True,
             )
+    if len(slot._queue) > 1:
+        # Each `queue_push` above draws its card last; these cards sit at the
+        # front, so open tabs are told the real order, as a server move does.
+        broadcast_queue_order(state, slot, [item["id"] for item in slot._queue])
     logger.info(
         "Requeued %d unconsumed steer(s) for slot %s (turn ended before consumption)",
         len(requeued),
@@ -718,23 +841,99 @@ def _has_user_queued_followup(slot: "_ChatSlot") -> bool:
     A restored card the user has not sent is excluded too: no drain runs it, so
     it is not a follow-up that takes over from a retry, continuation or replay.
     Counting it would switch those off for as long as the card waits. A restored
-    card the user chose to run counts like any other entry."""
+    card the user chose to run counts like any other entry, unless a limit held
+    it again (`restored_card_waits`).
+
+    While a failed agent run's retry is queued or its turn has not yet read it
+    (``AGENT_RUN_RETRY_KEY``, a process-local key only ``_requeue_agent_run`` sets;
+    the turn's ``_TurnExit.unread_run``), no agent's row (``_is_agent_row``) is a
+    follow-up: the run's own entries are that retry, and another session's note or
+    a wake queued since waits behind it for the next turn, so neither cancels the
+    retry and the notes it carries."""
+    queue = getattr(slot, "_queue", [])
+    starting = getattr(getattr(slot, "_preparing_turn", None), "unread_run", None)
+    behind_run_retry = any(q.get(AGENT_RUN_RETRY_KEY) for q in [*queue, *(starting or ())])
     return any(
         not _queue_entry_is_orchestration(q)
-        and not (q.get(RESTORED_QUEUE_KEY) and not q.get(RESTORED_SEND_CHOSEN_KEY))
-        for q in getattr(slot, "_queue", [])
+        and not restored_card_waits(q)
+        and not (behind_run_retry and _is_agent_row(q))
+        for q in queue
     )
 
 
+def _entry_drop_constraints(now: dict[str, Any], q: dict[str, Any]) -> list[str]:
+    """The constraints for which :func:`_drop_stale_admissions` drops *q* under the
+    drain-time snapshot *now*; empty when it keeps the entry.
+
+    Exempt ONLY cron notifications and sub-agent completions: both are minted
+    fresh by trusted internal producers for THIS slot's own turn lifecycle, and
+    channel-born sessions receive them by design. A synthetic-recovery entry is
+    deliberately NOT exempt — it replays externally admitted content verbatim
+    under a fresh queue id, so an exemption would let the retry ride past a link
+    that appeared during the recovery window. Every recovery producer stamps
+    admission context at requeue (`_queue_recovery`, the manual continue), so a
+    recovery in a channel-born session still drains: its stamp records
+    linked=True.
+    """
+    if q.get("kind") in (CRON_NOTIFICATION_KIND, SUBAGENT_COMPLETION_KIND):
+        return []
+    # circular import: session_control imports this package's modules at module level.
+    from kiro_crew.dashboard import session_control as _sc
+
+    return _sc.newly_held_constraints(
+        now,
+        q.get("meta"),
+        directive_user_origin=q.get("_directive_user_origin") is True,
+    )
+
+
+#: What a send button answers for a card :func:`drain_would_drop` names: the card
+#: stays queued (a restored one stays held) and nothing is sent.
+CONTAINED_CODE = "queue_item_contained"
+CONTAINED_ERROR = "This chat's channel link or limits don't allow it. The words stay in the queue."
+
+
+def drain_would_drop(state: DashboardState, slot: _ChatSlot, entries: list[dict]) -> set[str]:
+    """The ids of *entries* (cards in *slot*'s queue) the drain would drop if it
+    sent them now: the drain's own containment test, asked before a send.
+
+    A send button asks it before it lets a card go (Send now, Send all held), so
+    a card the drain would stop at its turn is refused at the press: it stays
+    held, words and all, and no turn is stopped for it. A restored card carries
+    no admission snapshot, so in a chat linked or mirrored to a channel every one
+    of them is such a card.
+    """
+    if not entries:
+        return set()
+    from kiro_crew.dashboard import session_control as _sc
+
+    now = _sc.containment_snapshot(state, slot, on_probe_failure=True)
+    return {q["id"] for q in entries if _entry_drop_constraints(now, q)}
+
+
 def _drop_stale_admissions(
-    state: DashboardState, slot: _ChatSlot, *, selected_id: str | None = None
-) -> None:
+    state: DashboardState,
+    slot: _ChatSlot,
+    *,
+    selected_id: str | None = None,
+    selected_ids: frozenset[str] = frozenset(),
+) -> set[str]:
     """Drop queued entries whose admission-time containment has lapsed.
 
     A restored card the user has not sent is left out: no drain runs it, and
     the restore path strips its containment snapshot, so judging it here would
     delete a card the user is meant to send, edit or delete. It is judged when
     the user sends it: a card marked chosen, or the one ``selected_id`` names.
+    *selected_ids* are the startup drain's accepted cards, judged together so
+    one notice covers every card this pass holds again.
+
+    A restored card of the owner's this check stops is never removed, whenever
+    its limit came (after Send all or Send now, or a mirror-store read that
+    failed): it is the person's words and the restore kept no other copy. It
+    loses its "send" marks and gains ``RESTORED_HELD_AGAIN_KEY``, so no later
+    pass judges or picks it until a person sends it again; one notice and one
+    audit row cover the cards a pass keeps. Returns the ids so kept. A restored
+    peer's note (it carries its sender's address) is dropped like any entry.
 
     Authorization is decided when a prompt is ADMITTED (`authorize_target` for
     `session_send`, the authenticated composer for a human typing into a busy
@@ -788,7 +987,7 @@ def _drop_stale_admissions(
     transcript. A human-typed entry carries no stamp and is unaffected.
     """
     if not slot._queue:
-        return
+        return set()
     # circular import: session_control imports this package's modules at module level.
     from kiro_crew.dashboard import gateway_notice as gn
     from kiro_crew.dashboard import session_control as _sc
@@ -796,31 +995,25 @@ def _drop_stale_admissions(
     now = _sc.containment_snapshot(state, slot, on_probe_failure=True)
     _mirror_unverified = bool(now.get("mirror_unverified"))
     doomed: list[tuple[dict, list[str]]] = []
+    kept: list[tuple[dict, list[str]]] = []
     for q in slot._queue:
-        # Exempt ONLY cron notifications and sub-agent completions: both are
-        # minted fresh by trusted internal producers for THIS slot's own turn
-        # lifecycle, and channel-born sessions receive them by design. A
-        # synthetic-recovery entry is deliberately NOT exempt — it replays
-        # externally admitted content verbatim under a fresh queue id, so an
-        # exemption would let the retry ride past a link that appeared during
-        # the recovery window. Every recovery producer stamps admission context
-        # at requeue (`_queue_recovery`, the manual continue), so a recovery in
-        # a channel-born session still drains: its stamp records linked=True.
-        if q.get("kind") in (CRON_NOTIFICATION_KIND, SUBAGENT_COMPLETION_KIND):
+        # Judged once: a card held again waits for a person's send, whatever drain comes.
+        if q.get(RESTORED_HELD_AGAIN_KEY):
             continue
         if (
-            q.get(RESTORED_QUEUE_KEY)
-            and not q.get(RESTORED_SEND_CHOSEN_KEY)
+            restored_card_waits(q)
             and (selected_id is None or q.get("id") != selected_id)
+            and q.get("id") not in selected_ids
         ):
             continue
-        changed = _sc.newly_held_constraints(
-            now,
-            q.get("meta"),
-            directive_user_origin=q.get("_directive_user_origin") is True,
-        )
+        changed = _entry_drop_constraints(now, q)
         if changed:
-            doomed.append((q, changed))
+            # A peer's note proven by its receipt carries its sender's address: it
+            # is dropped and its sender told, as any entry. The owner's card is kept.
+            owners = q.get(RESTORED_QUEUE_KEY) and not _sc.send_origin_slot(q.get("meta"))
+            (kept if owners else doomed).append((q, changed))
+    if kept:
+        _keep_restored_held(state, slot, kept, mirror_unverified=_mirror_unverified)
     for q, changed in doomed:
         slot.queue_remove_by_id(q["id"])
         # The broadcast is unconditional: the frontend's queue card was created
@@ -890,6 +1083,59 @@ def _drop_stale_admissions(
                 else ""
             ),
         )
+    return {q["id"] for q, _changed in kept}
+
+
+def _keep_restored_held(
+    state: DashboardState,
+    slot: _ChatSlot,
+    kept: list[tuple[dict, list[str]]],
+    *,
+    mirror_unverified: bool,
+) -> None:
+    """Hold each restored card in *kept* again, in its place, with one notice.
+
+    The sweep would delete them otherwise. A restored card has no admission
+    record, so a limit that comes after any send button (or a mirror store that
+    does not answer) stops it. It stays queued for the person to send, edit or
+    delete, and the notice names each reason once. One audit row records the
+    cards kept. The mark keeps this process's drains (the startup drain's
+    accepted ids among them) off it until the person sends it again; no later
+    start sends it on its own, because a parked work row proves a send for one
+    start only (``slot_queue_repository._drain_restored_parked_work``).
+    """
+    # circular import: session_control imports this package's modules at module level.
+    from kiro_crew.dashboard import gateway_notice as gn
+    from kiro_crew.dashboard import session_control as _sc
+    from kiro_crew.dashboard.session_control_parts.delivery_containment import (
+        audit_queued_keep,
+    )
+
+    reasons: list[str] = []
+    for q, changed in kept:
+        q.pop(RESTORED_SEND_CHOSEN_KEY, None)
+        q.pop(RESTORED_BOOT_ACCEPTED_KEY, None)
+        q[RESTORED_HELD_AGAIN_KEY] = True
+        for reason in changed:
+            if reason not in reasons:
+                reasons.append(reason)
+    audit_queued_keep(slot, [q["id"] for q, _changed in kept], reasons)
+    change = _sc.describe_containment_change(reasons, mirror_unverified=mirror_unverified)
+    slot.append(
+        "notice",
+        f"⚠️ Not sent, kept held: {change}. The words stay in the queue for you to "
+        "send, edit or delete.",
+        "msg msg-info",
+        meta=gn.gateway_notice_meta(gn.GATEWAY_NOTICE_HELD_MESSAGE_KEPT, change=change),
+    )
+    logger.info(
+        "Kept %d restored queued entr(ies) held for slot %s at drain re-validation (%s)",
+        len(kept),
+        slot.key,
+        ",".join(reasons),
+    )
+    # The held count moves, which tells open tabs to read the queue again.
+    state.push_slots_update()
 
 
 def _drop_stale_resource_wakes(state: DashboardState, slot: _ChatSlot) -> None:

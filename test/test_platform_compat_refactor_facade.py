@@ -31,6 +31,7 @@ import test_sandbox_refactor_facade as shared
 
 from kiro_crew import (
     platform_compat,
+    platform_compat_cputimes,
     platform_compat_descendants,
     platform_compat_files,
     platform_compat_identity,
@@ -71,6 +72,7 @@ _CARVED: dict[str, ModuleType] = {
         platform_compat_wintree,
         platform_compat_kill,
         platform_compat_metrics,
+        platform_compat_cputimes,
     )
 }
 
@@ -214,7 +216,7 @@ _MOVED: dict[str, tuple[str, ...]] = {
         _build_renameat2_via_syscall RENAME_NOREPLACE_AVAILABLE TCC_PROTECTED_HOME_DIRS
         rename_noreplace publish_dir_noreplace
         tcc_protected_dirs_for_walk tcc_prune_walk_dirs fchmod_safe dup_fd_at_or_above
-        chmod_safe
+        fd_opens_for_append chmod_safe
         claude_code_managed_settings_dir
         _clear_readonly_and_retry _retry_within_root _open_root rmtree_force
         _WIN_FILE_SHARE_READ_WRITE_DELETE
@@ -320,7 +322,7 @@ _MOVED: dict[str, tuple[str, ...]] = {
         _run_cleanup_shielded _isolated_group_of_live_child _discard_output_until_exit
         terminate_and_reap terminate_and_reap_sync
         _POST_KILL_DRAIN_SECS _STDLIB_RUN run_killing_tree_on_timeout
-        stdlib_run_killing_tree_on_timeout
+        stdlib_run_killing_tree_on_timeout signal_own_process_group
         """.split()),
     "kiro_crew.platform_compat_metrics": tuple("""
         _MACH_TASK_BASIC_INFO _MachTimeValue _MachTaskBasicInfo _MACH_TASK_BASIC_INFO_COUNT
@@ -345,6 +347,10 @@ _MOVED: dict[str, tuple[str, ...]] = {
         POWER_AC POWER_BATTERY POWER_UNKNOWN _LINUX_POWER_SUPPLY_ROOT _WIN_AC_OFFLINE
         _WIN_AC_ONLINE _linux_supply_attr _linux_power_source _SystemPowerStatus
         _windows_ac_line_status _windows_power_source power_source
+        """.split()),
+    "kiro_crew.platform_compat_cputimes": tuple("""
+        _HOST_CPU_LOAD_INFO _HostCpuLoadInfo _macos_cpu_times _linux_cpu_times
+        _windows_cpu_times system_cpu_times
         """.split()),
 }
 
@@ -445,6 +451,7 @@ _CARVED_IMPORTS: dict[str, frozenset[str]] = {
             "kiro_crew.platform_compat_winproc",
         }
     ),
+    "kiro_crew.platform_compat_cputimes": frozenset({"kiro_crew.platform_compat_native"}),
 }
 
 _LOCK = "kiro_crew.platform_lock_compat"

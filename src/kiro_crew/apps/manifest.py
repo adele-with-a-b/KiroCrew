@@ -77,6 +77,9 @@ from kiro_crew.apps.manifest_contributes import (  # noqa: F401
     _COMPOSER_ACTION_POPOVER,
     _FILE_MENU_KINDS,
     _HOST_RE,
+    _KEY_MODIFIERS,
+    _KEY_NAMED,
+    _KEY_PUNCT,
     _MAX_ARGUMENT_HOSTS,
     _MAX_COMMANDS_PER_APP,
     _MAX_FILE_MENU_ITEMS_PER_APP,
@@ -113,11 +116,16 @@ from kiro_crew.apps.manifest_contributes import (  # noqa: F401
     MAX_MESSAGE_ACTIONS_PER_APP,
     MAX_SELECTION_ACTIONS_PER_APP,
     MAX_SELECTION_TEXT,
+    MAX_SESSION_CONTROL_KEYS,
     MAX_SESSION_CONTROLS_PER_APP,
     MESSAGE_ACTION_FORMATS,
     MESSAGE_ACTION_ROLES,
     SELECTION_EFFECTS,
     SELECTION_SOURCES,
+    SESSION_CONTROL_DEFAULT_WIDTH,
+    SESSION_CONTROL_KEY_ARG_MAX_BYTES,
+    SESSION_CONTROL_MAX_WIDTH,
+    TEXT_PATTERN_TONES,
     CommandArgument,
     CommandContribution,
     ComposerActionConfig,
@@ -130,11 +138,15 @@ from kiro_crew.apps.manifest_contributes import (  # noqa: F401
     PanelTabConfig,
     SelectionActionConfig,
     SessionControlContribution,
+    SessionControlKey,
     _int_field,
     _mirrored_len,
     _name_list,
     _normalize_status_path,
+    _session_control_width,
     _strict_int,
+    session_control_dock_errors,
+    session_control_key_default_error,
 )
 from kiro_crew.apps.manifest_memory_providers import (  # noqa: F401
     _MEMORY_PROVIDER_KEYS,
@@ -159,6 +171,11 @@ from kiro_crew.apps.manifest_names import (  # noqa: F401
     app_name_error,
     is_app_dir_name,
     is_reserved_app_name,
+)
+from kiro_crew.apps.manifest_route_grammar import (  # noqa: F401
+    APP_ITEM_ID_RE,
+    APP_STATUS_PATH_RE,
+    normalize_status_path,
 )
 from kiro_crew.apps.manifest_sections import (  # noqa: F401
     _CHANNEL_PRIORITIES,
@@ -213,6 +230,17 @@ from kiro_crew.apps.manifest_session_create import (  # noqa: F401
     SessionCreateItem,
     SessionCreateItemsConfig,
     _session_create_len,
+)
+from kiro_crew.apps.manifest_status_items import (  # noqa: F401
+    _JOINERS,
+    _MAX_ICON_NAME,
+    MAX_STATUS_ITEM_LABEL,
+    MAX_STATUS_ITEMS_PER_APP,
+    StatusItemContribution,
+    _has_hidden_characters,
+    _str_field,
+    parse_status_items,
+    status_item_errors,
 )
 from kiro_crew.apps.store_links import sanitize_links
 from kiro_crew.atomic_write import read_bytes_with_retry
@@ -285,7 +313,7 @@ def cron_permission_error(manifest: AppManifest) -> str:
 #:   ``update``, ``enable``, ``disable``, ``open``, ``dev``, ``migrate-cleanup``,
 #:   ``bot-grants``
 #: * ``apps/routes_kiro.py`` -- ``kiro``
-#: * ``dashboard/routes/system.py`` -- ``token``
+#: * ``dashboard/routes/system.py`` -- ``token``, ``status-changed``
 #: * ``apps/job_routes.py`` -- ``_jobs``
 #: * ``apps/sel_routes.py`` -- ``_sel``
 #:
@@ -309,6 +337,7 @@ CORE_APP_ROUTE_SEGMENTS = frozenset(
         "manifest",
         "migrate-cleanup",
         "open",
+        "status-changed",
         "token",
         "uninstall",
         "update",
@@ -478,6 +507,46 @@ def _optional_text(value: Any) -> str:
     ``str(None)`` would show the word "None" as the app's author or licence.
     """
     return "" if value is None else str(value)
+
+
+def _session_control_key_errors(ctl: SessionControlContribution) -> list[str]:
+    """Why a session control's ``keys`` would be refused at install, one line each."""
+    name = f"session control contribution {ctl.id or '<unnamed>'}"
+    if ctl.bad_keys:
+        return [f"{name} keys must be an array"]
+    errors: list[str] = []
+    if len(ctl.keys) > MAX_SESSION_CONTROL_KEYS:
+        errors.append(f"{name}: at most {MAX_SESSION_CONTROL_KEYS} keys (declared {len(ctl.keys)})")
+    seen: set[str] = set()
+    for key in ctl.keys:
+        if not key.id:
+            errors.append(f"{name} key missing required field: id")
+        elif not _SESSION_CONTROL_ID_RE.fullmatch(key.id):
+            errors.append(f"{name} key id must be kebab-case: {key.id!r}")
+        elif key.id in seen:
+            errors.append(f"{name} key id is duplicated: {key.id!r}")
+        else:
+            seen.add(key.id)
+        if not key.label.strip():
+            errors.append(f"{name} key {key.id or '<unnamed>'} missing required field: label")
+        if key.default != "":
+            why = (
+                session_control_key_default_error(key.default)
+                if isinstance(key.default, str)
+                else 'it must be a string such as "Alt+Shift+Q"'
+            )
+            if why:
+                errors.append(f"{name} key {key.id or '<unnamed>'} default {key.default!r}: {why}")
+        if key.arg is not None:
+            size = len(json.dumps(key.arg, ensure_ascii=False).encode())
+            if size > SESSION_CONTROL_KEY_ARG_MAX_BYTES:
+                errors.append(
+                    f"{name} key {key.id or '<unnamed>'} arg is {size} bytes as JSON "
+                    f"(at most {SESSION_CONTROL_KEY_ARG_MAX_BYTES})"
+                )
+        if not isinstance(key.keepOpen, bool):
+            errors.append(f"{name} key {key.id or '<unnamed>'} keepOpen must be true or false")
+    return errors
 
 
 @dataclass
@@ -777,6 +846,14 @@ class AppManifest:
                     refusal,
                     f"session control contribution entryPoint {refusal}: {ctl.entryPoint!r}",
                 )
+            if (
+                ctl.width
+                and not SESSION_CONTROL_DEFAULT_WIDTH <= ctl.width <= SESSION_CONTROL_MAX_WIDTH
+            ):
+                errors.append(
+                    f"session control contribution {ctl.id or '<unnamed>'} width must be a whole number of px "
+                    f"from {SESSION_CONTROL_DEFAULT_WIDTH} to {SESSION_CONTROL_MAX_WIDTH}"
+                )
             if ctl.statusPath and not _SESSION_CONTROL_STATUS_PATH_RE.fullmatch(ctl.statusPath):
                 # Refused rather than ignored: a status route the dashboard
                 # declines to call would leave the chip permanently stateless
@@ -785,6 +862,8 @@ class AppManifest:
                     f"session control contribution {ctl.id or '<unnamed>'} statusPath must be a relative "
                     f"backend route (lowercase, no scheme, host or query): {ctl.statusPath!r}"
                 )
+            errors.extend(_session_control_key_errors(ctl))
+            errors.extend(session_control_dock_errors(ctl))
 
         # Cron validation. The cron modules are imported only for a manifest
         # that declares crons: a manifest is also read by the stdio MCP servers
@@ -988,6 +1067,8 @@ class AppManifest:
             or self.contributes.selectionActions
             # A Sessions New row's `endpoint` decides which project a new session opens on.
             or self.contributes.sessionCreateItems.items
+            # A status item's `statusPath` decides which app route the top bar polls.
+            or self.contributes.statusItems
         ):
             # A contributed command's `prompt` is sent to an agent with tools as if
             # the reader typed it, and `autoSend` fires it without a further

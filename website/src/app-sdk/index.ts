@@ -87,7 +87,7 @@ const WS_SLOT_SCOPED_EVENTS = new Set([
   'chat.side_result', 'chat.thread_reply', 'heartbeat', 'context_usage',
   // Tool / queue
   'tool_call', 'tool_result',
-  'queue_push', 'queue_cancel', 'queue_edit', 'queue_pop', 'queue_reorder',
+  'queue_push', 'queue_cancel', 'queue_edit', 'queue_pop', 'queue_reorder', 'queue_release',
   'steer_push',
   // Slot metadata / lifecycle
   'slot_title', 'slot_clear', 'slot_agent_switch', 'todo_update', 'mcp_report_update',
@@ -674,6 +674,9 @@ export type { AppProjectPickerProps } from './ProjectPicker'
 // The dashboard's live session list and the acts a person takes on a session
 // from it, behind the app's declared chat paths (see ./hostSessions).
 export { useHostSessions } from './hostSessions'
+// An app re-reads its own status (chips and top-bar items) in every owner window (level 21).
+export { useAppStatusRefresh } from './appStatusRefresh'
+export type { AppStatusRefreshOptions } from './appStatusRefresh'
 export type { HostSession, HostSessionApproval, HostSessions, HostSessionDecision, HostSessionSendResult } from './hostSessions'
 // Play, pause, seek and volume on the tab the app's own agent browses, behind the
 // app's declared `/api/browser/media` (level 10, see ./browserMedia).
@@ -713,6 +716,31 @@ export type { NumberOptions, DateStyleOptions, RelativeStyle } from '../i18n/for
 // An app's own origin on the dashboard's port, for a backend that frames its own pages (level 8).
 export { appWebOrigin, appWebOriginStatus } from './webOrigin'
 export type { AppWebOriginReason, AppWebOriginStatus } from './webOrigin'
+// What this app's side-panel tab was opened with by its own link-preview card
+// (`card.openPanelTab`). Feature-detected by name: an older host has no export.
+export { usePanelTabRequest } from './panelTabRequest'
+export type { PanelTabRequest } from './panelTabRequest'
+// What this app's session control (its chip's popover) was opened with by its own
+// link-preview card (`card.openSessionControl`) or a status go (level 22), or one of
+// its manifest `keys` (`via: 'key'`, level 25).
+export { useSessionControlRequest } from './sessionControlRequest'
+export type { SessionControlRequest, SessionControlOpenVia } from './sessionControlRequest'
+// A session control scrolls its own chat to one of its messages, with the Back pill (level 24).
+export { useSessionControlJump } from './sessionControlRequest'
+export type { SessionControlJumpResult } from './sessionControlRequest'
+// A session control opens its own box in another chat, on a click in it (level 28).
+export { useSessionControlGo } from './sessionControlRequest'
+export type { SessionControlGoResult } from './sessionControlRequest'
+// A docked session control puts text in its chat's message box; it reads nothing back (level 29).
+export { useInsertIntoComposer } from './sessionControlRequest'
+export type { ComposerInsertCode, ComposerInsertResult } from './sessionControlRequest'
+// The way back after a status item's go sent the operator to this tab's chat.
+// Feature-detected by name, as `usePanelTabRequest` is.
+export { useStatusGoBack } from './statusGoBack'
+// Open a local file in the OS default app, on the person's click, behind
+// `permissions.openFiles` (level 23). The host's opener is `AppFileOpenScope`'s, off this barrel.
+export { useOpenFile } from './openFile'
+export type { OpenFile, OpenFileResult, OpenFileRefusal } from './openFile'
 // The App Kit seam level; an app feature-detects the seams above by it.
 export { APP_SDK_LEVEL } from './sdkLevel'
 // Keep the routed page running, hidden, while the app is busy (level 16).

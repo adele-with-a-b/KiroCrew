@@ -26,3 +26,14 @@ def _running_slot(state, key="test"):
     task.done.return_value = False
     slot.task = task
     return slot
+
+
+def _owners_running_slot(state, key="test"):
+    """:func:`_running_slot` whose running turn the owner sent.
+
+    The owner's steer into such a turn is the one whose row is as it always was
+    (no ``steerWithoutOwnerRights``), and such a turn takes no automation wake.
+    """
+    slot = _running_slot(state, key)
+    slot._turn_user_sent = slot._turn_owner_sent = True
+    return slot

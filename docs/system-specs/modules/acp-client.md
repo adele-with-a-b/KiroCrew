@@ -97,6 +97,8 @@ permission deferral).
 | `acp/client_claude.py` | `ClaudeAcpClient`, the `AcpClient` subclass a claude-agent-acp session is built as (see above): its constructor fields, the three seed static methods, and the bindings of the claude owners below |
 | `acp/client_claude_turn.py` | what only a claude prompt turn reads, bound on `ClaudeAcpClient`: its compaction notices and native `compaction_update`, the `_session/steering` floor, a turn whose only unfinished calls are background agents', and the debug line for an unhandled session update |
 | `acp/client_claude_session.py` | the claude-agent-acp session contract `ClaudeAcpClient` binds: adapter version floors and the tested release with its install command, leaving a project-owned settings file out of the setting sources, the `_meta` envelope, Side Chat read-deny rules and the starting-mode pin |
+| `acp/claude_conductor_window.py` | the context window a Conductor chat on claude runs with: who is a Conductor chat (`is_conductor_session`), the `session.conductor_context_window` read, and the two envelope tiers it is written to (`apply_conductor_window`) |
+| `acp/claude_usage_window.py` | the window a claude session's `usage_update` is divided by (`usage_window`): the smallest `size` the session reported for its model, never above the window Crew started it with; every other backend's `size` as sent. Called by `_track_usage_update` and by the shared-runtime twin |
 | `acp/client_opencode_session.py` | the opencode session contract (`OpencodeAcpClient`): holding a shell permission back until its command reaches the security cache, refusing a session left on opencode's hosted fall-back model, and its MCP array |
 | `acp/client_deepseek_session.py` | the DeepSeek Harness session contract (`DeepseekAcpClient`, whose constructor holds the gate nonce and READ_ONLY proof the launch records): its MCP array and its gate tripwire remedy (`DEEPSEEK_GATE_TRIPWIRE_REMEDY`) |
 | `acp/client_opencode.py`, `acp/client_deepseek.py`, `acp/client_mimocode.py` | `OpencodeAcpClient`, `DeepseekAcpClient` and `MimocodeAcpClient`, the `AcpClient` subclasses those sessions are built as, binding their session owners |
@@ -106,6 +108,7 @@ permission deferral).
 | `acp/client_native_children.py` | Claude Code's native subagents on an `AcpClient` session (H16): the `subagent_update` announcements and the child session's re-addressed frames |
 | `acp/client_claude_seed.py` | the `ClaudeAcpClient` session's `settings.local.json` seed: render, create, adopt, re-seed, share and retract |
 | `acp/client_seed_ownership.py` | proving and handing back Crew's ownership of the seed on disk, bound on `ClaudeAcpClient`: bounded no-follow reads, move-aside and restore, settle, discard and release |
+| `acp/client_claude_head.py` | the claude client's side of its session head: the render and read-back before the process starts, the `systemPrompt` field of the session request, and the record of what the live session holds (the head itself and its signed record are `kiro_crew/claude_session_head.py`) |
 | `acp/client_model_selection.py` | the session's model: advertised list and entitlement re-probe, served-default correction, `set_model`, the config-option push ladder (`_push_model_via_effort_split`, `_is_config_value_rejection`) and effort levels |
 | `acp/client_permissions.py` | permission requests and in-band tool restrictions: the permission event, approve and reject, the auto-approve identity gate, zero-tool and spec-disabled refusals, identity-drift refusals, the pi and DeepSeek tripwires and the dispatch to a client class's own mode tripwire, the unasked-call tripwire MiMo Code and Antigravity arm at spawn and the routing read-back |
 | `acp/client_goose.py` | `GooseAcpClient`, the `AcpClient` subclass a goose session is built as, binding the owner below |
@@ -199,6 +202,21 @@ that module name; read a member's source, or `acp/session_handle_class.py`. `own
 renames its members there. `acp/session_handle.py` keeps only the compatibility facade. New
 `AcpSessionHandle` behaviour goes to the owner whose row names its responsibility, bound in the
 class (`acp/session_handle_class.py`) under that owner's header.
+
+`acp/types.py` keeps the protocol constants, the stop-reason reading, the JSON-RPC
+frames, `AcpPromptStats`, `RefusalInfo` and `rejection_reason_meta`; the types below it live in owner modules it re-exports at
+its foot, so `kiro_crew.acp.types` stays the import path for every name they define. It
+re-exports them as plain imports, not through `kiro_crew._facade_mirror`: no test patches
+a name through `kiro_crew.acp.types`, and a mirror facade must have one that does. No
+owner imports it at run time. `TurnUsage` keeps `kiro_crew.acp.types` as its
+`__module__`, which the usage facade's test reads, and so does `AcpEvent`, so
+`typing.get_type_hints` resolves its string annotations there.
+
+| Types owner | Owns |
+|---|---|
+| `acp/types_usage.py` | `TurnUsage`, the usage and billing one finished turn reports, which an `AcpEvent` carries and `AcpPromptStats.to_turn_usage` builds |
+| `acp/types_event.py` | `AcpEvent`, the structured event a harness's stream is read into, and the command its `shell_command` recovers from a tool's params (`_command_from_tool_params`, `_normalize_to_kebab`) |
+| `acp/types_status.py` | the `kirocrew/status` structured-status extension: its vocabulary and `StructuredStatus` |
 
 New module-level code goes to the owner whose row above names its
 responsibility, not to `acp/client.py` or `acp/runtime.py`: stdio framing and
@@ -4145,6 +4163,14 @@ A host can refuse every server it would start itself under an organization's san
 
 ### Idle reader and agent-started turns (`AcpClient`)
 
+An adopted chat keeper reuses this path for the turn it finds running. A client that
+attached to a keeper the previous gateway left (`agent.chat_keeper`) never sent the
+`session/prompt` that is still in flight. The replayed frames of that prompt are
+therefore an agent-started turn to it, and the old prompt's response ends that turn.
+The keeper, its transport (`chat_keeper.transport.KeeperProcess`) and the adopt
+handshake are specified in
+[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
+
 On a backend in `ACP_BACKENDS_AGENT_STARTED_TURNS` (claude), Claude Code can
 start a turn by itself after a prompt's turn has ended, for example when a
 `run_in_background` command exits, and claude-agent-acp writes that turn to
@@ -4273,11 +4299,48 @@ stdout while no request waits. Design record:
   starts first reads the frames as its own, which ends the hand-off, and
   `stream_unsolicited()` then yields nothing, as it does while any prompt is in
   flight.
-- **The turn takes no steers.** `_dispatch_events` leaves `_steering_turn_req`
-  unset under `-1`, so `steer()` returns False while the turn reads and the
-  caller queues the text as the next prompt. The dashboard's busy send button
-  defaults to Steer, and a Steer-mode send falls back to its queue on that
-  False, so a message typed during the turn runs after it.
+- **A steer is folded into the turn, on an adapter shown to fold one.** A note
+  may cut into a turn the chat started by itself and is read at its next step
+  (Abdel, 2026-11-23: "Q1a yes"; this replaces "the turn takes no steers").
+  `_dispatch_events` sets `_steering_turn_req` to `-1` for such a turn only
+  when `_folds_prompt_into_agent_turn()` is True: the base `AcpClient` answers
+  False, and `ClaudeAcpClient` answers True from claude-agent-acp
+  `CLAUDE_ACP_AGENT_TURN_FOLD_MIN_VERSION` (0.109.0, the one release probed).
+  There a steer goes out as a `session/prompt`
+  (`_steer_via_folded_prompt`), not a `_session/steering` request, because no
+  prompt of ours runs for that request to join. The adapter folds the prompt
+  into the running turn ("A prompt folded into an autonomous turn owns that
+  turn now", its `acp-agent.js`): the model reads the text at its next step
+  and the prompt is answered when the turn ends. Nothing is cancelled or
+  interrupted: the turn keeps running and ends on its normal end condition.
+  The steer is not held behind an open tool call, since the fold does not move
+  the tool to the background. Its id is kept in `_folded_prompt_map` with the
+  turn's `_agent_turn_serial`. While a fold of the current turn is unanswered,
+  the closing autonomous `usage_update` ends nothing; the fold's answer ends
+  the turn with its own `stopReason`. One fold per turn: a second steer while
+  one is unanswered is refused (`too_many`) and queued, because the adapter
+  answers an earlier fold when a later one arrives, which was never probed. An
+  error answer drops that steer from `_steers_accepted`; when the close already
+  came, it also ends the turn, since nothing else is left to end it. A turn
+  that ends before its fold's answer (a cancel, a response to a later request)
+  drops the fold's steer too, on every exit of `_read_turn`, so it is queued rather than reported read, and as possibly delivered (`held_steers_possibly_delivered`), since the adapter may still run it. A fold
+  answer whose turn already ended means the adapter ran that prompt on as a
+  prompt of its own: under an agent-started turn it ends that turn, as an
+  earlier prompt's response does, and under a user turn it is dropped. A
+  peer's steer reaches this path only with `agent.peer_steer_loss_recovery`
+  on, as for any claude steer from another session. A prompt written after the turn ended reached no
+  running turn: it is no fold, its id is forgotten, and `steer()` returns
+  False (`turn_ended`), so the caller queues the text, at least once, as for
+  a steering answer that lands late. The steer is reported consumed only when
+  the turn ends with `end_turn`, as any steer
+  (`_release_accepted_steers`). A steer answered `injected` stays in
+  `steers_taken_unconfirmed` when the turn ends any other way, uncancelled and
+  with no refusal, until the next turn starts, so the dashboard's teardown can
+  tell a steer the turn took from one it never wrote. Below the floor, with no version, and on every
+  other backend, `_steering_turn_req` stays unset, `steer()` returns False
+  with `steer_refusal` `agent_turn`, and the caller queues the text as the
+  next prompt, its reason named to the sender and on the queued row
+  (`kiro_crew/steer_refusal.py`).
 - **A prompt queues behind the turn.** `stream_unsolicited()` holds
   `_agent_turn_gate` while it reads, and keeps it until `_prompt_loop` has
   released `_turn_lock`, since `_dispatch_events` leaves that loop to the
@@ -4288,7 +4351,8 @@ stdout while no request waits. Design record:
   `stream_unsolicited()` checks that count under the gate and yields nothing
   while it is above zero. A consumer closes the stream with `aclosing()`, as
   for `stream_events`: one left open holds the gate. This is the queue of
-  `docs/request-for-change/rfc-agent-started-turns.md` decision 3. Do not await
+  `docs/request-for-change/rfc-agent-started-turns.md` decision 3; a steer
+  folded in (above) sends no prompt through this gate. Do not await
   a prompt inside an open `stream_unsolicited()` loop: the prompt waits for that
   stream to close, so the two wait on each other.
 
@@ -4500,6 +4564,10 @@ The provenance distinguishes it from the provider's genuine `end_turn` result;
 accounting consumers must reject the synthetic form. Its `Stale turn detected`
 WARNING names the request id and the client's session key, because one gateway
 log carries every session and a request id alone maps to none of them.
+
+### Waiting on the model (`AcpClient`)
+
+While a turn waits on a model call that does not return, nothing reaches Kiro Crew: no text, no tool call, no frame. `_prompt_loop()` keeps that silence live and is the one place that answers "is this turn waiting on the model?" (`acp/model_wait.py`). It stamps `_model_wait_from` each time it goes back to reading with every frame handled (`silence_starts`), so a turn, an agent-started turn and a turn adopted after a gateway restart each count from the loop's own start; a frame clears it (`note_frame`), and so does the end of the turn. A frame being handled is not silence, and that includes an approval or a question parked at the loop's yield, so an open ask never counts and the silence restarts from its answer. An open tool call (`_tool_dispatched`) is the tool's wait, not the model's. What is left is folded with `_last_activity`, the clock the stale cutoff above compares against, and past `MODEL_GAP_SLOW_SECS` (60 s, `tracing/turn_anomalies.py`, the bar the turn-anomaly line's `slow_model_gap` holds a finished turn to) `AcpClient.model_wait_secs()` answers how long. `note_read` calls the client's `on_model_wait_change` once when that answer turns true after a silent read, and `note_frame` once when it turns false again; the dashboard points it at the slot-list push (`dashboard/slot_model_wait.py`, wired where the turn publishes `slot._acp_client`). The slot list carries the start as `model_wait_since` (epoch ms), the chat's working indicator reads "Waiting on the model for 1m 5s" in place of "Thinking…", and `session_read_message` and `session_status` add ", waiting on the model for 1m" from the session-control field `model_wait_s`. It only tells: no cutoff, timeout or retry reads it, and nothing ends a turn on it. The shared-runtime handle's own read loop (`AcpSessionHandle._dispatch_events`) keeps its own clocks and does not answer it, so a chat on that arm reads as before.
 
 ### Tool-stall watchdog
 
@@ -4990,6 +5058,8 @@ changes*.
 **Per-call context readings (kiro).** kiro-cli sends one `_kiro.dev/metadata` frame after every model call, carrying the `contextUsagePercentage` that call left, and closes the turn with a frame whose `meteringUsage` lists one credit entry per call and repeats the last percentage; a session also sends one frame when it opens, before its first call (live-probe confirmed, kiro-cli 2.27.1). Both `_track_metadata()` paths (`AcpClient`, `AcpSessionHandle`) hand every frame to the shared `AcpPromptStats.note_metadata_frame(pct, metering)` after the percentage is applied: a frame with `meteringUsage` adds its credit entries to `metered_calls` and records nothing else, and any other frame adds the call's context in tokens (percentage × known window) to a running sum, counted in `call_readings`, with the turn's first reading kept beside them (fixed size, however many calls the turn makes). Nothing is recorded with the window unknown, or while a real `usage_update` holds the meter. `to_turn_usage()` reports the call count as `TurnUsage.num_turns` (`metered_calls`, else the number of readings) and the sum as `TurnUsage.context_sum_tokens`; a turn with exactly one reading more than it metered calls leaves out its first reading, which is the session-open frame. Any other mismatch keeps every reading, as does a turn whose metering frame never arrived (a cancelled first turn whose frame missed that bounded read then counts the session-open reading), and a turn that compacts mid-way records kiro-cli's post-compaction report like a call's reading, so those sums are approximate. All of it is per-turn and dropped by `carry_over()`. A backend that sends no metadata keeps both at 0, so its `TurnUsage` is unchanged.
 
 **Per-turn cost and token counts (claude seam).** The `claude-agent-acp` adapter bills in cost/tokens instead of credits: a session-cumulative `cost: {amount, currency}` rides `usage_update`, and turn-scoped token counts (`inputTokens`/`outputTokens`/`cachedReadTokens`/`cachedWriteTokens`) ride the PromptResponse. Both are validated at the shared `_dispatch.py` chokepoints (`parse_usage_cost`, `parse_prompt_token_usage` — same defensive posture as `parse_usage_update`). `parse_usage_cost` additionally drops the whole cost when a `currency` is present and not exactly `"USD"`, since every consumer stores the result in USD-denominated fields; an absent currency stays accepted for adapters that omit it. Validated readings are folded into `AcpPromptStats`: the cumulative cost is converted to a per-turn delta by `apply_cost_cumulative`, and the baseline belongs to one ACP session. `session/new` starts it at a known zero (`begin_cost_session`). A restore (`session/load` or `session/resume`, on both `AcpClient` and `AcpRuntime.load_session`) calls `restore_cost_session`, because the claude harness brings a resumed session's cost ledger back from its own transcript: the counter carries the session's whole lifetime spend, not zero. A baseline measured on that same session survives the adapter-process restart (`_reset_state` leaves it alone) and keeps billing deltas; any other baseline is marked unknown, and the next reading is adopted as the baseline and bills $0. A reading below a known baseline also rebases and bills $0 rather than being taken whole, which would re-bill a restored lifetime. Both rebases log a WARNING naming the session and the readings, so a gap in the usage rows explains itself: Crew under-counts at most one turn after a restore and never re-bills earlier spend. The baseline survives `carry_over()` like the context fields and is zeroed by `reset_context_state()`. The token counts accumulate via `apply_prompt_token_usage` (`_track_prompt_usage` on both `AcpClient` and `AcpSessionHandle`). The four counts are disjoint, which is how claude-agent-acp, codex-acp (it takes the cached tokens out of `inputTokens` itself) and opencode send them: Copilot CLI counts its cache reads and writes inside `inputTokens`, so `AcpClient._track_prompt_usage` takes them back out on a Copilot session (`_is_copilot`; Copilot never runs on the shared runtime's handle). A reader can then add the four, or take `cache_read / (cache_read + cache_write + input)` as the share of the prompt read from the cache, on every harness that reports cache counts. Every `EVENT_COMPLETE` construction site builds its `TurnUsage` through the single `AcpPromptStats.to_turn_usage()` helper, so `cost_usd` and the token dimensions populate uniformly and the per-turn persist gate fires on the claude seam. kiro-cli sends neither signal, so on the kiro path the new dimensions stay 0 and `credits` flows exactly as before (harness parity — no `_is_claude` branch anywhere on this wiring).
+
+**A reply that ended on its text (claude, `acp/reply_end.py`).** claude-agent-acp sends a `usage_update` on each model message's `message_start` and `message_delta`, and opens a tool call on the tool block's `content_block_start`, so inside one message a tool call always arrives before that message's closing `usage_update`. Both dispatch paths (`AcpSessionHandle._handle_update`, through `session_handle_harness_surfaces`, and `AcpClient._dispatch_events`) note each text chunk (not a control notice), each tool call and each checklist, and hand every frame of the session's own to `reply_end.on_frame`. A `usage_update` that comes after text with no tool call since makes a mark pending: the model message ended on that text. A checklist call opens no tool call (`TodoWrite` is drawn as a `plan`, and a `Task*` call is suppressed until its result, whose `plan` follows the closing reading), so the mark is sent only by the next message's first frame (its `usage_update`, text or tool call) as one `reply_end` event (`EVENT_REPLY_END`), and a `plan` before that drops it. It is the one signal that survives a Claude Code Stop hook sending the turn back, because the adapter drops `hook_response` and the hook's feedback message. A turn that ends on the text can send it too: on 0.109.0 the turn's closing usage reading releases the mark, so the last row may carry `meta.reply_end`. That changes nothing, since the row is the turn's conclusion and no text follows it to cut or to draw a line before; the cut therefore waits for text, never fires at the mark. Each prompt start resets the state (`reply_end.reset`). The dashboard turn loop sets `slot.segment_reply_end` when the open segment holds text (`stream_chunks._on_reply_end`), and `_segment_row_meta` writes it once as the row's `meta.reply_end`; the transcript's collapse-all fold (`isReplyEnd` in `website/src/pages/chat/TurnBlock.tsx`) keeps such a row open when a later message became the turn's conclusion, while a progress note (always followed by a tool call or a checklist in its own message) still folds. When the next message opens with text instead of a tool call (the Stop-hook shape), its first text chunk with words in it cuts the marked segment (`stream_chunks._on_text_chunk`, decided on that chunk alone through `turn._reply_end_cut_owed`, and never when the text ended inside an open construct; a whitespace-only chunk joins the ended text, so a next message of only whitespace never leaves the turn's final text blank), so the two replies never share a row, and `findContinuedReplies` in `website/src/pages/chat/groupDisplayItems.ts` makes such a batch a turn even with no tool step (a workflow-result or sub-agent envelope is not the reply going on), where TurnBlock draws a step line under the marked row, "The reply continued after it ended" (`pages.chat.turnBlock.reply_continued`). The line names no cause: a probe of claude-agent-acp 0.109.0 with a Stop hook that blocked once received, between the two replies, only `usage_update` frames and the next message's thought and text, no hook frame (the adapter drops `hook_started`, `hook_progress` and `hook_response`), so a check sending the reply back cannot be told from the model simply going on. Claude only, gated positively on `is_claude_backend_name` (H5): another harness reports usage at other points. A non-streamed fallback reply sends no `message_delta` reading, so it is not marked. A `TaskGet`, or a `TaskList`/`TaskUpdate` that changes no entry, sends no frame at all, so the note before it is marked and stays open: the miss shows more, never hides an answer.
 
 ## Exceptions
 
@@ -7322,6 +7392,17 @@ through `compaction_failure_detail`, including its credential and URL redaction.
 `cancelled` (a Stop
 mid-compaction) closes the lifecycle with no event, no failure streak and no
 synthesized failure at turn end.
+A steer and a Claude compaction do not mix: claude-agent-acp hands a steer to
+Claude Code at once, Claude Code aborts the compaction it lands on (`failed`,
+`error: "aborted"`), then runs the steered message, which starts the compaction
+again under a new ID and is silent for minutes. So on Claude a steer is held while
+a native compaction of the turn is in flight (`_compaction_holds_steers`, the hold
+`_steer_via_steering_request` already keeps behind an open tool call) and goes out
+at that compaction's terminal; a native start disarms the post-failure wait an
+earlier failure armed, so a steer that still won the race does not end the live
+turn at `_COMPACTION_FAILED_TURN_BUDGET`; and `aborted` is a transient reason
+(`compaction_failure_is_transient`), so a turn that does end on it before anything
+streamed has its message replayed by the existing transient-compaction retry.
 Claude native starts use Claude's own pending state on `AcpClient`, the only
 transport a Claude session runs on (Claude is not in `ACP_BACKENDS_ACP_RUNTIME`,
 so the runtime handle sees only Codex frames). If no explicit terminal arrives,

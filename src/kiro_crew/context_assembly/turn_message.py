@@ -25,6 +25,7 @@ import logging
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew import held_blocks
 from kiro_crew.context_assembly import aws_access as _aws_access
 from kiro_crew.context_assembly import inclusion as _inclusion
 from kiro_crew.context_assembly import markers as _markers
@@ -204,6 +205,7 @@ def build_message(
     Returns:
         (full_message, hook_result) — hook_result may be a reply/modify/inject.
     """
+    from kiro_crew import claude_session_head as _claude_session_head
     from kiro_crew import context as ctx  # circular import: the facade imports this owner
     from kiro_crew import session_head as _session_head
     from kiro_crew.agent_sdk import context_provider_of
@@ -216,6 +218,7 @@ def build_message(
 
     # Before any blocking step: a build its cancelled turn left running on the
     # worker must not read after the session's next turn has.
+    _held_turn = held_blocks.turn_of(session_key or "")
     _notices = "" if tab_notices is None else self._read_tab_notices(session_key, tab_notices)
     execution_context, desk_member, member, memory_store, blocks_reads = _member.resolve_turn_owner(
         execution_context, session_key, member, memory_store, blocks_reads
@@ -573,17 +576,29 @@ def build_message(
                             "copy in the restored history above.]\n"
                             + ctx._neutralize_structural_markers(_member_section)
                         )
-                parts.append(
-                    "[SESSION RESUMED — the agent system prompt, memory and "
-                    "skills index were injected at the original session start "
-                    "and sit in the restored conversation history above, which "
-                    "may have been compacted. The critical rules and date/identity "
-                    "follow, and the owner's preferences, standing lessons and "
-                    "steering, when there are any, are re-sent after them.]\n"
-                    + _resume_rules
-                    + session_ctx
-                    + _resume_member
-                )
+                if held_blocks.holds(
+                    session_key or "", held_blocks.CRITICAL_RULES, _resume_rules
+                ) or _claude_session_head.in_system_prompt(
+                    context_provider, _session_head.RULES_KEY, _resume_rules
+                ):
+                    # A Conductor's context already holds this header's rules
+                    # (``held_blocks``; they come back after a compaction), and a
+                    # claude session head holds them as system text, which neither
+                    # a compaction nor a restore drops. So a resumed turn carries
+                    # the refreshed date and identity alone.
+                    parts.append(session_ctx + _resume_member)
+                else:
+                    parts.append(
+                        "[SESSION RESUMED — the agent system prompt, memory and "
+                        "skills index were injected at the original session start "
+                        "and sit in the restored conversation history above, which "
+                        "may have been compacted. The critical rules and date/identity "
+                        "follow, and the owner's preferences, standing lessons and "
+                        "steering, when there are any, are re-sent after them.]\n"
+                        + _resume_rules
+                        + session_ctx
+                        + _resume_member
+                    )
                 # Preferences, lessons and steering carry rules the user set, and a compacted
                 # restored transcript may have lost them: re-send them under the
                 # post-compaction gates, which keep them out of minimal turns.
@@ -690,6 +705,10 @@ def build_message(
             session_key or "", runtime_source
         ):
             _prefs = ctx._build_response_preferences_section(ctx.KiroCrewConfig.load())
+            if held_blocks.holds(session_key or "", held_blocks.RESPONSE_PREFERENCES, _prefs):
+                # Held by a Conductor's context (``held_blocks``): the reply
+                # language alone, as every follow-up restates it.
+                _prefs = _sections.reply_language_refresh(ctx.KiroCrewConfig.load())
             if _prefs:
                 parts.append(_prefs)
 
@@ -709,7 +728,11 @@ def build_message(
 
     # The stable session key describes conversation identity, not
     # necessarily the interface carrying this turn: refresh the runtime on
-    # every follow-up from trusted dispatcher metadata.
+    # every follow-up from trusted dispatcher metadata. The send-once delivery
+    # below owns this line (``RUNTIME_SLOT``); ``held_blocks`` does not hold it.
+    _on_dashboard = (
+        _sections._resolve_runtime_source(session_key or "", runtime_source) == "dashboard"
+    )
     _runtime_line = ""
     if not is_new_session and runtime_source:
         _runtime_blocks = _sections.runtime_refresh_blocks(session_key or "", runtime_source)
@@ -793,7 +816,11 @@ def build_message(
         # read by other people, and a read-blocked (incognito) turn keeps no
         # ledger, so neither gets it.
         if not minimal_context and not blocks_reads:
-            _ledger_part = _turn.ledger_reinjection_part(session_key, text)
+            # The request prefix is part of what the turn carries: a wake that was
+            # shortened for a context now gone has its whole snapshot there.
+            _ledger_part = _turn.ledger_reinjection_part(
+                session_key, f"{request_prefix_context or ''}\n{text}"
+            )
             if _ledger_part:
                 parts.append(_ledger_part)
         # Member identity is session-start context too, so a compaction
@@ -893,19 +920,24 @@ def build_message(
     # sessions; V2 fragments use explicit recall. ACP native history supplies
     # the current conversation without a second episodic injection here.
 
-    parts.extend(
-        _turn.rail_parts(
-            project=project,
-            context_groups=context_groups,
-            board_tags=board_tags,
-            session_dashboard=session_dashboard,
-            minimal_context=minimal_context,
-            folder_path=folder_path,
-            session_key=session_key,
-            agent=agent,
-            request_prefix_context=request_prefix_context,
-        )
+    _rail = _turn.rail_parts(
+        project=project,
+        context_groups=context_groups,
+        board_tags=board_tags,
+        session_dashboard=session_dashboard,
+        minimal_context=minimal_context,
+        folder_path=folder_path,
+        session_key=session_key,
+        agent=agent,
+        request_prefix_context=request_prefix_context,
     )
+    # The standing ``[PROJECT]`` line opens the rail. A Conductor's context holds
+    # the one its last dashboard turn carried (``held_blocks``), so it goes out
+    # again when the project changes; a one-time notice behind it is never held.
+    _project_line = _rail[0] if _rail and _rail[0].startswith("[PROJECT] ") else ""
+    if _on_dashboard and held_blocks.holds(session_key or "", held_blocks.PROJECT, _project_line):
+        del _rail[0]
+    parts.extend(_rail)
     # The MCP servers this session cannot use yet, so the model says a server is
     # still starting (and waits for it) instead of saying it does not exist.
     if not minimal_context and (
@@ -1246,9 +1278,15 @@ def build_message(
         # sources are covered without relying on per-call-site memory.
         parts[:] = [ctx._neutralize_reply_format_markers("".join(parts))]
         if _guidance_precedes_request and _interactive_guidance:
-            parts.append(ctx._REPLY_FORMAT_RULES_MARKER + "\n")
-            parts.extend(_interactive_guidance)
             _rules_block = ctx._REPLY_FORMAT_RULES_MARKER + "\n" + "".join(_interactive_guidance)
+            if held_blocks.holds(session_key or "", held_blocks.REPLY_FORMAT_RULES, _rules_block):
+                # A Conductor's context holds these exact rules (``held_blocks``),
+                # whatever provider object this turn runs on: a resumed turn and a
+                # turn after a Stop do not send them again, and nothing is bound.
+                _rules_block = ""
+            else:
+                parts.append(ctx._REPLY_FORMAT_RULES_MARKER + "\n")
+                parts.extend(_interactive_guidance)
         parts.append("[CURRENT USER REQUEST — respond to this]\n")
     # The current turn: a transform hook's output or the user's text, with quick
     # prompts expanded and forged boundaries scrubbed. Where the user's own text
@@ -1266,6 +1304,35 @@ def build_message(
     # Widget instructions live in the bundled `widgets` skill.
 
     final = "".join(parts).translate(ctx._MULTIBYTE_TABLE)
+    if session_key and held_blocks.tracked(session_key):
+        # A Conductor's record of what its context holds: the turn-start blocks
+        # this message carries, whichever path put them in (a session start, a
+        # resume, the re-send after a compaction). The turn's end settles it.
+        _turn_start_blocks = {
+            held_blocks.CRITICAL_RULES: ctx._critical_rules_for(session_key, runtime_source),
+            held_blocks.RESPONSE_PREFERENCES: (
+                ctx._build_response_preferences_section(ctx.KiroCrewConfig.load())
+                if ctx._response_preferences_apply(session_key, runtime_source)
+                else ""
+            ),
+            held_blocks.REPLY_FORMAT_RULES: _rules_block,
+            held_blocks.PROJECT: _project_line,
+        }
+        _carried = {
+            name: block
+            for name, block in _turn_start_blocks.items()
+            if block and block.translate(ctx._MULTIBYTE_TABLE) in final
+        }
+        if not _on_dashboard:
+            # This turn's reader is on another interface and the context now ends
+            # on its lines: the next dashboard turn sends its own again.
+            _carried.update({held_blocks.PROJECT: ""})
+        held_blocks.note(
+            session_key,
+            _carried,
+            # A build that outlived its stopped turn was never sent.
+            turn=_held_turn,
+        )
     measured_span = (0, 0)
     if _user_bounds is not None and _user_part_index is not None:
         # str.translate is per-character, so it distributes over

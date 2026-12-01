@@ -54,11 +54,13 @@ def test_worker_statuses_are_exactly_four_and_separate_blocked_from_question():
     assert set(worker_statuses(False)) == {"progress", "done", "blocked", "question"}
 
 
-def test_event_kinds_are_exactly_ten():
+def test_event_kinds_are_exactly_eleven():
     # ``retire`` and ``destroy`` are the hub's own remote-dispatch writes (wave 8);
-    # ``ask`` is the conductor's record of what an item needs from the person.
+    # ``ask`` is the conductor's record of what an item needs from the person;
+    # ``plan`` is a move on the board's plan, by the conductor or a person's drag.
     assert wl.EVENT_KINDS == {
         "ask",
+        "plan",
         "create",
         "bind",
         "report",
@@ -1586,6 +1588,11 @@ _PERMITTED_STORE_IMPORTERS = frozenset(
         "dashboard/handlers/work_ledger_recording.py",
         "dashboard/handlers/work_ledger_refusals.py",
         "dashboard/handlers/work_ledger_worker.py",
+        # The report the gateway files for a worker that stopped on the person: an
+        # owner of the same facade. The item comes from the worker slot's own
+        # binding, never from a request, and the write is the worker's own report
+        # transaction (``work_ledger_worker._record_report``).
+        "dashboard/handlers/work_ledger_waits.py",
         # The crew-log relay reads ONE thing, the binding of the session whose closer
         # just landed, to know which board's log to copy the charge into. The worker
         # named there is the unit's own header slot, never a caller-supplied value,
@@ -1712,6 +1719,19 @@ _PERMITTED_STORE_IMPORTERS = frozenset(
         # ``remote_work_item.py``: it reads that conductor's ``hub:`` mailbox board
         # only, and writes nothing.
         "dashboard/handlers/remote_work_items_pull.py",
+        # The hub's ``crew=`` target fence (wave 1). It reads and writes ONE record,
+        # the crew-session record under ``work-ledger/remote/``, and never an item or
+        # a binding. The caller key it files under is the one the owner-only caller
+        # rule resolved from an attested session (``authorize_remote_dispatch``),
+        # never a supplied value, and a load keeps an entry only from the directory
+        # its own key resolves to.
+        "dashboard/handlers/remote_dispatch_routes.py",
+        # The Crew board's rank write (Board A): a person's drag on a backlog row. It
+        # resolves no supplied identity (the board route already resolved the key and
+        # checked the caller owns it, as for ``dismiss``), and writes one key only,
+        # ``plan.rank``, through ``apply_person_rank`` and the same record path every
+        # ledger write takes.
+        "dashboard/handlers/crew_board_rank.py",
         # ``conductor_wake.py`` was listed here while it resolved a worker slot to its
         # conductor's binding for the close and turn-end triggers. Both triggers are
         # gone and the one that remains is a crew-log bus subscription whose event

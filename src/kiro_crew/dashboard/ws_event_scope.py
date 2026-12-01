@@ -260,6 +260,8 @@ _SLOT_SCOPED_EVENTS = frozenset(
         "queue_edit",
         "queue_pop",
         "queue_reorder",
+        # The held cards "Send all held…" let go (``queue_send_held``): slot and ids only.
+        "queue_release",
         "steer_push",
         # Slot metadata / lifecycle
         "slot_title",
@@ -401,6 +403,11 @@ _OWNER_ONLY_EVENTS = MEMBER_LOG_EVENTS | frozenset(
         # failed in the background (``chat_api.crew_steer.CREW_STEER_UNRECORDED_FRAME``,
         # ``broadcast_ws_owners``). Only the owner's own sends are steers.
         "crew_steer_unrecorded",
+        # An app said its own status changed
+        # (``handlers/app_status_changed.APP_STATUS_CHANGED_FRAME``,
+        # ``broadcast_ws_owners``): the owner's windows re-read that app's status
+        # routes. The app that caused it has no use for it back.
+        "app_status_changed",
     }
 )
 
@@ -933,6 +940,18 @@ def _slot_visible(
             return True
 
     return False
+
+
+def app_sees_slot(
+    slot: _ChatSlot, app: str, allowed_events: frozenset[str], state: DashboardState
+) -> bool:
+    """Whether *app* may see *slot* at all: the rule the slot list and ``slots`` frame use.
+
+    For a per-slot read that must answer exactly the slots the app's list shows it
+    (``slot_ownership.SlotRoutePolicy.SLOT_SCOPE``). *allowed_events* comes from
+    :func:`load_declared_events_for_connect`; a disabled app is refused before this.
+    """
+    return _slot_visible(slot, app, allowed_events, state)
 
 
 def persisted_replay_denial_reason(state: Any, slot_key: str, record: dict) -> str:

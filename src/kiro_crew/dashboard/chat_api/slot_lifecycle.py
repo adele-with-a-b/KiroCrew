@@ -460,6 +460,22 @@ async def _await_guarded_history_write(slot: "_ChatSlot", name: str) -> bool:
         await asyncio.wait(pending, timeout=remaining)
 
 
+def _drain_held_queue(state: DashboardState, slot: "_ChatSlot") -> None:
+    """Start the queue a close's fence held back, once that close did not happen.
+
+    A turn that ended inside the close kept its queue (the drain refuses a fenced
+    slot). The slot is live under its name again, so the queue drains as on an idle
+    chat: ``drain_if_idle`` reads the idle admission, fence included, under the
+    slot's lock. A slot whose drain was never refused keeps its queue as it was.
+    """
+    if slot.is_closing or not slot._close_held_queue:
+        return
+    slot._close_held_queue = False
+    from kiro_crew.dashboard.queue_edit_hold import _spawn_drain
+
+    _spawn_drain(state, slot)
+
+
 async def close_slot(
     state: DashboardState,
     slot: "_ChatSlot",
@@ -482,6 +498,7 @@ async def close_slot(
         finally:
             if state.get_slot(name) is slot:
                 slot.cancel_close()
+                _drain_held_queue(state, slot)
     if hand_back and state.get_slot(name) is not slot:
         from kiro_crew.dashboard.session_control import hand_back_on_close
 
@@ -646,6 +663,11 @@ async def _close_slot(
     # close observed the already-terminal record, leaving an active orphan.
     slot.begin_close()
     closed_at = note_slot_closed(state, name)
+    # A closed session's queued peer notes are no longer provable: a restart that
+    # finds the session open again (its line says so) holds them for a person.
+    from kiro_crew.dashboard import peer_note_receipts
+
+    peer_note_receipts.forget_entries(list(slot._queue))
 
     def refuse_if_replaced() -> None:
         # Each wait below can outlast this slot's hold on the name: another close pops
@@ -824,6 +846,9 @@ async def _close_slot(
     _teardown_basis = SlotRegistry.open_takeover_basis(state, name)
     try:
         state._slots.pop(name, None)
+        # Again, for a peer note queued while the waits above ran: the slot was
+        # still reachable then, and nothing can queue on it from here.
+        peer_note_receipts.forget_entries(list(slot._queue))
         # Release any blocking wait before cancelling the task: a question pending on
         # the blocking POST /api/ask-question path holds an MCP worker on an open
         # HTTP request, and the slot is going away, so nobody will answer its card.
@@ -1528,6 +1553,11 @@ async def api_chat_slots_cleanup(request: web.Request) -> web.Response:
             # instant is persisted as closed_at for the same teardown-window
             # reason as the single-tab path.
             closed_at = note_slot_closed(state, name)
+            # A closed session's queued peer notes are no longer provable: a restart that
+            # finds the session open again (its line says so) holds them for a person.
+            from kiro_crew.dashboard import peer_note_receipts
+
+            peer_note_receipts.forget_entries(list(removed._queue))
             # Cancel BEFORE the flush, mirroring the single-tab close at :3271-3276.
             # The flush promotes a held note's context half into ``_pending_context``,
             # and the save below is an await a still-running turn resumes across: it
@@ -1681,6 +1711,7 @@ async def api_chat_slots_cleanup(request: web.Request) -> web.Response:
                     # over: release the admission fence or the restored tab refuses
                     # every regenerate, edit-resend and rewind for good.
                     removed.cancel_close()
+                    _drain_held_queue(state, removed)
                 else:
                     # The restore is what this arm's own comment relies on to keep the
                     # flushed notes reachable ("restores the slot with its notes still
@@ -1778,6 +1809,7 @@ async def api_chat_slots_cleanup(request: web.Request) -> web.Response:
                             state._slots[name] = removed
                             _emit_archived_rows(removed, removed.total_messages - rows_before)
                             removed.cancel_close()
+                            _drain_held_queue(state, removed)
                         _resettle_restricted_key(state, name)
                         failed.append(name)
                         continue
@@ -1827,6 +1859,7 @@ async def api_chat_slots_cleanup(request: web.Request) -> web.Response:
                         # Live under its own name again, so its close is over:
                         # release the admission fence, as the raised arm does.
                         removed.cancel_close()
+                        _drain_held_queue(state, removed)
                     else:
                         await _persist_handover_tail(
                             state,

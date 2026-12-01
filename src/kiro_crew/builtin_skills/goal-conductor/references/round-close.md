@@ -52,7 +52,30 @@ running, deal with that item now — `session_stop` it and `close` its ledger it
 or `session_send` the correction straight into it with `steer: true`. Do not
 tear down the whole round for one item.
 
-**Steer every direct follow-up; never queue it.** Follow your prompt's direct-worker
-communication rule after the seed. For a fleet, use `session_broadcast` with
-`mode: steer`. If `session_read_message` reports a non-zero `queue_depth`, name
-which earlier instruction the steer supersedes.
+**Your message reaches your worker now.** A `session_send` with no `steer` to a
+busy worker you created, were handed, or bound cuts into its running turn: it
+reads it at its next step, after the tool call it is in returns, instead of when
+its turn ends, which can be hours. When the reply says the worker is inside a
+tool call, it has not read your message yet, and a long call (a build, a wait)
+can hold it for minutes. That covers answers to a `question` and
+corrections alike. Pass `steer: false` only for something that must wait for the
+turn boundary. A worker's reply to you while you are still in the turn that
+messaged it cuts into that turn the same way, so `wait` for it rather than a
+shell sleep: `wait` returns early when the reply lands, and a Bash call does not.
+You hold no call longer than 60 s, so the person's message is read at your next
+step: a `spawn_sub_agents` collection and a shell call that asks to wait longer
+(a `timeout` past 60000 ms without `run_in_background`) are refused, and a `wait`
+ends early when a message comes in. Poll in steps of 60 s or less, or make a
+longer watch a worker's job: have it wait and report with `work_report`, then end
+your turn.
+Neither default cuts into a turn the person is driving, yours or the worker's:
+there the message queues until that turn ends, and a `wait` for it runs its full
+length. A steer does not withdraw what is already queued: if `session_read_message`
+reports a non-zero `queue_depth`, those messages still run after the turn, so
+say in the steered message which earlier instruction it supersedes.
+
+The same rule holds for a fleet: `session_broadcast` with no `mode` cuts into
+each busy worker of yours the same way and queues for the rest; `mode: steer`
+cuts into every target. A broadcast that queues replaces your older unread
+broadcast on that worker and says how many it replaced, so send the current
+state ("main is at <sha>") rather than a delta that needs the earlier note.

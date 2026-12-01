@@ -185,6 +185,13 @@ _CREW_HIDDEN_LEAVES: tuple[str, ...] = (
     # unsandboxed gateway reads or writes it. Deliberately NOT under ``trust/``,
     # which stays read-write for the SEL log.
     "vouched-executions",
+    # Chat keepers (``kiro_crew.chat_keeper``): each keeper's record, its shared
+    # secret and its socket. A sandboxed writer that could read a key could attach to
+    # a keeper and drive another chat's adapter; one that could plant a socket or a
+    # record could stand in for a keeper. Only the unsandboxed gateway and the
+    # keepers themselves, which run outside the adapter's sandbox wrap, open it.
+    # Whole DIRECTORY: keys and records are written by atomic rename.
+    "chat-keepers",
     # Quarantine markers for auto-improvement clones whose provisional rollback AND
     # retirement both failed. Each marker is the only durable record that a clone still
     # carrying a REFUSED, unscanned commit must never be reused, and the process it has to
@@ -516,6 +523,10 @@ _RELOCATED_CREW_HIDDEN_LEAVES: tuple[str, ...] = (".vault",)
 #: never writable by it. See the READONLY note above for why hiding a ceiling
 #: inverts its effect; named memory stores need write integrity, not secrecy.
 _CREW_READONLY_LEAVES: tuple[str, ...] = (
+    # The operator's own sensitive-path declarations (``security.operator_sensitive``,
+    # fork only). Every process that imports the floor reads it, sandboxed ones too;
+    # a writer could take a folder off the floor at the next restart.
+    "extra_sensitive_paths.txt",
     # The empty directory kiro-cli starts in when it runs an app agent's launch copy
     # (``apps.agent_launch.launch_process_cwd``). kiro-cli reads project agents from
     # its process directory, so a sandboxed writer that could create
@@ -1171,6 +1182,11 @@ _CREW_CHILD_WITHHELD_LEAVES: tuple[str, ...] = (
 #: stayed masked and broke a boot, which someone notices. Under a complement it would
 #: be exposed, which nobody notices.
 _CREW_CHILD_READABLE_LEAVES: tuple[str, ...] = (
+    # The operator's sensitive-path declarations (fork only): folder NAMES, no
+    # credential. Any child that imports the floor must read it to fence those
+    # folders; withheld, it would fence less. Read-gate fenced, so the agent's own
+    # file tools still cannot open or rewrite it.
+    "extra_sensitive_paths.txt",
     # The empty directory a launch copy's kiro-cli starts in. It holds nothing, so a
     # foreign child that reads it learns nothing.
     "app-agent-launch",

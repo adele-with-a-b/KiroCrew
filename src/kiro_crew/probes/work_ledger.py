@@ -48,10 +48,11 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from kiro_crew import irq, ledger_wake, work_ledger, work_preview
 from kiro_crew.session_ledger_layout import ledger_key
+from kiro_crew.work_plan_vocab import counts_toward_concurrency, pick_key
 from kiro_crew.work_vocab import (
     WORK_BLOCKED_REASONS,
     WORK_REASON_STATUSES,
@@ -69,6 +70,13 @@ _ASK_TAIL = 20
 #: kind a second time as its own literal (``WORK_LEDGER``) rather than importing this
 #: one; the two must stay equal.
 WORK_LEDGER_KIND = "work-ledger"
+
+#: The footer of every work-ledger wake. A name, because ``held_blocks`` leaves it
+#: out of a wake whose Conductor context already holds it.
+WAKE_SUFFIX = (
+    "The work-ledger watch stays armed. Read the items with work_ledger_read "
+    "before acting: this text names what changed, not the whole board."
+)
 
 #: Events read per item per tick. The kernel masks a repeat by key, so the tail
 #: only has to be long enough that a BURST between two ticks is not missed: a
@@ -91,9 +99,35 @@ _POSTURE_KEY = "posture"
 _WORSE_KEY = "worse"
 _GROWTH_KEY = "growth"
 
+#: Prefix for an idle-worker wake's dedupe key. The rest is the idle spell's start,
+#: so one spell wakes once and a worker that runs a turn again can wake again.
+_IDLE_KEY = "idle"
+
 #: Prefix for an undelivered-report wake's dedupe key
 #: (:mod:`kiro_crew.work_ledger_undelivered`).
 _UNDELIVERED_KEY = "undelivered"
+
+#: Prefix for an unread-message wake's dedupe key. The rest is the oldest waiting
+#: entry's queue id, so one stuck message wakes the conductor once.
+_UNREAD_KEY = "unread"
+
+#: Prefix for an unconfirmed-note wake's dedupe key, kept apart from
+#: :data:`_UNREAD_KEY` so neither replaces the other's spent wake.
+_UNCONFIRMED_KEY = "unconfirmed"
+
+#: Prefix for the other direction's dedupe key: a worker's note unread in its
+#: conductor's own queue. Its own prefix, so neither direction's record replaces
+#: the other's.
+_REPORT_UNREAD_KEY = "report_unread"
+
+#: What a reader's queue and turn hold that a sender wanted read now:
+#: ``(count, oldest_secs, oldest_id, unconfirmed, queued)``, or ``None``. *count* is
+#: proven unread; *unconfirmed* is steers the turn took on a harness that reports a
+#: read only at turn end (``queue_age.QueueWait.unconfirmed``); *queued* is
+#: ``(count, oldest_secs, oldest_id)`` over the queue entries alone, or ``None``.
+UnreadResolver = Callable[
+    [str, str], "tuple[int, float | None, str, int, tuple[int, float | None, str] | None] | None"
+]
 
 #: The one terminal item state that means the item's bar was MET. The other two
 #: (``rejected``, ``abandoned``) close an item without meeting it, so a ledger is
@@ -171,6 +205,21 @@ def _never_looping(_session_key: str) -> bool:
     return False
 
 
+def _idle_unknown(_session_key: str) -> None:
+    """Default idle resolver: no chat is known idle, so only the stall window flags."""
+    return None
+
+
+def _nothing_unread(_worker_key: str, _sender: str) -> None:
+    """Default unread resolver: no queue to read, so no unread-message wake.
+
+    Unlike the liveness defaults, "nothing" here is the quiet answer, and that is
+    the right one: this wake is ADDED news about a worker that is still working, so
+    a build without a slot table loses only it and keeps every report and stall wake.
+    """
+    return None
+
+
 class WorkLedgerProbe(irq.Probe):
     """Watch one conductor's work ledger.
 
@@ -184,6 +233,15 @@ class WorkLedgerProbe(irq.Probe):
             Defaults to :func:`_never_looping`, which never suppresses a flag.
         worker_loop_held: ``session_key -> its session holds an active loop that
             cannot fire``, which voids a ``wake_at``. Defaults to never.
+        worker_unread: ``(reader key, sender key) -> (count, oldest_secs,
+            oldest_id, unconfirmed, queued) | None`` (:data:`UnreadResolver`), the
+            sender's messages the reader has not read that asked for the running
+            turn: the conductor's in its worker's queue or turn, and, from *queued*
+            alone, the worker's in its conductor's queue. Defaults to
+            :func:`_nothing_unread`.
+        worker_idle_since: ``session_key -> when its chat went idle with nothing of
+            its own to wake it | None`` (``slot_retention.worker_idle_since``), read for
+            the ``reason=worker_idle`` wake. Defaults to :func:`_idle_unknown`.
     """
 
     def __init__(
@@ -193,11 +251,15 @@ class WorkLedgerProbe(irq.Probe):
         worker_closed: Callable[[str], bool] | None = None,
         worker_looping: Callable[[str], bool] | None = None,
         worker_loop_held: Callable[[str], bool] | None = None,
+        worker_unread: UnreadResolver | None = None,
+        worker_idle_since: Callable[[str], float | None] | None = None,
     ) -> None:
         self._worker_running = worker_running or _always_idle
         self._worker_closed = worker_closed or _always_open
         self._worker_looping = worker_looping or _never_looping
         self._worker_loop_held = worker_loop_held or _never_looping
+        self._worker_unread: UnreadResolver = worker_unread or _nothing_unread
+        self._worker_idle_since = worker_idle_since or _idle_unknown
         self._conductor = ""
         #: The polling driver's identity, read off the ctx each tick. The seen set
         #: is kept per driver; see ``ledger_wake._MAX_WATCHERS_PER_ITEM``.
@@ -326,10 +388,7 @@ class WorkLedgerProbe(irq.Probe):
 
     def wake_suffix(self) -> str:
         """Said once per wake, not once per item."""
-        return (
-            "The work-ledger watch stays armed. Read the items with work_ledger_read "
-            "before acting: this text names what changed, not the whole board."
-        )
+        return WAKE_SUFFIX
 
     # -- internals --------------------------------------------------------
 
@@ -540,6 +599,9 @@ class WorkLedgerProbe(irq.Probe):
                     )
                 )
 
+        found.extend(self._unread_observations(conductor_key, item))
+        found.extend(self._report_unread_observations(conductor_key, item))
+
         running, closed, looping, held = work_ledger.item_liveness(
             conductor_key,
             item,
@@ -552,7 +614,35 @@ class WorkLedgerProbe(irq.Probe):
         # item, so its silence is not the worker's to explain. The board's own
         # ``stale`` flag is left alone, and a closed worker session still raises.
         waits_on_person = bool(item.ask) and not closed
-        if not waits_on_person and work_ledger.is_stale(
+        idle_since = None
+        if not running and not item.worker_instance_id and item.worker_session_key:
+            idle_since = self._worker_idle_since(item.worker_session_key)
+        spell = work_ledger.idle_spell(
+            item,
+            worker_running=running,
+            worker_closed=closed,
+            worker_looping=looping,
+            worker_idle_since=idle_since,
+        )
+        if spell is not None:
+            # Open, idle and owing the next move, with nothing of its own to wake it:
+            # one wake per spell (``work_ledger.idle_spell``). While the spell lasts it
+            # stands for the stall wake below too, so the two never both fire for it.
+            token = f"{_IDLE_KEY}:{spell:.3f}"
+            if self._spend(conductor_key, item.item_id, token, replaces=f"{_IDLE_KEY}:"):
+                found.append(
+                    irq.Observation(
+                        f"{_IDLE_KEY}:{item.item_id}:{spell:.3f}",
+                        irq.Severity.WAKE,
+                        ledger_wake.idle_wake_brief(
+                            item_id=item.item_id,
+                            status=item.status,
+                            idle_secs=time.time() - spell,
+                        ),
+                        irq.ResetsOn.NEVER,
+                    )
+                )
+        elif not waits_on_person and work_ledger.is_stale(
             item,
             worker_running=running,
             worker_closed=closed,
@@ -588,6 +678,115 @@ class WorkLedgerProbe(irq.Probe):
                     )
                 )
         return found
+
+    def _unread_observations(
+        self, conductor_key: str, item: work_ledger.WorkItem
+    ) -> list[irq.Observation]:
+        """The wake for a worker that has not read what its conductor sent it.
+
+        Only a message that asked for the running turn counts: one queued instead
+        (the target's turn could not take it), or a steer the turn accepted and has
+        not reached a step to read (one long tool call), and only once it has waited past
+        ``ledger_wake.UNREAD_WAKE_SECS``. A steer the running turn took on a harness
+        that reports a read only at turn end counts as unconfirmed, never as unread:
+        the model may have read it. Keyed on the oldest such entry's queue id,
+        so one stuck message wakes once and the next stuck one is news. An
+        unconfirmed steer sets the age and key only while nothing is proven unread,
+        so a message queued later in the same turn wakes on its own; that harness
+        holds its steers until the turn ends, so they wake their sender once per
+        worker turn. A note the
+        worker's turn took in and then failed without confirming wakes at once, as
+        ``reason=message_unconfirmed`` (``ledger_wake.is_unconfirmed_wait``): that
+        turn is over and nothing runs the note again, whether or not the worker
+        has started another turn; it spends its own key (``unconfirmed:``), so it
+        never re-arms an older note's spent ``unread:`` wake. A remote worker's
+        queue is on its peer, which this gateway cannot read.
+        """
+        worker = item.worker_session_key or ""
+        if not worker or item.worker_instance_id:
+            return []
+        try:
+            unread = self._worker_unread(worker, conductor_key)
+        except Exception:  # noqa: BLE001 - a slot read must not fail a tick
+            logger.debug("work-ledger probe: unread read failed for %s", worker)
+            return []
+        if unread is None:
+            return []
+        count, oldest_secs, oldest_id, unconfirmed, _queued = unread
+        if not oldest_id or not ledger_wake.is_unread_overdue(oldest_secs, oldest_id):
+            return []
+        # An unconfirmed note spends its own key, so it never replaces the spent
+        # wake of an older queued note, which would then wake a second time once
+        # the unconfirmed one stops counting.
+        failed_turn = ledger_wake.is_unconfirmed_wait(oldest_id)
+        key = _UNCONFIRMED_KEY if failed_turn else _UNREAD_KEY
+        token = f"{key}:{oldest_id}"
+        if not self._spend(conductor_key, item.item_id, token, replaces=f"{key}:"):
+            return []
+        brief = (
+            ledger_wake.unconfirmed_wake_brief(item_id=item.item_id, count=count, target=worker)
+            if failed_turn
+            else ledger_wake.unread_wake_brief(
+                item_id=item.item_id,
+                target=worker,
+                count=count,
+                unconfirmed=unconfirmed,
+                waited_secs=float(oldest_secs or 0),
+            )
+        )
+        return [
+            irq.Observation(
+                f"{_UNREAD_KEY}:{item.item_id}:{oldest_id}",
+                irq.Severity.WAKE,
+                brief,
+                irq.ResetsOn.NEVER,
+            )
+        ]
+
+    def _report_unread_observations(
+        self, conductor_key: str, item: work_ledger.WorkItem
+    ) -> list[irq.Observation]:
+        """The wake for a conductor that has not read what its worker sent it.
+
+        :meth:`_unread_observations` the other way, through the same resolver with
+        the two keys swapped, reading only its queued part (:func:`_overdue_report`).
+        A worker's note to the session that created it queues behind the
+        conductor's running turn, except a reply into the turn that asked and a
+        note from a worker a handoff made the conductor's manager, which steer in;
+        one that names no delivery is marked ``STEER_WANTED_META``
+        (``session_messaging``). This wake reaches that turn as a steer and says a
+        note waits, from whom, and how long. Only a queued note counts, past
+        ``ledger_wake.UNREAD_WAKE_SECS``, keyed on the oldest one's queue id. A turn
+        the owner sent takes no wake, so there it lands when that turn ends.
+        """
+        worker = item.worker_session_key or ""
+        if not worker or item.worker_instance_id:
+            return []
+        try:
+            unread = self._worker_unread(conductor_key, worker)
+        except Exception:  # noqa: BLE001 - a slot read must not fail a tick
+            logger.debug("work-ledger probe: report read failed for %s", conductor_key)
+            return []
+        queued = None if unread is None else _overdue_report(unread)
+        if queued is None:
+            return []
+        count, oldest_secs, oldest_id = queued
+        token = f"{_REPORT_UNREAD_KEY}:{oldest_id}"
+        if not self._spend(conductor_key, item.item_id, token, replaces=f"{_REPORT_UNREAD_KEY}:"):
+            return []
+        return [
+            irq.Observation(
+                f"{_REPORT_UNREAD_KEY}:{item.item_id}:{oldest_id}",
+                irq.Severity.WAKE,
+                ledger_wake.report_unread_wake_brief(
+                    item_id=item.item_id,
+                    sender=worker,
+                    count=count,
+                    waited_secs=float(oldest_secs or 0),
+                ),
+                irq.ResetsOn.NEVER,
+            )
+        ]
 
     def _spend(
         self,
@@ -772,6 +971,148 @@ def has_open_items(conductor_key: str) -> bool:
         return False
 
 
+class SeatFacts(NamedTuple):
+    """What the patrol's ``[seats]`` line says, as the store counts seats."""
+
+    #: Open stories holding a seat with no worker bound: bind one now. Pick order.
+    ready: tuple[str, ...]
+    #: Marked backlog stories (``plan.backlog: true``): each needs a free seat to pull
+    #: into. Pick order, so the first is the backlog's next pick.
+    backlog: tuple[str, ...]
+    #: ``concurrency_cap`` minus the seats held, or ``None`` with no goal recorded
+    #: (the store then enforces no cap: ``work_ledger_plan.refuse_if_no_seat``).
+    seats_free: int | None
+    cap: int | None
+    #: One closed item per finished worker session still open: the newest one.
+    finished_open: tuple[str, ...]
+    #: The crews a finished worker session was on, whatever their liveness: the
+    #: crews whose slot lists the next read must take for *crew_slot_open* to answer.
+    finished_crews: tuple[str, ...] = ()
+
+
+def seat_facts(
+    conductor_key: str,
+    *,
+    slot_present: Callable[[str], bool],
+    crew_reachable: Callable[[str], bool],
+    crew_slot_open: Callable[[str, str], bool] | None = None,
+) -> SeatFacts | None:
+    """The patrol's ``[seats]`` facts for *conductor_key*, or ``None`` with no ledger.
+
+    Seats are the goal's ``concurrency_cap`` slots, counted the way the store
+    refuses on (``work_ledger.count_seated``). An epic and a sub-task hold none and
+    are never bound, so neither is named.
+
+    Finished workers are counted per session, not per item: a Conductor may bind a
+    new item to the session a closed one used, so a session any open item names is
+    that item's worker and never a finished one, and a session several closed items
+    shared is one worker, read from the newest of them (:func:`_session`).
+    Such a worker is open only on positive evidence: *slot_present* answers for a
+    slot that is really there now, or, for a crew-bound item, *crew_slot_open* says
+    a FRESH read of that crew's slot list named it, no stored record says a
+    ``session_close(crew=)`` closed it, and *crew_reachable* says such a close can
+    reach that crew now, since a worker no close can reach would stay on the line
+    for good. The hub's stored record alone is no evidence it is open: the puller
+    stops reading an item once it closes, so that record is what the slot list said
+    while the item was still open, and a chat closed on the crew afterwards would be
+    counted for good. No *crew_slot_open*, or a crew whose list was not read, counts
+    none.
+
+    Blocking file reads; call it off the event loop. Never raises.
+    """
+    try:
+        record = work_ledger.read_conductor(conductor_key)
+        if record is None:
+            return None
+        items = work_ledger.list_work_items(conductor_key)
+        ready: list[work_ledger.WorkItem] = []
+        backlog: list[work_ledger.WorkItem] = []
+        held = {_session(i) for i in items if not i.is_terminal and i.worker_session_key}
+        finished: dict[tuple[str, str], work_ledger.WorkItem] = {}
+        for item in items:
+            if item.is_terminal:
+                session = _session(item)
+                if item.worker_session_key and session not in held:
+                    newest = finished.get(session)
+                    if newest is None or _closed_order(item) > _closed_order(newest):
+                        finished[session] = item
+            elif not item.worker_session_key:
+                if counts_toward_concurrency(item.plan):
+                    ready.append(item)
+                elif (item.plan or {}).get("level") not in ("epic", "task"):
+                    backlog.append(item)
+        finished_open = [
+            item.item_id
+            for item in finished.values()
+            if _worker_still_open(conductor_key, item, slot_present, crew_reachable, crew_slot_open)
+        ]
+        finished_crews = sorted({crew for crew, _slot in finished if crew})
+        capped = record.goal_version > 0
+        cap = int(record.concurrency_cap) if capped else None
+        return SeatFacts(
+            ready=tuple(i.item_id for i in sorted(ready, key=pick_key)),
+            backlog=tuple(i.item_id for i in sorted(backlog, key=pick_key)),
+            seats_free=max(cap - work_ledger.count_seated(items), 0) if cap is not None else None,
+            cap=cap,
+            finished_open=tuple(sorted(finished_open)),
+            finished_crews=tuple(finished_crews),
+        )
+    except Exception:  # noqa: BLE001 - a read fault leaves the wake without the line
+        logger.debug("work-ledger probe: seat read failed for %s", conductor_key)
+        return None
+
+
+def _session(item: work_ledger.WorkItem) -> tuple[str, str]:
+    """The worker session *item* names: ``(crew, peer slot)``, or ``("", ledger key)``.
+
+    A local key is folded by ``ledger_key``, since one dashboard session is spelled
+    both with and without its ``dashboard_`` prefix; a peer's slot key is its own.
+    """
+    key = item.worker_session_key or ""
+    if item.worker_instance_id:
+        return item.worker_instance_id, key
+    return "", ledger_key(key)
+
+
+def _closed_order(item: work_ledger.WorkItem) -> tuple[str, str]:
+    return item.closed_at or "", item.item_id
+
+
+def _worker_still_open(
+    conductor_key: str,
+    item: work_ledger.WorkItem,
+    slot_present: Callable[[str], bool],
+    crew_reachable: Callable[[str], bool],
+    crew_slot_open: Callable[[str, str], bool] | None = None,
+) -> bool:
+    """Whether closed *item*'s worker session is positively known to be open."""
+    key = item.worker_session_key or ""
+    if item.worker_instance_id:
+        if crew_slot_open is None:
+            return False
+        stored = work_ledger.read_remote_state(conductor_key, item.item_id)
+        if (
+            stored is not None
+            and stored.closed
+            and stored.binding in (None, work_ledger.binding_id(item))
+        ):
+            # ``session_close(crew=)`` marked it: gone now, before the next list read.
+            return False
+        try:
+            return crew_slot_open(item.worker_instance_id, key) and crew_reachable(
+                item.worker_instance_id
+            )
+        except Exception:  # noqa: BLE001 - an unreadable list or registry proves nothing
+            return False
+    for candidate in (key, f"dashboard_{key}"):
+        try:
+            if slot_present(candidate):
+                return True
+        except Exception:  # noqa: BLE001 - an unreadable slot table proves nothing open
+            return False
+    return False
+
+
 def worker_report_revision(items: list[work_ledger.WorkItem]) -> str:
     """A digest of each item's newest WORKER report: the one rule both readers share.
 
@@ -793,7 +1134,10 @@ def worker_report_revision(items: list[work_ledger.WorkItem]) -> str:
 
 
 def person_wait_fingerprint(
-    conductor_key: str, *, worker_closed: Callable[[str], bool] | None = None
+    conductor_key: str,
+    *,
+    worker_closed: Callable[[str], bool] | None = None,
+    worker_unread: UnreadResolver | None = None,
 ) -> str | None:
     """The ledger's fingerprint when every open item waits on a person, else ``None``.
 
@@ -814,7 +1158,11 @@ def person_wait_fingerprint(
     stall wake must reach the conductor. A worker's ``work_report`` / ``work_brief``
     that never reached the ledger (:func:`kiro_crew.work_ledger.read_undelivered`)
     moves no report field, so its record is folded into the fingerprint: each new
-    failure releases the hold once, for the probe's undelivered wake.
+    failure releases the hold once, for the probe's undelivered wake. A message of
+    the conductor's that has sat unread past ``ledger_wake.UNREAD_WAKE_SECS``
+    (*worker_unread*) is folded the same way, for the probe's unread wake, and so is
+    a worker's note that has sat unread that long in the conductor's own queue, for
+    its ``report_unread`` wake.
 
     Positive evidence only, like :func:`has_open_items`: no open item, a torn item
     file, an unreadable header or a read that raises all answer ``None``, so doubt
@@ -829,6 +1177,22 @@ def person_wait_fingerprint(
         if stored > len(items):
             return None
         open_items = [item for item in items if not item.is_terminal]
+        if not open_items:
+            return None
+        # Only a seated item can wait on a person: an epic, a sub-task or a backlog
+        # item is never bound. A backlog story is the conductor's next move while a
+        # seat is free, so the patrol holds only when none is.
+        seated = [
+            i for i in open_items if i.worker_session_key or counts_toward_concurrency(i.plan)
+        ]
+        pullable = any(
+            (i.plan or {}).get("level") not in ("epic", "task") and (i.plan or {}).get("backlog")
+            for i in open_items
+            if not i.worker_session_key
+        )
+        if pullable and (record.goal_version <= 0 or len(seated) < record.concurrency_cap):
+            return None
+        open_items = seated
         if not open_items:
             return None
         if not all(
@@ -864,6 +1228,12 @@ def person_wait_fingerprint(
         revision = worker_report_revision(items)
         if undelivered:
             revision = f"{revision}|undelivered:{ledger_wake.revision(undelivered)}"
+        # The same for a message that has sat unread past the threshold, either way:
+        # the conductor's in its worker's queue, or the worker's in the conductor's.
+        # Its reader has not seen it, so the probe's unread wake must run.
+        unread = _overdue_unread(conductor_key, open_items, worker_unread)
+        if unread:
+            revision = f"{revision}|unread:{ledger_wake.revision(unread)}"
         # The host posture is news no report carries either (rfc-host-memory-guard.md
         # §5.2): a level change, a further fall at the level, or an open item's
         # worker growth step releases the hold for the tick that wakes on it.
@@ -885,6 +1255,57 @@ def person_wait_fingerprint(
     except Exception:  # noqa: BLE001 - a read fault must never hold a patrol
         logger.debug("work-ledger probe: person-wait read failed for %s", conductor_key)
         return None
+
+
+def _overdue_unread(
+    conductor_key: str, items: list[work_ledger.WorkItem], resolver: UnreadResolver | None
+) -> dict[str, str]:
+    """``{item id: oldest unread id}`` for each local item whose worker has left a
+    message of *conductor_key*'s unread past the wake threshold, or took one into a
+    turn that failed without confirming it, and ``{report_unread:<item id>: id}`` for
+    each whose own note has sat unread that long in *conductor_key*'s queue: the
+    waits the probe wakes for."""
+    if resolver is None:
+        return {}
+    found: dict[str, str] = {}
+    for item in items:
+        if item.worker_instance_id or not item.worker_session_key:
+            continue
+        worker = item.worker_session_key
+        try:
+            answer = resolver(worker, conductor_key)
+        except Exception:  # noqa: BLE001 - a slot read never holds or fails a tick
+            answer = None
+        if answer is not None and answer[2] and ledger_wake.is_unread_overdue(answer[1], answer[2]):
+            found[item.item_id] = answer[2]
+        try:
+            report = resolver(conductor_key, worker)
+        except Exception:  # noqa: BLE001 - a slot read never holds or fails a tick
+            report = None
+        queued = None if report is None else _overdue_report(report)
+        if queued is not None:
+            found[f"{_REPORT_UNREAD_KEY}:{item.item_id}"] = queued[2]
+    return found
+
+
+def _overdue_report(
+    answer: tuple[int, float | None, str, int, tuple[int, float | None, str] | None],
+) -> tuple[int, float | None, str] | None:
+    """The queued part of a conductor's *answer* (:data:`UnreadResolver`) when its
+    worker's note there needs the conductor woken: one with an identity, waiting
+    past the threshold. ``None`` otherwise.
+
+    Only the queue counts, ages and keys this wake. A steer of the worker's (unread,
+    unconfirmed, or settled unconfirmed by a failed turn) is in the conductor's turn
+    already, where the wake itself would go, so a count, an age or an id taken from
+    one would wake for a note in no queue, or spend the wake a queued note needs."""
+    queued = answer[4]
+    if queued is None:
+        return None
+    count, oldest_secs, oldest_id = queued
+    if count > 0 and oldest_id and ledger_wake.is_unread_overdue(oldest_secs):
+        return queued
+    return None
 
 
 def _worker_gone(

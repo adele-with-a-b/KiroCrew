@@ -15,6 +15,7 @@ gates read these lists, and this module imports no other part of the path floor.
 
 from __future__ import annotations
 
+import kiro_crew.security.operator_sensitive as _operator_sensitive
 from kiro_crew.agent_sdk import host_auth, native_allow_stores
 from kiro_crew.apps import credential_masks
 from kiro_crew.identity_stores import AUTH_SQLITE_DB, AUTH_SQLITE_SIDECAR_SUFFIXES, fenced_home_dirs
@@ -275,6 +276,9 @@ _CREW_SECRET_LEAVES: list[str] = [
     # spawned shell's `open()` never routes through this gate.
     "quarantined-clones",
     "vouched-executions",  # member-store vouches; also sandbox-masked
+    # Chat keepers' records, secrets and sockets (``kiro_crew.chat_keeper``): a key is
+    # what attaches to a keeper and drives its chat's adapter. Also sandbox-masked.
+    "chat-keepers",
     "browser-cookies.txt",
     "playwright-storage-state.json",
     # The refused-inbound spool (messaging/inbound_spool.py). Not a secret: it is
@@ -862,10 +866,18 @@ _CREW_SECRET_LEAVES: list[str] = [
     # file access behavior. See docs/system-specs/modules/security.md.
     MEMORY_STORES_DIR_NAME,
     *credential_masks.declared_crew_leaves(installed=False),  # built-ins' credentialMasks
+    # The operator's sensitive-path declarations: an agent that could rewrite them
+    # could take a folder off the floor at the next restart (fork only).
+    _operator_sensitive.FILE_NAME,
 ]
 
 _SENSITIVE_HOME_DIRS += [
     f"{prefix}/{leaf}" for prefix in _CREW_HOME_PREFIXES for leaf in _CREW_SECRET_LEAVES
+]
+
+# The operator's own secret folders (``<crew home>/extra_sensitive_paths.txt``), add-only.
+_SENSITIVE_HOME_DIRS += [
+    p for p in _operator_sensitive.operator_sensitive_paths() if p not in _SENSITIVE_HOME_DIRS
 ]
 
 # ── Publish artifacts of a keystone leaf ──

@@ -32,6 +32,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from chat_test_helpers import _make_state
+from conftest import requires_symlinks
 from test_mate_worker_dispatch import _create, _fresh_create_budget, crewmate  # noqa: F401
 
 from kiro_crew import atomic_write, kept_grants
@@ -180,6 +181,34 @@ class TestARestartKeepsTheMode:
         try:
             assert after.get_slot(KEY)._trust is True
             assert len(_notes_for(after)) == 1
+        finally:
+            await _settle(after)
+
+    @pytest.mark.asyncio
+    async def test_it_is_kept_by_every_later_restart_too(self, home: Path) -> None:
+        state = await _booted_with_mode(home, "trust")
+        for _ in range(2):
+            chat_persistence.save_all_slots_to_history(state)
+            state = await _boot(home)
+            try:
+                assert state.get_slot(KEY)._trust is True
+            finally:
+                await _settle(state)
+
+    @pytest.mark.asyncio
+    async def test_a_card_trust_comes_back_no_wider(self, home: Path) -> None:
+        # "Trust this crew member" covers the worker and its subagents, not the
+        # sessions it opens; a restart must not turn it into a full Trust.
+        before = await _booted_with_mode(home, "trust")
+        slot = before.get_slot(KEY)
+        slot._trust_card_scoped = True
+        slot._posture_inherited = False
+        chat_persistence.save_all_slots_to_history(before)
+
+        after = await _boot(home)
+        try:
+            slot = after.get_slot(KEY)
+            assert not (slot._trust is True and slot._trust_card_scoped is False)
         finally:
             await _settle(after)
 
@@ -476,6 +505,50 @@ class TestARecordItCannotTrustKeepsNothing:
         try:
             assert after.get_slot(KEY)._trust is False
             assert len(_turned_off_rows(after)) == 1
+        finally:
+            await _settle(after)
+
+    @pytest.mark.asyncio
+    async def test_a_chat_that_left_the_open_set_is_not_recorded(self, home: Path) -> None:
+        before = await _booted_with_mode(home, "trust")
+        before._flush_dirty_slots()
+        assert _record(home).exists()
+        # Closed: no longer an open chat, so the next write drops it.
+        before._slots.pop(KEY)
+        chat_persistence.save_all_slots_to_history(before)
+        assert not _record(home).exists()
+
+    @pytest.mark.asyncio
+    async def test_a_chat_made_after_boot_is_never_trusted(self, home: Path) -> None:
+        # The record names a key no open tab holds; the boot gives it to nobody,
+        # and a chat later opened under that key starts asking.
+        before = await _booted_with_mode(home, "trust")
+        chat_persistence.save_all_slots_to_history(before)
+        body = kept_grants.read_record(kept_grants.CHATS_RECORD, "chats")
+        body["chats"] = [dict(body["chats"][0], key="chat-9-later")]
+        kept_grants.write_record(kept_grants.CHATS_RECORD, "chats", body)
+
+        after = await _boot(home)
+        try:
+            assert after.get_slot("chat-9-later") is None
+            assert after.get_or_create_slot("chat-9-later")._trust is False
+        finally:
+            await _settle(after)
+
+    @requires_symlinks
+    @pytest.mark.asyncio
+    async def test_a_link_in_place_of_the_sealed_directory_is_not_read(
+        self, home: Path, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        elsewhere = tmp_path_factory.mktemp("elsewhere")
+        (elsewhere / kept_grants.CHATS_RECORD).write_text(
+            json.dumps({"version": 2, "chats": [{"key": KEY, "mode": "trust"}]}),
+            encoding="utf-8",
+        )
+        (home / kept_grants.KEPT_GRANTS_LEAF).symlink_to(elsewhere, target_is_directory=True)
+        after = await _boot(home)
+        try:
+            assert after.get_slot(KEY)._trust is False
         finally:
             await _settle(after)
 

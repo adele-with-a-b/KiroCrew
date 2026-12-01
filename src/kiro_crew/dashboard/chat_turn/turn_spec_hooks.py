@@ -883,7 +883,12 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
     the ways back. One more on a codex
     session whose spec declares ``"tools": []``, which Crew enforces only at the
     permission request. One more on a session whose adapter release has a known
-    problem a newer release fixes (``KNOWN_LIMITATIONS``)."""
+    problem a newer release fixes (``KNOWN_LIMITATIONS``). One more on a session
+    that has a reasoning effort set for it and started without it, naming the level;
+    a resumed conversation starts every session that way, so each conversation shows
+    each text of that one once (``_session_notice_is_new``, keyed by its session id),
+    its two does-not-offer texts under one mark (``effort_unapplied_notice_mark``).
+    A start with no session id cannot tell conversations apart and shows it each time."""
     folder = getattr(client, "cwd", "")
     for name in (
         "steer_upgrade_notice",
@@ -896,6 +901,7 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
         "engine_fallback_notice",
         "mode_pinned_notice",
         "zero_tool_ban_notice",
+        "effort_unapplied_notice",
     ):
         notice = getattr(client, name, "")
         if not (isinstance(notice, str) and notice):
@@ -906,6 +912,12 @@ def _notice_steer_upgrade(state: "DashboardState", slot: "_ChatSlot", client: An
                 continue
         elif not _session_notice_is_new(slot, text, folder) and notice_row_shown(slot, text):
             continue
+        if name == "effort_unapplied_notice":
+            conversation = str(getattr(client, "session_id", "") or "")
+            mark = getattr(client, "effort_unapplied_notice_mark", "")
+            mark = mark if isinstance(mark, str) and mark else notice
+            if conversation and not _session_notice_is_new(slot, mark, conversation):
+                continue
         append_and_surface(state, slot, "notice", text, "msg msg-info")
 
 

@@ -50,6 +50,11 @@ logger = logging.getLogger(__name__)
 # route, never by anything outside this module.
 _MEMBER_ADMITTED = "session_control_member_admitted"
 
+#: The ``/api/session-control/send`` body flag ``work_dispatch`` sets on its seed:
+#: a seed records no ask a reply could cut into the sender's turn for. It can only
+#: take that away, so a caller that sets it gains nothing.
+SEED_FIELD = "dispatch_seed"
+
 
 def _carried_fence(request: web.Request) -> bool | None:
     """The ownership-fence verdict this request's admission already settled.
@@ -456,6 +461,11 @@ async def api_session_control_create(request: web.Request) -> web.Response:
 
 async def _create(request: web.Request) -> web.Response:
     state: DashboardState = request.app["state"]
+    # The turn this create came in on, read before anything awaits: the patrol's
+    # owner-dispatch record is written for that turn or not at all.
+    dispatch_turn = conductor_patrol.dispatching_turn(
+        state, session_ledger.ledger_key(_read_session_key(request))
+    )
     try:
         body = await _body(request)
         if body.get("backend") not in (None, ""):
@@ -575,7 +585,12 @@ async def _create(request: web.Request) -> web.Response:
         # Attested only while the caller holds a ledger: without one nothing is armed.
         attested = await conductor_patrol.attested_caller_slot(request, state) if ledger else ""
         patrol, reason = await conductor_patrol.ensure_patrol(
-            state, caller, has_ledger=ledger, source="session-create", attested_caller=attested
+            state,
+            caller,
+            has_ledger=ledger,
+            source="session-create",
+            attested_caller=attested,
+            turn=dispatch_turn,
         )
         result = {**result, "patrol": patrol, "patrol_reason": reason}
         note = conductor_patrol.patrol_note(state, caller, reason, has_ledger=ledger)
@@ -1029,6 +1044,24 @@ async def api_session_control_history(request: web.Request) -> web.Response:
     return web.json_response(result)
 
 
+async def _bound_worker(state: DashboardState, caller_key: str, target: str) -> str:
+    """The slot key *target* names when its work-ledger binding names *caller_key*.
+
+    Resolved the way the gate resolves it (key, transcript name or title), because
+    the binding stores the worker's key and a caller may address it by title.
+    ``send_to_target`` compares this against the slot its gate resolved, so a
+    title that moves to another session in between earns nothing. Anything that
+    does not resolve to one slot reads as unbound; the gate gives the refusal.
+    """
+    try:
+        slot = sc._resolve_slot(state, target)
+    except sc.SessionControlError:
+        return ""
+    if slot is None:
+        return ""
+    return slot.key if await work_ledger_routes.read_send_binding(caller_key, slot.key) else ""
+
+
 @_counted("send")
 async def api_session_control_send(request: web.Request) -> web.Response:
     """POST /api/session-control/send — deliver a message to another session.
@@ -1055,9 +1088,11 @@ async def _send(request: web.Request) -> web.Response:
             raise sc.SessionControlError("message is required", code="message_required")
         # Strictly typed, never truthiness: this body is app-controlled, and
         # coercing "false" (a non-empty string) into True would silently cut into
-        # a running turn for a caller that asked for the queue.
-        steer = body.get("steer", False)
-        if not isinstance(steer, bool):
+        # a running turn for a caller that asked for the queue. Absent (or null)
+        # is the third answer: the sender named no delivery, and
+        # ``send_to_target`` picks it from who the sender is to the target.
+        steer = body.get("steer")
+        if steer is not None and not isinstance(steer, bool):
             raise sc.SessionControlError("steer must be a boolean", code="invalid_steer")
         # The waiting item this send would answer, read BEFORE delivery so the
         # hand-back below answers the report the conductor saw, never one the
@@ -1073,13 +1108,23 @@ async def _send(request: web.Request) -> web.Response:
             _target(body),
             caller_fenced=_carried_fence(request),
         )
+        # A conductor's own bound worker gets that default even when another
+        # session created it. Read only when it can matter.
+        bound_worker = (
+            await _bound_worker(state, _read_session_key(request), target) if steer is None else ""
+        )
         result = await sc.send_to_target(
             state,
             caller_session_key=_read_session_key(request),
             target=target,
             message=message,
             steer=steer,
+            caller_bound_worker=bound_worker,
             caller_fenced=_carried_fence(request),
+            # The one caller that may reach the session that created the caller.
+            creator_message=True,
+            # A work_dispatch seed is a seed: it asks nothing a reply could cut in for.
+            records_ask=body.get(SEED_FIELD) is not True,
         )
     except sc.SessionControlError as exc:
         return _refusal(exc)
@@ -1133,12 +1178,12 @@ async def api_session_control_broadcast(request: web.Request) -> web.Response:
         message = body.get("message")
         if not isinstance(message, str) or not message.strip():
             raise sc.SessionControlError("message is required", code="message_required")
-        # The MODE is required and typed, never inferred. A missing or misspelled
-        # mode must not fall back to either delivery: defaulting to the queue would
-        # silently swallow a caller's request to interrupt, and defaulting to the
-        # steer would interrupt sessions a caller only meant to leave a note for.
+        # Absent (or null) is the third answer, as `steer` is for a send: each
+        # target takes session_send's default, so only the caller's own workers are
+        # cut into. A value that is given must be one of the two names: a
+        # misspelled mode must not fall back to either delivery.
         mode = body.get("mode")
-        if not isinstance(mode, str) or mode not in sc.BROADCAST_MODES:
+        if mode is not None and (not isinstance(mode, str) or mode not in sc.BROADCAST_MODES):
             raise sc.SessionControlError(
                 f"mode must be one of {', '.join(sc.BROADCAST_MODES)}",
                 code="invalid_broadcast_mode",
@@ -1198,6 +1243,9 @@ async def api_session_control_broadcast(request: web.Request) -> web.Response:
             targets=targets,
             all_created=all_created,
             caller_fenced=_carried_fence(request),
+            # The send route's resolver, so the default counts a bound worker the
+            # caller did not create as its own, as session_send does.
+            bound_worker=functools.partial(_bound_worker, state, _read_session_key(request)),
         )
     except sc.SessionControlError as exc:
         return _refusal(exc)
@@ -1223,7 +1271,11 @@ async def api_session_control_status(request: web.Request) -> web.Response:
         )
     except sc.SessionControlError as exc:
         return _refusal(exc)
-    return web.json_response(result)
+    # The chats this caller opened on other crews (remote dispatch preview), added
+    # once the roster above has verified the caller and returned.
+    from kiro_crew.dashboard.handlers import crew_workers_remote
+
+    return web.json_response(await crew_workers_remote.with_crew_sessions(state, result))
 
 
 @_counted("adopt")

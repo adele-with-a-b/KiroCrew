@@ -44,12 +44,13 @@ from kiro_crew import session_ledger, work_ledger
 from kiro_crew.crew_log.errors import CrewLogError
 from kiro_crew.dashboard.conditional_get import conditional_json_response
 from kiro_crew.dashboard.handlers._shared import require_owner_dashboard_request
-from kiro_crew.dashboard.handlers.crew_board_flight import BoardAnswer, shared_board
+from kiro_crew.dashboard.handlers.crew_board_flight import BoardAnswer, answer_of, shared_board
 from kiro_crew.dashboard.handlers.work_ledger import (
     _MAX_EVENT_TAIL,
     _audit,
     _board_lock,
     _find_slot,
+    _item_idle_since,
     _own_ledger,
     _refuse_409,
     _refuse_503,
@@ -67,6 +68,7 @@ from kiro_crew.dashboard.handlers.work_ledger import (
 from kiro_crew.dashboard.session_activity import session_activity, session_execution_active
 from kiro_crew.dashboard.state import DashboardState
 from kiro_crew.platform.context import redact_via_context
+from kiro_crew.work_plan_vocab import in_backlog, next_pick, show_step
 from kiro_crew.work_vocab import ask_is_current, waits_on_person
 
 logger = logging.getLogger(__name__)
@@ -91,9 +93,20 @@ _KEY_BEARING_EVENT_KINDS = frozenset({"bind"})
 #: this is the half that exists today.
 _ASKING_STATUS = "question"
 
-#: The two affordances Phase 4 names for an orphaned item, and the person's dismiss
-#: of an item that waits on them.
-_BOARD_ACTIONS = ("stop", "take_over", "dismiss")
+#: The two affordances Phase 4 names for an orphaned item, the person's dismiss
+#: of an item that waits on them, and the person's drag of a backlog row (``rank``).
+_BOARD_ACTIONS = ("stop", "take_over", "dismiss", "rank")
+
+#: How each store refusal of a person's rank answers the page.
+_RANK_STATUS = {
+    "crew_log_off": 409,
+    "no_crew_log_unit": 409,
+    "not_recorded": 409,
+    "item_too_large": 409,
+    "item_closed": 409,
+    "unknown_item": 404,
+    "invalid_value": 400,
+}
 
 #: The ``steer`` text a dismiss writes. Fixed words, so nothing from the page lands
 #: in the ledger.
@@ -639,6 +652,31 @@ def _own_worker_records_locked(
 _BOARD_EVENT_TAIL = 20
 
 
+def _pr_merged(facts: Mapping[str, Any] | None) -> bool:
+    """Whether :func:`pr_facts`' read for one item saw its pull request merged."""
+    reads = facts.get("reads") if isinstance(facts, Mapping) else None
+    warm = reads.get("warm_brief") if isinstance(reads, Mapping) else None
+    seen = warm.get("facts") if isinstance(warm, Mapping) else None
+    state = seen.get("state") if isinstance(seen, Mapping) else None
+    # GitHub answers ``MERGED`` as readily as ``merged``.
+    return isinstance(state, str) and state.lower() == "merged"
+
+
+def _runs_on_names(state: DashboardState, items: list[work_ledger.WorkItem]) -> dict[str, str]:
+    """Which machine each bound item's worker runs on, by item id: another crew's
+    name (the conductor read's ``runs_on``), or this machine's own name, the one the
+    Crew list shows, where that read says ``local``. BLOCKING; never raises."""
+    from kiro_crew.dashboard.handlers.work_ledger_read import _crew_names, _runs_on
+    from kiro_crew.relay_client.lease import default_display_name
+
+    bound = [item for item in items if item.worker_session_key]
+    crews = _crew_names(state) if any(item.worker_instance_id for item in bound) else {}
+    here = default_display_name()
+    return {
+        item.item_id: _runs_on(item, crews) if item.worker_instance_id else here for item in bound
+    }
+
+
 def closed_items(slot_key: str) -> list[dict[str, Any]]:
     """The closed items on thread *slot_key*'s own ledger, as this board reads them.
 
@@ -744,6 +782,7 @@ def with_worker_facts(value: Any, state: Any, conductor: str = "") -> Any:
             worker_closed=closed,
             worker_looping=looping,
             worker_loop_held=held,
+            worker_idle_since=_item_idle_since(state, item),
         )
         # Idle, and its worker's own loop will wake it (waiting on CI): the page reads
         # it as working, not waiting. A running turn keeps its own live reading.
@@ -843,11 +882,6 @@ async def api_work_ledger_board(request: web.Request) -> web.Response:
     return await conditional_json_response(request, answer.body)
 
 
-def _answer_of(response: web.Response) -> BoardAnswer:
-    """A refusal built by a shared helper, as a shareable (status, bytes) pair."""
-    return BoardAnswer(response.status, bytes(response.body or b""))  # type: ignore[arg-type]
-
-
 async def _build_board(state: DashboardState, requested: str, key: str, caller: str) -> BoardAnswer:
     """One build of the board answer: ledger snapshot, liveness join, mask, redaction.
 
@@ -864,10 +898,10 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
         async with _board_lock(key):
             record, refusal = await _own_ledger(key, "work_ledger_board", caller)
             if refusal is not None:
-                return _answer_of(refusal)
+                return answer_of(refusal)
             dirty = await _refuse_if_dirty(key, caller, "work_ledger_board")
             if dirty is not None:
-                return _answer_of(dirty)
+                return answer_of(dirty)
             items = await asyncio.to_thread(work_ledger.list_work_items, key)
             # Every item's tail in one executor hop: each hop queues behind the
             # shared pool, so the hop count must not grow with the board.
@@ -879,7 +913,7 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
     except work_ledger.WorkLedgerError as exc:
         if exc.code != work_ledger.CODE_INVALID_VALUE:
             raise
-        return _answer_of(
+        return answer_of(
             web.json_response(
                 {"error": _INVALID_CONDUCTOR[1], "code": _INVALID_CONDUCTOR[0]},
                 status=400,
@@ -912,9 +946,28 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
             and not _binds_back(key, item)
         }
     )
+    # What the warm welcome last read about each item's pull request, with its read
+    # time. Read before the rows: a merged one moves its row's step to Merged.
+    facts_by_item = await asyncio.to_thread(pr_facts, requested, items)
+    runs_on = await asyncio.to_thread(_runs_on_names, state, items)
     rows: list[dict[str, Any]] = []
     for item in items:
         row = item.to_dict()
+        # Backlog or sprint, and whether a worker holds it, worked out here because
+        # the page never gets the worker's key: a story with no worker and no
+        # ``plan.backlog`` is a backlog row, on every board (``in_backlog``).
+        has_worker = bool(item.worker_session_key)
+        # Every row's step, a row with no plan included, from what happened to it.
+        show_step(
+            row,
+            record.releases,
+            worker_bound=has_worker,
+            pr_merged=_pr_merged(facts_by_item.get(item.item_id)),
+        )
+        if item.item_id in runs_on:
+            row["runs_on"] = runs_on[item.item_id]
+        row["has_worker"] = has_worker
+        row["in_backlog"] = in_backlog(item.plan, state=item.state, worker_bound=has_worker)
         row["orphaned"] = work_ledger.is_orphaned(item, conductor_slot_exists=conductor_alive)
         running, closed, looping, held = work_ledger.item_liveness(
             key,
@@ -934,6 +987,7 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
             worker_closed=closed,
             worker_looping=looping,
             worker_loop_held=held,
+            worker_idle_since=_item_idle_since(state, item),
         )
         # Idle, and its worker's own loop will wake it (waiting on CI): the Crew panel
         # reads it as running, not waiting. A running turn keeps its own reading.
@@ -969,8 +1023,6 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
     asks = await asyncio.to_thread(
         _conductor_asks, requested, {item.item_id for item in items if not item.is_terminal}
     )
-    # What the warm welcome last read about each item's pull request, with its read time.
-    facts_by_item = await asyncio.to_thread(pr_facts, requested, items)
     # Done or stopped: the item states and whether the conductor's patrol is still on.
     from kiro_crew import conductor_patrol
     from kiro_crew.autonudge import get_instance
@@ -993,7 +1045,18 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
     )
 
     payload = {
-        "conductor": record.to_dict(),
+        # ``next_pick``: the top of the backlog by the person's rank, which the
+        # board marks as what the conductor starts next (``work_plan_vocab``).
+        # ``seats_held``: on a board with a recorded goal, the seats that cap's
+        # admission counts, which the page's free-slot line reads when the next pick
+        # is a marked backlog row (pulling one takes a new seat). It can exceed the
+        # stories with a worker: a story with no plan and no worker is a backlog row
+        # yet still holds a seat. ``None`` where no cap is enforced (a queue board).
+        "conductor": dict(
+            record.to_dict(),
+            next_pick=next_pick(items),
+            seats_held=work_ledger.count_seated(items) if record.goal_version > 0 else None,
+        ),
         "conductor_alive": "idle" if conductor_alive else "closed",
         "conductor_working": session_execution_active(conductor_activity),
         "items": rows,
@@ -1015,7 +1078,7 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
     # up to 32 items and their event tails, which is real CPU and would otherwise
     # block the gateway's loop for the duration.
     redacted = await asyncio.to_thread(_redact_deep, payload)
-    return BoardAnswer(200, web.json_response(redacted).body, len(rows))  # type: ignore[arg-type]
+    return answer_of(web.json_response(redacted), len(rows))
 
 
 def _refuse(code: str, message: str, status: int) -> web.Response:
@@ -1064,12 +1127,38 @@ async def _dismiss(
     return web.json_response({"ok": True, "action": "dismiss", "item_id": item_id})
 
 
-async def api_work_ledger_board_action(request: web.Request) -> web.Response:
-    """POST /api/crew-board/action — act on one orphaned item, or dismiss one ask.
+async def _rank(
+    state: DashboardState, caller: str, key: str, item_id: str, rank: Any
+) -> web.Response:
+    """The person drags *item_id* to *rank* on the board: only ``plan.rank`` moves.
 
-    Body: ``{"conductor": KEY, "item_id": "it_...", "action": "stop"|"take_over"|"dismiss"}``,
-    plus ``report_id`` for ``dismiss``. ``dismiss`` is :func:`_dismiss` and needs no
-    orphan; the rest of this applies to the two orphan actions.
+    One write per row whose rank a drop changes (``ranksForDrop`` on the page):
+    usually the dropped row alone, at the midpoint of its new neighbours. Only a
+    backlog row is ranked. The conductor's next pick follows the new order.
+    """
+    from kiro_crew.dashboard.handlers.crew_board_rank import record_person_rank
+
+    plan, code, message = await record_person_rank(state, key, item_id, rank)
+    if plan is None:
+        _audit(
+            caller,
+            "crew_board_action",
+            "denied",
+            resources=f"conductor={key} item={item_id}:rank:{code}",
+        )
+        return _refuse(code or "not_recorded", message, _RANK_STATUS.get(code, 409))
+    _audit(caller, "crew_board_action", "ok", resources=f"conductor={key} item={item_id}:rank")
+    return web.json_response({"ok": True, "action": "rank", "item_id": item_id, "plan": plan})
+
+
+async def api_work_ledger_board_action(request: web.Request) -> web.Response:
+    """POST /api/crew-board/action — act on one orphaned item, dismiss one ask, or rank one.
+
+    Body: ``{"conductor": KEY, "item_id": "it_...", "action":
+    "stop"|"take_over"|"dismiss"|"rank"}``, plus ``report_id`` for ``dismiss`` and a
+    number ``rank`` for ``rank``. ``dismiss`` is :func:`_dismiss` and ``rank`` is
+    :func:`_rank`; neither needs an orphan. The rest of this applies to the two
+    orphan actions.
 
     The worker session key is resolved HERE, from the store, and never leaves: it
     is not accepted from the body and not returned, which is what lets the page
@@ -1162,6 +1251,8 @@ async def api_work_ledger_board_action(request: web.Request) -> web.Response:
         if not report_id:
             return _refuse("missing_report_id", "a dismiss names the report it sets aside", 400)
         return await _dismiss(state, caller, key, item_id, report_id)
+    if action == "rank":
+        return await _rank(state, caller, key, item_id, body.get("rank"))
 
     # Read after the item is known to exist, so the two refusals cannot be told
     # apart by timing on a guessed id any more than by their bodies.

@@ -1,9 +1,9 @@
 /**
- * Conductor mode Board > Status > Overview: one line says what the run is
- * doing (Working, Waiting for you, Paused, Done or Stopped), from what is live on
- * this screen first and then the board read's `run` verdict. A settled run says
- * one plain sentence with no numbers, and a rejected or abandoned milestone reads
- * Not done, never with the done check.
+ * Conductor mode Board, the sprint line: one word says what the run is doing
+ * (Working, Waiting for you, Paused, Done or Stopped), from what is live on this
+ * screen first and then the board read's `run` verdict. A settled run says one
+ * plain sentence with no numbers, and a rejected or abandoned story counts as
+ * Not done in Steps, never as merged.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -62,28 +62,35 @@ describe('Conductor mode run line', () => {
     expect(line).toHaveAttribute('data-state', 'done')
     expect(line.querySelector('svg')?.getAttribute('class')).toContain('crew-tone-ok')
     expect(line).toHaveTextContent('Done')
-    expect(within(line).getByTestId('conductor-mode-run-detail')).toHaveTextContent('Every milestone was accepted.')
+    expect(screen.getByTestId('conductor-mode-run-detail')).toHaveTextContent('Every milestone was accepted.')
     // The main chat is on screen: its last message is the report, so no button.
     expect(within(line).queryByRole('button')).toBeNull()
   })
 
-  it('says Done with milestones not done, and marks those rows Not done', async () => {
+  it('says Done with milestones not done, and Steps counts them Not done', async () => {
     const rejected = ITEM({ item_id: 'it_b', title: 'Port the gate', state: 'rejected', verdict: 'fail' })
     const dropped = ITEM({ item_id: 'it_c', title: 'Old idea', state: 'abandoned', verdict: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({}), rejected, dropped], run: RUN({ not_done: 2 }) })
     renderPanel()
     const line = await runLine()
-    expect(within(line).getByTestId('conductor-mode-run-detail')).toHaveTextContent('Finished. Some milestones were not done.')
+    expect(screen.getByTestId('conductor-mode-run-detail')).toHaveTextContent('Finished. Some milestones were not done.')
     // The check is muted, never the green of a run where everything landed.
     expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-muted')
     expect(line.querySelector('svg')?.getAttribute('class')).not.toContain('crew-tone-ok')
-    const rows = screen.getAllByTestId('conductor-mode-milestone').filter(r => r.getAttribute('data-state') === 'not_done')
-    expect(rows.map(r => r.textContent)).toEqual([
-      expect.stringContaining('Not done · failed its check'),
-      expect.stringContaining('Not done · dropped'),
-    ])
-    // Only the accepted one counts as done.
-    expect(screen.getByTestId('conductor-mode-milestones')).toHaveTextContent('Milestones · 1 of 3')
+    // Only the accepted one counts as merged; the two not done are their own count.
+    fireEvent.click(screen.getByTestId('conductor-mode-view-steps'))
+    expect(await screen.findByTestId('board-landed-merged')).toHaveTextContent(/^Merged1$/)
+    expect(screen.getByTestId('board-landed-not-done')).toHaveTextContent(/^Not done2$/)
+    expect(screen.queryByText('Port the gate')).toBeNull()
+  })
+
+  it('keeps Moves for open stories: a board with only closed ones has every section empty', async () => {
+    const rejected = ITEM({ item_id: 'it_b', title: 'Port the gate', state: 'rejected', verdict: 'fail' })
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [rejected], run: RUN({ accepted: 0, not_done: 1 }) })
+    renderPanel()
+    const moves = await screen.findByTestId('board-moves')
+    expect(within(moves).queryAllByTestId('conductor-mode-milestone')).toEqual([])
+    expect(moves.querySelectorAll('[data-empty="true"]')).toHaveLength(6)
   })
 
   it('says Stopped with open milestones, without saying who stopped it', async () => {
@@ -94,7 +101,7 @@ describe('Conductor mode run line', () => {
     expect(line).toHaveAttribute('data-state', 'stopped')
     // A stop sign, not a hollow square that reads as a checkbox.
     expect(line.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle-stop')
-    expect(within(line).getByTestId('conductor-mode-run-detail')).toHaveTextContent('Some milestones are still open and nothing is checking on them. Write to the main chat to continue.')
+    expect(screen.getByTestId('conductor-mode-run-detail')).toHaveTextContent('Some milestones are still open and nothing is checking on them. Write to the main chat to continue.')
     expect(line.textContent).not.toMatch(/\byou\b.*stopped|stopped by/i)
   })
 
@@ -102,7 +109,8 @@ describe('Conductor mode run line', () => {
     const open = ITEM({ item_id: 'it_d', state: 'open', status: 'progress', terminal: false, alive: 'idle', closed_at: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], run: RUN({ settled: 'stopped', open: 1, accepted: 0, at_limit: true }) })
     renderPanel()
-    const detail = within(await runLine()).getByTestId('conductor-mode-run-detail')
+    await runLine()
+    const detail = screen.getByTestId('conductor-mode-run-detail')
     expect(detail).toHaveTextContent('It stopped at a time or budget limit with milestones still open.')
     // A stop at the limit sends no final report, so nothing says one exists.
     expect(detail.textContent).not.toMatch(/final report/i)
@@ -113,7 +121,7 @@ describe('Conductor mode run line', () => {
     renderPanel()
     const line = await runLine()
     expect(line).toHaveAttribute('data-state', 'working')
-    expect(within(line).queryByTestId('conductor-mode-run-detail')).toBeNull()
+    expect(screen.queryByTestId('conductor-mode-run-detail')).toBeNull()
   })
 
   it('says Working while the root has active sub-agents', async () => {
@@ -369,14 +377,14 @@ describe('Conductor mode run line', () => {
   it('draws no line for a chat with no goal and no milestone', async () => {
     api.crewBoard.mockResolvedValue({ ...BOARD, conductor: { ...BOARD.conductor, goal: '' }, items: [], run: RUN({ settled: '', accepted: 0 }) })
     renderPanel()
-    await screen.findByText('No milestones yet.')
+    await screen.findByTestId('board-moves')
     expect(screen.queryByTestId('conductor-mode-run')).toBeNull()
   })
 
   it('draws no Working for a new goal waiting on its first milestone with no patrol on', async () => {
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({})], run: RUN({ settled: '', patrol_on: false }) })
     renderPanel()
-    await screen.findAllByText('Ship the fix')
+    await screen.findByTestId('board-moves')
     expect(screen.queryByTestId('conductor-mode-run')).toBeNull()
   })
 })

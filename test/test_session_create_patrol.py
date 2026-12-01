@@ -10,6 +10,8 @@ through the same outside-arm authorizer. Pinned here:
 * a crew/member caller is refused (the outside-arm gate is unchanged), and no
   loop is written on it;
 * a dry run arms nothing;
+* a create while the loop service is still starting is armed its patrol once the
+  service is up, and one with no ledger is told nothing comes back;
 * the MCP reply always ends with the patrol outcome.
 """
 
@@ -25,6 +27,7 @@ import pytest
 from chat_test_helpers import _make_state
 
 from kiro_crew import autonudge, autonudge_authz, conductor_patrol, mcp_dashboard
+from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 from kiro_crew.dashboard import create_rate_limit
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard.chat_utils import slot_history_key
@@ -53,6 +56,13 @@ class _Svc:
             slot_key=kw["slot_key"],
             watch=kw.get("watch", ""),
             active=True,
+            # What the default patrol is recognised by (``is_fixed_patrol_payload``).
+            message=kw.get("message", ""),
+            gate=kw.get("gate", False),
+            default_patrol=kw.get("default_patrol", False),
+            monitor=SimpleNamespace(
+                kind=kw.get("watch", ""), wake_instructions="", outcome=None, stopped_reason=""
+            ),
         )
         self.loops[kw["slot_key"]] = loop
         return loop
@@ -164,8 +174,48 @@ def test_an_active_loop_is_left_alone(tmp_path, svc, ledger):
 
     assert status == 200, body
     assert body["patrol"] == conductor_patrol.EXISTING
+    # The loop is the caller's own, so the reply says what that costs.
+    assert body["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
     assert svc.added == []
     assert svc.loops["chat-1"] is live
+
+
+def _default_patrol(message: str = conductor_patrol.PATROL_MESSAGE) -> SimpleNamespace:
+    """The gateway's default patrol as the store holds it, running."""
+    return SimpleNamespace(
+        id="default",
+        slot_key="chat-1",
+        active=True,
+        watch="work-ledger",
+        message=message,
+        gate=True,
+        default_patrol=True,
+        monitor=SimpleNamespace(
+            kind="work-ledger", wake_instructions="", outcome=None, stopped_reason=""
+        ),
+    )
+
+
+def test_the_default_patrol_carries_no_own_loop_note(tmp_path, svc, ledger):
+    svc.loops["chat-1"] = _default_patrol()
+    status, body, _state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.EXISTING
+    assert body["patrol_reason"] == conductor_patrol.REASON_ACTIVE_LEDGER
+    assert "patrol_note" not in body
+
+
+def test_a_default_patrol_the_caller_revised_reads_as_its_own_loop(tmp_path, svc, ledger):
+    """``monitor_update`` on the default keeps its tag and changes its text. Such a
+    loop is not the fixed patrol, so its wakes lose ``crew=`` and the reply says so."""
+    svc.loops["chat-1"] = _default_patrol(message="my own text for the patrol")
+    status, body, _state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.EXISTING
+    assert body["patrol_note"] == conductor_patrol.OWN_LOOP_NOTE
+    assert conductor_patrol.HAND_BACK_CALL in body["patrol_note"]
 
 
 @pytest.mark.parametrize("mode", ["member", "crew"])
@@ -227,6 +277,50 @@ def test_a_caller_with_no_ledger_and_an_active_loop_is_told_nothing(tmp_path, sv
     assert svc.loops["chat-1"] is live
 
 
+def _starting(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Auto-nudge is on and the gateway has not published its service; the test does."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    published: dict[str, Any] = {"svc": None}
+    monkeypatch.setattr(autonudge, "get_instance", lambda: published["svc"])
+    return published
+
+
+def _publish(state: Any, published: dict[str, Any]) -> _Svc:
+    store = _Svc()
+    published["svc"] = store
+    asyncio.run(asyncio.wait_for(conductor_patrol.arm_owed_patrols(state), timeout=60))
+    return store
+
+
+def test_a_create_while_starting_gets_its_patrol_once_the_service_is_up(
+    tmp_path, ledger, monkeypatch
+):
+    published = _starting(monkeypatch)
+    status, body, state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol"] == conductor_patrol.UNSUPPORTED
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    assert body["patrol_note"] == (
+        f"{SERVICE_STARTING_MESSAGE} {conductor_patrol.STARTING_OWED_NOTE}"
+    )
+    store = _publish(state, published)
+    assert [a["slot_key"] for a in store.added] == ["chat-1"]
+    assert store.loops["chat-1"].default_patrol is True
+
+
+def test_a_create_while_starting_with_no_ledger_is_owed_nothing(tmp_path, monkeypatch):
+    published = _starting(monkeypatch)
+    status, body, state = _create(tmp_path)
+
+    assert status == 200, body
+    assert body["patrol_reason"] == conductor_patrol.REASON_STARTING
+    assert body["patrol_note"] == (
+        f"{SERVICE_STARTING_MESSAGE} {conductor_patrol.STARTING_NO_LEDGER_NOTE}"
+    )
+    assert _publish(state, published).added == []
+
+
 def test_a_dry_run_arms_nothing(tmp_path, svc, ledger):
     status, body, _state = _create(tmp_path, body={"title": "worker", "dry_run": True})
 
@@ -249,6 +343,14 @@ def test_a_dry_run_arms_nothing(tmp_path, svc, ledger):
                 "patrol_note": conductor_patrol.ARM_YOURSELF_NOTE,
             },
             f" patrol=refused (outside-arm-refused). {conductor_patrol.ARM_YOURSELF_NOTE}",
+        ),
+        (
+            {
+                "patrol": "existing",
+                "patrol_reason": "active-work-ledger",
+                "patrol_note": conductor_patrol.OWN_LOOP_NOTE,
+            },
+            f" patrol=existing (active-work-ledger). {conductor_patrol.OWN_LOOP_NOTE}",
         ),
         ({}, f" patrol=unknown. {conductor_patrol.ARM_YOURSELF_NOTE}"),
     ],

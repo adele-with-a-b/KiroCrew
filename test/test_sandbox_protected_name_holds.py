@@ -391,6 +391,9 @@ class TestLeafOnlyNamesHaveNoBetterHold:
         "<crew>/browser-mode-enabled": "standard",
         "<crew>/browser-profile": "standard",
         "<crew>/browser-recordings": "standard",
+        # Every chat keeper's record, shared secret and socket (``kiro_crew.chat_keeper``):
+        # a key attaches to a keeper and drives its chat's adapter.
+        "<crew>/chat-keepers": "standard",
         "<crew>/chat_steering_off.json": "standard",
         "<crew>/cloud.json": "standard",
         "<crew>/cloud_launch_state.json": "standard",
@@ -415,6 +418,9 @@ class TestLeafOnlyNamesHaveNoBetterHold:
         "<crew>/denied_commands.json": "standard",
         "<crew>/diag": "standard",
         "<crew>/engines": "standard",
+        # Fork only: the owner's own list of folders the file tools refuse
+        # (``security/operator_sensitive.py``), sealed so an agent cannot take one off it.
+        "<crew>/extra_sensitive_paths.txt": "standard",
         "<crew>/extras": "standard",
         "<crew>/gateway_id": "standard",
         "<crew>/host-exec-grants": "standard",

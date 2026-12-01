@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from kiro_crew.config.loader import KiroCrewConfig
 from kiro_crew.crew_log import emit as crew_log_emit
 from kiro_crew.crew_log.session_tree_projection import projection
+from kiro_crew.dashboard import queue_age
 from kiro_crew.dashboard.chat_delivery import sanitize_outbound
 from kiro_crew.dashboard.chat_persistence import _TRANSIENT_ROLES as _PERSISTENCE_TRANSIENT_ROLES
 from kiro_crew.dashboard.chat_persistence import _recent_session_slot_name
@@ -35,6 +36,7 @@ from kiro_crew.dashboard.session_control_parts.target_authorization import (
     refuse_caller_identity,
     refuse_caller_surface,
 )
+from kiro_crew.dashboard.slot_model_wait import model_wait_field
 from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry
 from kiro_crew.metrics.sessions import END_REASON_REMOVED
 from kiro_crew.metrics.turns import turn_outcome
@@ -257,13 +259,21 @@ def _bounded_status_title(value: object) -> str:
 
 
 def process_state(state: "DashboardState", slot: Any) -> str:
-    """``"live"`` while *slot*'s session holds a running process, else ``"released"``.
+    """*slot*'s ``process`` value (``kiro_crew.session_process``): live, kept or released.
 
-    A released session keeps its conversation: the idle sweep stops the process
-    and the next turn resumes it through ``session/load`` (session.md, "Idle
-    cleanup"). Read from the session manager's live table
-    (``SessionManager.has_session``, keyed by the slot's effective session key).
+    ``live`` while its session holds a running process, read from the session
+    manager's live table (``SessionManager.has_session``, keyed by the slot's
+    effective session key). A released session keeps its conversation: the idle
+    sweep stops the process and the next turn resumes it through ``session/load``
+    (session.md, "Idle cleanup").
+
+    ``kept`` only after a restart, until the boot's adopt pass reaches the chat: a
+    chat keeper kept its process running and this gateway has not attached to it
+    yet (``chat_keeper_adopt.kept_by_a_keeper``). Such a chat is not stopped, and a
+    message is not what it waits for.
     """
+    from kiro_crew import session_process
+    from kiro_crew.dashboard.chat_keeper_adopt import kept_by_a_keeper
     from kiro_crew.dashboard.chat_utils_slots import effective_session_key
 
     sessions = getattr(state, "sessions", None)
@@ -272,7 +282,9 @@ def process_state(state: "DashboardState", slot: Any) -> str:
     except Exception:  # noqa: BLE001 - an unanswerable probe reads as released
         logger.debug("process probe failed for %s", getattr(slot, "key", "?"), exc_info=True)
         live = False
-    return "live" if live else "released"
+    if live:
+        return session_process.LIVE
+    return session_process.KEPT if kept_by_a_keeper(slot) else session_process.RELEASED
 
 
 def _activity_fields(slot: Any) -> dict[str, Any]:
@@ -443,6 +455,9 @@ async def created_session_status(
     * ``idle`` — open and doing nothing. This is the one that needs a decision,
       unless the row's ``looping`` is true: the session's own bounded loop (a
       ``monitor_start`` waiting on CI) will wake it, so wait, as for ``working``.
+      Wait too while the row's ``process`` is ``kept`` (:func:`process_state`):
+      after a restart the chat runs on under its keeper and this gateway has not
+      attached to it yet, so what it is doing is not known here.
     * ``closed`` — the crew log names it, the dashboard does not hold it, and the
       log records a ``session/closed`` edge: a worker that FINISHED and closed its
       tab. Carries ``closed_at``. Ignore it; there is nothing here to message, and
@@ -688,8 +703,13 @@ async def created_session_status(
             # distinct from execution, so a loop-only row is idle with this flag.
             "looping": not running and "automation" in activity,
             "queue_depth": queue_depth,
+            # How long the oldest of them has waited, so a count of notes sent a
+            # minute ago reads apart from one that has sat behind a turn for hours.
+            **queue_age.oldest_field(slot),
             "process": process_state(state, slot),
             **_pending_approval_fields(state, slot),
+            # A working turn silent with no tool or ask open: how long the model held it.
+            **model_wait_field(slot),
             **(_activity_fields(slot) if via_code_channel else {}),
             **({"dashboard_link": link} if link else {}),
             # Peer steers held for a tool boundary, and how recent ones settled:
@@ -889,16 +909,20 @@ def read_messages(
         # "nothing happening".
         **({"streaming": True} if durable_end < len(raw_window) else {}),
         "queue_depth": len(slot._queue),
+        **queue_age.oldest_field(slot),
         # A turn parked on a tool approval is still ``running``; this says it is
         # waiting on a person rather than working.
         **_pending_approval_fields(state, slot),
-        # The model the target's turns use, and a session_set_model pick still
-        # waiting for its next turn, so a caller can see whether its pick took.
+        # And ``model_wait_s`` says it is waiting on the model: silent, no tool or ask open.
+        **model_wait_field(slot),
+        # The model the target's turns use, a session_set_model pick still
+        # waiting for its next turn, and the last one its turn start dropped, so
+        # a caller can see whether its pick took.
         # Redacted: the owner's picker stores whatever string it is given.
         # The served model when the backend has reported one (it reflects an
         # inherited default or an active fallback), otherwise the pin.
         "model": redact(slot.served_model or slot.model or ""),
-        **_pending_pick_view(slot._pending_model_pick),
+        **_pending_pick_view(slot._pending_model_pick, slot._model_pick_dropped),
         "reasoning_effort": slot.reasoning_effort or "",
         "total": total,
         # The cursor to poll with next. This is NOT `total`: when more than

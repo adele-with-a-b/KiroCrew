@@ -75,6 +75,8 @@ type AppInfo = Pick<RegistryApp, '_registry' | 'provenance'> & {
   messageActionGrant?: MessageActionGrantRow
   linkOpenGrant?: LinkOpenGrantRow
   composerActionGrant?: ComposerActionGrantRow
+  /** Session controls whose `composerInsert` is approved, and the ids an update added that wait. */
+  sessionControlInsertGrant?: { approved?: string[]; staged?: string[] }
   selectionActionGrant?: SelectionActionGrantRow
   /** Whether the owner approved `permissions.workerAutoApprove`; absent when undeclared. */
   workerAutoApproveGrant?: { approved: boolean; staged: boolean }
@@ -92,6 +94,8 @@ type AppInfo = Pick<RegistryApp, '_registry' | 'provenance'> & {
   browserRecipesGrant?: { approved: string[]; staged: string[]; watchOn?: string[]; watchOff?: string[]; preview?: boolean }
   /** `permissions.browser` verbs the owner approved, the ones waiting, and whether the `app_browser_sdk` preview is on; absent when undeclared. */
   browserGrant?: { approved: string[]; staged: string[]; preview: boolean }
+  /** Whether the owner approved `permissions.openFiles`; absent when undeclared. */
+  openFilesGrant?: { approved: boolean; staged: boolean }
   managed?: string
   source?: string
   installedAt?: string
@@ -131,6 +135,7 @@ interface AppPermissions {
   sessionApproval?: boolean
   memberThreads?: boolean
   workerAutoApprove?: boolean
+  openFiles?: boolean
   chatSlots?: boolean
   hiddenSessions?: boolean
   chatLaunch?: unknown

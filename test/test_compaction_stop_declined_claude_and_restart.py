@@ -65,10 +65,12 @@ async def test_the_claude_arm_ignores_a_stop_that_ended_the_previous_turn():
 
 
 @pytest.mark.asyncio
-async def test_the_claude_arm_times_out_behind_a_live_turn_as_a_failure_not_a_cancel(monkeypatch):
+async def test_the_claude_arm_times_out_behind_a_live_turn_as_a_deferral_not_a_cancel(
+    monkeypatch,
+):
     """A session with an old Stop in its history (the counter is never popped)
-    whose compaction waits out its budget behind a live turn: a timeout, not
-    "Stop ended the compaction"."""
+    whose compaction waits out its budget behind a live turn: nothing was sent, so
+    a deferral with no notice, not "Stop ended the compaction"."""
     mgr, key, compact, order, notices = await _setup()
     session = mgr._sessions[key]
     live_turn = _ArrivalSemaphore()
@@ -90,8 +92,8 @@ async def test_the_claude_arm_times_out_behind_a_live_turn_as_a_failure_not_a_ca
     finally:
         live_turn.release()
     assert live_turn.queued.is_set(), "the compaction never queued behind the live turn"
-    assert result == "failed"
-    assert notices == [(False, "compacted")]
+    assert result == "busy"
+    assert notices == []
     await mgr.close_all()
 
 
@@ -104,7 +106,7 @@ async def test_the_claude_arm_hands_the_permit_to_the_waiter_on_a_force_stop():
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def _compact():
+    async def _compact(**_kwargs):
         started.set()
         await await_until(release, what="the test releasing the stubbed compaction")
         raise RuntimeError("cancelled by the harness")
@@ -143,7 +145,7 @@ async def test_the_claude_arm_settles_cancelled_when_the_stop_lands_on_its_turn(
     mgr, key, compact, order, notices = await _setup()
     session = mgr._sessions[key]
 
-    async def _compact_then_stopped():
+    async def _compact_then_stopped(**_kwargs):
         mgr.note_stop(KEY)
         raise RuntimeError("cancelled by the harness")
 

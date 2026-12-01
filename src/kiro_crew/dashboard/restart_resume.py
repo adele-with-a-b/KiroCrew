@@ -21,6 +21,13 @@ build resumes nothing; ``kirocrew resume`` (``kiro_crew.cli_resume``) still acts
 on the record either way, and a boot that resumes none of the stop's chats logs
 how many it names and that ``kirocrew resume`` resumes them
 (:func:`log_last_stop`).
+
+This fork resumes the stop's chats after ANY stop the owner did not choose, same
+build or not: a SIGTERM from an install's ``launchctl kickstart -k`` or a service
+manager reaches that graceful shutdown too. A stop the owner chose (``kirocrew
+stop``, the desktop app's Quit, Ctrl-C: the mark ``kept_grants.boot_verdict``
+reads) is the owner ending Kiro Crew: on the same build nothing resumes, and a
+planned restart's record found after one is dropped.
 """
 
 from __future__ import annotations
@@ -213,7 +220,8 @@ def _stop_record() -> tuple[float, dict[str, object]] | None:
 
 
 def take_stop_cut_by_update() -> frozenset[str]:
-    """The chats the last stop cut when this boot runs another build, once per stop.
+    """The chats the last stop cut when this boot runs another build, or when the
+    owner did not choose that stop; once per stop.
 
     The first boot that reads the record marks it ``boot_seen`` before acting,
     whatever it decides, so no later boot (a crash mid-resume, a later update)
@@ -233,7 +241,14 @@ def take_stop_cut_by_update() -> frozenset[str]:
     names = _names_of(record)
     if record.get("boot_seen") is True or not names:
         return frozenset()
-    resume = record.get("build") != build and time.time() - mtime <= _INTENT_MAX_AGE_SECS
+    # A stop from outside (an install's kickstart, a service manager) is not the
+    # owner ending Kiro Crew, so its chats resume on the same build too.
+    from kiro_crew import kept_grants
+
+    chosen = kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+    resume = (
+        record.get("build") != build or not chosen
+    ) and time.time() - mtime <= _INTENT_MAX_AGE_SECS
     record["boot_seen"] = True
     try:
         _rewrite_last_stop(record, mtime)
@@ -299,6 +314,19 @@ async def resume_after_restart(state: DashboardState) -> None:
     """
     try:
         names = await asyncio.to_thread(take_intent)
+        if names:
+            from kiro_crew import kept_grants
+
+            # An explicit stop is the owner ending Kiro Crew: a planned restart's
+            # chats found after one stay as they are, with the Resume button. The
+            # record is already deleted above.
+            verdict = await asyncio.to_thread(kept_grants.boot_verdict)
+            if verdict == kept_grants.VERDICT_USER_STOP:
+                logger.info(
+                    "Resume after restart: %d chat(s) recorded, none resumed (an owner stop)",
+                    len(names),
+                )
+                names = frozenset()
         cut_by_update = await asyncio.to_thread(take_stop_cut_by_update)
         if not cut_by_update:
             await asyncio.to_thread(log_last_stop)

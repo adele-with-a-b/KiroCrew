@@ -742,6 +742,25 @@ its own once the cache refreshes with a list that carries it.
 - **Pickers** MUST list options from `GET /api/models`, the advertised set, never a
   static in-code list. A hand-maintained list offers models the account cannot run and
   hides the ones it can.
+- **`dashboard.model_picker_extra_models`** is the operator's one addition to that set:
+  `{backend id: [model id, ...]}`, for a model the backend runs but leaves out of its
+  advertised list. Only the claude backend reads it
+  (`config/picker_extra_models.READING_BACKENDS`): claude-agent-acp advertises just
+  the rows in the user's Claude settings, yet passes an unlisted id to Claude Code on
+  a live pick, and once a chat runs it the adapter advertises it, so the chat's pin
+  survives a chat or gateway restart like any advertised id. A backend on the shared
+  runtime checks a pick against its advertised list first, so it does not read the
+  key. `GET /api/models` appends each id after the advertised rows, under its own id,
+  skipping one already listed or one whose `_normalize_model_key` is `auto`; any other
+  spelling is kept as written. The key is for ids the backend does NOT advertise: an
+  added spelling of an advertised model, or a bare alias beside its versioned id, shows
+  a second row that may send the same wire id, and is the operator's to remove. The pin
+  save gate is the one exception to the next rule: an added id must also fit the pin
+  grammar (`_MODEL_PIN_PATTERN`, 64 characters), and `_validate_role_model` judges it
+  against the newest live claude session's advertised list, so it is refused while
+  that list lacks it and accepted with no live session. Nothing is added in code. It
+  is set in `config.json` (no Settings control); the server reads it per request, and
+  an open dashboard's cached list shows a change after a reload or the next chat spawn.
 - **A pin's save gate accepts every id its picker offers.** The config PATCH gives
   every validated model pin (`agent.role_models.*`, `agent.fallback_model`,
   `agent.refusal_fallback_model`, the per-app `apps.<name>.model` and the
@@ -1010,7 +1029,14 @@ its own once the cache refreshes with a list that carries it.
   directly, and unset leaves it on the model the `kirocrew-lite` spec
   resolves. Roles default to
   `"auto"` and deliberately do NOT inherit `agent.model`, so a user's chat model
-  does not silently become the price of every background task. The sessions a
+  does not silently become the price of every background task. The `background`
+  pin is baked into the `kirocrew-lite` and `kirocrew-heartbeat` specs, so its
+  live applier (`_apply_background_model`, `dashboard/server_runtime/config_watch.py`)
+  rebuilds them and then resets the warm `_bg` and `_consolidate` runtimes
+  (`reset_after_background_model_change`, off the watcher's cycle): each keeps the
+  model it started on, and a fresh conversation reopens on it, so without the reset
+  a new pin, or a return to `"auto"`, reached history consolidation only at the
+  next restart. The sessions a
   Bot dispatches with `session_create` are the one decided exception
   ([rfc-worker-model-inheritance](../../request-for-change/rfc-worker-model-inheritance.md)):
   they take a copy, made at creation, of the BOT profile's explicit model
@@ -1133,6 +1159,19 @@ its own once the cache refreshes with a list that carries it.
   `apply_configured_model` on the shared one) is recorded in `model_pin_refused` the same
   way, so the cron acquire step in `slack/gateway_runtime/cron_fire.py` annotates the result and
   blanks the pinned model on the usage row instead of billing a model that never ran.
+  A dashboard chat says it in its transcript. A session that refused or withheld its
+  model at start runs on the harness's default for that session's whole life: nothing
+  offers the pin again until the session starts again, when the kept pin is pushed
+  once more, or a person picks a model. Where `_pinned_model_verdict` can judge the
+  pin against the advertised list it reports the withhold with the `model_unavailable`
+  row. Where it answers "unknown" (a harness that resolves the model from its
+  advertised list, an empty list, a pin the harness refused although the list serves
+  it) `_say_refused_pin` (`dashboard/chat_turn/model_fallback.py`) writes one
+  `model_pin_refused` row for the fresh or reloaded session: the id asked for, the id
+  the session serves (the default's own name when the session names none), and that it
+  lasts until the session restarts or a model is picked. A retry that starts the
+  session again before any reply finds that row after the last message or reply and
+  adds none. A session that took its pin, and a warm session, write nothing.
   Both refusals carry `advertised_but_refused` from the same verdict, which selects
   the adapter-mismatch wording; `AcpModelUnavailable` requires `backend=` and shows
   the `kiro-cli whoami` hint only for backends that sign in through the host

@@ -22,12 +22,24 @@ a crew/member wake only when BOTH hold: ``loop.self_armed is True`` on the
 record it loaded AND ``is_recorded_self_arm(loop.id, loop.slot_key)`` here. A
 forged bit with no trust entry refuses; a stale trust entry with no bit refuses.
 
-One flat JSON object ``{loop_id: {"slot_key": ..., "armed_ts": ...}}``. An entry
-is written by exactly one path (the authorizer admitting a self-arm) and REVOKED
+One flat JSON object ``{loop_id: {"slot_key": ..., "armed_ts": ...}}``, plus the
+optional booleans ``default_patrol`` (a crewmate thread's fixed patrol),
+``owner_patrol`` (the owner dispatched under this conductor patrol,
+:func:`record_owner_patrol`; read by the loop fire through
+:func:`is_recorded_owner_patrol`) and ``grant_only`` (the entry exists for
+``owner_patrol`` alone and is no self-arm). An entry is written by the authorizer
+admitting a self-arm or a default patrol, and by ``conductor_patrol`` after an
+owner-sent dispatch (``ensure_patrol``, and a ``crew=`` call the owner's turn
+made); it is REVOKED
 by exactly one path: its loop leaving the store (``AutoNudgeService.remove_sync``
 calls :func:`forget_self_arm` on remove and on replacement), so a removed loop's
 id cannot keep its authorization and the file cannot grow past the loops that
-were armed and not yet removed. A write never prunes against a caller-supplied
+were armed and not yet removed. One grant outlives its loop, and only by gateway
+code reading THIS record: when a dispatch route replaces a system-stopped fixed
+patrol with the same fixed patrol on the same slot, the authorizer gives the new
+loop's id the ``owner_patrol`` the old id holds (:func:`carry_owner_patrol`)
+before the store is touched, and the add then replaces exactly that row or the
+new entry is forgotten. The old id's entry still goes with its row. A write never prunes against a caller-supplied
 view of the store -- see :func:`record_self_arm` for the race that would open.
 Every read-modify-write runs under an exclusive file lock so two concurrent
 self-arms cannot drop each other's entries. Every reader is TOTAL: a
@@ -217,13 +229,94 @@ def is_recorded_self_arm(loop_id: str, slot_key: str) -> bool:
 
     A default-patrol grant (:func:`record_self_arm` with ``default_patrol``) is
     not a self-arm and answers False here, so it vouches for nothing a self-arm
-    does beyond the patrol's own wake.
+    does beyond the patrol's own wake. So is an entry :func:`record_owner_patrol`
+    created for a loop that had none.
     """
     entry = _read_record().get(str(loop_id))
     return (
         entry is not None
         and entry.get("slot_key") == str(slot_key)
         and entry.get("default_patrol") is not True
+        and entry.get("grant_only") is not True
+    )
+
+
+def record_owner_patrol(loop_id: str, slot_key: str) -> None:
+    """Record that the owner dispatched work from *slot_key* while it held patrol *loop_id*.
+
+    Written by ``conductor_patrol._record_owner_dispatch`` on a turn the owner sent
+    (or a patrol wake this record already admitted), for the fixed default patrol
+    only: after a dispatch (``ensure_patrol``) and after a ``crew=`` call that
+    turn made. It is what lets that patrol's wake use ``crew=`` when
+    ``work_ledger.remote_dispatch_patrol_wake`` is on. An upsert that keeps a
+    self-arm entry's other fields; a crewmate thread's default-patrol grant is
+    left as it is and gains nothing. Raises ``OSError`` on a failed write, and on
+    a record that exists and cannot be opened (the entries on disk are then left
+    as they are); the caller treats either as no grant.
+    """
+    with _record_lock():
+        entries = _read_record(set_aside_damaged=True, raise_unreadable=True)
+        entry = entries.get(str(loop_id))
+        if entry is not None and entry.get("default_patrol") is True:
+            # A crewmate thread's patrol: never the owner's own conductor chat.
+            return
+        if entry is None or entry.get("slot_key") != str(slot_key):
+            # No arm was recorded for this loop: the entry carries this grant and
+            # nothing else, so it must not read as a self-arm.
+            entry = {"slot_key": str(slot_key), "armed_ts": time.time(), "grant_only": True}
+        if entry.get("owner_patrol") is True:
+            return
+        entries[str(loop_id)] = {**entry, "owner_patrol": True}
+        _write_record(entries)
+
+
+def carry_owner_patrol(old_loop_id: str, new_loop_id: str, slot_key: str) -> bool:
+    """Give *new_loop_id* the owner-dispatch grant *old_loop_id* holds on *slot_key*.
+
+    For the one replacement the gateway makes itself: a dispatch route re-arming
+    the fixed default patrol over a fixed default patrol the system stopped
+    (``conductor_patrol._ensure_patrol``), through the authorizer, which calls this
+    with the id it reserved for the new loop BEFORE the store is touched. Decided
+    here, under the record's lock, from this record alone: the old entry must name
+    the same slot and hold ``owner_patrol``, so an id whose loop already left the
+    store (its entry is gone) carries nothing, and neither does an entry on another
+    slot or a crewmate thread's default-patrol grant. The new entry is written as
+    :func:`record_owner_patrol` writes one. The old entry is left for its row's
+    removal to drop, so a replacement that does not happen costs the old loop
+    nothing; the caller forgets the new entry then. Answers whether it wrote.
+    Raises ``OSError`` as :func:`record_owner_patrol` does; the caller treats it as
+    nothing carried.
+    """
+    with _record_lock():
+        entries = _read_record(set_aside_damaged=True, raise_unreadable=True)
+        old = entries.get(str(old_loop_id))
+        if (
+            old is None
+            or old.get("slot_key") != str(slot_key)
+            or old.get("owner_patrol") is not True
+            or old.get("default_patrol") is True
+        ):
+            return False
+        new = entries.get(str(new_loop_id))
+        if new is not None and new.get("default_patrol") is True:
+            return False
+        if new is None or new.get("slot_key") != str(slot_key):
+            new = {"slot_key": str(slot_key), "armed_ts": time.time(), "grant_only": True}
+        entries[str(new_loop_id)] = {**new, "owner_patrol": True}
+        _write_record(entries)
+        return True
+
+
+def is_recorded_owner_patrol(loop_id: str, slot_key: str) -> bool:
+    """Whether the trust record says the owner dispatched from *slot_key* under *loop_id*.
+
+    Total like :func:`is_recorded_self_arm`: any failure to read is False.
+    """
+    entry = _read_record().get(str(loop_id))
+    return (
+        entry is not None
+        and entry.get("slot_key") == str(slot_key)
+        and entry.get("owner_patrol") is True
     )
 
 

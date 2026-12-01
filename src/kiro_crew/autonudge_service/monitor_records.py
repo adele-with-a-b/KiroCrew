@@ -33,6 +33,7 @@ from kiro_crew.autonudge_service.maintenance import (
 from kiro_crew.autonudge_service.model import (
     _MAX_IDLE_SECS,
     _MIN_IDLE_SECS,
+    ARM_PRECONDITION_REFUSED,
     SERVICE_SHUTTING_DOWN_MESSAGE,
     MonitorCredentialFollowUpFailed,
     MonitorCredentialRollbackFailed,
@@ -42,6 +43,7 @@ from kiro_crew.autonudge_service.model import (
     NudgeLoop,
     _MutationAdmission,
     _stopped_row_is_replaceable,
+    is_active_default_patrol,
     new_goal_token,
     terminal_notification_delivery_matches,
 )
@@ -147,12 +149,14 @@ async def add_monitor(
     loop_id: str | None = None,
     defer_replaced_trust_revocation: bool = False,
     creation_surface: MonitorCreationSurface = MonitorCreationSurface.DASHBOARD,
+    precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
     """Create one durable structured record without legacy prompt routing.
 
     A structured record carries no ``stop_sentinel_path`` and so has no default
     stop file to retire; ``retire_stale_stop_sentinel`` belongs to the legacy
-    :func:`mutations.add` alone.
+    :func:`mutations.add` alone. ``precondition`` is the legacy add's: re-taken on
+    the slot's live row inside the ``_lock`` hold that writes.
     """
     admission = self._admit_mutation()
     inner: "asyncio.Task[NudgeLoop]" = asyncio.ensure_future(
@@ -177,6 +181,7 @@ async def add_monitor(
             defer_replaced_trust_revocation=defer_replaced_trust_revocation,
             creation_surface=creation_surface,
             admission=admission,
+            precondition=precondition,
         )
     )
     self._inflight_adds.add(inner)
@@ -213,6 +218,7 @@ async def _add_monitor_locked(
     defer_replaced_trust_revocation: bool = False,
     creation_surface: MonitorCreationSurface,
     admission: _MutationAdmission | None = None,
+    precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
     created = time.time() if now is None else now
     cadence = max(_MIN_IDLE_SECS, min(_MAX_IDLE_SECS, int(cadence_secs)))
@@ -229,6 +235,8 @@ async def _add_monitor_locked(
                     reason=NudgeAdmissionReason.SESSION_CHANGED,
                 )
             existing = self._find_by_slot(slot_key)
+            if precondition is not None and not precondition(existing):
+                raise MonitorUpdateConflict(ARM_PRECONDITION_REFUSED)
             if expected_existing_monitor_id is not None:
                 existing_monitor = existing.monitor if existing is not None else None
                 if (
@@ -241,9 +249,7 @@ async def _add_monitor_locked(
             # A structured monitor is never itself a default patrol, so it
             # displaces an ACTIVE one exactly as a prompt arm does
             # (``mutations._add_unserialized``, ``NudgeLoop.default_patrol``).
-            displaces_default = bool(
-                existing is not None and existing.default_patrol is True and existing.active
-            )
+            displaces_default = is_active_default_patrol(existing)
             if existing:
                 # Create-only refuses ANY record unless the caller opted into
                 # ``replace_stopped``, which displaces only SYSTEM-imposed stops

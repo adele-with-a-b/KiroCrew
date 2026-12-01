@@ -287,6 +287,55 @@ async def test_a_steer_the_client_cannot_take_is_held_not_queued(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_the_client_names_reaches_the_sender_and_the_row(tmp_path):
+    """The client's own reason (here: the agent started this turn by itself) is the
+    one the sender reads and the person sees on the queued row."""
+    state = _make_state(tmp_path)
+    caller = _slot(state, "chat-1")
+    target = _busy(_peer_target(state, "chat-2", caller))
+    target._acp_client = _steerable(accepted=False)
+    target._acp_client.steer_refusal = "agent_turn"
+
+    out = await sc.send_to_target(
+        state,
+        caller_session_key=_key(caller),
+        target="chat-2",
+        message="rebase before you push",
+        steer=True,
+    )
+
+    assert out["steered"] is False
+    if out.get("pending_steer"):
+        # The one steer mechanism holds a refused steer for the turn's next tool
+        # boundary: nothing is queued, and the reason is not a final answer yet.
+        assert "steerRefusal" not in out
+        assert not [q for q in target._queue if "rebase before you push" in q["content"]]
+        return
+    assert out["steerRefusal"] == "agent_turn"
+    (entry,) = [q for q in target._queue if "rebase before you push" in q["content"]]
+    assert entry["meta"]["steerRefusal"] == "agent_turn"
+    assert cd.queue_entry_view(entry)["meta"]["steerRefusal"] == "agent_turn"
+
+
+@pytest.mark.asyncio
+async def test_a_plain_queued_send_carries_no_refusal(tmp_path):
+    state = _make_state(tmp_path)
+    caller = _slot(state, "chat-1")
+    target = _busy(_peer_target(state, "chat-2", caller))
+
+    out = await sc.send_to_target(
+        state,
+        caller_session_key=_key(caller),
+        target="chat-2",
+        message="after this turn",
+    )
+
+    assert "steerRefusal" not in out
+    (entry,) = [q for q in target._queue if "after this turn" in q["content"]]
+    assert "steerRefusal" not in (entry.get("meta") or {})
+
+
+@pytest.mark.asyncio
 async def test_a_steer_requeued_by_the_teardown_is_not_queued_a_second_time(tmp_path):
     """The turn ended during the steer RPC and its teardown requeued the text.
 
@@ -1260,9 +1309,9 @@ def test_a_drained_peer_send_carries_meta_relay_on_its_queue_pop(tmp_path):
     assert pops[-1]["content"].startswith(envelope)
 
 
-def _merged_drain_row(tmp_path, monkeypatch, sends):
-    """Queue *sends* ``(caller, via)`` on a busy ``chat-2``, drain them merged,
-    and return the one user row the drain writes."""
+def _drained_rows(tmp_path, monkeypatch, sends):
+    """Queue *sends* ``(caller, via)`` on a busy ``chat-2``, drain them with merging
+    on, and return the user rows the drain writes: one turn, one row per send."""
     from test_queue_drain_preserve_attachments import _drain_once
 
     state = _make_state(tmp_path)
@@ -1294,44 +1343,37 @@ def _merged_drain_row(tmp_path, monkeypatch, sends):
         for m in target.messages
         if m.get("role") == "user" and "merged part" in m.get("content", "")
     ]
-    assert rows and "queued messages merged" in rows[-1]["content"]
-    return rows[-1]
+    assert target._queue == [], "the sends drain as one turn"
+    assert len(rows) == len(sends)
+    assert all(row["content"].endswith(f"merged part {n}") for n, row in enumerate(rows))
+    return rows
 
 
-def test_a_merged_drain_of_one_sender_keeps_its_sender_across_delivery_verbs(tmp_path, monkeypatch):
-    """One session's ``session_send`` and its ``session_broadcast`` merge into one
-    row: the sender is the same, so the row keeps ``relay`` although the two
-    records differ in their verb.
-
-    Mutation guard: compare the whole ``relay`` record in the drain's address
-    loop and the merged row loses its sender.
-    """
+def test_a_drain_of_one_sender_keeps_its_sender_across_delivery_verbs(tmp_path, monkeypatch):
+    """One session's ``session_send`` and its ``session_broadcast`` drain as one
+    turn, and each keeps its own row and ``relay``: one span over its own
+    provenance line, whichever verb sent it."""
     from kiro_crew.dashboard.session_control_parts.session_messaging import BROADCAST_VIA
 
-    row = _merged_drain_row(
+    rows = _drained_rows(
         tmp_path, monkeypatch, [("chat-1", "session_send"), ("chat-1", BROADCAST_VIA)]
     )
-    relay = (row.get("meta") or {}).get("relay")
-    assert relay and relay["senderKey"] == "chat-1"
-    # One span per send, each covering exactly that send's provenance line.
-    content = row["content"]
-    assert [content[a:b] for a, b in relay["envelope"]] == [
-        "[sent by session chat-1 via session_send]\n\n",
-        f"[sent by session chat-1 via {BROADCAST_VIA}]\n\n",
-    ]
-    kept = content[: relay["envelope"][0][0]]
-    for (_, end), (start, _) in zip(relay["envelope"], relay["envelope"][1:] + [[len(content), 0]]):
-        kept += content[end:start]
-    assert kept == "[2 queued messages merged]\n\nmerged part 0\n\nmerged part 1"
+    for row, via in zip(rows, ("session_send", BROADCAST_VIA)):
+        relay = (row.get("meta") or {}).get("relay")
+        assert relay and relay["senderKey"] == "chat-1"
+        content = row["content"]
+        assert [content[a:b] for a, b in relay["envelope"]] == [
+            f"[sent by session chat-1 via {via}]\n\n"
+        ]
 
 
-def test_a_merged_drain_of_two_senders_drops_the_sender(tmp_path, monkeypatch):
-    """Two sessions' queued sends merge into one row of both their words: no one
-    sender is true of it, so the row carries no ``relay``."""
-    row = _merged_drain_row(
+def test_a_drain_of_two_senders_keeps_each_sender_on_its_own_row(tmp_path, monkeypatch):
+    """Two sessions' queued sends drain as one turn of two rows, each wearing its
+    own sender: one merged row of both their words could wear neither."""
+    rows = _drained_rows(
         tmp_path, monkeypatch, [("chat-1", "session_send"), ("chat-3", "session_send")]
     )
-    assert "relay" not in (row.get("meta") or {})
+    assert [row["meta"]["relay"]["senderKey"] for row in rows] == ["chat-1", "chat-3"]
 
 
 def test_a_queue_pop_carries_no_relay_for_an_entry_without_a_sender(tmp_path):

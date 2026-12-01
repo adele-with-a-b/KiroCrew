@@ -167,6 +167,7 @@ async def test_a_turn_that_ends_before_the_steer_lands_queues_it():
         wire.end_turn()
         events = await await_until(turn, what="the turn")
         assert await await_until(steer, what="the steer") is False
+        assert client.steer_refusal == "turn_ended"
         assert [e.kind for e in events] == [EVENT_COMPLETE]
         # The late answer, read by a later loop, is skipped as stray, not settled.
         assert (
@@ -187,6 +188,7 @@ async def test_a_prompt_required_answer_is_undelivered():
         steer = _spawn(spawned, client.steer("between turns"))
         wire.answer(await wire.next_steering_id(), "promptRequired")
         assert await await_until(steer, what="the steer") is False
+        assert client.steer_refusal == "refused"
         wire.end_turn()
         assert [e.kind for e in await await_until(turn, what="the turn")] == [EVENT_COMPLETE]
 
@@ -301,6 +303,7 @@ async def test_a_steer_past_the_text_bound_sends_nothing():
         wire = _Wire(client)
         turn = await _start_turn(client, spawned)
         assert await client.steer("x" * (MAX_STEERING_TEXT_CHARS + 1)) is False
+        assert client.steer_refusal == "too_long"
         assert wire.steering_frames() == []
         wire.end_turn()
         await await_until(turn, what="the turn")
@@ -331,6 +334,7 @@ async def test_below_the_floor_a_steer_sends_nothing():
         wire = _Wire(client)
         turn = await _start_turn(client, spawned)
         assert await client.steer("hello") is False
+        assert client.steer_refusal == "no_steer"
         assert wire.sent == []
         wire.end_turn()
         await await_until(turn, what="the turn")
@@ -362,6 +366,7 @@ async def test_no_steer_is_sent_while_the_turn_is_parked_on_an_approval():
         )
         assert first.kind == EVENT_PERMISSION_REQUEST
         assert await client.steer("while you wait") is False
+        assert client.steer_refusal == "permission_wait"
         assert wire.steering_frames() == []
         wire.end_turn()
 
@@ -524,11 +529,14 @@ async def test_a_steer_while_a_tool_runs_is_sent_when_the_tool_finishes():
         turn = await _start_turn(client, spawned)
         wire.inbound.put_nowait(_open_tool())
         await async_wait_until(lambda: client._active_tool_calls.possibly_open)
+        assert client.steer_held_behind_tool is False
 
         assert await client.steer("change course") is True
         # Held, not sent: no sender was started while the call is open.
         assert client._held_steer_task is None
         assert wire.steering_frames() == []
+        # The sender's receipt reads this: accepted, and not with the model yet.
+        assert client.steer_held_behind_tool is True
         # Stamped at the hold, so a `wait` sleep the call is running ends on it.
         assert client.last_steer_monotonic > 0
 
@@ -538,6 +546,7 @@ async def test_a_steer_while_a_tool_runs_is_sent_when_the_tool_finishes():
         await async_wait_until(
             lambda: client._steers_accepted, describe=lambda: client._steers_held
         )
+        assert client.steer_held_behind_tool is False
         wire.end_turn()
         events = await await_until(turn, what="the turn")
         assert [e.kind for e in events if e.kind in (EVENT_STEER_CONSUMED, EVENT_COMPLETE)] == [
@@ -546,6 +555,57 @@ async def test_a_steer_while_a_tool_runs_is_sent_when_the_tool_finishes():
         ]
         consumed = [e for e in events if e.kind == EVENT_STEER_CONSUMED]
         assert consumed[0].text == "<user_message>\nchange course\n</user_message>"
+
+
+def _compaction_update(compaction_id: str, status: str, **extra: Any) -> JsonRpcMessage:
+    return _tool_update(
+        {
+            "sessionUpdate": "compaction_update",
+            "compactionId": compaction_id,
+            "status": status,
+            **extra,
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        pytest.param({"status": "completed"}, id="completed"),
+        pytest.param({"status": "failed", "error": "aborted"}, id="failed"),
+    ],
+)
+async def test_a_steer_while_the_turn_compacts_is_sent_when_the_compaction_ends(terminal):
+    """claude-agent-acp hands a steer to Claude Code at once, and Claude Code aborts
+    the compaction it lands on. So the steer is held while one runs and goes out at
+    its terminal."""
+    async with _Tasks() as spawned:
+        client = _client()
+        wire = _Wire(client)
+        turn = await _start_turn(client, spawned)
+        wire.inbound.put_nowait(_compaction_update("c1", "in_progress"))
+        await async_wait_until(lambda: getattr(client, "_claude_compaction_pending", False))
+
+        steer = _spawn(spawned, client.steer("change course"))
+        await async_wait_until(lambda: steer.done() or wire.steering_frames())
+        # Held, not written: a frame here is what aborts the compaction.
+        assert wire.steering_frames() == []
+        assert await await_until(steer, what="the steer") is True
+        assert client.steer_held_behind_tool is True
+
+        wire.inbound.put_nowait(_compaction_update("c1", **terminal))
+        wire.answer(await wire.next_steering_id(), "injected")
+        assert _steered_texts(wire) == ["change course"]
+        await async_wait_until(
+            lambda: client._steers_accepted, describe=lambda: client._steers_held
+        )
+        assert client.steer_held_behind_tool is False
+        wire.end_turn()
+        events = await await_until(turn, what="the turn")
+        consumed = [e.text for e in events if e.kind == EVENT_STEER_CONSUMED]
+        assert consumed == ["<user_message>\nchange course\n</user_message>"]
+        assert events[-1].kind == EVENT_COMPLETE
 
 
 @pytest.mark.asyncio
@@ -977,6 +1037,88 @@ async def test_held_steers_count_toward_the_turn_bound():
         wire.end_turn("cancelled")
         await await_until(turn, what="the turn")
         assert wire.steering_frames() == []
+
+
+async def _inject(wire: _Wire, client: AcpClient, spawned: list[Any], text: str) -> bool:
+    """Steer *text* and answer it ``injected`` once its frame is written."""
+    before = len(wire.steering_frames())
+    steer = _spawn(spawned, client.steer(text))
+    await async_wait_until(
+        lambda: len(wire.steering_frames()) > before or steer.done(), describe=lambda: wire.sent
+    )
+    if not steer.done():
+        wire.answer(wire.steering_frames()[-1]["id"], "injected")
+    return await await_until(steer, what="the steer")
+
+
+@pytest.mark.asyncio
+async def test_written_steers_do_not_count_toward_the_turn_bound():
+    """A long turn takes its 17th note: the first 16 are written, not held."""
+    from kiro_crew.acp.types import MAX_STEERING_ANSWERS
+
+    async with _Tasks() as spawned:
+        client = _client()
+        wire = _Wire(client)
+        turn = await _start_turn(client, spawned)
+        for n in range(MAX_STEERING_ANSWERS + 1):
+            assert await _inject(wire, client, spawned, f"note {n}") is True, client.steer_refusal
+        assert len(client._steers_accepted) == MAX_STEERING_ANSWERS + 1
+
+        wire.end_turn()
+        kinds = [e.kind for e in await await_until(turn, what="the turn")]
+        assert kinds.count(EVENT_STEER_CONSUMED) == MAX_STEERING_ANSWERS + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", ["count", "chars"])
+async def test_written_steers_are_still_bounded_in_memory(monkeypatch, bound):
+    from kiro_crew.acp import client_turn_control
+
+    if bound == "count":
+        monkeypatch.setattr(client_turn_control, "MAX_ACCEPTED_STEERS", 3)
+    async with _Tasks() as spawned:
+        client = _client()
+        wire = _Wire(client)
+        turn = await _start_turn(client, spawned)
+        for n in range(3):
+            assert await _inject(wire, client, spawned, f"note {n}") is True
+        if bound == "chars":
+            # Full now: the written text is exactly the bound.
+            written = sum(len(text) for _, text in client._steers_accepted)
+            monkeypatch.setattr(client_turn_control, "MAX_ACCEPTED_STEER_CHARS", written)
+        assert await client.steer("one more") is False
+        assert client.steer_refusal == "too_many"
+        assert len(wire.steering_frames()) == 3
+
+        wire.end_turn()
+        await await_until(turn, what="the turn")
+
+
+@pytest.mark.asyncio
+async def test_a_held_steer_counts_toward_the_written_bound(monkeypatch):
+    """A held steer is written once its tool call returns, so it counts toward the
+    written bound when it is taken: the written list never passes the bound."""
+    from kiro_crew.acp import client_turn_control
+
+    monkeypatch.setattr(client_turn_control, "MAX_ACCEPTED_STEERS", 3)
+    async with _Tasks() as spawned:
+        client = _client()
+        wire = _Wire(client)
+        turn = await _start_turn(client, spawned)
+        for n in range(2):
+            assert await _inject(wire, client, spawned, f"note {n}") is True
+        wire.inbound.put_nowait(_open_tool())
+        await async_wait_until(lambda: "tc1" in client._active_tool_calls)
+        assert await client.steer("held") is True
+        assert await client.steer("one more") is False
+        assert client.steer_refusal == "too_many"
+
+        wire.inbound.put_nowait(_close_tool())
+        await async_wait_until(lambda: len(wire.steering_frames()) == 3)
+        wire.answer(wire.steering_frames()[-1]["id"], "injected")
+        await async_wait_until(lambda: len(client._steers_accepted) == 3)
+        wire.end_turn()
+        await await_until(turn, what="the turn")
 
 
 @pytest.mark.asyncio

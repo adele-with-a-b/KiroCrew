@@ -44,6 +44,15 @@
       "configKey": "agent.kas_bundle"
     },
     {
+      "id": "agent.guard-claude-code-chats",
+      "label": "Guard Claude Code Chats",
+      "tab": "agent",
+      "route": "/settings/agent?highlight=key%3Aagent.claude_guards",
+      "description": "Claude Code chats ask Kiro Crew before they use a tool, even when your own Claude Code settings let them run tools without asking. Changes apply when a chat starts; an open chat keeps its current mode.",
+      "hint": "Kiro Crew’s blocked commands, protected files, approvals and policies then apply to every Claude Code chat that has Kiro Crew’s tools. With Normal you approve each call that asks; with YOLO it runs unless a Kiro Crew rule blocks it. A tool your own Claude Code settings already allow still runs without asking, and a chat set to Auto mode keeps it.",
+      "configKey": "agent.claude_guards"
+    },
+    {
       "id": "agent.kiro-memory",
       "label": "Kiro Memory",
       "tab": "agent",
@@ -926,6 +935,14 @@
       "description": "Enter the full path of a folder that already exists. Each new chat gets its own new folder inside it and works there. Leave empty to turn this off.",
       "hint": "Folders are named by date with a short random suffix, and only you can open them. ~ stands for your home folder. A chat started in a chat folder that has its own project keeps that project.",
       "configKey": "dashboard.session_folder_root"
+    },
+    {
+      "id": "chat.open-file-links-in-default-app",
+      "label": "Open File Links in Default App",
+      "tab": "chat",
+      "route": "/settings/chat/sidepanel?highlight=key%3Adashboard.file_links_open_default_app",
+      "hint": "A click on a file link in a chat opens it full size in your computer's default app: a web page in your browser, a Markdown file in its editor. A web page opens as a copy with its scripts blocked. A file from a Crew on another computer opens as a copy, and edits to a copy do not save back. PDF, CSV and SVG files stay in the side panel. Alt/Option+click does the other one.",
+      "configKey": "dashboard.file_links_open_default_app"
     },
     {
       "id": "chat.open-sidebar-sessions-in-a-session-tab",

@@ -21,6 +21,7 @@ from kiro_crew.config.loader_document import (
     unsandboxed_exec_platform_default,
 )
 from kiro_crew.config.loader_locations import config_path
+from kiro_crew.config.picker_extra_models import coerce_picker_extra_models
 from kiro_crew.config.sections import (
     _DEFAULT_CHAT_TURN_TIMEOUT_SECS,
     _MANAGED_SERVICE_ENV,
@@ -927,6 +928,7 @@ def _agent_section_fields(agent_data: dict) -> AgentConfig:
             section.get("chat_runtime_sharing_harnesses")
         ),
         agent_started_turns=bool(section.get("agent_started_turns")),
+        chat_keeper=bool(section.get("chat_keeper")),
         max_subagents=section.read("max_subagents", _safe_int, 0, SUBAGENT_AUTO_MAX_CEILING),
         max_stop_hook_nudges=section.read("max_stop_hook_nudges", _safe_int, 0),
         subagent_mem_buffer_pct=section.read("subagent_mem_buffer_pct", _safe_int),
@@ -960,6 +962,8 @@ def _agent_section_fields(agent_data: dict) -> AgentConfig:
         # call. `_safe_bool` here is the final guard for a real bool.
         session_control=section.read("session_control", _safe_bool),
         orchestrator_memory=section.read("orchestrator_memory", _safe_bool),
+        # Default false: a missing key and a malformed one both leave it off.
+        claude_guards=section.read("claude_guards", _safe_bool),
         # Default false: a missing key and a malformed one both leave it off.
         session_manager_chain=section.read("session_manager_chain", _safe_bool),
         peer_steer_loss_recovery=section.read("peer_steer_loss_recovery", _safe_bool),
@@ -1199,6 +1203,15 @@ def _build_session_config(session_data: dict) -> SessionConfig:
             "autocompact_pct", _safe_float, lo=AUTOCOMPACT_PCT_MIN, hi=AUTOCOMPACT_PCT_MAX
         ),
         context_cap=bool(section.get("context_cap")),
+        # Clamped at the read: a hand-edited negative or oversized value loads as
+        # a bound, and 0 stays 0 (nothing is sent to Claude Code). The bound comes
+        # through the module handle: this module's names are a frozen facade.
+        conductor_context_window=section.read(
+            "conductor_context_window",
+            _safe_int,
+            lo=0,
+            hi=_sections.CONDUCTOR_CONTEXT_WINDOW_MAX,
+        ),
         # Opt-in and costs model calls, so only a real ``true`` turns it on:
         # a hand-edited "false" or 0 reads as the declared ``False``.
         idle_compaction=section.read("idle_compaction", _safe_bool),
@@ -1516,11 +1529,15 @@ def _build_dashboard_config(_degraded: set[str], dashboard_data: dict) -> Dashbo
                 if isinstance(raw, str) and (model := raw.strip()) and model != "auto"
             )
         ),
+        model_picker_extra_models=coerce_picker_extra_models(
+            section.get("model_picker_extra_models")
+        ),
         session_grid=section.get("session_grid"),
         mcp_app_panel=section.get("mcp_app_panel"),
         auto_open_git_panel=section.read("auto_open_git_panel", _safe_bool),
         side_panel_always_open=section.read("side_panel_always_open", _safe_bool),
         side_panel_pin_summary=section.read("side_panel_pin_summary", _safe_bool),
+        file_links_open_default_app=section.read("file_links_open_default_app", _safe_bool),
         show_bot_sessions_in_list=section.read("show_bot_sessions_in_list", _safe_bool),
         auto_open_conductor_board=section.read("auto_open_conductor_board", _safe_bool),
         session_card_source_links=section.read("session_card_source_links", _safe_bool),

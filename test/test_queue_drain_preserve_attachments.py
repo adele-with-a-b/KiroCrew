@@ -82,6 +82,8 @@ def _busy_state(tmp_path, monkeypatch):
     state.broadcast_ws = MagicMock()
     slot = state.get_or_create_slot("busy-chat")
     slot.task = _live_turn()  # force the busy queue path
+    # The owner's own turn: their steer's row carries no ``steerWithoutOwnerRights``.
+    slot._turn_user_sent = slot._turn_owner_sent = True
     monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
     return state, slot
 

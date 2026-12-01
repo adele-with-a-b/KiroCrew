@@ -24,12 +24,13 @@ import { createTranscriptVersioner } from '../chat-core/transcript/transcriptVer
 import { useLanguageGeneration } from '../i18n/useLanguageGeneration'
 import CollapsibleToolGroup from '../pages/chat/CollapsibleToolGroup'
 import TurnBlock from '../pages/chat/TurnBlock'
-import { createDisplayItemReconciler, hasToolStep, isSynthesisInjection, opensDisplayTurn, REASONING_ROLES } from '../pages/chat/groupDisplayItems'
+import { createDisplayItemReconciler, findContinuedReplies, hasToolStep, isSynthesisInjection, opensDisplayTurn, REASONING_ROLES } from '../pages/chat/groupDisplayItems'
 import { isSubagentCompletionMessage } from '../lib/subagentCompletion'
 import { isHiddenSupersededSteer } from '../pages/chat/groupDisplayItems'
 import { isJumpTarget, useJumpReveal } from '../hooks/JumpRevealContext'
 import { quoteMarkRef } from '../pages/chat/quotedReply'
 import { MessageSearchScope } from '../hooks/SearchHighlightContext'
+import { drawnRow } from '../pages/chat/carriedOnReply'
 import {
   type MessageRenderer,
   type MessageRenderContext,
@@ -293,8 +294,11 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
     const raw: TurnItem[] = []
     let group: ChatMessage[] = []
     let groupStart = 0
+    // The rows a cut reply's bubble already draws (carriedOnReply.ts).
+    const joinedInto = new Set<number>()
 
     for (let i = 0; i < messages.length; i++) {
+      if (joinedInto.has(i)) continue
       // A sub-agent completion the card cannot parse stays internal — the model
       // sees it, the reader does not.
       if (messages[i].role === 'subagent' && !isSubagentCompletionMessage(messages[i])) continue
@@ -304,7 +308,7 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
         group.push(messages[i])
       } else {
         if (group.length) { raw.push({ kind: 'group', msgs: group, startIdx: groupStart }); group = [] }
-        raw.push({ kind: 'single', msg: messages[i], idx: i })
+        raw.push(drawnRow(messages, i, joinedInto))
       }
     }
     if (group.length) raw.push({ kind: 'group', msgs: group, startIdx: groupStart })
@@ -321,8 +325,10 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
 
     const flushTurn = (complete: boolean) => {
       if (!turnItems.length) return
-      // A tool call wraps at any length, so a one-tool turn folds (#23017).
-      if (hasToolStep(turnItems) || (hasWorkingSteps(turnItems) && turnItems.length > 2)) {
+      // A tool call wraps at any length, so a one-tool turn folds (#23017); a
+      // reply the turn went on from wraps too, for TurnBlock's line after it.
+      if (hasToolStep(turnItems) || (hasWorkingSteps(turnItems) && turnItems.length > 2) ||
+        findContinuedReplies(turnItems).size > 0) {
         turns.push({ kind: 'turn', items: turnItems, complete })
       } else {
         turns.push(...turnItems)

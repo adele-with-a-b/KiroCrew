@@ -33,6 +33,8 @@ class TestAutonudgeDisabledSettingLink:
 
         from kiro_crew.dashboard.handlers import autonudge as _handler
 
+        # Off by the setting: on with no service is the start window, answered apart.
+        monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
         monkeypatch.setattr(_handler, "_autonudge_get", lambda: None)
         app = web.Application(middlewares=[_owner_dashboard_identity()])
         app["state"] = SimpleNamespace(owner_id="")

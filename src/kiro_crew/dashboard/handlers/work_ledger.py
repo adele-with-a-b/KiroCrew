@@ -56,6 +56,8 @@ from kiro_crew import _facade_mirror
 #   ``work_ledger_caller`` -- the entry gate: who the caller is and which ledger it reaches
 #   ``work_ledger_recording`` -- the fit probe, entry, board lock and undo of a recorded write
 #   ``work_ledger_worker`` -- the worker's brief and report
+#   ``work_ledger_waits`` -- the report the gateway files for a worker stopped on the person,
+#     or for one whose turn ended because its model account cannot be used
 #   ``work_ledger_read`` -- the conductor's read of its board and the flags a row derives
 #   ``work_ledger_conductor`` -- the conductor's record and rebuild writes
 #   ``work_ledger_handback`` -- the hand-back a delivered ``session_send`` stamps
@@ -65,6 +67,7 @@ _OWNERS = (
     "kiro_crew.dashboard.handlers.work_ledger_caller",
     "kiro_crew.dashboard.handlers.work_ledger_recording",
     "kiro_crew.dashboard.handlers.work_ledger_worker",
+    "kiro_crew.dashboard.handlers.work_ledger_waits",
     "kiro_crew.dashboard.handlers.work_ledger_read",
     "kiro_crew.dashboard.handlers.work_ledger_conductor",
     "kiro_crew.dashboard.handlers.work_ledger_handback",
@@ -127,6 +130,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _read_waiting_item,
         _report_identity,
         logger,
+        read_send_binding,
         read_send_handback,
         stamp_send_handback,
     )
@@ -138,16 +142,26 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _PUBLISHED_NOTE,
         _QUERY_FALSE,
         _QUERY_TRUE,
+        _READ_FLIGHT,
         _UNPLACED_WHY,
+        RUNS_ON_LOCAL,
         _bar_is_placed,
+        _build_read,
+        _crew_names,
         _find_slot,
         _goal_line,
+        _item_idle_since,
+        _json_bytes,
         _passes_filters,
         _published_payload,
         _read_options,
         _remote_dispatch_on,
         _remote_row_fields,
         _row_with_flags,
+        _runs_on,
+        _shared_by,
+        _side_reads,
+        _SideReads,
         _slot_closed,
         _slot_loop_held,
         _slot_looping,
@@ -155,6 +169,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _slot_pending,
         _slot_running,
         _slot_turn_running,
+        _snapshot,
         _tail_events,
         api_work_ledger_accept_eval,
         api_work_ledger_get,
@@ -201,10 +216,50 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _sel,
         _validation_code,
     )
+    from kiro_crew.dashboard.handlers.work_ledger_waits import (  # noqa: F401
+        _APPROVAL_SUMMARY,
+        _FENCE,
+        _Q_HEAD,
+        _Q_LINE,
+        _ROAD_DOWN_SUMMARY,
+        _ROAD_DOWN_WORDS,
+        _SUMMARY_PREFIX,
+        CARD_ANSWERED_TEXT,
+        WAIT_IN_TEXT,
+        WAIT_ON_APPROVAL,
+        WAIT_ON_CARD,
+        WAIT_OPERATION,
+        _bound_item_of,
+        _failed_since_report,
+        _file_for_worker,
+        _own_artifacts,
+        _read_item,
+        _refused_text,
+        _report_seen,
+        _road_mark_owed,
+        _schedule,
+        _stopped_unreported,
+        _summary,
+        _waits_on_card,
+        _with_gateway_keys,
+        _workers_move,
+        asked_in_text,
+        note_approval_waiting,
+        note_model_road_down,
+        note_question_card,
+        note_question_card_answered,
+        note_turn_end_question,
+        record_model_road_down,
+        record_question_card_answered,
+        record_worker_wait,
+    )
     from kiro_crew.dashboard.handlers.work_ledger_worker import (  # noqa: F401
         _CODE_DONE_WITHOUT_EVIDENCE,
         _WORKER_REPORT_FIELDS,
         APPROVAL_ANSWERED_TEXT,
+        GATEWAY_ARTIFACT_KEYS,
+        MODEL_ROAD_ARTIFACT,
+        REFUSED_ARTIFACT,
         STEER_CREW_LOG_OFF,
         STEER_ITEM_CLOSED,
         STEER_ITEM_TOO_LARGE,
@@ -212,8 +267,10 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         STEER_NO_UNIT,
         STEER_NOT_RECORDED,
         STEER_NOT_WAITING,
+        WAIT_ARTIFACT,
         _approval_ask_of,
         _last_report_id,
+        _record_report,
         _report,
         _steer_unit,
         _waits_on_approval,
@@ -234,6 +291,11 @@ if TYPE_CHECKING:  # names it serves from outside the family, from their homes
     from kiro_crew.constants import (  # noqa: F401
         env_file_display,
     )
+    from kiro_crew.credential_errors import (  # noqa: F401
+        MODEL_ROAD_CREDENTIALS_REFUSED,
+        MODEL_ROAD_CREDENTIALS_UNAVAILABLE,
+        MODEL_ROAD_SIGNED_OUT,
+    )
     from kiro_crew.crew_log import emit as crew_log_emit  # noqa: F401
     from kiro_crew.crew_log.errors import (  # noqa: F401
         CrewLogError,
@@ -243,12 +305,18 @@ if TYPE_CHECKING:  # names it serves from outside the family, from their homes
         unit_for_session_key,
     )
     from kiro_crew.dashboard import (  # noqa: F401
+        queue_age,
         session_control,
         session_managers,
         trace_binding,
     )
     from kiro_crew.dashboard.handlers._shared import (  # noqa: F401
         _is_restricted_session,
+    )
+    from kiro_crew.dashboard.handlers.crew_board_flight import (  # noqa: F401
+        BoardAnswer,
+        answer_of,
+        shared_board,
     )
     from kiro_crew.dashboard.handlers.cron import (  # noqa: F401
         _recognize_session,
@@ -283,6 +351,12 @@ if TYPE_CHECKING:  # names it serves from outside the family, from their homes
     )
     from kiro_crew.work_ledger import (  # noqa: F401
         WorkLedgerError,
+    )
+    from kiro_crew.work_plan_vocab import (  # noqa: F401
+        next_pick,
+        show_step,
+        widest_plan,
+        widest_releases,
     )
     from kiro_crew.work_vocab import (  # noqa: F401
         WORK_CONDUCTOR_FIELDS,

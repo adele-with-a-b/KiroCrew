@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, AsyncGenerator, AsyncIterator, Collection
 
 from kiro_crew import mediated_request_capability
 from kiro_crew import sel as sel_module
+from kiro_crew import steer_refusal
 from kiro_crew.acp import batch_guard, launch_tuning, pi_steer_turn, transport_framing
 from kiro_crew.acp.client_claude_session import (  # noqa: F401 -- CLAUDE_ACP_TESTED_VERSION
     CLAUDE_ACP_STEERING_MIN_VERSION,
@@ -49,6 +50,7 @@ from kiro_crew.acp.client_timeouts import (
     _STEERING_WAIT_SLICE_SECS,
     _effective_prompt_timeout_async,
 )
+from kiro_crew.acp.client_transport import _AGENT_STARTED_REQUEST_ID
 from kiro_crew.acp.command_refused import AcpCommandRefused
 from kiro_crew.acp.end_token import drop_end_token
 from kiro_crew.acp.stale_compaction import consume_stale_compaction_status
@@ -75,8 +77,10 @@ from kiro_crew.acp.types import (
     OWN_STEERING_REQUEST_METHODS,
     STEERING_ANSWER_WAIT_SECS,
     STEERING_INJECTED,
+    STOP_REASON_CANCELLED,
     STOP_REASON_COMPACTION_FAILED,
     STOP_REASON_END_TURN,
+    STOP_REASON_REFUSAL,
     AcpEvent,
     JsonRpcMessage,
     goose_announced_run,
@@ -620,7 +624,10 @@ async def steer(self: AcpClient, message: str, *, origin: str = STEER_ORIGIN_USE
 
     *origin* says who wrote the text (``STEER_ORIGIN_*``); only kiro's
     ``_session/steer`` carries it, and only when it is not the user's.
+    A False answer may name its cause in :attr:`steer_refusal`, which each call
+    resets first.
     """
+    self.steer_refusal = ""
     text = (message or "").strip()
     if not text or not self._session_id:
         return False
@@ -705,6 +712,15 @@ def _settle_steering_answer(self: AcpClient, msg: JsonRpcMessage) -> bool:
     return True
 
 
+#: Bounds on the steers a ``_session/steering`` turn has written and keeps until it
+#: ends (``_steers_accepted``), counted with every steer that can still be written.
+#: ``MAX_STEERING_ANSWERS`` counts only what is not yet written, so a long turn takes
+#: every note; these hold the memory: the text of the 16 full-size steers the old
+#: count allowed, and a count ceiling for many short ones.
+MAX_ACCEPTED_STEERS = 16 * MAX_STEERING_ANSWERS
+MAX_ACCEPTED_STEER_CHARS = MAX_STEERING_ANSWERS * MAX_STEERING_TEXT_CHARS
+
+
 async def _steer_via_steering_request(self: AcpClient, text: str) -> bool:
     """Deliver a user steer over the adapter's ``_session/steering`` request.
 
@@ -722,7 +738,10 @@ async def _steer_via_steering_request(self: AcpClient, text: str) -> bool:
       first -- False, and the caller queues the text as the next turn.
 
     At-least-once: a steer the adapter injected just as the turn ended is
-    queued as well and runs a second time, visibly, as its own turn.
+    queued as well and runs a second time, visibly, as its own turn. One
+    injected into the running turn is not, when that turn then fails: it is
+    kept in :attr:`steers_taken_unconfirmed`, and the caller settles a peer's
+    such steer as taken but unconfirmed instead of queueing it.
 
     Nothing is sent while a tool call of the turn is open: claude moves a
     running tool to the background on a steer and ends the turn early, and the
@@ -735,15 +754,15 @@ async def _steer_via_steering_request(self: AcpClient, text: str) -> bool:
     turn ends before injecting is never reported consumed, so the caller's
     pending entry for it is queued by the turn's teardown, as for any steer
     the turn did not take (``steer_needs_loss_recovery``).
+
+    A steer is held the same way while a compaction of the turn is in flight
+    (``_compaction_holds_steers``): Claude Code aborts the compaction a steer
+    lands on, and the turn then waits minutes for the next one.
     """
     aimed_at = self._steering_turn_req
-    if (
-        aimed_at is None
-        or self._turn_done.is_set()
-        or self._cancelled
-        or self._parked_on_permission
-        or not self._steering_request_ready()
-    ):
+    refusal = self._steering_refusal(aimed_at)
+    if refusal or aimed_at is None:
+        self.steer_refusal = refusal or steer_refusal.REFUSED
         return False
     waiters = self._steering_waiters()
     accepted = getattr(self, "_steers_accepted", None)
@@ -751,11 +770,24 @@ async def _steer_via_steering_request(self: AcpClient, text: str) -> bool:
         accepted = []
         self._steers_accepted = accepted
     held = self._held_steers()
-    if len(text) > MAX_STEERING_TEXT_CHARS or len(waiters) + len(accepted) + len(held) >= (
-        MAX_STEERING_ANSWERS
-    ):
+    if len(text) > MAX_STEERING_TEXT_CHARS:
+        self.steer_refusal = steer_refusal.TOO_LONG
         return False
-    if held or self._active_tool_calls.possibly_open:
+    # Every unanswered request and held steer can still become written, so each
+    # counts toward the written bounds now: they are the true bounds of the list.
+    # An unanswered request's text is not kept here, so it counts full size.
+    unwritten = len(waiters) + len(held)
+    unwritten_chars = len(waiters) * MAX_STEERING_TEXT_CHARS + sum(len(t) for _, t in held)
+    if (
+        unwritten >= MAX_STEERING_ANSWERS
+        or unwritten + len(accepted) >= MAX_ACCEPTED_STEERS
+        or sum(len(t) for _, t in accepted) + unwritten_chars + len(text) > MAX_ACCEPTED_STEER_CHARS
+    ):
+        self.steer_refusal = steer_refusal.TOO_MANY
+        return False
+    if aimed_at == _AGENT_STARTED_REQUEST_ID:
+        return await self._steer_via_folded_prompt(text)
+    if held or self._active_tool_calls.possibly_open or self._compaction_holds_steers():
         held.append((aimed_at, text))
         self._last_steer_monotonic = time.monotonic()
         self._release_held_steers()
@@ -772,7 +804,123 @@ async def _steer_via_steering_request(self: AcpClient, text: str) -> bool:
         raise
     if delivered is not None:
         possibly_delivered.discard(text)
-    return delivered is True
+    if delivered is True:
+        return True
+    self.steer_refusal = (
+        steer_refusal.TURN_ENDED
+        if self._turn_done.is_set() or self._steering_turn_req != aimed_at
+        else steer_refusal.REFUSED
+    )
+    return False
+
+
+def _steering_refusal(self: AcpClient, aimed_at: int | None) -> str:
+    """Why this turn takes no ``_session/steering`` steer now, or "" when it does.
+
+    The checks :meth:`_steer_via_steering_request` makes before it writes, each
+    named by its ``kiro_crew.steer_refusal`` code.
+    """
+    if aimed_at is None:
+        return getattr(self, "_steering_closed_by", "") or steer_refusal.REFUSED
+    if self._turn_done.is_set() or self._cancelled:
+        return steer_refusal.TURN_ENDED
+    if self._parked_on_permission:
+        return steer_refusal.PERMISSION_WAIT
+    if aimed_at == _AGENT_STARTED_REQUEST_ID:
+        # Set only on an adapter that folds a prompt into such a turn (``_dispatch_events``).
+        if not self._folds_prompt_into_agent_turn():
+            return steer_refusal.AGENT_TURN
+        # One fold per turn: only a single folded note was probed, and the adapter
+        # answers an earlier fold when a later one comes, mid-turn.
+        serial = self._agent_turn_serial
+        if any(fold_serial == serial for fold_serial, _text in self._folded_prompts().values()):
+            return steer_refusal.TOO_MANY
+        return ""
+    if not self._steering_request_ready():
+        return steer_refusal.NO_STEER
+    return ""
+
+
+def _folded_prompts(self: AcpClient) -> dict[int, tuple[int, str]]:
+    """The folded steers whose ``session/prompt`` is unanswered (``_folded_prompt_map``).
+    Created on first use so a client built without ``__init__`` (test doubles) has one."""
+    folded = getattr(self, "_folded_prompt_map", None)
+    if folded is None:
+        folded = {}
+        self._folded_prompt_map = folded
+    return folded
+
+
+async def _steer_via_folded_prompt(self: AcpClient, text: str) -> bool:
+    """Deliver a steer into a turn the agent started on its own, as a ``session/prompt``.
+
+    Such a turn has no prompt of ours for ``_session/steering`` to join, so the text
+    goes as a prompt, which an adapter at
+    :data:`~kiro_crew.acp.client_claude_session.CLAUDE_ACP_AGENT_TURN_FOLD_MIN_VERSION`
+    folds into the running turn: the model reads it at its next step, and the prompt
+    is answered when that turn ends. Nothing is cancelled or interrupted: the turn
+    keeps running and ends on its own end condition, and its reader
+    (``_read_turn``) ends it on the folded prompt's answer instead of on the cycle's
+    closing usage update, so the note's own reply is part of the turn.
+
+    True once the prompt is written while the turn still runs: the steer is
+    accepted into it, and reported consumed only when the turn ends with
+    ``end_turn`` (:meth:`_release_accepted_steers`); an error answer drops it
+    again (``_read_turn``), and the caller's pending entry is then queued. It is
+    not held behind an open tool call: the adapter folds it without moving the
+    tool to the background. A prompt written after the turn ended runs as a turn
+    of its own, so it is no fold: False, and the caller queues the text (at least
+    once, as for a steering answer that lands after its turn).
+    """
+    folded = self._folded_prompts()
+    serial = self._agent_turn_serial
+    sent: list[int] = []
+
+    def _register(request_id: int) -> None:
+        # Before the write, so the turn's reader knows the answer when it comes.
+        sent.append(request_id)
+        folded[request_id] = (serial, text)
+
+    batch_guard.note_prompt(getattr(self, "_batch_window", None), text)
+    try:
+        await self._send_request(
+            METHOD_PROMPT,
+            {"sessionId": self._session_id, "prompt": [{"type": "text", "text": text}]},
+            on_id=_register,
+        )
+    except Exception as exc:
+        if getattr(exc, "ambiguous_delivery", False) is True:
+            # Written into a pipe the child may still read: its answer stays known.
+            raise
+        if sent:
+            folded.pop(sent[0], None)
+        logger.debug("folded steer not written: %s", type(exc).__name__)
+        self.steer_refusal = steer_refusal.REFUSED
+        return False
+    if (
+        self._turn_done.is_set()
+        or self._steering_turn_req != _AGENT_STARTED_REQUEST_ID
+        or self._agent_turn_serial != serial
+    ):
+        # The prompt reached no running turn, so the adapter runs it as a turn of
+        # its own, which ends on its answer like any prompt's tail.
+        folded.pop(sent[0], None)
+        self.steer_refusal = steer_refusal.TURN_ENDED
+        return False
+    self._steers_accepted.append((_AGENT_STARTED_REQUEST_ID, wrap_user_message(text)))
+    self._last_steer_monotonic = time.monotonic()
+    trace_steps.steered(trace_steps.STEER_INTERRUPT, source=self)
+    return True
+
+
+def _drop_folded_steer(self: AcpClient, text: str) -> None:
+    """Forget a folded steer the adapter refused, so the turn does not report it consumed."""
+    wrapped = wrap_user_message(text)
+    accepted = getattr(self, "_steers_accepted", None) or []
+    for index, (aimed_at, entry) in enumerate(accepted):
+        if aimed_at == _AGENT_STARTED_REQUEST_ID and entry == wrapped:
+            del accepted[index]
+            return
 
 
 def _held_steers(self: AcpClient) -> list[tuple[int, str]]:
@@ -784,6 +932,11 @@ def _held_steers(self: AcpClient) -> list[tuple[int, str]]:
         held = []
         self._steers_held = held
     return held
+
+
+def held_steer_count(self: AcpClient) -> int:
+    """How many accepted steers are held, not yet written (``has_steer_room``)."""
+    return len(getattr(self, "_steers_held", None) or ())
 
 
 def _held_steer_writes(self: AcpClient) -> set[str]:
@@ -810,14 +963,18 @@ def _held_steer_unsent(self: AcpClient) -> set[str]:
 
 
 def _release_held_steers(self: AcpClient) -> None:
-    """Start sending the held steers if no tool call of the turn is open.
+    """Start sending the held steers if no tool call of the turn is open and no
+    compaction of it is in flight.
 
     The turn's read loop calls this each time a tool call reaches a terminal
-    status. The sends run on a task of their own, one at a time: the loop is
-    the one reader of the adapter's stdout and has to keep reading while a
-    steer waits for its answer.
+    status, and the backend's compaction record each time a compaction does.
+    The sends run on a task of their own, one at a time: the loop is the one
+    reader of the adapter's stdout and has to keep reading while a steer waits
+    for its answer.
     """
-    if not getattr(self, "_steers_held", None) or self._active_tool_calls.possibly_open:
+    if not getattr(self, "_steers_held", None):
+        return
+    if self._active_tool_calls.possibly_open or self._compaction_holds_steers():
         return
     task = self._held_steer_task
     if task is not None and not task.done():
@@ -826,7 +983,8 @@ def _release_held_steers(self: AcpClient) -> None:
 
 
 async def _send_held_steers(self: AcpClient) -> None:
-    """Send the held steers, oldest first, while no tool call of their turn is open.
+    """Send the held steers, oldest first, while no tool call of their turn is open
+    and no compaction of it is in flight.
 
     Each goes out as :meth:`_send_steering_request` sends any steer, and leaves
     the list once the send finishes, so a steer that arrives meanwhile waits
@@ -853,7 +1011,11 @@ async def _send_held_steers(self: AcpClient) -> None:
             self._held_steer_unsent().update(text for _, text in held)
             held.clear()
             return
-        if self._active_tool_calls.possibly_open or self._parked_on_permission:
+        if (
+            self._active_tool_calls.possibly_open
+            or self._parked_on_permission
+            or self._compaction_holds_steers()
+        ):
             return
         # Registered before the write: a turn that ends while the write is
         # still in flight finds the text here, as for a direct steer's RPC.
@@ -939,6 +1101,13 @@ async def _send_steering_request(self: AcpClient, aimed_at: int, text: str) -> b
         # consumed, so the caller queues the text.
         return None
     self._steers_accepted.append((aimed_at, wrap_user_message(text)))
+    # The adapter put the text on the running turn's input, so the model's next
+    # request carries it: a turn that then fails still took it
+    # (:attr:`steers_taken_unconfirmed`).
+    taken = getattr(self, "_steers_taken", None)
+    if taken is None:
+        taken = self._steers_taken = set()
+    taken.add(text)
     self._last_steer_monotonic = time.monotonic()
     trace_steps.steered(trace_steps.STEER_INTERRUPT, source=self)
     return True
@@ -972,13 +1141,26 @@ async def _await_steering_answer(
         ended.cancel()
 
 
+#: The stop reasons after which no steer stays taken but unconfirmed: a clean end
+#: reports each consumed, and a stop or a refusal hands each back to be queued.
+_TAKEN_STEERS_SETTLED_BY = frozenset(
+    {STOP_REASON_END_TURN, STOP_REASON_CANCELLED, STOP_REASON_REFUSAL}
+)
+
+
 def _release_accepted_steers(self: AcpClient, req_id: int, reason: str, refusal: Any) -> list[str]:
     """Echo text for the steers accepted into turn *req_id*, at a clean end only.
 
     claude-agent-acp settles a steered turn only once a result answers the
     steer, so a turn that ends with ``end_turn``, uncancelled and unrefused,
     has run every steer it accepted. On any other ending nothing is reported
-    and the caller's pending entry for each is queued instead. The turn
+    and the caller's pending entry for each is queued instead, save one: a
+    steer answered ``injected`` into a turn that then failed, uncancelled and
+    unrefused (no ``refusal`` stop either), was on the turn's input, so it stays in
+    :attr:`steers_taken_unconfirmed` until the next turn starts. A ``cancelled``
+    stop counts as a stop even when Crew sent no cancel: claude-agent-acp also
+    answers it when a person declines a plan ("No, keep planning") and when it
+    closes the session, and neither is a failed turn. The turn
     stops taking steers here, before its terminal is yielded, so a steer
     answered after this point is not accepted into a turn that has ended. A
     steer still held here was never sent, so it is dropped and queued the same
@@ -993,6 +1175,11 @@ def _release_accepted_steers(self: AcpClient, req_id: int, reason: str, refusal:
     self._steers_held = []
     if self._steering_turn_req == req_id:
         self._steering_turn_req = None
+    # The turn is over, whatever closed it to steers: a steer now finds it ended.
+    self._steering_closed_by = steer_refusal.TURN_ENDED
+    if self._cancelled or refusal or reason in _TAKEN_STEERS_SETTLED_BY:
+        # Reported consumed, or a stop or refusal the caller queues them for.
+        self._steers_taken = set()
     if self._cancelled or refusal or reason != STOP_REASON_END_TURN:
         return []
     return [wrapped for aimed_at, wrapped in accepted if aimed_at == req_id]

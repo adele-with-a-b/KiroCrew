@@ -277,6 +277,17 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
         # `_turn_owner_sent` is overwritten here. Adopted only for a turn the
         # person sent.
         slot._turn_owner_sent = turn._directive_owner_origin is True and slot._turn_user_sent
+        # This turn's owner mark is drawn when its prompt streams, never inherited.
+        from kiro_crew.dashboard.chat_delivery_owner_steer import clear_mark
+
+        clear_mark(slot)
+        # The patrol mark comes from this turn's own call too, and only the loop
+        # fire declares it. Never beside a person's or a channel's opener.
+        slot._turn_patrol_wake = (
+            turn._directive_patrol_wake is True
+            and not slot._turn_user_sent
+            and not slot._turn_channel_origin
+        )
         # The assistant rows this turn writes say the agent started it
         # (`_segment_row_meta`); every outermost turn sets it, so no turn inherits it.
         slot._turn_agent_started = turn._agent_started
@@ -493,6 +504,8 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     # prefix, which retires the marker without each reset site clearing it.
     _deferred_cut_text = ""
     turn._deferred_cut_text = _deferred_cut_text
+    _reply_end_cut_owed = False
+    turn._reply_end_cut_owed = _reply_end_cut_owed
     # Initialized HERE (not with the other turn-state flags below) because
     # _steer_segment_cut writes it from the steer handler's task, and the turn
     # object must hold it before the cut is published on the slot. Nothing touches it
@@ -575,6 +588,7 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     # reached in _turn_settle_answer after the stream loop, which does not have the event.
     _terminal_synthetic = False
     turn._terminal_synthetic = _terminal_synthetic
+    turn._terminal_reported_usage = False
     _saw_text_chunk = False
     turn._saw_text_chunk = _saw_text_chunk
     _turn_billed = False
@@ -794,11 +808,14 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     # ``_pending_steers``, so they do not lift it.
     _person_steered_turn = False
     turn._person_steered_turn = _person_steered_turn
-    # Post-terminal text chunks that arrived while a steer was pending: streamed by
-    # _release_held_text (stream_chunks) at the steer's echo or before the next tool
-    # call, dropped if the turn ends and requeues the steer.
+    # Post-terminal text chunks. Held while a person's steer was pending
+    # (``_held_for_steer``): streamed by _release_held_text (stream_chunks) at the
+    # steer's echo or before the next tool call, dropped if the turn ends and
+    # requeues the steer. Held with none pending: kept as one folded notice row
+    # (_keep_text_after_quiet_end) where the run ends.
     _held_after_terminal: list[Any] = []
     turn._held_after_terminal = _held_after_terminal
+    turn._held_for_steer = False
 
     # When this turn began, for bounding an out-of-band directive claim to it.
     # A directive belongs to the turn that asked for it: a record parked by a turn
@@ -809,6 +826,7 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     slot.credential_evidence.clear()
     _reset_segment_copy(slot)
     slot.segment_message_id = ""
+    slot.segment_reply_end = False
     # session_id -> {started, done, agent, task} for native kiro-cli subagents,
     # reconciled from `_kiro.dev/subagent/list_update` (one card per sub-agent).
     # The slot holds the same live dict so reconnect snapshots can restore cards.

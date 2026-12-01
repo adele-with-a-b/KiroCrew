@@ -795,6 +795,17 @@ class DashboardConfig:
             "models, fallback models, bulk switching, or app-specific model lists.",
         ),
     )
+    model_picker_extra_models: dict[str, list[str]] = field(
+        default_factory=dict,
+        metadata=_meta(
+            "Extra Picker Models",
+            "Model IDs added to the chat model picker, per agent backend "
+            '(for example {"claude": ["<model id>"]}), for a model the backend runs '
+            "but does not advertise. Read by the claude backend only; a pick goes "
+            "to the backend as written, and the backend still decides whether it "
+            "runs. Edit config.json; an open dashboard shows a change after a reload.",
+        ),
+    )
     session_grid: bool = field(
         default=False,
         metadata=_meta(
@@ -845,6 +856,22 @@ class DashboardConfig:
             "closed, and show it each time the panel opens. A panel opened for "
             "something specific, such as a file, still shows that. Works only "
             "while session summaries are on.",
+        ),
+    )
+    file_links_open_default_app: bool = field(
+        default=True,
+        metadata=_meta(
+            "Open file links in the default app",
+            "A click on a file link in a chat opens the file in your computer's "
+            "default app for its type, full size: a web page in your browser, a "
+            "Markdown or text file in its editor, an image in its viewer. A web "
+            "page opens as a copy with its scripts blocked, as the side panel "
+            "shows it. A file from a Crew on another computer opens as a copy, "
+            "and edits to a copy do not save back. PDF, CSV and SVG files, and a "
+            "link to a line, still open in the side panel. Alt+click "
+            "(Option+click on a Mac) does the other one. In a browser tab, a "
+            "web page opens in a new tab and other files in the side panel. Off: "
+            "every file link opens in the side panel.",
         ),
     )
     # Off by default: the sessions a live Bot thread dispatched are listed in that

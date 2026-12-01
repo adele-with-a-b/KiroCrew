@@ -385,6 +385,7 @@ export function useBusyTurnControls({
     onCancel: handleCancelQueued,
     onCancelAll: handleCancelAllQueued,
     onInterrupt: handleInterruptQueued,
+    onSendAllHeld: handleSendAllHeldQueued,
     onEdit: handleEditQueued,
     onEditOpen: handleEditOpenQueued,
     onReorder: handleReorderQueued,
@@ -514,7 +515,7 @@ export function useBusyTurnControls({
   }
   return {
     queuedMessages, systemDeliveryCount, steer, stopTurn, keepQuestionAnswer, answerQuestionCard,
-    handleCancelQueued, handleCancelAllQueued, handleInterruptQueued, handleEditQueued, handleEditOpenQueued, handleReorderQueued, queuePendingIds,
+    handleCancelQueued, handleCancelAllQueued, handleInterruptQueued, handleSendAllHeldQueued, handleEditQueued, handleEditOpenQueued, handleReorderQueued, queuePendingIds,
     handleSteerAction, steerActionPending, steerActionRefusals, steerActionRequestFailures,
   }
 }

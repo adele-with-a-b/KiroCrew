@@ -593,3 +593,340 @@ async def test_the_entry_holds_a_bounded_set_of_editors(tmp_path, monkeypatch, c
     assert "live" not in holds
     assert f"minted-{queue_edit_hold.MAX_EDIT_HOLDERS + 4}" in holds
     assert queue_edit_hold.edit_held(entry)
+
+
+def _owner(content: str) -> dict:
+    return {
+        "id": content,
+        "content": content,
+        "_directive_user_origin": True,
+        "_directive_owner_origin": True,
+    }
+
+
+def test_the_owners_send_never_passes_a_card_being_edited(monkeypatch):
+    """The owner's send still goes ahead of rows no person of his sent, but a
+    card whose editor is open, queued before his send, stays ahead of it; once
+    the deadline passes the card is an ordinary row again."""
+    from kiro_crew.dashboard.slot_queue_repository import owner_front_order
+
+    now = [1000.0]
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: now[0])
+    note = {"id": "note", "content": "note"}
+    card = {"id": "card", "content": "card", "_directive_user_origin": True}
+    card[queue_edit_hold.EDIT_HOLD_KEY] = {"": 1000.0 + 5.0}
+    queue = [note, card, _owner("send")]
+    assert owner_front_order(queue, "send") == ["card", "send", "note"]
+
+    now[0] = 1006.0
+    queue = [note, card, _owner("send")]
+    assert owner_front_order(queue, "send") == ["send", "note", "card"]
+
+
+def test_a_card_being_edited_behind_his_last_entry_keeps_its_place(monkeypatch):
+    from kiro_crew.dashboard.slot_queue_repository import put_owner_entries_first
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    card = {"id": "card", "content": "card", queue_edit_hold.EDIT_HOLD_KEY: {"": 1005.0}}
+    queue = [{"id": "note", "content": "note"}, _owner("mine"), card]
+    assert put_owner_entries_first(queue) is True
+    assert [q["id"] for q in queue] == ["mine", "note", "card"]
+
+
+@pytest.mark.asyncio
+async def test_two_composer_sends_during_one_hold_keep_their_order(tmp_path, monkeypatch):
+    from chat_test_helpers import _make_app
+
+    monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    slot._queue[0][queue_edit_hold.EDIT_HOLD_KEY] = {"": queue_edit_hold._clock() + 60.0}
+
+    spawn, run = _patched_turn_start()
+    with spawn as spawned, run:
+        async with TestClient(TestServer(_make_app(state))) as client:
+            for words in ("first send", "second send"):
+                resp = await client.post(
+                    "/api/chat?ws=1", json={"message": words, "slot": "chat-1"}
+                )
+                assert (await resp.json()).get("queued") is True
+
+    spawned.assert_not_called()
+    assert [q["content"] for q in slot._queue] == ["old words", "first send", "second send"]
+
+
+def test_a_message_queued_into_a_running_turn_waits_behind_the_card(tmp_path, monkeypatch):
+    """Typed into a running turn and queued (his Queue pick, a refused steer):
+    the busy-slot queue path moves his entry to the front, but not past the
+    card being edited."""
+    from kiro_crew.dashboard.chat_delivery import queue_for_next_turn
+
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    slot._queue[0][queue_edit_hold.EDIT_HOLD_KEY] = {"": queue_edit_hold._clock() + 60.0}
+    slot.queue_append("a peer's note")
+    slot._turn_admission_reserved = True
+
+    queue_for_next_turn(
+        state, slot, "typed mid-turn", directive_user_origin=True, directive_owner_origin=True
+    )
+
+    assert [q["content"] for q in slot._queue] == ["old words", "typed mid-turn", "a peer's note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("merge", [False, True], ids=["merge-off", "merge-on"])
+async def test_saving_the_edit_runs_the_card_before_the_send_behind_it(
+    tmp_path, monkeypatch, merge
+):
+    from chat_test_helpers import _make_app
+
+    from kiro_crew.dashboard import chat_runner
+
+    load = MagicMock()
+    load.return_value.dashboard.merge_queued_messages = merge
+    monkeypatch.setattr(chat_runner.KiroCrewConfig, "load", load)
+    monkeypatch.setattr("kiro_crew.dashboard.chat_handlers._run_chat", MagicMock())
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    app = _make_app(state)
+    app.router.add_patch("/api/chat/slots/{slot}/queue/{queue_id}", api_chat_slot_queue_edit)
+    app.router.add_post(
+        "/api/chat/slots/{slot}/queue/{queue_id}/editing",
+        queue_edit_hold.api_chat_slot_queue_editing,
+    )
+    spawn, run = _patched_turn_start()
+    with patch("kiro_crew.sel.sel") as mock_sel, spawn as spawned, run:
+        mock_sel.return_value = MagicMock()
+        async with TestClient(TestServer(app)) as client:
+            await client.post(f"/api/chat/slots/chat-1/queue/{qid}/editing", json={"editing": True})
+            resp = await client.post(
+                "/api/chat?ws=1", json={"message": "new send", "slot": "chat-1"}
+            )
+            assert (await resp.json()).get("queued") is True
+            resp = await client.patch(
+                f"/api/chat/slots/chat-1/queue/{qid}", json={"content": "edited words"}
+            )
+            assert resp.status == 200
+            await _settle_background(state, slot)
+
+    spawned.assert_called_once()
+    (row,) = _user_rows(slot)
+    if merge:
+        # One merged turn, the edited card's words first.
+        assert slot._queue == []
+        assert row.index("edited words") < row.index("new send")
+    else:
+        assert row == "edited words"
+        assert [q["content"] for q in slot._queue] == ["new send"]
+
+
+def _queue_pick(state, slot, text: str) -> None:
+    from kiro_crew.dashboard.chat_delivery import queue_for_next_turn
+
+    queue_for_next_turn(
+        state,
+        slot,
+        text,
+        directive_user_origin=True,
+        directive_owner_origin=True,
+        composer_send=True,
+    )
+
+
+@pytest.mark.parametrize("his_first", [False, True], ids=["card-first", "his-first"])
+def test_a_put_back_never_lands_ahead_of_his_send_behind_the_card(tmp_path, monkeypatch, his_first):
+    """A card is being edited with his send queued behind it. The running turn
+    ends without reading a peer's note and his own steer: both go back behind
+    every send of his waiting, his steer first, never between the card and him."""
+    from test_typed_message_runs_alone import _slot
+
+    from kiro_crew.dashboard import chat_runner
+    from kiro_crew.dashboard import session_control as sc
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    state, slot = _slot(tmp_path, [])
+    if his_first:
+        _queue_pick(state, slot, "O1")
+    slot.queue_append("card", directive_user_origin=True)
+    slot._queue[-1][queue_edit_hold.EDIT_HOLD_KEY] = {"": 1005.0}
+    _queue_pick(state, slot, "O2" if his_first else "O1")
+    for text, owner in (("a note", False), ("his steer", True)):
+        slot._pending_steers.append(text)
+        slot._steer_user_origin[text] = owner
+        slot._steer_owner_origin[text] = owner
+        slot._steer_admissions[text] = sc.containment_meta(state, slot)
+
+    chat_runner._requeue_unconsumed_steers(state, slot)
+
+    front = ["O1", "card", "O2"] if his_first else ["card", "O1"]
+    assert [q["content"] for q in slot._queue] == front + ["his steer", "a note"]
+
+
+@pytest.mark.parametrize(
+    "queued, order, front",
+    [
+        ("C O1", "C O1", 2),
+        ("O1 C O2", "O1 C O2", 3),
+        ("O1 C", "O1 C", 1),
+        ("C", "C", 0),
+        ("C C2 O1", "C C2 O1", 3),
+        ("P C O1", "C O1 P", 2),
+    ],
+)
+def test_held_cards_in_his_front(monkeypatch, queued, order, front):
+    """Held cards (C, C2) queued before his last entry keep their place among
+    his entries, ahead of another person's message (P) they pass; the put-back
+    point is past his last entry, never at a held card."""
+    from kiro_crew.dashboard.slot_queue_repository import (
+        after_owner_front,
+        put_owner_entries_first,
+    )
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    entries = {
+        "C": {"id": "C", "content": "C", queue_edit_hold.EDIT_HOLD_KEY: {"": 1005.0}},
+        "C2": {"id": "C2", "content": "C2", queue_edit_hold.EDIT_HOLD_KEY: {"": 1005.0}},
+        "P": {"id": "P", "content": "P", "_directive_user_origin": True},
+        "O1": _owner("O1"),
+        "O2": _owner("O2"),
+    }
+    queue = [entries[name] for name in queued.split()]
+    put_owner_entries_first(queue)
+    assert [q["id"] for q in queue] == order.split()
+    assert after_owner_front(queue) == front
+
+
+def _end_hold(card: dict, now: list[float], how: str) -> None:
+    """End *card*'s hold as the deadline (``_expire``) or a save or close
+    (``release_and_drain``) leaves it: lapsed in place, or dropped."""
+    if how == "lapsed":
+        now[0] = max(card[queue_edit_hold.EDIT_HOLD_KEY].values()) + 1.0
+    else:
+        assert queue_edit_hold.release_edit_hold(card) is True
+    assert queue_edit_hold.edit_held(card) is False
+
+
+@pytest.mark.parametrize("how", ["lapsed", "released"])
+@pytest.mark.parametrize("owner_first", [False, True], ids=["card-first", "owner-first"])
+def test_a_put_back_after_the_hold_ends_still_lands_behind_the_owner(
+    tmp_path, monkeypatch, owner_first, how
+):
+    """The card's hold ends while the turn still runs. The cards stay as they
+    were on screen, and the turn's end puts the owner's unread steer and a
+    note behind every owner entry waiting, never ahead of the card."""
+    from test_typed_message_runs_alone import _slot
+
+    from kiro_crew.dashboard import chat_runner
+    from kiro_crew.dashboard import session_control as sc
+
+    now = [1000.0]
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: now[0])
+    state, slot = _slot(tmp_path, [])
+    if owner_first:
+        _queue_pick(state, slot, "O1")
+    slot.queue_append("card", directive_user_origin=True)
+    card = slot._queue[-1]
+    card[queue_edit_hold.EDIT_HOLD_KEY] = {"": 1005.0}
+    _queue_pick(state, slot, "O2" if owner_first else "O1")
+    front = ["O1", "card", "O2"] if owner_first else ["card", "O1"]
+
+    _end_hold(card, now, how)
+    assert [q["content"] for q in slot._queue] == front
+
+    for text, owner in (("a note", False), ("the owner's steer", True)):
+        slot._pending_steers.append(text)
+        slot._steer_user_origin[text] = owner
+        slot._steer_owner_origin[text] = owner
+        slot._steer_admissions[text] = sc.containment_meta(state, slot)
+
+    chat_runner._requeue_unconsumed_steers(state, slot)
+
+    assert [q["content"] for q in slot._queue] == front + ["the owner's steer", "a note"]
+
+
+def test_the_restart_copy_keeps_the_owners_steer_behind_the_card_after_its_hold(
+    tmp_path, monkeypatch
+):
+    """The restart copy writes the owner's unread steer where the turn's end
+    would put it: behind the card and the owner's send, once the hold is over."""
+    from test_typed_message_runs_alone import _slot
+
+    from kiro_crew.dashboard.chat_delivery_owner_steer import durable_queue
+
+    now = [1000.0]
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: now[0])
+    state, slot = _slot(tmp_path, [])
+    slot.queue_append("card", directive_user_origin=True)
+    card = slot._queue[-1]
+    card[queue_edit_hold.EDIT_HOLD_KEY] = {"": 1005.0}
+    _queue_pick(state, slot, "O1")
+    _end_hold(card, now, "lapsed")
+    slot._pending_steers.append("unread")
+    slot._steer_user_origin["unread"] = True
+    slot._steer_owner_origin["unread"] = True
+
+    assert [q["content"] for q in durable_queue(slot)] == ["card", "O1", "unread"]
+
+
+@pytest.mark.parametrize("queued, front", [("O1 C Co", 1), ("C Co O1", 3)])
+def test_a_completion_counts_only_behind_an_owner_entry(monkeypatch, queued, front):
+    """Read straight, with no reorder first: a sub-agent completion (Co) behind
+    a held card (C) is in the front only when an owner entry follows it."""
+    from kiro_crew.dashboard.chat_utils_injected_rows import SUBAGENT_COMPLETION_KIND
+    from kiro_crew.dashboard.slot_queue_repository import after_owner_front
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    entries = {
+        "C": {"id": "C", "content": "C", queue_edit_hold.EDIT_HOLD_KEY: {"": 1005.0}},
+        "Co": {"id": "Co", "content": "Co", "kind": SUBAGENT_COMPLETION_KIND},
+        "O1": _owner("O1"),
+    }
+    assert after_owner_front([entries[name] for name in queued.split()]) == front
+
+
+def test_a_card_sorted_behind_the_owner_leaves_the_front(monkeypatch):
+    """Once a later send sorts the card (its hold over) behind the owner's
+    entries, it is an ordinary entry again and the front ends at the owner's."""
+    from kiro_crew.dashboard.slot_queue_repository import (
+        OWNER_FRONT_KEPT_KEY,
+        after_owner_front,
+        put_owner_entries_first,
+    )
+
+    now = [1000.0]
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: now[0])
+    card = {"id": "C", "content": "C", queue_edit_hold.EDIT_HOLD_KEY: {"": 1005.0}}
+    queue = [card, _owner("O1")]
+    put_owner_entries_first(queue)
+    assert card.get(OWNER_FRONT_KEPT_KEY) is True
+    _end_hold(card, now, "lapsed")
+    queue.append(_owner("O2"))
+
+    assert put_owner_entries_first(queue) is True
+    assert [q["id"] for q in queue] == ["O1", "O2", "C"]
+    assert OWNER_FRONT_KEPT_KEY not in card
+    queue[:] = [card, queue[0], queue[1]]
+    assert after_owner_front(queue) == 0
+
+
+@pytest.mark.parametrize("queued, order, front", [("N P O1", "O1 N P", 1), ("O1 N", "O1 N", 1)])
+def test_with_no_card_edited_nothing_is_marked(monkeypatch, queued, order, front):
+    from kiro_crew.dashboard.slot_queue_repository import (
+        OWNER_FRONT_KEPT_KEY,
+        after_owner_front,
+        put_owner_entries_first,
+    )
+
+    monkeypatch.setattr(queue_edit_hold, "_clock", lambda: 1000.0)
+    entries = {
+        "N": {"id": "N", "content": "N"},
+        "P": {"id": "P", "content": "P", "_directive_user_origin": True},
+        "O1": _owner("O1"),
+    }
+    queue = [entries[name] for name in queued.split()]
+    put_owner_entries_first(queue)
+    assert [q["id"] for q in queue] == order.split()
+    assert after_owner_front(queue) == front
+    assert not any(OWNER_FRONT_KEPT_KEY in q for q in queue)
+
+
+def test_an_entry_that_is_not_a_dict_is_never_held():
+    assert queue_edit_hold.edit_held("not an entry") is False

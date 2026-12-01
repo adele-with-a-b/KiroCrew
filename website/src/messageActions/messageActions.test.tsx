@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { FRAME_SANDBOX } from '../appFrame/sandboxFrame'
 import { installFrameWindows, postFrom, sentTo, type Sent } from '../test/LinkPreviewFramesTestUtils'
+import { OPEN_MESSAGE_TYPE } from '../hooks/useFrameOpenLink'
 import { INVOCATION_DEADLINE_MS, MessageActionPopover, READY_TIMEOUT_MS, setMessageActionMintForTest, type CancelReason } from './MessageActionLayer'
 import { messageActionGrantLabel, resolveMessageActions, type ResolvedMessageAction } from './messageActionRegistry'
 import { messageTextFor, readMessageText, truncateUnits } from './messageText'
@@ -241,6 +242,7 @@ describe('MessageActionPopover', () => {
   afterEach(() => {
     setMessageActionMintForTest()
     vi.useRealTimers()
+    Reflect.deleteProperty(navigator, 'userActivation')
   })
 
   async function openFrame(onClose: (r?: CancelReason) => void = vi.fn(), markdown = 'Hello [docs](https://secret.example.com/x)', text: string | null = 'Hello docs') {
@@ -360,6 +362,95 @@ describe('MessageActionPopover', () => {
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.pointerDown(document.body)
     expect(onClose).toHaveBeenCalledWith('closed')
+  })
+
+  const LINK = 'https://notes.example.com/n/1'
+  const linkButton = () => screen.queryByRole('button', { name: 'Open notes.example.com' })
+  /** The app's page asks for a link on a click the dashboard cannot tie to its
+   *  frame, so the "Open <host>" button shows. Closing unmounts the popover, as
+   *  the layer does. */
+  async function openWithLinkButton(layout: () => void = () => {}) {
+    let unmount = () => {}
+    const onClose = vi.fn(() => unmount())
+    const { el, view } = await openFrame(onClose)
+    unmount = view.unmount
+    layout()
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    act(() => postFrom({ type: OPEN_MESSAGE_TYPE, url: LINK }, el.contentWindow))
+    const button = linkButton()
+    if (!button) throw new Error('no Open button')
+    // The button is drawn outside the popover's own box.
+    expect(screen.getByTestId('message-action-popover').contains(button)).toBe(false)
+    return { button, onClose }
+  }
+
+  it('opens the link once for a pointer press on its "Open <host>" button, and stays open', async () => {
+    const { button, onClose } = await openWithLinkButton()
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    fireEvent.click(button)
+    expect(openExternal).toHaveBeenCalledTimes(1)
+    expect(openExternal).toHaveBeenCalledWith(LINK)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByTestId('message-action-popover')).toBeTruthy()
+    expect(linkButton()).toBeNull()
+  })
+
+  it('closes for a press elsewhere while the "Open <host>" button shows, and opens nothing', async () => {
+    const { onClose } = await openWithLinkButton()
+    fireEvent.pointerDown(document.body)
+    expect(onClose).toHaveBeenCalledWith('closed')
+    expect(screen.queryByTestId('message-action-popover')).toBeNull()
+    expect(linkButton()).toBeNull()
+    expect(openExternal).not.toHaveBeenCalled()
+  })
+
+  type Box = { left: number; top: number; right: number; bottom: number }
+  const boxed = (el: HTMLElement, left: number, top: number, width: number, height: number) => {
+    el.getBoundingClientRect = () => ({
+      left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+    })
+  }
+  /** The popover as a browser lays it out 12 px from the window's top, too close
+   *  for the button to go above it (happy-dom lays nothing out, and has no
+   *  stylesheet for the box's z-index class). */
+  function atWindowTop() {
+    const w = window.innerWidth
+    const pop = screen.getByTestId('message-action-popover')
+    pop.style.zIndex = '2147482000'
+    boxed(pop, w - 368, 12, 360, 400)
+    const close = screen.getByTestId('message-action-close')
+    boxed(close.parentElement as HTMLElement, w - 368, 12, 360, 34)
+    boxed(close, w - 42, 18, 22, 22)
+  }
+  /** The button's box as drawn: where its style puts it, 32 px tall (its height
+   *  before it is measured), and as wide as its class lets it grow. */
+  const drawnBox = (b: HTMLElement): Box => {
+    const top = Number.parseFloat(b.style.top)
+    const right = window.innerWidth - Number.parseFloat(b.style.right)
+    return { left: right - 512, top, right, bottom: top + 32 }
+  }
+  const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+  it('at the window\'s top edge, draws the "Open <host>" button below the header, so a press on the X closes', async () => {
+    const { button, onClose } = await openWithLinkButton(atWindowTop)
+    const close = screen.getByTestId('message-action-close')
+    const x = close.getBoundingClientRect()
+    const drawn = drawnBox(button)
+    expect(overlaps(drawn, x)).toBe(false)
+    expect(drawn.top).toBeGreaterThanOrEqual((close.parentElement as HTMLElement).getBoundingClientRect().bottom)
+    // A press lands on what is drawn on top at its point: the button, wherever it covers the X.
+    const cx = (x.left + x.right) / 2
+    const cy = (x.top + x.bottom) / 2
+    const target = cx >= drawn.left && cx <= drawn.right && cy >= drawn.top && cy <= drawn.bottom ? button : close
+    fireEvent.pointerDown(target)
+    fireEvent.pointerUp(target)
+    fireEvent.click(target)
+    expect(onClose).toHaveBeenCalledWith('closed')
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('message-action-popover')).toBeNull()
   })
 
   it('never grows past the viewport, and says so when the clipboard refuses', async () => {

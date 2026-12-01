@@ -115,7 +115,8 @@ export const FilterMenuButton = forwardRef<HTMLButtonElement, {
         {badge > 0 && (
           <span
             aria-hidden="true"
-            className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-[3px] rounded-full bg-accent text-accent-fg text-[10px] font-semibold leading-[14px] text-center pointer-events-none shadow-[0_0_4px_var(--accent-glow)]"
+            data-testid="filter-menu-badge"
+            className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-[3px] rounded-full text-[10px] font-semibold leading-[14px] text-center pointer-events-none bg-accent text-accent-fg shadow-[0_0_4px_var(--accent-glow)]"
           >
             {badge > 99 ? '99+' : badge}
           </span>

@@ -1,5 +1,6 @@
 import type { ChatMessage } from '../../types'
 
+import { fmtElapsed } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
 import { isRetryNotice } from '../../lib/retryNotice'
 import type { NoticeTone } from './NoticeCard'
@@ -69,6 +70,8 @@ const NOTICE_FAMILIES = {
   model_unavailable: { role: 'notice', card: 'notice', tone: 'info' },
   model_throttled_fallback: { role: 'notice', card: 'notice', tone: 'warn' },
   model_server_error_fallback: { role: 'notice', card: 'notice', tone: 'warn' },
+  model_account_fallback: { role: 'notice', card: 'notice', tone: 'warn' },
+  model_pin_refused: { role: 'notice', card: 'notice', tone: 'warn' },
   refusal_fallback_same_model: { role: 'notice', card: 'notice', tone: 'info' },
   session_reconnecting: { role: 'error', card: 'error' },
   session_reconnect_give_up: { role: 'error', card: 'error' },
@@ -123,6 +126,7 @@ const NOTICE_FAMILIES = {
   cron_run_read_only: { role: 'error', card: 'error' },
   archive_failed_turn_cancelled: { role: 'error', card: 'error' },
   queued_message_dropped: { role: 'notice', card: 'notice', tone: 'warn' },
+  held_message_kept: { role: 'notice', card: 'notice', tone: 'warn' },
   send_dropped: { role: 'notice', card: 'notice', tone: 'warn' },
   send_discarded: { role: 'notice', card: 'notice', tone: 'warn' },
   eager_spawn_stopped: { role: 'error', card: 'error' },
@@ -136,6 +140,7 @@ const NOTICE_FAMILIES = {
   crew_turn_no_permit: { role: 'error', card: 'error' },
   turn_interrupted_restart: { role: 'error', card: 'error' },
   turn_interrupted_close: { role: 'error', card: 'error' },
+  restart_kept_running: { role: 'notice', card: 'notice', tone: 'info' },
   capability_tool_limits_unsupported: { role: 'error', card: 'error' },
   kas_signed_out: { role: 'error', card: 'error' },
   windows_spawn_blocked: { role: 'error', card: 'error' },
@@ -173,6 +178,8 @@ const COPY_KEY = {
   model_unavailable: 'pages.chat.gatewayNotice.model_unavailable',
   model_throttled_fallback: 'pages.chat.gatewayNotice.model_throttled_fallback',
   model_server_error_fallback: 'pages.chat.gatewayNotice.model_server_error_fallback',
+  model_account_fallback: 'pages.chat.gatewayNotice.model_account_fallback',
+  model_pin_refused: 'pages.chat.gatewayNotice.model_pin_refused',
   refusal_fallback_same_model: 'pages.chat.gatewayNotice.refusal_fallback_same_model',
   session_reconnecting: 'pages.chat.gatewayNotice.session_reconnecting',
   session_reconnect_give_up: 'pages.chat.gatewayNotice.session_reconnect_give_up',
@@ -227,6 +234,7 @@ const COPY_KEY = {
   cron_run_read_only: 'pages.chat.gatewayNotice.cron_run_read_only',
   archive_failed_turn_cancelled: 'pages.chat.gatewayNotice.archive_failed_turn_cancelled',
   queued_message_dropped: 'pages.chat.gatewayNotice.queued_message_dropped',
+  held_message_kept: 'pages.chat.gatewayNotice.held_message_kept',
   send_dropped: 'pages.chat.gatewayNotice.send_dropped',
   send_discarded: 'pages.chat.gatewayNotice.send_discarded',
   eager_spawn_stopped: 'pages.chat.gatewayNotice.eager_spawn_stopped',
@@ -240,6 +248,7 @@ const COPY_KEY = {
   crew_turn_no_permit: 'pages.chat.gatewayNotice.crew_turn_no_permit',
   turn_interrupted_restart: 'pages.chat.gatewayNotice.turn_interrupted_restart',
   turn_interrupted_close: 'pages.chat.gatewayNotice.turn_interrupted_close',
+  restart_kept_running: 'pages.chat.gatewayNotice.restart_kept_running',
   capability_tool_limits_unsupported: 'pages.chat.gatewayNotice.capability_tool_limits_unsupported',
   kas_signed_out: 'pages.chat.gatewayNotice.kas_signed_out',
   windows_spawn_blocked: 'pages.chat.gatewayNotice.windows_spawn_blocked',
@@ -462,6 +471,14 @@ const LEGACY: readonly Legacy[] = [
     re: /^⚠\uFE0F? (?<primary>.+?) keeps returning server errors — running on (?<fallback>.+?) until .+? recovers\.$/u,
     token: 'model_server_error_fallback',
   },
+  {
+    re: /^⚠\uFE0F? (?<primary>.+?) could not be used: its model account could not sign in\. This chat is running on (?<fallback>.+?) until the next turn starts, when .+? is tried again\.$/u,
+    token: 'model_account_fallback',
+  },
+  {
+    re: /^⚠\uFE0F? (?<model>.+?) was not accepted when this session started\. This chat is running on (?<served>.+?) until the session restarts or you pick a model\.$/u,
+    token: 'model_pin_refused',
+  },
   { re: /^⟳ The agent lost this chat's session — reconnecting…$/u, token: 'session_reconnecting' },
   {
     re: /^❌ Could not reconnect this chat's session\. Send your message again, or start a new chat if this keeps happening\.$/u,
@@ -592,6 +609,10 @@ const LEGACY: readonly Legacy[] = [
   {
     re: /^⚠\uFE0F? Queued message dropped: (?<change>.+?) after it was queued, so the authorization that admitted it no longer holds\.$/u,
     token: 'queued_message_dropped',
+  },
+  {
+    re: /^⚠\uFE0F? Not sent, kept held: (?<change>.+?)\. The words stay in the queue for you to send, edit or delete\.$/u,
+    token: 'held_message_kept',
   },
   {
     re: /^⚠\uFE0F? Message you sent to (?<target>.+?) was dropped before it ran: (?<change>.+?) after it was queued, so the authorization that admitted it no longer holds\. It was not delivered and will not run\.(?<excerpt>.*)$/u,
@@ -936,4 +957,36 @@ export function agentNoToolsAgent(m: ChatMessage): string | null {
   const shape = m.role === 'notice' ? shapeOf(m) : null
   if (shape?.token !== 'agent_no_tools') return null
   return typeof shape.args.agent === 'string' && shape.args.agent ? shape.args.agent : null
+}
+
+/** A whole, non-negative count of seconds from a row's args, or null. */
+function wholeSecs(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null
+}
+
+/**
+ * The details-fold lines of a restart receipt row, or `null` for any other row.
+ * The row is the `restart_kept_running` family (`dashboard/restart_receipt.py`):
+ * a chat a chat keeper kept running across a restart. Each line states one thing
+ * the gateway or the keeper measured, and a number the row does not carry gets no
+ * line, so a chat no approval waited in says nothing about waits.
+ */
+export function restartReceiptDetails(m: ChatMessage): string[] | null {
+  const shape = m.role === 'notice' ? shapeOf(m) : null
+  if (shape?.token !== 'restart_kept_running') return null
+  // A row raised only by an approval that waited names no running turn.
+  const lines = shape.args.running === 1 ? [i18nT('pages.chat.gatewayNotice.restart_receipt_kept')] : []
+  const detached = wholeSecs(shape.args.detached_secs)
+  if (detached !== null) {
+    lines.push(i18nT('pages.chat.gatewayNotice.restart_receipt_detached', { time: fmtElapsed(detached * 1000, { wholeSeconds: true }) }))
+  }
+  const waits = typeof shape.args.waits === 'number' && shape.args.waits > 0 ? Math.round(shape.args.waits) : 0
+  const waited = wholeSecs(shape.args.wait_secs)
+  if (waits > 0 && waited !== null) {
+    lines.push(i18nT('pages.chat.gatewayNotice.restart_receipt_waited', {
+      count: waits,
+      time: fmtElapsed(waited * 1000, { wholeSeconds: true }),
+    }))
+  }
+  return lines
 }

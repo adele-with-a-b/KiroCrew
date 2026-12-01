@@ -219,7 +219,19 @@ _WORK_ITEM_STATES = frozenset(WORK_ITEM_STATES)
 #: ``ask`` records what an item needs from the person, why, and the options.
 #: ``retire`` moves the caller's own crew-bound item off its crew.
 _WORK_RECORD_ACTIONS = frozenset(
-    {"create", "bind", "decide", "verdict", "close", "goal", "accept", "ask", "retire"}
+    {
+        "create",
+        "bind",
+        "decide",
+        "verdict",
+        "close",
+        "goal",
+        "accept",
+        "ask",
+        "retire",
+        "plan",
+        "release",
+    }
 )
 
 WORK_BRIEF_SCHEMA = ToolSchema(tool_name="work_brief")
@@ -324,6 +336,10 @@ WORK_LEDGER_RECORD_SCHEMA: ToolSchema = ToolSchema(
         FieldSpec("pick_why", str, max_len=WORK_ASK_OUTCOME_CHARS),
         # ``retire``: only a conductor's reasons; ``crew_unreachable`` is the hub's.
         FieldSpec("reason", str, allowed=frozenset(WORK_CONDUCTOR_RETIRE_REASONS)),
+        # ``create`` and ``plan``: the store checks every key (``work_plan_vocab``).
+        FieldSpec("plan", dict),
+        # ``release``: {name, state, note}; the store checks it.
+        FieldSpec("release", dict),
     ],
 )
 

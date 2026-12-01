@@ -444,6 +444,11 @@ def format_permissions_summary(manifest: AppManifest) -> str:
     if perms.browser:
         words = ", ".join(_BROWSER_VERB_WORDS[v] for v in perms.browser)
         lines.append(f"  Browser:   asks to {words} (approved later on the app's page)")
+    if perms.openFiles:
+        lines.append(
+            "  Files:     opens a file it picks in its default app after you click in it;"
+            " a script or an app runs when it opens"
+        )
     if perms.webhookSource:
         lines.append(
             f"  Webhooks:  accepts requests from outside services, which can start work"

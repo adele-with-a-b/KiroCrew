@@ -98,6 +98,18 @@ from the render by one byte is sent here as before. A held block keeps its prote
 charge (`ContextParts.charge_held`), so memory admission is the same as when it was
 in the message.
 
+**On claude, rows 1 and 2 ride the adapter's system prompt.** For the same kind of
+chat on an adapter that advertises `sessionCapabilities.systemPrompt`, those two
+blocks are sent as ACP's `systemPrompt` in `append` mode on `session/new`, and a
+restore sends the recorded bytes again (`claude_session_head.py`;
+[claude-code-provider](../system-specs/modules/claude-code-provider.md), "The
+session head"). There is no row 4a on claude, so the head holds none. Because a
+compaction summarizes messages and never the system prompt, the turn after one
+leaves out its `[AGENT SYSTEM PROMPT]` re-send, and a resumed turn leaves out
+`[SESSION RESUMED …]` with its critical rules (it carries the refreshed date,
+identity and runtime alone), each only while the session's record equals the block
+byte for byte.
+
 **A Memory V2 member is the one exception to this order.** Its essentials
 envelope (`_build_v2_essentials`) is not a row in the table: the last step of
 `build_session_context` splices it in immediately after the critical-rules block,
@@ -390,7 +402,7 @@ it adds:
 | `[CURRENT USER] <name>` | the sender's display name (for example WeCom `allowed_users[].name`) | a channel turn that carries a display name. On a dashboard turn a person typed on a Shared Crew (`memory_changes.crew_is_shared`), one line saying a stored fact about a person may be about someone else (`speaker.TURN_NOTE`) sits where this line goes |
 | `[Task checklist — automatic recovery]` | `todo_recovery_prompt`, prepended to the message by `dashboard/chat_turn/prompt_assembly.py`; task text inside the untrusted TODO fence | a cold start without provider history, or a recovery still pending; it settles on the provider's first event. Never on a harness that keeps its checklist itself (`SessionCapabilities.keeps_own_checklist`, claude), which has no `todo_list` tool |
 | `[Task checklist — person edited]` | `todo_sync_prompt`, prepended the same way | a warm turn with person edits not yet stated to the agent; marked stated on the provider's first event. Never on a harness that keeps its checklist itself, as above |
-| `[REPLY FORMAT RULES]` + guidance | `_interactive_guidance` | interactive sessions, in every built message. At the wire, on a harness whose compaction Kiro Crew sees (kiro, kas, codex, claude), a chat with a crew member included: once per engine conversation, and again after anything that can drop it. Everywhere else: every message |
+| `[REPLY FORMAT RULES]` + guidance | `_interactive_guidance` | interactive sessions, in every built message. At the wire, on a harness whose compaction Kiro Crew sees (kiro, kas, codex, claude), a chat with a crew member included: once per engine conversation, and again after anything that can drop it. Everywhere else: every message. A Conductor chat's built message leaves the block out while its context holds it ("What a Conductor's context already holds") |
 | `[CURRENT USER REQUEST …]` + the user's text | the turn | always last |
 
 The guidance paragraphs sit **before** the request header on purpose: trailing
@@ -407,9 +419,10 @@ block as the provider's delivery envelope in its own slot (`EssentialDelivery.bi
 with `slot=RULES_SLOT`, the send-once writer a member's essentials use in theirs, see
 [providers](../system-specs/modules/providers.md)), and the provider takes the
 block out of the prompt at the wire while this conversation has acknowledged
-it. There is no second record of what was sent: the delivery is the one place
-that knows when a conversation may have lost it, and it decides at the send,
-after the client is ready.
+it. The delivery is the place that knows when a conversation may have lost it,
+and it decides at the send, after the client is ready. It lives on the provider
+object, so a resumed session starts with none; a Conductor chat keeps a record
+of its own beside it (next section), and no other chat has a second record.
 
 | What happens | Why the next prompt carries the block again |
 |---|---|
@@ -465,6 +478,155 @@ known to send: that turn sets the session's flag for a compaction only
 read at the wire). The marker scrub (`_neutralize_reply_format_markers`) is not
 part of any of this: it runs over the assembled prefix on every message, so
 nothing else can mint the header.
+
+### What a Conductor's context already holds
+
+A Conductor chat is woken many times inside one model context, and its harness
+replays that context with every request. Measured on a live Conductor
+conversation over one day, 37% of the characters Kiro Crew sent it were lines
+the same context already held. `kiro_crew/held_blocks.py` is the record of the
+fixed blocks one session's context holds, and of the last content it was sent
+of the blocks that change. Each block below goes out once per context, and a
+block that changes goes out again when it differs:
+
+| Block | Composed into | Sent |
+|---|---|---|
+| the footer and the `accept_eval` pointer of a work-ledger wake, the default patrol instruction, the `[seats]` instruction | every fired and every steered wake | with the first wake of a context; a later wake is its news, its `[auto-nudge cycle N]` header and its budget line |
+| the `[seats]` fact line | every wake | only when it differs from the last one sent in this context (a board that had none in between makes the same line news again) |
+| `[SESSION RESUMED …]` with the critical rules, `[RESPONSE PREFERENCES]`, `[REPLY FORMAT RULES]` | every resumed turn (a session is reloaded after a gateway restart, a forced Stop and an idle hour) | once per wording; a resumed turn carries the refreshed date, identity and runtime, and the reply-language line in place of the preferences. The reply-format rules of a typed turn and of a wake differ by one paragraph, and the record holds each wording it sent |
+| the after-compaction re-send and the first-turn history | the turn after a compaction, and again after a turn that did not land | once, a Stop on Claude Code of a prompt it had started included (below) |
+| the session-ledger snapshot (`[work ledger — …]`) | the body of every fired wake (`compose_nudge_body`) | whole with the first fired wake of a context; a later one carries the rows that differ from what the context was last sent, or no ledger block when none differs (below) |
+| the `[PROJECT]` block and the `[RUNTIME]` block | the project block on every turn, the runtime block on every follow-up turn | once per context, and again when its text differs from the last one sent; a turn another interface carries sends both (below) |
+
+**Who has a record.** The dashboard turn's build opens one
+(`dashboard/held_context.py`, `held_open_for_turn`) for a chat that runs a
+Conductor (`conductor_step.is_conductor_slot`) on a harness whose compaction
+Kiro Crew sees (`LLMProvider.reports_compaction is True`, the same set and the
+same reading as the reply-format rules above). A session with no record is
+told nothing: every other chat, and a Conductor on a harness outside the set,
+gets the text it had before, byte for byte (`test_held_blocks.py`,
+`TestAChatWithNoRecord`).
+
+**What ends a record's knowledge**, each one a point where the context it
+describes is gone:
+
+| Event | Where |
+|---|---|
+| a compaction, whoever started it | a compaction Kiro Crew ran or saw inside a turn ends in `SessionManager.mark_needs_reinjection`, which drops the record. Three signals set the re-send flag without that call (a compact that timed out after it was sent, one that ended with no status, and a late completion the status reader dropped: `session_compaction.py`), and the record ends at the next build, through `fresh` (`needs_reinjection`). A wake fired between such a signal and that build is shortened against the old record; it gets its lines back when it starts that turn (`held_blocks.owed_wake_lines`) |
+| a context that starts with no history: a new conversation, a reset, a context-cap trim | the build passes `fresh` (`_context_is_new and not _provider_has_history`) |
+| the turn that re-sends after a compaction | the build passes `fresh` (`needs_reinjection`) |
+| `/clear`, `/compact` | the slash arm of the build drops it |
+| a gateway restart | the record is in memory only |
+
+Every one errs toward sending a block again, never toward leaving one out. The
+fire shortens a wake before the turn it starts is admitted, and only that
+turn's build learns that its context is new (a context-cap trim is decided at
+admission): the lines the fire left out are kept, and the build puts them back
+ahead of the request (`held_blocks.owed_wake_lines`).
+
+**When a block counts as held.** The build records what the prompt carries
+and the turn's end settles it (`held_settle`, in `_turn_settle_debts`): kept
+when the turn landed or the harness kept a stopped prompt it had started,
+rolled back otherwise (a prompt stopped while it waited in Claude Code's queue
+included), so the next message carries the block again. A build runs on a
+worker and goes on after a Stop ended its turn; it reads the record's turn
+number before its first blocking step (`held_blocks.turn_of`), and a build
+whose turn is over records nothing, so the next turn does not leave out rules
+that no message carried. A wake steered into a
+running turn is held apart until the turn reads it (`steer_read`, from
+`_settle_consumed_steers`): a second steer into the same turn leaves the lines
+out, and a steer the turn never read is forgotten at the turn's end, because
+its text then waits as a queue card. Wakes that waited together as cards reach
+the model as one message, with one copy of each fixed line and the newest
+`[seats]` lines (`held_blocks.one_copy`, for a Conductor on any harness: one
+message is one context).
+
+**The session-ledger snapshot goes out whole once, then by row.** The record
+keeps each row the context was sent: `goal`, `phase`, `next` and each
+`artifact <key>` under its label, so a new value takes the old one's place; a
+`tried` row under its own text, because it is an entry in a list. A later fired
+wake is measured against those rows (`held_blocks.lean_snapshot`):
+
+| The snapshot, against the rows the context holds | The wake carries |
+|---|---|
+| no row differs | no ledger block |
+| a row is new or its text differs | `[work ledger — changed rows only; every row of the last snapshot that is not named here still stands; session_ledger_read shows it whole]` and those rows, each written as the whole snapshot writes it |
+| a labelled row is in the record and not in the snapshot | under the same header, `removed: <label>`; when the snapshot is cut at `_SNAPSHOT_MAX_CHARS`, `no longer shown, the snapshot is cut at its size limit: <label>`, because a cut snapshot cannot tell a removed row from one pushed past the cut |
+| the changes would be no shorter than the snapshot | the whole snapshot |
+| the record says the context holds no snapshot | the whole snapshot |
+
+The header is a different line from the whole snapshot's, so a part never
+reads as the whole: it says that every row it does not name stands, and where
+the whole is. A `tried` row that left the three the snapshot shows is not
+named: it was tried all the same.
+
+The snapshot is never looked for in a text. The fire hands over the body
+`compose_nudge_body` returned, which opens with the snapshot or has none, and
+gets back the body to send and what that body leaves the context holding. That
+is kept in the record under the wake's text once the fire's turn is on its way
+(`held_blocks.keep_fired`), and every build whose text holds that text records
+it (`held_blocks.fired_snapshot`, from `held_open_for_turn`), with the same
+settle as every other block. The fire shortens before anyone knows which
+context its text will reach, and the same text can reach more than one: the
+turn the fire started, and the retry of that turn when it failed, which is a
+queue entry holding the wake's text as the fire shortened it and runs as a turn
+no fire started. So the wake stays in the record until a turn that carried it
+is kept, and one that carried less than the whole snapshot stays through a
+dropped record too. A fire on a session with no record keeps it in a
+record that is not open: every reader takes that session as having none, and
+its build opens the record or drops it. What follows from that:
+
+| Case | What happens |
+|---|---|
+| a wake that fired and started no turn (the chat was busy, the turn was refused) | nothing was recorded, so the next fired wake carries the same difference again |
+| a wake steered into a running turn, the queue card of a steer that was not kept, a run of queued steers read as one message | none of them carries the snapshot (a steer is the news and the `[seats]` lines), so none is shortened by this and none moves a row. The queue entry of a retried wake turn is not one of them: it holds the fired wake's own text (two rows down) |
+| the fire shortened the snapshot and the turn's context turned out to be new, or re-sends after a compaction | the build records the whole snapshot and puts the whole block back ahead of the request, after the fixed lines and set apart by an empty line; the after-compaction re-send reads the request prefix too, so the block is not sent twice |
+| a wake turn failed and is retried: the backend keeps rejecting the conversation, a reasoning mismatch, a rejected image history (each discards the conversation), or the first turn of a new context failed before output | the retry carries the shortened text. Its build finds the fired wake by that text (`fired_snapshot`, whether or not a fire started the turn): in a context that is new it records the whole snapshot and puts the whole block back ahead of the request; in the same conversation it records the rows the text carries |
+| the chat left the gate between the fire and the build: it moved to a harness outside the set, or is no Conductor's any more | the build drops the record, and first hands back the fixed lines the fire left out and the whole block (`held_blocks.fired_whole`), whatever its context holds, because no record vouches for that context; a retry of that turn gets the whole block again |
+| a compaction, a context that starts with no history, a gateway restart | the record is gone or forgets, and the next fired wake carries the whole snapshot |
+| the turn was not kept | its rows are rolled back, and the next fired wake carries them again; the fired wake stays in the record for a retry |
+| a block that only looks like a snapshot: a monitor's evidence, a pasted message | neither shortened nor recorded. A fired turn whose text carries a snapshot header no fire answers for makes the record forget every row, which sends the next snapshot whole |
+| more than `MAX_FIRED_SNAPSHOTS` fired wakes that no turn has kept | the oldest is forgotten; when it carried less than the whole, so are the record's rows |
+
+**The project and runtime blocks.** Nothing reads either block but the model.
+The runtime block rides every follow-up because a turn in a dashboard chat can
+be carried by another interface (a message typed in a linked Slack thread runs
+in the same conversation), and the project block rides every turn because a
+project can be set or changed after the session started. Both reasons are
+about a change, so `build_message` sends each block when its text differs from
+the last one the context was sent (`held_blocks.PROJECT`, `RUNTIME`). That
+holds for a turn the dashboard carries. A turn another interface carries sends
+both blocks and the `For THIS turn` diff rule, and the record forgets both, so
+the next dashboard turn names the dashboard and the project again. A one-time
+`[PROJECT]` notice (a remote workspace that was recreated) is never held.
+
+**A Stop on Claude Code keeps a prompt it had started**
+(`stopped_prompt_kept`). Claude Code writes a prompt it started to its
+conversation at once and a Stop adds an interruption row after it; Kiro CLI
+writes a prompt only once the model answered it. The re-injection re-arm and
+the first-turn history debt both assumed the Kiro CLI contract on every
+harness, so on Claude Code every message waiting behind a Stop carried the
+whole after-compaction re-send again, on top of the copies the conversation
+kept (measured: seven messages of about 80,000 characters each within 18
+seconds). A stopped turn there now settles both debts when Claude Code had
+started its prompt and the conversation is not being discarded.
+
+A prompt Claude Code had not started is not kept. While Claude Code is busy
+with a reply it began on its own (a background command finished), a new prompt
+waits in its queue; a Stop then answers that prompt `cancelled` and removes it
+from the queue, so it never reaches the conversation. The adapter's answer
+tells the two apart: it carries the turn's token counts, zero or not, only for
+a prompt Claude Code started (`AcpEvent.answer_reported_usage`, set where the
+client reads the answer). An ending without them, an ending Kiro Crew wrote
+itself included, leaves both debts owed and rolls the record back, as on every
+other harness. This rule applies to every dashboard chat on Claude Code, not
+only a Conductor's; a member chat's session-start re-arm is unchanged.
+
+The wake lines are matched as whole lines against their owners' constants
+(`probes.work_ledger.WAKE_SUFFIX`, `ledger_wake.WAKE_READ_POINTER`,
+`patrol_seats.SEATS_INSTRUCTION`, `conductor_patrol.SHIPPED_PATROL_MESSAGES`),
+so text a worker or a person wrote is never taken out, and the loop's stored
+patrol text is never changed (`is_fixed_patrol_payload` still holds).
 
 ### Trigger-matched skills
 
@@ -572,6 +734,25 @@ on its next match, never drops the skill.
   window does not hold, so the next match of a recorded skill gets its pointer line
   rather than its body. The agent still learns the skill applies and can read it.
 
+### The conductor context cap
+
+A goal conductor's dashboard chat on KAS or claude (`session.context_cap`,
+[rfc-conductor-context-cap.md](../request-for-change/rfc-conductor-context-cap.md))
+starts a turn on a new session, seeded with a trim note, the session-ledger
+snapshot and a text tail, when its context is over 200K once its previous turn
+ended a cache life ago; a warm cache is never trimmed, at any size. That cache
+life is the backend's own (`chat_turn/context_cap._context_cap_cache_secs`): the
+`PROMPT_CACHE_LIFETIMES` table idle compaction reads, so claude is 300 s or 3600 s
+only when `CLAUDE_CODE_PROMPT_CACHE_TTL` names the tier, and KAS, absent from that
+table, keeps its measured 300 s. An unknown life never trims, because a trim on a
+warm cache drops detail for nothing.
+
+A Conductor chat on claude runs with its own window,
+`session.conductor_context_window` (600000 by default; see
+[claude-code-provider](../system-specs/modules/claude-code-provider.md), "A
+Conductor chat's context window"). The cap reads no window: its one rule is the
+cold-cache rule above, for that chat as for every other.
+
 ### What comes back after compaction
 
 kiro-cli compacts its own window and drops the session-start blocks with it.
@@ -670,7 +851,9 @@ re-adds, once:
     here only, not a second time in its resume block.
 
 If that turn does not land (cancelled, refused, errored), `rearm_reinjection` puts
-the flag back, so the context is never lost to a failed turn. A minimal-context turn
+the flag back, so the context is never lost to a failed turn. One stopped turn
+counts as landed for this: a Stop on Claude Code of a prompt it had started, which its
+conversation keeps (`stopped_prompt_kept`, "What a Conductor's context already holds"). A minimal-context turn
 gets back only the agent contract and the reply-style preferences; the critical
 rules, memory index, skills index, lessons, steering resources, folder steering,
 member section and work ledger stay withheld
@@ -685,8 +868,10 @@ by `_SNAPSHOT_MAX_CHARS`) and `dashboard/handlers/autonudge.py` prepends it to a
 auto-nudge cycle message**, so each cycle starts from durable state rather than
 transcript memory. `build_message` adds the same block once on the first turn
 after a compaction (item 6 above), scrubbed of structural markers, unless that
-turn's text already carries it. It is empty when the session has no ledger or its phase is
-terminal. See [Session Ledger](../../src/kiro_crew/docs/session-ledger.md), [Monitor Loops](../../src/kiro_crew/docs/monitor-loops.md).
+turn's text or its request prefix already carries it. It is empty when the session has no ledger or its phase is
+terminal. A Conductor's fired wake carries it whole once per model context and
+then the rows that changed
+([What a Conductor's context already holds](#what-a-conductors-context-already-holds)). See [Session Ledger](../../src/kiro_crew/docs/session-ledger.md), [Monitor Loops](../../src/kiro_crew/docs/monitor-loops.md).
 
 ## 3. Sub-agent sessions (`spawn_run`)
 

@@ -2207,6 +2207,20 @@ two shapes by id. `jsonCanvas.ts` reads and writes the format:
   a sibling frame's reported input still refuses it. Otherwise it does not open: an "Open <host>" button
   (`FrameLinkChip`), with the full URL as its title, appears at the frame's top
   right corner and takes focus, and the person's click on it opens the link.
+  For a frame in a floating layer that carries its own z-index (a pinned
+  link-preview card, the message-action popover) the button stacks one step
+  above that layer, read from the frame and its ancestors, and sits just outside
+  the layer's top right corner, or in the corner inside when there is no room
+  above: it is never drawn under the frame that asked.
+  The message-action popover closes on a press outside its own box, and does
+  not count a press on the button (`[data-frame-link-chip]`) as outside: it
+  stays open for it, so the button is still there when its click arrives.
+  With no room above the popover, the button goes in the corner just below the
+  popover's header row (`[data-frame-link-chip-below]`) when the window has
+  room, not over the header's close X, so a press on the X still closes the
+  popover. Where the button lies over a control of the app's own content, a
+  press on the popover's header row or footer dismisses the button and keeps
+  the popover; Escape closes both.
   It has no timer, so a slow reader does not lose it. It goes on the next click
   or key elsewhere, on a scroll that moves the frame (a chat transcript
   scrolling beside it does not count), on a resize, or on Escape. So a page that focuses its own frame cannot open a web URL or a new tab on a click

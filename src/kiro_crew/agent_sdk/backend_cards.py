@@ -720,6 +720,19 @@ OFF_CARD_SETS: Mapping[str, str] = {
         "it recycles a session that did not need it -- and neither is an absent "
         "feature a card could mark"
     ),
+    "ACP_BACKENDS_HARNESS_COMPACT_VERB": (
+        "what the context popover says about a threshold before the chat's session "
+        "runs. The running session answers for itself, and a wrong membership is a "
+        "defect, not an absent feature a card could mark: a note that a threshold "
+        "acts where it cannot, or does not where it may"
+    ),
+    "ACP_BACKENDS_HARNESS_COMPACT_PROMPT": (
+        "how Crew hands a harness that compacts on its own the /compact a threshold "
+        "set for the chat asks for. The card already reports whether /compact works, "
+        "and a wrong membership is a defect, not an absent feature a card could mark: "
+        "a threshold that does nothing where it could act, or a prompt sent to an "
+        "engine that only writes a summary"
+    ),
     "ACP_BACKENDS_EFFORT_FROM_ADVERTISED_OPTION": (
         "which fact answers whether a session takes an effort level -- the option the "
         "harness advertised, or Crew's model registry. The card already reports whether "
@@ -973,6 +986,14 @@ OFF_CARD_SETS: Mapping[str, str] = {
         "shares, keeping their own process for every other session. A transport "
         "choice made per start, invisible to a reader choosing a harness: the chat "
         "behaves the same on either process"
+    ),
+    "ACP_BACKENDS_CHAT_KEEPER": (
+        "whether a dashboard chat's process may run under a chat keeper, so a gateway "
+        "restart leaves the chat running, behind the off-by-default agent.chat_keeper. "
+        "A harness that is out loses its running turn at a restart exactly as every "
+        "harness did before the keeper; a harness wrongly in would be adopted without "
+        "the stateless initialize and the session/status answer the adopt relies on, "
+        "which is a defect rather than a feature a card could mark"
     ),
 }
 

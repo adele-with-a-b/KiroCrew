@@ -23,9 +23,9 @@ Writes: ``_acp_client``, ``_active_turn_session_key``, ``_approval_futures``,
 ``_on_question_retired``, ``_on_row``, ``_pending``, ``_preparing_count``, ``_preparing_texts``, ``_pending_consumers``,
 ``_pending_context``, ``_pending_release_deferred``, ``_pending_variants``,
 ``_question_pending``, ``_queue``, ``_queue_persist_inflight``, ``_queue_persist_owed``,
-``_queue_persisted_sig``, ``_queue_repository``, ``_regenerate_target``,
+``_queue_persisted_sig``, ``_queue_repository``, ``_queued_at``, ``_queued_as``, ``_broadcast_replaced``, ``_steered_at``, ``_steer_unconfirmed_waits``, ``_regenerate_target``,
 ``_rejection_reasons``, ``_responsive``, ``_side``,
-``_restored_turn_marker``, ``_run_started_at``, ``_run_started_turns``,
+``_restart_interruption_owed``, ``_restored_turn_marker``, ``_run_started_at``, ``_run_started_turns``,
 ``_stop_declined_at``, ``_stop_escalated_card_id``, ``_stop_event_id``,
 ``_stop_generation``, ``_stop_state_raw``, ``_subagent_delivery_pending``, ``_swap_in_flight``,
 ``_synthesis_recheck``, ``_task``, ``_task_started_at``, ``_trust``, ``_trust_reads``, ``_trust_scope``,
@@ -218,6 +218,10 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # outlived its process (the dispatcher's own evidence that the restart cut
     # that turn), kept for readers that run after the restore clears the marker.
     self._restored_turn_marker = None
+    # The restore owes this chat its "interrupted" row: a chat keeper was running
+    # its turn, so the row waits for the adopt pass, which appends it when the
+    # turn does not come back (``turn_marker.append_restart_interruption``).
+    self._restart_interruption_owed = False
     self._buffers = SlotBufferCoordinator()
     self._queue_repository = SlotQueueRepository(
         id_provider=lambda: uuid.uuid4().hex[:12],
@@ -229,6 +233,8 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # I/O. A DEPTH: two retractions can overlap on one slot, and each must
     # release only its own acquisition (see ``begin_close``).
     self._closing = 0
+    # A queue drain the fence refused; a close that does not happen drains again.
+    self._close_held_queue = False
     # See ``note_close_recorded`` and ``metadata_line.keeps_own_close``.
     self._close_recorded = False
     # This turn's tool results, reduced to sources and credential
@@ -254,6 +260,10 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # from (the last one seen). Written onto the segment's row as
     # ``meta["native_message_id"]`` at the flush, which drops it.
     self.segment_message_id = ""
+    # The model message the current segment's text came from ended on that
+    # text (``acp.reply_end``). Written onto the segment's row as
+    # ``meta["reply_end"]`` at the flush, which drops it.
+    self.segment_reply_end = False
     self._task = None
     # A send reserved the next turn and is between admission and dispatch.
     self._turn_admission_reserved = False
@@ -340,6 +350,19 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # Newest enqueue instant, read only while ``_queue`` is non-empty — see
     # ``_note_enqueue``.
     self._last_enqueue_ts = ""
+    # ``{queue entry id: enqueue instant}`` beside the queue (``queue_age``).
+    self._queued_at = {}
+    # ``{queue entry id: first entry id of the wait it carries}`` (``queue_age``).
+    self._queued_as = {}
+    # ``{queue entry id: earlier notes it replaced}`` beside the queue
+    # (``broadcast_supersede``).
+    self._broadcast_replaced = {}
+    # ``{steer text: (instant the running turn accepted it, counts as unread)}``,
+    # for the steers it has not read yet (``queue_age.note_steered``).
+    self._steered_at = {}
+    # ``{wait identity: (sender ledger key, sent at)}`` for the session steers a
+    # failed turn took in unconfirmed (``queue_age.note_unconfirmed``).
+    self._steer_unconfirmed_waits = {}
     self._approval_futures = {}  # type: ignore[type-arg]
     # Bind the host permission-row identity to the exact future, not the
     # connection-scoped request id that a reconnect can reuse.

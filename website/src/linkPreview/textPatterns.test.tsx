@@ -421,6 +421,28 @@ describe('textPatterns: rendering', () => {
     expect(spans(container)).toEqual([])
   })
 
+  it("carries each pattern's tone on its spans, and drops a tone that is not a theme token", async () => {
+    use([{ ...TICKET, tone: 'info' }, { ...PERSON, tone: '#ff0000' }])
+    const { container } = render(<MarkdownRenderer textPreviews content="ask alice@ about TK-1234" />)
+    await settle()
+    const tones = [...container.querySelectorAll('[data-link-preview-text]')].map((s) => [s.textContent, s.getAttribute('data-tone')])
+    expect(tones).toEqual([['alice@', null], ['TK-1234', 'info']])
+  })
+
+  it('a tone is cosmetic: an approved pattern stays approved whatever its tone', () => {
+    const granted = resolveLinkPreviews([{ ...app([{ ...TICKET, tone: 'warn' }]), linkPreviewGrant: { hosts: [], textPatterns: ['ticket::' + TICKET.pattern] } }])
+    expect(granted[0]?.textPatterns).toEqual([{ ...TICKET, tone: 'warn' }])
+  })
+
+  it("the scope names the message's chat only when its host passed the local slot", () => {
+    const scopes = [
+      render(<MarkdownRenderer textPreviews previewSlot="chat-7-1789049480" content="hi" />),
+      render(<MarkdownRenderer textPreviews content="hi" />),
+      render(<MarkdownRenderer previewSlot="chat-7-1789049480" content="hi" />),
+    ].map(({ container }) => container.querySelector('[data-message-body]')?.getAttribute('data-link-preview-session') ?? null)
+    expect(scopes).toEqual(['dashboard:chat-7-1789049480', null, null])
+  })
+
   it('re-renders an already painted message when patterns arrive', async () => {
     const { container } = render(<MarkdownRenderer textPreviews content="TK-1234" />)
     expect(spans(container)).toEqual([])
@@ -466,6 +488,55 @@ describe('textPatterns: hover', () => {
     expect(show).toMatchObject({ text: 'alice@', rect: { left: expect.any(Number), top: expect.any(Number) } })
     expect(show && 'url' in show).toBe(false)
     expect(Object.values(show ?? {}).some((v) => v instanceof Node)).toBe(false)
+  })
+
+  const touch = { pointerType: 'touch' }
+  /** A finger's tap on `el`, as a phone reports it: over, down, up, out. */
+  async function tap(el: HTMLElement) {
+    fireEvent.pointerOver(el, touch)
+    fireEvent.pointerDown(el, touch)
+    fireEvent.pointerUp(el, touch)
+    fireEvent.pointerOut(el, touch)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    for (const f of framesIn()) fromFrame(f, 'ready')
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+  }
+  async function spanFor(content: string) {
+    await mountLayer([app([PERSON])])
+    await waitFor(() => expect(hasTextPatterns()).toBe(true), { timeout: 5000 })
+    const { container } = render(<MarkdownRenderer textPreviews content={content} />)
+    await settle()
+    return container
+  }
+
+  it('on touch a tap opens the card at once, and lifting the finger does not close it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const container = await spanFor('ping alice@ now')
+    await tap(container.querySelector('[data-link-preview-text]') as HTMLElement)
+    const [frame] = framesIn()
+    expect(sentTo(frame).map((m) => m.type).filter((t) => t === 'show' || t === 'leave')).toEqual(['show'])
+    expect(sentTo(frame).find((m) => m.type === 'show')).toMatchObject({ text: 'alice@' })
+  })
+
+  it('on touch a second tap on the span, or a tap anywhere else, closes the card', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const container = await spanFor('ping alice@ now')
+    const span = container.querySelector('[data-link-preview-text]') as HTMLElement
+    await tap(span)
+    const [frame] = framesIn()
+    await tap(span)
+    expect(sentTo(frame).map((m) => m.type).filter((t) => t === 'show' || t === 'leave')).toEqual(['show', 'leave'])
+    await tap(span)
+    await tap(container.querySelector('[data-message-body]') as HTMLElement)
+    expect(sentTo(frame).map((m) => m.type).filter((t) => t === 'show' || t === 'leave')).toEqual(['show', 'leave', 'show', 'leave'])
+  })
+
+  it('on touch a hover alone never opens a card', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const container = await spanFor('ping alice@ now')
+    fireEvent.pointerOver(container.querySelector('[data-link-preview-text]') as HTMLElement, touch)
+    await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+    expect(framesIn()).toEqual([])
   })
 
   it('the span goes to the app whose pattern matched, even when another app claims the same host first', async () => {

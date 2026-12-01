@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Provider } from 'react-redux'
 import { createTestStore } from '../../../test/helpers'
 
-const api = vi.hoisted(() => ({ crewWorkers: vi.fn(), resumeChatSlot: vi.fn(), crewBoard: vi.fn(), sessionSummary: vi.fn() }))
+const api = vi.hoisted(() => ({ crewWorkers: vi.fn(), resumeChatSlot: vi.fn(), crewBoard: vi.fn(), crewBoardTimeline: vi.fn(), sessionSummary: vi.fn() }))
 vi.mock('../../../api/client', () => ({ api }))
 const panel = vi.hoisted(() => ({ openPanelView: vi.fn() }))
 vi.mock('../../../hooks/usePanelTabs', () => ({ openPanelView: panel.openPanelView }))
@@ -18,6 +18,7 @@ import ConductorModeCrewPanel, { CREW_BOARD_EXPANDED_KEY } from './ConductorMode
 import { setCrewModeCatalog } from '../../../lib/crewMode'
 import { requestCrewPanelList, takeCrewPanelView } from './crewPanelView'
 import { resetCrewWorkersPoll } from '../../../lib/crewWorkersPoll'
+import { closeCrewWindow, currentCrewWindow } from '../crew-window/crewWindowStore'
 
 const W = (key: string, title: string, status: string, group: string) =>
   ({ key, title, agent: 'kirocrew-worker', status, group, last_activity: '', ledger_item: '', created_by: 'root-1' })
@@ -36,9 +37,9 @@ const WORKERS = {
 
 const BOARD = { conductor: { schema: 1, slot_key: 'root-1', goal: 'Plan the launch. Then more.', round: 1, depth: 0, parent_item: null, created_at: '' }, conductor_alive: 'idle', items: [], take_over_available: false }
 
-/** The Crew tab opens on Status; most tests here read the List. */
+/** The Crew tab opens on the Board; most tests here read the Workers list. */
 async function toList() {
-  fireEvent.click(await screen.findByTestId('conductor-mode-view-list'))
+  fireEvent.click(await screen.findByTestId('conductor-mode-view-workers'))
 }
 
 /** A member dispatched by `by` (a sub-conductor's key, or the root). */
@@ -61,17 +62,17 @@ describe('Conductor mode Crew tab', () => {
   })
   afterEach(() => { vi.clearAllMocks(); resetCrewWorkersPoll() })
 
-  it('opens on Status: Overview from the ledger goal, Needs your input, Milestones and Recap', async () => {
+  it('opens on Moves: the goal line from the ledger and the sections by who must act, with no Recap', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    expect(screen.getByTestId('conductor-mode-view-status')).toHaveAttribute('aria-checked', 'true')
-    expect(await screen.findByText('Plan the launch.')).toBeInTheDocument()
-    expect(screen.getByTestId('conductor-mode-needs-you')).toBeInTheDocument()
-    expect(screen.getByTestId('conductor-mode-milestones')).toBeInTheDocument()
-    expect(screen.getByTestId('conductor-mode-recap')).toBeInTheDocument()
-    // Session counts live in List, not Status.
-    expect(screen.getByTestId('conductor-mode-status')).not.toHaveTextContent(/sessions ·/)
-    expect(screen.queryByText(/Timeline/)).toBeNull()
+    expect(screen.getByTestId('conductor-mode-view-moves')).toHaveAttribute('aria-checked', 'true')
+    expect(await screen.findByText('Plan the launch.')).toHaveAttribute('data-testid', 'conductor-mode-goal')
+    expect(await screen.findByTestId('conductor-mode-needs-you')).toBeInTheDocument()
+    expect(screen.getByTestId('board-moves')).toBeInTheDocument()
+    expect(screen.queryByTestId('conductor-mode-recap')).toBeNull()
+    expect(screen.queryByTestId('conductor-mode-milestones')).toBeNull()
+    // Session counts live in Workers, not on the Board.
+    expect(screen.getByTestId('conductor-mode-board')).not.toHaveTextContent(/sessions ·/)
   })
 
   it('List: sub-teams sit under their lead, finished members fold away', async () => {
@@ -87,10 +88,14 @@ describe('Conductor mode Crew tab', () => {
     expect(within(finished).getByText('Old one')).toBeInTheDocument()
   })
 
-  it('List: each row says where its worker runs, and a remote row opens nothing here', async () => {
+  it('List: each row says where its worker runs, and a remote row opens its chat in the crew window', async () => {
+    onTestFinished(() => closeCrewWindow())
     api.crewWorkers.mockResolvedValue({ root: 'root-1', workers: [
       D('local', 'Local one', 'root-1'),
-      { ...D('remote:it_r', 'Remote one', 'root-1'), ledger_item: 'it_r', remote_crew: 'Build box' },
+      { ...D('remote:it_r', 'Remote one', 'root-1'), ledger_item: 'it_r', remote_crew: 'Build box', remote_instance: 'inst-1', remote_slot: 'chat-7' },
+      { ...D('remote:inst-1:chat-9', 'No task one', 'root-1'), remote_crew: 'Build box', remote_instance: 'inst-1', remote_slot: 'chat-9' },
+      { ...D('remote:it_old', 'Old remote', 'root-1'), ledger_item: 'it_old', remote_crew: 'Build box' },
+      { ...W('remote:it_done', 'Done remote', 'closed', 'done'), created_by: 'root-1', dispatched_by: 'root-1', ledger_item: 'it_done', remote_crew: 'Build box', remote_instance: 'inst-1', remote_slot: 'chat-5' },
     ] })
     const store = renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
     await toList()
@@ -98,10 +103,21 @@ describe('Conductor mode Crew tab', () => {
     const remote = rowOf('Remote one')
     expect(within(local).getByTestId('conductor-mode-member-location')).toHaveTextContent('This machine')
     expect(within(remote).getByTestId('conductor-mode-member-location')).toHaveTextContent('Build box')
-    const open = within(remote).getByText('Remote one').closest('button') as HTMLButtonElement
-    expect(open).toBeDisabled()
-    fireEvent.click(open)
+    // One click lands in that chat on its crew; the main pane keeps its own chat.
+    fireEvent.click(within(remote).getByText('Remote one').closest('button') as HTMLButtonElement)
+    expect(currentCrewWindow()).toEqual({ instanceId: 'inst-1', key: 'chat-7' })
     expect(store.getState().chat.activeSlot).not.toBe('remote:it_r')
+    // A chat with no task opens the same way and says it has none.
+    const untied = rowOf('No task one')
+    expect(within(untied).getByTestId('conductor-mode-member-no-task')).toHaveTextContent('No task linked')
+    expect(within(remote).queryByTestId('conductor-mode-member-no-task')).toBeNull()
+    fireEvent.click(within(untied).getByText('No task one').closest('button') as HTMLButtonElement)
+    expect(currentCrewWindow()).toEqual({ instanceId: 'inst-1', key: 'chat-9' })
+    // A finished task whose chat its crew still holds opens that chat from Finished.
+    fireEvent.click(within(screen.getByTestId('conductor-mode-finished')).getByText('Done remote').closest('button') as HTMLButtonElement)
+    expect(currentCrewWindow()).toEqual({ instanceId: 'inst-1', key: 'chat-5' })
+    // A remote row that names no chat on its crew still opens nothing.
+    expect(within(rowOf('Old remote')).getByText('Old remote').closest('button')).toBeDisabled()
     expect(within(local).getByText('Local one').closest('button')).not.toBeDisabled()
   })
 
@@ -338,11 +354,28 @@ describe('Conductor mode Crew tab', () => {
     }
   })
 
-  it('names the two views Status and Workers', async () => {
+  it('names the four positions of the one switch, Moves first and picked', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />, [{ key: 'root-1', title: 'Sample goal', crew_mode_root: true }])
-    expect(await screen.findByTestId('conductor-mode-view-status')).toHaveTextContent(/^Status$/)
-    expect(screen.getByTestId('conductor-mode-view-list')).toHaveTextContent(/^Workers$/)
+    const radios = within(await screen.findByRole('radiogroup', { name: 'Board view' })).getAllByRole('radio')
+    expect(radios.map(r => r.textContent)).toEqual(['Moves', 'Steps', 'Timeline', 'Workers'])
+    // A chip a narrow bar cuts short still names itself in full.
+    expect(radios.map(r => r.getAttribute('title'))).toEqual(['Moves', 'Steps', 'Timeline', 'Workers'])
+    expect(radios.map(r => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+  })
+
+  it('switches the body under the same head: Steps groups by step, Timeline draws its window', async () => {
+    api.crewWorkers.mockResolvedValue(WORKERS)
+    api.crewBoardTimeline.mockResolvedValue({ read_at: '2026-11-25T12:00:00Z', since: '2026-11-25T00:00:00Z', hours: 12, events: {} })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
+    expect(await screen.findByTestId('board-moves')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('conductor-mode-view-steps'))
+    expect(await screen.findByTestId('board-steps')).toBeInTheDocument()
+    expect(screen.getByTestId('conductor-mode-goal')).toHaveTextContent('Plan the launch.')
+    expect(screen.queryByTestId('board-moves')).toBeNull()
+    fireEvent.click(screen.getByTestId('conductor-mode-view-timeline'))
+    expect(await screen.findByTestId('board-timeline')).toHaveAttribute('data-hours', '12')
+    expect(screen.getByTestId('conductor-mode-goal')).toBeInTheDocument()
   })
 
   it('opens on the Workers list when asked before it mounts, and switches to it when asked after', async () => {
@@ -350,15 +383,15 @@ describe('Conductor mode Crew tab', () => {
     requestCrewPanelList('root-1')
     // StrictMode, as the dashboard runs in development: a state initializer runs twice there.
     const { unmount } = renderWith(<StrictMode><ConductorModeCrewPanel root="root-1" viewing="root-1" active /></StrictMode>, [{ key: 'root-1', title: 'Sample goal', crew_mode_root: true }])
-    expect(await screen.findByTestId('conductor-mode-view-list')).toHaveAttribute('aria-checked', 'true')
+    expect(await screen.findByTestId('conductor-mode-view-workers')).toHaveAttribute('aria-checked', 'true')
     unmount()
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />, [{ key: 'root-1', title: 'Sample goal', crew_mode_root: true }])
-    expect(await screen.findByTestId('conductor-mode-view-status')).toHaveAttribute('aria-checked', 'true')
+    expect(await screen.findByTestId('conductor-mode-view-moves')).toHaveAttribute('aria-checked', 'true')
     // Another conductor's request leaves this panel where it is.
     act(() => { requestCrewPanelList('root-2') })
-    expect(screen.getByTestId('conductor-mode-view-status')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('conductor-mode-view-moves')).toHaveAttribute('aria-checked', 'true')
     act(() => { requestCrewPanelList('root-1') })
-    expect(screen.getByTestId('conductor-mode-view-list')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('conductor-mode-view-workers')).toHaveAttribute('aria-checked', 'true')
     // root-2's request waits for root-2's panel; drop it so no later test sees it.
     expect(takeCrewPanelView('root-2')).toBe('list')
   })
@@ -367,9 +400,9 @@ describe('Conductor mode Crew tab', () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     // A worker's Board shows the same crew while the click switches to the conductor.
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="w-work" active />, [{ key: 'root-1', title: 'Sample goal', crew_mode_root: true }])
-    await screen.findByTestId('conductor-mode-view-status')
+    await screen.findByTestId('conductor-mode-view-moves')
     act(() => { requestCrewPanelList('root-1') })
-    expect(screen.getByTestId('conductor-mode-view-status')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('conductor-mode-view-moves')).toHaveAttribute('aria-checked', 'true')
     expect(takeCrewPanelView('root-1')).toBe('list')
   })
 
@@ -444,14 +477,15 @@ describe('Conductor mode Crew tab', () => {
     acceptance_concrete: true, outstanding: false, terminal: false, alive: 'idle', events: [], ...over,
   })
 
-  it('Status: a failed board read says so instead of an empty milestone list', async () => {
+  it('Board: a failed board read says so instead of an empty sprint', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockRejectedValue(new ApiError(500, 'Internal Server Error', ''))
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
     // The panel's own sentence, never the server's text.
     expect(await screen.findByTestId('conductor-mode-milestones-error')).toHaveTextContent('Could not load the milestones. Trying again shortly.')
     expect(screen.queryByText('Internal Server Error')).toBeNull()
-    expect(screen.queryByText('No milestones yet.')).toBeNull()
+    // No section claims "none" on a board it never read.
+    expect(screen.queryByTestId('board-moves')).toBeNull()
   })
 
   it('Status: a board read refused for permission keeps its reason and promises no retry', async () => {
@@ -490,7 +524,7 @@ describe('Conductor mode Crew tab', () => {
     expect(await screen.findByText('Could not load the crew.')).toBeInTheDocument()
   })
 
-  it('Status: the pulse says stuck only when a milestone has no chat left', async () => {
+  it('Board: the pulse says stuck only when a milestone has no chat left', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'a', alive: 'closed' })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
@@ -500,7 +534,7 @@ describe('Conductor mode Crew tab', () => {
     expect(screen.getByTestId('conductor-mode-pulse').className).not.toContain('danger')
   })
 
-  it('Status: the quiet pulse shows even when nobody has reported yet', async () => {
+  it('Board: the quiet pulse shows even when nobody has reported yet', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'n1', status: null, last_report_at: null, stale: true })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
@@ -509,7 +543,7 @@ describe('Conductor mode Crew tab', () => {
     expect(screen.getByTestId('conductor-mode-pulse').className).not.toContain('warn')
   })
 
-  it('Status: a stale milestone whose chat is open reads Quiet with its PR, an idle one names its PR or says no reason', async () => {
+  it('Board: a stale milestone whose chat is open reads Quiet with its PR, an idle one names its PR or says no reason', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [
       ITEM({ item_id: 'q1', title: 'Supplies list', stale: true, pr: 42, summary: 'Holding for CI.' }),
@@ -519,21 +553,26 @@ describe('Conductor mode Crew tab', () => {
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
     const rows = await screen.findAllByTestId('conductor-mode-milestone')
     expect(rows.map(r => r.getAttribute('data-state'))).toEqual(['quiet', 'waiting', 'waiting'])
-    expect(rows[0]).toHaveTextContent('Quiet · nothing is scheduled to wake it· PR #42Holding for CI.')
+    // Each part ends in its separator, so a wrapped line never starts with one.
+    expect(rows[0]).toHaveTextContent('Quiet · nothing is scheduled to wake it ·PR #42Holding for CI.')
     // The worker's words get a line of their own, so a narrow panel never hides them.
     expect(screen.getByTestId('conductor-mode-quiet-said')).toHaveTextContent('Holding for CI.')
     expect(screen.getByTestId('conductor-mode-quiet-said').parentElement?.className).toContain('flex-col')
     // On a narrow panel the reason wraps instead of being cut, and the PR number keeps its width.
     expect(screen.getByTestId('conductor-mode-quiet-reason').className).toMatch(/\bmin-w-0\b.*overflow-wrap:anywhere/)
-    expect(screen.getByText('· PR #42').className).toContain('shrink-0')
+    expect(within(rows[0]).getByText('PR #42').className).toContain('shrink-0')
     expect(rows[1]).toHaveTextContent('Waiting on PR #7')
     expect(rows[2]).toHaveTextContent('Paused, no reason given')
     expect(screen.getByTestId('conductor-mode-pulse')).toHaveTextContent(/quiet/i)
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('Supplies list has gone quiet')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).toHaveTextContent('Quiet or stuck work is under Milestones.')
+    // Quiet is nobody moving it: Stuck, red. A PR it idles on waits on GitHub.
+    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveAttribute('data-empty', 'true')
+    expect(rows[0].closest('[data-section]')).toHaveAttribute('data-section', 'stuck')
+    expect(rows[0].closest('[data-testid="board-story"]')).toHaveAttribute('data-tone', 'danger')
+    expect(rows[1].closest('[data-section]')).toHaveAttribute('data-section', 'github')
+    expect(rows[2].closest('[data-section]')).toHaveAttribute('data-section', 'working')
   })
 
-  it('Status: Board activity keeps a milestone running', async () => {
+  it('Board: Board activity keeps a milestone running', async () => {
     api.crewWorkers.mockResolvedValue({
       ...WORKERS,
       workers: [{ ...W('w-subagents', 'People cards worker', 'idle', 'waiting'), ledger_item: 'q1' }],
@@ -545,11 +584,9 @@ describe('Conductor mode Crew tab', () => {
     const row = await screen.findByTestId('conductor-mode-milestone')
     expect(row).toHaveAttribute('data-state', 'running')
     expect(screen.getByTestId('conductor-mode-pulse')).toHaveTextContent(/moving/i)
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('1 running')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).toHaveTextContent('Nothing needs you right now.')
   })
 
-  it('Status: an idle milestone whose worker loops on CI reads running and names its PR', async () => {
+  it('Board: an idle milestone whose worker loops on CI reads running and names its PR', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [
       ITEM({ item_id: 'l1', title: 'Drinks menu', pr: 7, looping: true, summary: 'Monitor armed, ending turn.' }),
@@ -564,17 +601,21 @@ describe('Conductor mode Crew tab', () => {
     expect(row).not.toHaveTextContent(/\bnow\b/)
   })
 
-  it('Status: a blocked milestone opens its crew member, and shows no "moving" pulse', async () => {
+  it('Board: a blocked milestone opens its story view, its crew member one press away, and shows no "moving" pulse', async () => {
     api.crewWorkers.mockResolvedValue({ ...WORKERS, workers: [{ ...W('w-sup', 'Supplies', 'idle', 'waiting'), ledger_item: 'b1' }] })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'b1', title: 'Supplies list', status: 'blocked' })] })
+    api.crewBoardTimeline.mockResolvedValue({ read_at: '2026-10-30T12:00:00Z', since: '2026-10-30T00:00:00Z', hours: 12, events: {} })
     const store = renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    const open = await screen.findByTestId('conductor-mode-milestone-open')
+    const open = within(await screen.findByTestId('board-story')).getByRole('button', { name: 'Supplies list' })
     expect(screen.queryByTestId('conductor-mode-pulse')).toBeNull()
     fireEvent.click(open)
+    expect(await screen.findByTestId('board-story-view')).toHaveAttribute('data-item', 'b1')
+    expect(store.getState().chat.activeSlot).not.toBe('w-sup')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the chat' }))
     expect(store.getState().chat.activeSlot).toBe('w-sup')
   })
 
-  it('Status: a worker blocked on the conductor says the main chat is answering, and is not counted as needing you', async () => {
+  it('Board: a worker blocked on the conductor says the main chat is answering, and is not counted as needing you', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'b2', title: 'Supplies list', status: 'blocked', summary: 'The file save was declined. Retry next.' })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
@@ -582,36 +623,53 @@ describe('Conductor mode Crew tab', () => {
     expect(row.getAttribute('data-state')).toBe('waiting')
     expect(row).toHaveTextContent('Main chat is answering')
     expect(row).not.toHaveTextContent('The file save was declined.')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).toHaveTextContent('Nothing needs you right now.')
-    expect(screen.getByTestId('conductor-mode-recap')).not.toHaveTextContent(/wait on you|waits on you/)
+    // The Conductor's move, not the person's.
+    expect(row.closest('[data-section]')).toHaveAttribute('data-section', 'conductor')
+    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveAttribute('data-empty', 'true')
   })
 
-  it('Status: a report whose reason names a person needs you, and the Needs your input line points at it', async () => {
+  it('Board: a report whose reason names a person needs you, and Needs you counts it', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'h1', title: 'Supplies list', status: 'blocked', reason: 'needs_human', summary: 'Sign in to the shop. Then retry.', ask: { what: 'Pick one', why: '', options: [], pick: '', pick_why: '', written_at: '2026-10-30T00:06:00Z' } })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    const row = await screen.findByTestId('conductor-mode-milestone')
-    expect(row.getAttribute('data-state')).toBe('needs_you')
+    // Its row sits in Needs you, yellow, and says what it needs in place of the worker's line.
+    const row = await screen.findByTestId('board-story')
+    expect(row).toHaveAttribute('data-move', 'needs_you')
+    expect(row).toHaveAttribute('data-tone', 'warn')
     expect(row).toHaveTextContent('Sign in to the shop.')
-    // The header counts the row, so the number and the line agree.
-    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveTextContent('· 1')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).toHaveTextContent('Supplies list needs you. See Milestones.')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).not.toHaveTextContent('No approval')
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('Supplies list waits on you')
+    // The section counts the row, so the number and the rows agree.
+    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveAttribute('data-count', '1')
+    expect(within(screen.getByTestId('conductor-mode-needs-you')).getByTestId('board-story')).toBe(row)
   })
 
-  it('Status: a worker whose session closed on an open report reads Stuck, not needs you', async () => {
+  it('Board: a worker whose session closed on an open report reads Stuck, not needs you', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 's1', title: 'Supplies list', status: 'progress', alive: 'closed', summary: 'Half the list. More soon.' })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
     const row = await screen.findByTestId('conductor-mode-milestone')
     expect(row.getAttribute('data-state')).toBe('stuck')
     expect(row).toHaveTextContent('Stuck · its chat closed, ask the main chat to restart it')
-    expect(screen.getByTestId('conductor-mode-needs-you-none')).toHaveTextContent('Quiet or stuck work is under Milestones.')
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('Supplies list is stuck')
+    expect(row.closest('[data-section]')).toHaveAttribute('data-section', 'stuck')
+    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveAttribute('data-empty', 'true')
   })
 
-  it('Status: an unstarted milestone says Not started, never a made-up order', async () => {
+  it('Board: a stage done, decided on and kept open with its chat closed, waits for its next seat and is never stuck', async () => {
+    api.crewWorkers.mockResolvedValue(WORKERS)
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'sd1', title: 'Kettle firmware', status: 'done', alive: 'closed', stale: true, decided_at: '2026-10-30T00:05:00Z', summary: 'Stage 1 done: the parts are listed.' })] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
+    const row = await screen.findByTestId('conductor-mode-milestone')
+    expect(row.getAttribute('data-state')).toBe('stage_done')
+    expect(row).toHaveTextContent('Stage done · waits for its next seat')
+    // The worker's own words stay one hover away.
+    expect(screen.getByTestId('conductor-mode-stage-done')).toHaveAttribute('title', 'Stage 1 done: the parts are listed.')
+    // Under the Conductor's move, which seats the next stage; never red, no stuck pulse, Stuck empty.
+    expect(row.closest('[data-section]')).toHaveAttribute('data-section', 'conductor')
+    expect(row.closest('[data-testid="board-story"]')).not.toHaveAttribute('data-tone')
+    expect(screen.getByTestId('board-section-stuck')).toHaveAttribute('data-empty', 'true')
+    expect(screen.queryByTestId('conductor-mode-pulse')).toBeNull()
+  })
+
+  it('Board: an unstarted milestone says Not started, never a made-up order', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'r1', title: 'Menu', alive: 'running' }), ITEM({ item_id: 'n1', title: 'Decor', status: null, last_report_at: null, created_at: '2026-10-30T00:01:00Z' })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
@@ -621,7 +679,7 @@ describe('Conductor mode Crew tab', () => {
     expect(next).not.toHaveTextContent('Starts after')
   })
 
-  it('Status: an idle worker whose last report was progress reads Waiting, with no spinner or "moving" pulse', async () => {
+  it('Board: an idle worker whose last report was progress reads Waiting, with no spinner or "moving" pulse', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'p1', title: 'Menu', summary: 'Drafted the menu. More soon.' })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
@@ -631,10 +689,9 @@ describe('Conductor mode Crew tab', () => {
     expect(row).toHaveTextContent('Drafted the menu.')
     expect(row).not.toHaveTextContent('now')
     expect(screen.queryByTestId('conductor-mode-pulse')).toBeNull()
-    expect(screen.getByTestId('conductor-mode-recap')).not.toHaveTextContent(/running/)
   })
 
-  it('Status: a milestone turns running on the same slot push the List re-reads on, not on the next poll', async () => {
+  it('Board: a milestone turns running on the same slot push the List re-reads on, not on the next poll', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'p1', title: 'Menu' })] })
     // A root of its own: the coalesced re-read is keyed by root across the file,
@@ -650,11 +707,53 @@ describe('Conductor mode Crew tab', () => {
     await waitFor(() => expect(screen.getByTestId('conductor-mode-milestone').getAttribute('data-state')).toBe('running'), { timeout: CREW_WORKERS_PUSH_COALESCE_MS + 2000 })
   })
 
-  it('Status: a finished crew shows no pulse', async () => {
+  it('Board: a story\'s sub-tasks are one count on its facts line, never rows of their own', async () => {
+    api.crewWorkers.mockResolvedValue(WORKERS)
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [
+      ITEM({ item_id: 'it_0000000a', title: 'Menu', plan: { level: 'story' } }),
+      ITEM({ item_id: 'it_0000000b', title: 'Tea list', status: null, last_report_at: null, plan: { level: 'task', parent: 'it_0000000a', step: 'merged' } }),
+      ITEM({ item_id: 'it_0000000c', title: 'Prices', status: 'progress', summary: 'Half priced.', plan: { level: 'task', parent: 'it_0000000a', step: 'build' } }),
+    ] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
+    const [menu, ...rest] = await screen.findAllByTestId('board-story')
+    expect(rest).toHaveLength(0)
+    expect(within(menu).getByTestId('board-fact-subtasks')).toHaveTextContent('Sub-tasks merged: 1 of 2')
+    expect(screen.queryByText('Tea list')).toBeNull()
+  })
+
+  it('Board: a story reported done but not accepted is the Conductor\'s move, aged from its report', async () => {
+    // Only Date is faked: the age reads the pinned clock, and the query timers stay real.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => vi.useRealTimers())
+    vi.setSystemTime(Date.parse('2026-11-01T12:00:00Z'))
+    api.crewWorkers.mockResolvedValue(WORKERS)
+    const reported = '2026-11-01T11:55:00.000Z'
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'd2', title: 'Menu', status: 'done', summary: 'Menu drafted. All of it.', pr: 7, created_at: '2026-10-30T00:00:00Z', last_report_at: reported })] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
+    const row = await screen.findByTestId('board-story')
+    expect(row.closest('[data-section]')).toHaveAttribute('data-section', 'conductor')
+    expect(within(row).getByTestId('conductor-mode-milestone')).toHaveTextContent(/^Done ·Menu drafted\. ·PR #7$/)
+    // Five minutes: under the 10-minute rule, so not red yet.
+    expect(within(row).getByTestId('board-row-age')).toHaveTextContent('5m')
+    expect(row).not.toHaveAttribute('data-tone')
+  })
+
+  it('Board: a Conductor with no ledger yet keeps every section as one quiet line', async () => {
+    api.crewWorkers.mockResolvedValue(WORKERS)
+    api.crewBoard.mockRejectedValue(new ApiError(404, 'no ledger', ''))
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
+    const moves = await screen.findByTestId('board-moves')
+    expect([...moves.querySelectorAll('[data-section]')].map(s => [s.getAttribute('data-section'), s.getAttribute('data-empty')])).toEqual([
+      ['needs_you', 'true'], ['stuck', 'true'], ['conductor', 'true'], ['github', 'true'], ['working', 'true'], ['up_next', 'true'],
+    ])
+    expect(screen.queryByText('no ledger')).toBeNull()
+  })
+
+  it('Board: a finished crew shows no pulse', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'b', state: 'accepted', terminal: true })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    await screen.findAllByTestId('conductor-mode-milestone')
+    await screen.findByTestId('board-moves')
     expect(screen.queryByTestId('conductor-mode-pulse')).toBeNull()
   })
 
@@ -666,23 +765,22 @@ describe('Conductor mode Crew tab', () => {
     const row = await screen.findByTestId('conductor-mode-main-question')
     expect(row).toHaveTextContent('Which tea?')
     expect(screen.queryByText('Oolong')).toBeNull()
-    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveTextContent('· 1')
+    expect(screen.getByTestId('conductor-mode-needs-you')).toHaveAttribute('data-count', '1')
     fireEvent.click(screen.getByTestId('conductor-mode-answer-in-chat'))
     expect(store.getState().chat.activeSlot).toBe('root-1')
   })
 
-  it('Milestones: the done fold reads "N done" alone, folded or open, never a list of titles', async () => {
+  it('Board: landed work is a count in Steps, never a list of titles', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'd1', title: 'Drinks menu', state: 'accepted', terminal: true })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    const fold = await screen.findByTestId('conductor-mode-milestones-done')
-    const summary = fold.querySelector('summary') as HTMLElement
-    expect(summary).toHaveTextContent(/^1 done$/)
-    act(() => { (fold as HTMLDetailsElement).open = true; fireEvent(fold, new Event('toggle')) })
-    expect(summary).toHaveTextContent(/^1 done$/)
+    fireEvent.click(await screen.findByTestId('conductor-mode-view-steps'))
+    expect(await screen.findByTestId('board-landed-merged')).toHaveTextContent(/^Merged1$/)
+    expect(screen.queryByText('Drinks menu')).toBeNull()
   })
 
-  it('Milestones: dropped milestones fold into one "N dropped" row below the open ones', async () => {
+  // Skipped: the fork's Board replaced the Status view's Milestones list, which drew the dropped fold.
+  it.skip('Milestones: dropped milestones fold into one "N dropped" row below the open ones', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [
       ITEM({ item_id: 'x1', title: 'Old plan A', state: 'abandoned', terminal: true }),
@@ -705,7 +803,8 @@ describe('Conductor mode Crew tab', () => {
     expect(within(screen.getByTestId('conductor-mode-milestones')).getByRole('heading').textContent).toBe('Milestones · 0 of 4')
   })
 
-  it('Milestones: the dropped fold opens on its own, and drops its top rule when only the done fold sits above it', async () => {
+  // Skipped: the fork's Board replaced the Status view's Milestones list, which drew the dropped fold.
+  it.skip('Milestones: the dropped fold opens on its own, and drops its top rule when only the done fold sits above it', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [
       ITEM({ item_id: 'd1', title: 'Drinks menu', state: 'accepted', terminal: true }),
@@ -722,20 +821,17 @@ describe('Conductor mode Crew tab', () => {
     expect(done.open).toBe(false)
   })
 
-  it('Status: a failed summary read and a failed crew read say so', async () => {
+  it('Board: a failed crew read says so', async () => {
     api.crewWorkers.mockRejectedValue(new ApiError(500, 'boom', ''))
-    api.sessionSummary.mockRejectedValue(new ApiError(500, 'summary down', ''))
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
-    expect(await screen.findByText('summary down')).toBeInTheDocument()
     expect(await screen.findByText('Could not load the crew.')).toBeInTheDocument()
   })
 
-  it('Status: a worker question waiting on the main chat does not ask the person', async () => {
+  it('Board: a worker question waiting on the main chat does not ask the person', async () => {
     api.crewWorkers.mockResolvedValue(WORKERS)
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ item_id: 'q', title: 'Menu', status: 'question', outstanding: true })] })
     renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active />)
     const row = await screen.findByTestId('conductor-mode-milestone')
     expect(row).toHaveTextContent('Main chat is answering')
-    expect(screen.getByTestId('conductor-mode-recap')).not.toHaveTextContent(/on you/)
   })
 })
