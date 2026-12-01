@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kiro_crew.agent_discovery import served_provider_label
-from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS, ACP_BACKEND_KIRO
+from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS, ACP_BACKEND_KIRO
 from kiro_crew.agent_sdk.drivers.acp import (
     crew_loads_spec_steering,
     inherits_default_resources,
@@ -65,7 +65,12 @@ def _crew_load_keeps_agents_md(project: str, session_key: str) -> bool:
 
 
 def _loaded_names(
-    project: str, label: str | None, session_key: str, *, crew_load_sent: bool
+    project: str,
+    label: str | None,
+    session_key: str,
+    *,
+    crew_load_sent: bool,
+    loads_memory: bool = False,
 ) -> list[str]:
     """The instruction files, relative to *project*, that the harness behind *label* loads.
 
@@ -73,8 +78,9 @@ def _loaded_names(
     kiro-cli only while *project* inherits its default resources
     (``inherits_default_resources``); a harness Crew's steering load serves
     (``crew_loads_spec_steering``) only when this turn's prompt carried that load
-    (*crew_load_sent*) and the load keeps the file for this chat. Claude Code alone
-    reads its memory files. Any other harness gets no file. Blocking.
+    (*crew_load_sent*) and the load keeps the file for this chat. A session whose
+    harness loads the project's own memory files (*loads_memory*, the provider's
+    ``loads_project_memory``) reads those too. Any other harness gets no file. Blocking.
     """
     names: list[str] = []
     if _is_harness(label, frozenset({ACP_BACKEND_KAS})) or reads_project_agents_md(label):
@@ -85,7 +91,7 @@ def _loaded_names(
     elif crew_load_sent and crew_loads_spec_steering(label):
         if _crew_load_keeps_agents_md(project, session_key):
             names.append("AGENTS.md")
-    if _is_harness(label, frozenset({ACP_BACKEND_CLAUDE})):
+    if loads_memory:
         names.extend(_CLAUDE_MEMORY_FILES)
     return names
 
@@ -138,7 +144,13 @@ def _instruction_files(project: str, names: list[str]) -> list[tuple[str, int]]:
 
 
 def _files_behind(
-    project: str, label: str | None, session_key: str, over: float, *, crew_load_sent: bool
+    project: str,
+    label: str | None,
+    session_key: str,
+    over: float,
+    *,
+    crew_load_sent: bool,
+    loads_memory: bool = False,
 ) -> list[tuple[str, int]]:
     """The instruction files this chat's harness loads from *project*, when together
     they can hold the *over* tokens its first reading sits above the threshold, at the
@@ -150,7 +162,9 @@ def _files_behind(
     """
     from kiro_crew.crew_log.projection import CHARS_PER_TOKEN
 
-    names = _loaded_names(project, label, session_key, crew_load_sent=crew_load_sent)
+    names = _loaded_names(
+        project, label, session_key, crew_load_sent=crew_load_sent, loads_memory=loads_memory
+    )
     files = _instruction_files(project, names)
     if sum(size for _name, size in files) < over * CHARS_PER_TOKEN:
         return []
@@ -232,6 +246,7 @@ async def _notice_base_load(turn: "_ChatTurn") -> None:
                 used - pct * window / 100,
                 # The ``[Steering resources]`` block Crew's steering load writes.
                 crew_load_sent="steering" in (turn.slot_ctx_blocks or {}),
+                loads_memory=getattr(turn.client, "loads_project_memory", False) is True,
             ),
             _SPEC_NOTICE_TIMEOUT_SECS,
         )
