@@ -162,12 +162,13 @@ renames its members there. `acp/session_handle.py` keeps only the compatibility 
 class (`acp/session_handle_class.py`) under that owner's header.
 
 `acp/types.py` keeps the protocol constants, the stop-reason reading, the JSON-RPC
-frames and `AcpPromptStats`; the types below it live in owner modules it re-exports at
+frames, `AcpPromptStats`, `RefusalInfo` and `rejection_reason_meta`; the types below it live in owner modules it re-exports at
 its foot, so `kiro_crew.acp.types` stays the import path for every name they define. It
 re-exports them as plain imports, not through `kiro_crew._facade_mirror`: no test patches
 a name through `kiro_crew.acp.types`, and a mirror facade must have one that does. No
 owner imports it at run time. `TurnUsage` keeps `kiro_crew.acp.types` as its
-`__module__`, which the usage facade's test reads.
+`__module__`, which the usage facade's test reads, and so does `AcpEvent`, so
+`typing.get_type_hints` resolves its string annotations there.
 
 | Types owner | Owns |
 |---|---|
