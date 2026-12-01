@@ -137,6 +137,22 @@ jobs:
         if: always()
         working-directory: website
         run: npm run lint
+      - name: Generate the search index
+        if: always()
+        working-directory: website
+        run: |
+          npm run gen:ui
+          git -C .. status --short
+          git -C .. diff --stat
+      - name: Keep the generated index
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-index
+          path: |
+            src/kiro_crew/docs/ui-index.generated.json
+            website/src/uiLocations/guidePlans.gen.ts
+          retention-days: 3
 
   bundle:
     name: Bundle size gate
