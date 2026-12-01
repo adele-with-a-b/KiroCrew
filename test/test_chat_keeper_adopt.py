@@ -410,7 +410,8 @@ async def test_a_kept_turn_that_does_not_come_back_gets_its_interrupted_row(monk
 
     monkeypatch.setattr(chat_keeper_adopt, "_adopt_one", _not_attached)
     monkeypatch.setattr(client_keeper, "_end_unadopted", _end)
-    state = SimpleNamespace(_slots={"chat-1": slot})
+    slots = {"chat-1": slot}
+    state = SimpleNamespace(_slots=slots, get_slot=slots.get)
     cfg = SimpleNamespace(agent=SimpleNamespace(chat_keeper=True, agent_started_turns=True))
     assert await chat_keeper_adopt.adopt_kept_chats(state, cfg, [_record()]) == 0
     assert len(_errors(slot)) == 1, "the turn did not come back: it was interrupted"
@@ -418,6 +419,49 @@ async def test_a_kept_turn_that_does_not_come_back_gets_its_interrupted_row(monk
         "the eager adopt did not attach"
     ], "ended, so the first message cannot adopt it and read the old turn as its own"
     assert not chat_keeper_adopt.kept_by_a_keeper(slot), "a slot built later owes its row"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not chat_keeper.supported(), reason="the chat keeper is POSIX only")
+async def test_a_kept_chat_closed_before_the_pass_reaches_it_is_ended_as_closed(
+    monkeypatch, caplog
+) -> None:
+    from kiro_crew.dashboard import chat_keeper_adopt, restart_receipt
+    from kiro_crew.dashboard.state import _ChatSlot
+
+    slots = {"chat-1": _ChatSlot("chat-1")}
+    state = SimpleNamespace(
+        _slots=slots, get_slot=slots.get, sessions=SimpleNamespace(get_provider=lambda key: None)
+    )
+    adopt_one = chat_keeper_adopt._adopt_one
+
+    async def _closed_first(*args: Any) -> bool:
+        # The chat is closed after the pass's snapshot, before the pass reaches it.
+        del slots["chat-1"]
+        return await adopt_one(*args)
+
+    ended: list[str] = []
+
+    async def _end(record: Any, why: str, **_: Any) -> None:
+        ended.append(why)
+
+    monkeypatch.setattr(chat_keeper_adopt, "_adopt_one", _closed_first)
+    monkeypatch.setattr(client_keeper, "_end_unadopted", _end)
+    monkeypatch.setattr(restart_receipt, "_RECEIPT", None)
+    restart_receipt.begin()
+    cfg = SimpleNamespace(agent=SimpleNamespace(chat_keeper=True, agent_started_turns=True))
+    assert await chat_keeper_adopt.adopt_kept_chats(state, cfg, [_record()]) == 0
+    assert ended == ["its chat was closed during the restart"], "still ended, and says why"
+    record = restart_receipt.build(state)
+    assert record is not None
+    assert [row["why"] for row in record["ended"]] == ["its chat was closed during the restart"]
+    # Both starts stood down on the closed slot, and the pass's warning names it.
+    gone = "Eager spawn: slot chat-1 is gone; not started"
+    warned = [r.getMessage() for r in caplog.records if r.name == chat_keeper_adopt.logger.name]
+    assert warned == [
+        "chat keeper abc123def456: the eager adopt of dashboard:chat-1 did not attach "
+        f"({gone}; {gone})"
+    ]
 
 
 #: The two chats the restore rebuilds, as ``kept_by_a_keeper`` reads a slot.

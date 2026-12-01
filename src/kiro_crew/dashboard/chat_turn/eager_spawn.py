@@ -644,7 +644,10 @@ async def _eager_spawn(
         if sessions is None:
             return
         if state.get_slot(slot.key) is not slot:
-            return  # slot deleted or replaced while debouncing
+            # Deleted or replaced while debouncing. Said at INFO so the restart's
+            # adopt pass, which keeps these lines, can name why its start stood down.
+            logger.info("Eager spawn: slot %s is gone; not started", slot.key)
+            return
         if slot.running:
             return  # a real turn owns session creation (and the pending reset)
         if app_agent_binding_applies(slot):
