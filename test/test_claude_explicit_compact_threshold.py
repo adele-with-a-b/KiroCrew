@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import time
+import types
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -29,6 +31,7 @@ import pytest
 from kiro_crew.acp_backends import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS, ACP_BACKEND_KIRO
 from kiro_crew.config import KiroCrewConfig
 from kiro_crew.config.loader import KiroCrewAgentConfig
+from kiro_crew.providers import acp_turns
 from kiro_crew.session import SessionManager
 from kiro_crew.session_compaction import explicit_threshold_compacts
 from kiro_crew.testing.wait import finished
@@ -247,6 +250,147 @@ class TestAgentStartedTurnStandsDown:
             claude.agent_turn = False
             assert await mgr.compact_if_needed(KEY) == "ok"
             provider.compact.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_turn_seen_where_the_prompt_is_written_stands_down(self, cfg) -> None:
+        """The probe reads no turn at the stand-down and a pending one where
+        ``compact()`` is about to write the prompt, after its readiness wait: nothing
+        is sent and the compaction is deferred as at the stand-down."""
+        claude = _Claude(21.0)
+        async with _managed(cfg, claude) as mgr:
+            provider = await _live(mgr, claude)
+            mgr.set_autocompact_pct(KEY, 20.0)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+            reads = iter([False, True])
+            provider.agent_turn_pending = lambda: next(reads)
+            sent: list[str] = []
+
+            async def _stream_events(message: str):
+                sent.append(message)
+                return
+                yield
+
+            # The provider's own compact(), over a client that records what it sends.
+            provider._client = SimpleNamespace(stream_events=_stream_events)
+            provider.essential_delivery = SimpleNamespace(invalidate=lambda: None)
+            provider.compact = types.MethodType(acp_turns.compact, provider)
+
+            assert await mgr.compact_if_needed(KEY) == "busy"
+
+            assert sent == [], "no /compact written into the agent's turn"
+            assert next(reads, "both read") == "both read"
+            callback.assert_not_awaited()
+            assert KEY not in mgr._compact_cooldown_until
+
+            reads = iter([False, False])
+            assert await mgr.compact_if_needed(KEY) == "ok"
+            assert sent == ["/compact"]
+
+
+class TestTheTurnEndRetries:
+    @pytest.mark.asyncio
+    async def test_a_deferred_compaction_is_retried_at_the_next_turn_end(
+        self, cfg, monkeypatch
+    ) -> None:
+        """The road a person meets: the check each turn's end runs defers while a turn
+        Claude Code started waits unread, and the next turn's end compacts."""
+        claude = _Claude(21.0)
+        claude.agent_turn = True
+        async with _managed(cfg, claude) as mgr:
+            provider = await _live(mgr, claude)
+            mgr.set_autocompact_pct(KEY, 20.0)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+            outcomes: list[str] = []
+            compact_session = mgr._compact_session
+
+            async def _recorded(key: str, pct: float) -> str:
+                outcomes.append(await compact_session(key, pct))
+                return outcomes[-1]
+
+            monkeypatch.setattr(mgr, "_compact_session", _recorded)
+
+            mgr.check_context_usage(KEY, provider)
+            await _drain_background(mgr)
+            assert outcomes == ["busy"]
+            provider.compact.assert_not_awaited()
+            callback.assert_not_awaited()
+            assert KEY not in mgr._compact_cooldown_until
+
+            claude.agent_turn = False
+            mgr.check_context_usage(KEY, provider)
+            await _drain_background(mgr)
+            assert outcomes == ["busy", "ok"]
+            provider.compact.assert_awaited_once()
+            assert callback.await_args.kwargs["success"] is True
+
+
+class TestPermitHeldPastTheBudget:
+    @staticmethod
+    def _tight_budget(mgr: SessionManager) -> None:
+        # The budget is the input these tests drive to expiry, so it stays tight.
+        # Nothing races it: the permit or the compact stays held until the verdict.
+        mgr._compaction._deps = dataclasses.replace(
+            mgr._compaction._deps, compact_wait_timeout_secs=lambda: 0.05
+        )
+
+    @pytest.mark.asyncio
+    async def test_nothing_sent_before_the_budget_is_a_deferral(self, cfg) -> None:
+        """A turn holds the permit past the budget and no ``/compact`` went out: the
+        compaction is deferred, with no cooldown and no failure notice."""
+        claude = _Claude(21.0)
+        async with _managed(cfg, claude) as mgr:
+            provider = await _live(mgr, claude)
+            session = mgr._sessions[KEY]
+            mgr.set_autocompact_pct(KEY, 20.0)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+            self._tight_budget(mgr)
+            await finished(session.semaphore.acquire(), "the agent's turn taking the permit")
+            try:
+                outcome = await finished(
+                    mgr.compact_if_needed(KEY), "the compaction giving up on that turn"
+                )
+            finally:
+                session.semaphore.release()
+
+            assert outcome == "busy"
+            provider.compact.assert_not_awaited()
+            callback.assert_not_awaited()
+            assert KEY not in mgr._compact_cooldown_until
+            assert mgr._sessions.get(KEY) is session, "not recycled"
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_after_the_send_still_reads_failed(self, cfg) -> None:
+        """Once ``/compact`` is on its way, running out the budget is a failure as
+        before: cooldown, failure notice, re-injection armed, session kept."""
+        claude = _Claude(21.0)
+        async with _managed(cfg, claude) as mgr:
+            provider = await _live(mgr, claude)
+            session = mgr._sessions[KEY]
+            mgr.set_autocompact_pct(KEY, 20.0)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+            self._tight_budget(mgr)
+            never = asyncio.Event()
+
+            async def _stuck(*_args, **_kwargs) -> None:
+                # Ended by the compaction's own budget, which cancels it.
+                await never.wait()
+
+            provider.compact = AsyncMock(side_effect=_stuck)
+
+            outcome = await finished(mgr.compact_if_needed(KEY), "the compaction timing out")
+
+            assert outcome == "failed"
+            provider.compact.assert_awaited_once()
+            callback.assert_awaited_once()
+            assert callback.await_args.kwargs["success"] is False
+            assert mgr._compact_cooldown_until[KEY] > time.monotonic()
+            assert session.needs_context_reinjection is True
+            assert mgr._sessions.get(KEY) is session, "not recycled"
+            assert not session.semaphore.locked()
 
 
 class TestIdleTriggerLeavesItAlone:

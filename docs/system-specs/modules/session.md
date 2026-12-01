@@ -2259,9 +2259,18 @@ against sweep completeness, and are torn down at `close_all`.
     holds no permit until the dashboard's run of it claims the session, and a
     prompt sent then would be folded into it and read its frames as its own. The
     compaction answers `busy` with no cooldown and no callback, and that turn's
-    own end runs the check again. While that compaction runs the key is in `compacting`, so a
+    own end runs the check again. `provider.compact(stand_down_for_agent_turn=True)`
+    reads it again after its readiness wait, right before it writes the prompt,
+    and sends nothing then either (`AgentTurnPending`, the same `busy`); only this
+    arm passes the flag, so every other caller of `compact()` sends as before. A
+    turn whose first frame Claude Code has written but the client has not parsed
+    when the prompt goes out is still not seen. A turn that holds the permit past
+    `compact_wait_timeout_secs` before anything was sent is a deferral the same
+    way: `busy`, no cooldown and no callback, so the next turn's end tries again.
+    While that compaction runs the key is in `compacting`, so a
     reading taken meanwhile, including one after a summarization KAS ran itself,
-    is answered `in_progress`. A failed claude `/compact` on this road arms the
+    is answered `in_progress`. A failed claude `/compact` on this road (it raised,
+    or the budget ran out after it was sent) arms the
     failure cooldown and reports `success=False`; it is not recycled. A `/compact` that fails on this path (KAS refuses
     the verb while its own summarization runs) is not recycled: the failure
     cooldown is armed and the callback reports `success=False`, because KAS's

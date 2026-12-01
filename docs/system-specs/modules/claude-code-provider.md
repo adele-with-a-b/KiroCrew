@@ -1730,7 +1730,10 @@ Code runs as its own compaction
 (`session_compaction.explicit_threshold_compacts`; session.md, "Context
 compaction"). Only the end of a turn does this: the idle trigger
 (`session.idle_compaction`) never compacts a claude chat, with or without a
-threshold of its own. The number is a percent of the window the meter divides by,
+threshold of its own. A turn Claude Code started on its own that waits unread, or a
+turn that keeps the session past the compaction budget before `/compact` is sent,
+defers that compaction to the next turn's end, with no cooldown and no failure
+notice. The number is a percent of the window the meter divides by,
 above: for a Conductor chat on a direct client, the window Crew started it with; on
 the shared runtime, which gives the meter no launch window, the window Claude Code
 reports, not `session.conductor_context_window`. That compaction keeps the
