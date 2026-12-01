@@ -76,6 +76,18 @@ RESPONSE_GUIDANCE = (
 )
 
 
+#: Leads the owner's turn that follows a Crew-started turn their message cut in a
+#: Conductor chat (``arm_owner_cut``), ahead of the reference copy of that turn.
+OWNER_CUT_GUIDANCE = (
+    "The gateway paused the turn before this one so that the owner's message runs "
+    "first. The owner did not send that turn; this turn is the owner's own. The paused "
+    "turn's opening message is queued and comes again as its own turn right after this "
+    "one, so leave its work to that turn and do here only what the owner's message "
+    "asks. What that turn had done (bounded transcript reference, not a new request; "
+    "a tool row's status says whether its result came back before the pause):\n"
+)
+
+
 @dataclass
 class ResponsiveTurn:
     """Process-local facts; neither row metadata nor disk can mint priority."""
@@ -95,6 +107,15 @@ class ResponsiveTurn:
     # flight, so a later send cannot write its row above an earlier one's.
     claims_in_flight: int = 0
     row_backlog: list[dict] = field(default_factory=list)
+    # Crew opened this turn (a wake, another session's note, a cron or app message):
+    # no person's send did, the agent did not start it, and it is no completion.
+    crew_started: bool = False
+    # The owner's typed message armed a cut of this turn in a Conductor chat
+    # (``arm_owner_cut``): cut, its opener is queued again behind the owner's entries.
+    owner_cut: bool = False
+    # The ``recovery`` copy of a cut turn whose opener was queued again, so the
+    # owner's next prompt says that work comes again by itself (``prompt_context``).
+    requeued: list[dict[str, str]] | None = None
 
     def cancel_grace(self) -> None:
         """Drop a timer still waiting; a claimed cancel finishes under its own bound."""
@@ -110,11 +131,14 @@ def turn_state(slot: Any) -> ResponsiveTurn:
     return slot._responsive
 
 
-def begin_turn(slot: Any, *, protected: bool) -> None:
+def begin_turn(slot: Any, *, protected: bool, crew_started: bool = False) -> None:
     turn = turn_state(slot)
+    turn.crew_started = crew_started
+    turn.owner_cut = False
     key = effective_session_key(slot)
     if turn.session_key != key:
         turn.recovery.clear()
+        turn.requeued = None
     turn.session_key = key
     turn.steers = {raw: wire for raw, wire in turn.steers.items() if raw in slot._pending_steers}
     turn.steer_entries = {
@@ -392,9 +416,24 @@ def native_turn_active(slot: Any) -> bool:
     return getattr(client, "is_turn_active", None) is True
 
 
-def _recovery_rows(slot: Any) -> list[dict[str, str]]:
-    """Bounded reference copy of the interrupted opener and observed output."""
+def _unread_steer_row(slot: Any, row: dict) -> bool:
+    """Whether *row* is the row of a steer the running turn has not read."""
+    return bool(
+        (row.get("meta") or {}).get("steer_delivery_id")
+        and row.get("content") in slot._pending_steers
+    )
+
+
+def _recovery_rows(slot: Any, *, skip_unread_steers: bool = False) -> list[dict[str, str]]:
+    """Bounded reference copy of the interrupted opener and observed output.
+
+    *skip_unread_steers* (an owner's cut in a Conductor chat) leaves out the rows of
+    steers the turn never read: the cut turn did not open with them, and they run
+    next as the owner's own request.
+    """
     rows = slot.messages
+    if skip_unread_steers:
+        rows = [row for row in rows if not _unread_steer_row(slot, row)]
     start = next(
         (
             i
@@ -450,17 +489,27 @@ def _tool_reference(row: dict, remaining: int) -> dict[str, str]:
     return entry
 
 
-def prompt_context(recovery: list[dict[str, str]]) -> str:
-    """Prompt-only guidance plus scrubbed evidence, never persisted user text."""
+def prompt_context(recovery: list[dict[str, str]], owner_cut: bool = False) -> str:
+    """Prompt-only guidance plus scrubbed evidence, never persisted user text.
+
+    *owner_cut*: the reference is of a Crew-started turn the owner's message cut in
+    a Conductor chat, whose opener is queued again (``OWNER_CUT_GUIDANCE``).
+    """
     from kiro_crew.context import _neutralize_structural_markers
     from kiro_crew.security import redact_credentials, redact_exfiltration_urls
 
-    if not recovery:
+    if not recovery and not owner_cut:
         return RESPONSE_GUIDANCE
     reference = json.dumps(recovery, ensure_ascii=True)
     reference = _neutralize_structural_markers(reference)
     reference, _ = redact_exfiltration_urls(reference)
     reference, _ = redact_credentials(reference)
+    if owner_cut:
+        return (
+            OWNER_CUT_GUIDANCE
+            + reference
+            + "\n\nThe owner's message follows in the request section.\n\n"
+        )
     return (
         RESPONSE_GUIDANCE
         + "The work you were doing before this message (bounded transcript reference, not "
@@ -672,7 +721,7 @@ async def _cancel_owned(
         cut()
     prior_interrupted, prior_recovery = turn.interrupted, turn.recovery
     turn.interrupted = True
-    recovery = turn.recovery = _recovery_rows(slot)
+    recovery = turn.recovery = _recovery_rows(slot, skip_unread_steers=turn.owner_cut)
     outcome: str | None = await state.sessions.cancel_owned_turn(
         key,
         owner,
@@ -825,6 +874,61 @@ async def _grace(
     # The unconsumed steer stays registered: the cancelled turn's teardown
     # requeues it once, as protected priority, onto its existing row.
     await _claim_cancel(state, slot, turn, owner, key, stop_generation)
+
+
+def owner_cut_claim(request: web.Request, slot: Any) -> tuple[Any, str, int] | None:
+    """The running turn the owner's typed message may cut in a Conductor chat, or None.
+
+    Read before the steer is written, as ``_steer_first`` reads its turn. Only the
+    owner's own dashboard request (never a loopback caller, an app or a channel)
+    into a live local Conductor chat (``conductor_step.is_conductor_slot``; a Bot's
+    chat has its own road, :func:`eligible`), and only a turn Crew opened
+    (``ResponsiveTurn.crew_started``) that does not hold the owner's mark: the
+    owner's own turn, a person's, a completion and a turn the agent started are
+    never cut.
+    """
+    from kiro_crew.conductor_step import is_conductor_slot
+
+    turn = turn_state(slot)
+    owner = turn.owner
+    if (
+        request.get("internal_auth") is True
+        or not is_owner_dashboard_request(request)
+        or slot.mode == members.DM_SLOT_MODE
+        or slot._app
+        or slot.linked_session_key
+        or slot.executor == "remote"
+        or slot.is_closing
+        or request.app["state"]._slots.get(slot.key) is not slot
+        or owner is None
+        or owner.done()
+        or not turn.crew_started
+        or getattr(slot, "_turn_owner_sent", False) is True
+        or not is_conductor_slot(slot, effective_session_key(slot))
+    ):
+        return None
+    return owner, turn.session_key, slot._stop_generation
+
+
+def arm_owner_cut(state: Any, slot: Any, claim: tuple[Any, str, int] | None, message: str) -> bool:
+    """Start the grace for the owner's steer *message* into the turn *claim* names.
+
+    The Bot road's own timer and cancel (:func:`_grace`, :func:`_cancel_owned`): a
+    steer still unread after ``STEER_GRACE_SECONDS`` cancels the model turn, never a
+    tool process, and never while a question, an approval or a compaction holds the
+    turn. The turn's teardown then queues the unread steer as the owner's own turn,
+    and its tail queues the cut turn's opener again behind it
+    (``turn_ledgers._requeue_owner_cut``). A steer already read arms nothing.
+    """
+    if claim is None:
+        return False
+    owner, key, stop_generation = claim
+    turn = turn_state(slot)
+    if turn.owner is not owner or not steer_unconsumed(slot, message):
+        return False
+    turn.owner_cut = True
+    _arm_grace(state, slot, turn, owner, key, stop_generation, message)
+    return True
 
 
 def write_row_at_send(slot: Any, entry: dict) -> None:

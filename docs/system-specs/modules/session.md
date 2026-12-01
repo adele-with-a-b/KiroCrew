@@ -5070,6 +5070,60 @@ to the queue. Cancellation can leave an original shell or external side effect
 running: there is no automatic replay, rollback, operation transfer or completion
 claim. Background worker results retain their existing delivery ownership.
 
+### The owner's message cuts a Crew-started turn in a Conductor chat
+
+A Conductor chat takes the owner's typed message the way a Bot chat does, on the
+same grace and the same cancel. The owner types while a turn Crew opened runs there
+(a patrol wake, a work-ledger wake, another session's note, a cron or app message):
+the message is steered in as before, between the owner's frames and without the
+owner's rights ([instances](instances.md), the owner's steer). A steer the turn
+reads within `STEER_GRACE_SECONDS` cuts nothing. One still unread then cancels the
+model turn (`responsive_chat._grace` -> `_cancel_owned` ->
+`sessions.cancel_owned_turn`, exact owner, never a tool process), and the turn's
+teardown queues it at the front as the owner's own turn
+(`_requeue_unconsumed_steers`), which holds the owner's mark.
+
+**Who may cut, decided in one place** (`responsive_chat.owner_cut_claim`, read by
+`api_chat`'s composer steer branch before the steer is written, and armed by
+`arm_owner_cut` only after the steer reports steered): the owner's own dashboard
+request (`is_owner_dashboard_request`, never a loopback caller, an app or a card),
+into a live local chat that the one Conductor rule names
+(`conductor_step.is_conductor_slot`), not a Bot's DM (its own road above), not an
+app-owned, linked, remote, closing or replaced slot. **What may be cut**: a turn
+Crew opened (`ResponsiveTurn.crew_started`, set at the turn's entry from its own
+call: no person's send from the dashboard or a channel, not started by the agent
+itself, not a sub-agent completion) that does not hold the owner's mark. The
+owner's own turn is never cut, also after another sender's steer joined it and
+ended its mark. No other caller of `steer_into_running_turn` (a peer's steer, a
+channel person's, a loop wake) arms anything. A pending question, tool approval or
+native permission, a Stop in flight and a compaction each keep the turn
+(`_cancel_owned`'s own checks): the message stays steered and unread, and runs as
+the owner's own turn when the turn ends.
+
+**The cut turn's opener runs again, once, after the owner's entries.** A cut counts
+as a Stop for the turn's own recoveries (`_stop_pressed`), so nothing else queues
+it. The tail reads whether the cut is owed (`turn_ledgers._owner_cut_owed`: armed,
+sent, the turn did not land, no Stop a person pressed since, not an unread agent
+run, which `_settle_unread_run` already puts back), and the hand-off queues the
+opener right after the unread steers went back (`_requeue_owner_cut`), behind every
+entry of the owner's (`after_owner_front`): as the turn's own retry
+(`_queue_recovery`: the same actor, origin flags, sender addresses and wake cycle,
+never the owner's mark), or, for an agent run the model had begun to answer, as its
+entries (`_requeue_agent_run`, each at most once). A cancel that came too late for
+a turn that finished queues nothing. The owner's turn is led by
+`OWNER_CUT_GUIDANCE` and the bounded reference copy of the cut turn
+(`_recovery_rows`, without the rows of steers that turn never read): that work
+comes again as its own turn, so it is left to that turn. No other turn is handed
+that reference.
+
+Limits. The queued opener is a runner's retry, so a restart between the cut and
+its run drops it like every retry ([Queued prompt durability](#queued-prompt-durability));
+the owner's message is durable as before, and a loop fires again on its own
+schedule. A steer the backend cannot take is queued as before and cuts nothing. A
+structured monitor turn (nested depth), a completion turn and a turn the agent
+started are not cut. The re-run opener is told nothing new: it reads the cut turn's
+steps in the conversation. No setting, no wire field and no row meta is added.
+
 ### Agents' rows drain as one turn
 
 While a turn runs, a conductor's queue fills with rows no person sent: other

@@ -1122,6 +1122,14 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             _crew_owns_hold = False
             if _crew_held:
                 _crew_owns_hold = hold_crew_steer(slot.key, message, _crew_held[0], _crew_held[1])
+            # A Conductor chat: the owner's typed message may cut the turn Crew
+            # opened, when the turn has not read the steer within the grace. The
+            # turn is named before the write, as the Bot road names its own.
+            _owner_cut = (
+                responsive_chat.owner_cut_claim(request, slot)
+                if _owner_sent and not _responsive_eligible and not card_origin
+                else None
+            )
             outcome = await steer_into_running_turn(
                 state,
                 slot,
@@ -1153,6 +1161,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                 # records, or a Stop drops); the RPC can return before either ran.
                 crew_steer_discarded(slot, message)
             if outcome == STEER_STEERED:
+                responsive_chat.arm_owner_cut(state, slot, _owner_cut, message)
                 _send_race.commit_request(request, message_id=_send_id_of(user_meta))
                 return web.json_response({"ok": True, "steered": True})
             if outcome == STEER_REQUEUED:

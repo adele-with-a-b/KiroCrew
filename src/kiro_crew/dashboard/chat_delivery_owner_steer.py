@@ -129,6 +129,9 @@ OTHER_MARK_READERS: dict[str, str] = {
     "kiro_crew.dashboard.chat_turn.turn_ledgers": "carries the mark onto a recovery",
     "kiro_crew.dashboard.chat_turn.turn_entry": "sets the marks at the turn's entry",
     "kiro_crew.dashboard.chat_delivery_owner_steer": "tells an owner's steer without rights",
+    "kiro_crew.dashboard.responsive_chat": (
+        "owner_cut_claim: a turn that holds the owner's mark is never cut; grants nothing"
+    ),
 }
 
 
