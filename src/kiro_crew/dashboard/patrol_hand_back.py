@@ -51,6 +51,7 @@ import logging
 from typing import Any
 
 from kiro_crew import conductor_patrol
+from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 from kiro_crew.dashboard import session_directive_apply_monitor as _monitor
 from kiro_crew.dashboard import session_directive_apply_outcome as _outcome
 
@@ -77,6 +78,7 @@ OTHER_LOOP_NOTICE_PREFIX = "⚠️ Default patrol NOT armed — another loop run
 #: outside-arm refusal depends on the thread's mode (:func:`_outside_arm_refusal`).
 _REFUSALS: dict[str, str] = {
     conductor_patrol.REASON_DISABLED: "auto-nudge is disabled on this host.",
+    conductor_patrol.REASON_STARTING: SERVICE_STARTING_MESSAGE,
     conductor_patrol.REASON_CANNOT_HOST: "this session cannot host a loop." + _LEFT_ALONE,
     conductor_patrol.REASON_NO_LEDGER: (
         "you hold no work ledger, so a work-ledger patrol would have nothing to read." + _LEFT_ALONE
@@ -188,7 +190,7 @@ async def hand_back_default_patrol(
 
     svc = get_instance()
     if svc is None:
-        raise _denied(_REFUSALS[conductor_patrol.REASON_DISABLED])
+        raise _denied(_REFUSALS[conductor_patrol.no_service_reason()])
     binding = _monitor._binding(session_key)
     if not binding:
         raise _denied("monitor_update is not supported from this session type.")

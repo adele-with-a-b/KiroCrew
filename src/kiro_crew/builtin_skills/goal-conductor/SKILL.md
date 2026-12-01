@@ -414,7 +414,10 @@ Bot's memory binding is immutable and Settings offers no control for it.
 **Dispatch means monitor.** Arm, confirm and bound the patrol exactly as your
 prompt's patrol rules say: read each `session_create` and `bind` reply's
 `patrol=`, and arm `monitor_start` only when it says nobody runs one (one PR
-URL only when that PR is all you wait on). **`watch="work-ledger"` is
+URL only when that PR is all you wait on). `patrol=unsupported
+(autonudge-starting)` says the gateway is still restoring its loops after a
+restart: arm nothing, since your stored loop comes back on its own, and check
+with `monitor_inspect` later. **`watch="work-ledger"` is
 mandatory**, and the interval is fixed at 300 seconds: fix a loop without the
 watch FIRST with `monitor_update(watch="work-ledger")`.
 `monitor_start` is create-only, so every change after arming is a

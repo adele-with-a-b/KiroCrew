@@ -165,9 +165,13 @@ logged at DEBUG instead. the bind reply carries `patrol: armed | existing | refu
 unsupported` and `patrol_reason` (`no-loop`, `replaced-system-stopped`,
 `active-work-ledger`, `active-other-watch`, `user-stopped`,
 `outside-arm-refused`, `session-cannot-host-loop`, `arm-failed`,
-`autonudge-disabled`, `no-ledger`), plus a `patrol_note` telling the conductor to arm its own
+`autonudge-disabled`, `autonudge-starting`, `no-ledger`), plus a `patrol_note` telling the conductor to arm its own
 `monitor_start` in the same turn whenever no `work-ledger` watch is active after
-the bind. When a `work-ledger` watch IS active but the loop is not the fixed
+the bind. `autonudge-disabled` means the `KIROCREW_AUTONUDGE` setting switched the
+loop service off; `autonudge-starting` means the setting is on but the gateway has
+not published the service yet (see *When the gateway starts* below), and its note is
+`model.SERVICE_STARTING_MESSAGE`: the stored loops come back on their own, so start
+nothing, instead of the arm-yourself note (`conductor_patrol.no_service_reason`). When a `work-ledger` watch IS active but the loop is not the fixed
 default patrol (`is_fixed_patrol_payload` is false: the caller's own
 `monitor_start`, or a default patrol whose text it revised), the outcome line
 reads `existing (active-work-ledger)` exactly as it does for the default, so the
@@ -217,7 +221,7 @@ applier (`dashboard/patrol_hand_back.hand_back_default_patrol`) knows the turn:
 it admits a turn a person started in the session and the delivered wake of the
 session's own loop, which is the unattended road, and refuses every other turn.
 Before anything is removed it reads whether the default could be armed at all
-(`conductor_patrol.hand_back_refusal`: auto-nudge on, a slot that can host a
+(`conductor_patrol.hand_back_refusal`: auto-nudge on and published, a slot that can host a
 loop, a held work ledger, not a crew or crewmate thread), so a hand-back that
 cannot finish leaves the loop it found. A crewmate (Bot) thread is refused
 there: the default reaches it only through a dispatch the gateway attests, and
@@ -1282,6 +1286,26 @@ hours-long deadline, which would lose the replay, while an overdue loop re-armed
 that way is overdue again and fires on the overdue beat. A host short of memory
 otherwise starts every woken session and its MCP servers in the same few seconds
 and crash-loops (#33355).
+
+The loop service is published late in that start. `service_boot.run` binds the
+dashboard socket (`_init_dashboard`), so every route answers, waits for memory
+preparation, starts the dashboard workers, so restored chats run turns, and only
+then calls `_init_autonudge`, which builds the service; `AutoNudgeService.start`
+sets the `get_instance()` singleton after `_load` has restored the stored loops and
+armed their timers. Until then `get_instance()` is None, as it is when the
+`KIROCREW_AUTONUDGE` setting switches auto-nudge off, and `autonudge.enabled()` is
+what tells the two apart. In that window a bind or `session_create` answers
+`patrol=unsupported (autonudge-starting)` with `model.SERVICE_STARTING_MESSAGE` as its
+note; the session-monitor route answers 503 `autonudge_starting` with the same text,
+so `monitor_inspect` reports it, and `monitor_start`, `monitor_watch` and
+`monitor_update` refuse in band with it and emit no directive, so none can land on a
+restored loop later. Every monitor applier (`monitor_start`, `monitor_watch`,
+`monitor_update`, `monitor_stop`, `autonudge_stop`; `session_directive_apply_monitor._no_service`)
+and the default-patrol hand-back refuse with it too, a stop included: "nothing to
+stop" would be untrue, because the stored loop comes back running. Nothing is
+written in the window, so no stored loop is replaced or lost. With the setting off each of them keeps its "disabled" answer. Shutdown
+is not this window: the closed service stays published until every dashboard handler
+is gone.
 
 ### 7. Delivery and turn injection
 

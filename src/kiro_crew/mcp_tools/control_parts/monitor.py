@@ -349,6 +349,10 @@ def _arming_preflight_refusal(tool_name: str, session_key: str) -> str:
     benign: a record cleared just after the read costs one retryable refusal, and
     one written just after it is still caught authoritatively.
 
+    One more reading refuses: a gateway whose loop service is switched on but not yet
+    published after its start (``SERVICE_STARTING_CODE``), with the text
+    ``monitor_inspect`` and the bind's patrol line give for it.
+
     The retained-stop half covers the STRUCTURED record by its outcome, and a stopped
     legacy loop by the ``retained_stop`` mark the endpoint sets with the arm path's own
     predicate (a person's pause from the goal popover reads that way). A legacy
@@ -356,10 +360,17 @@ def _arming_preflight_refusal(tool_name: str, session_key: str) -> str:
     """
     if mcp_core.directive_capture_active():
         return ""
+    # Local, so the control facade serves no new name.
+    from kiro_crew.autonudge_service.model import SERVICE_STARTING_CODE, SERVICE_STARTING_MESSAGE
+
     try:
         reading = mcp_core._get("/api/autonudge/session-monitor", session_key=session_key)
     except Exception:
         return ""
+    if isinstance(reading, dict) and reading.get("code") == SERVICE_STARTING_CODE:
+        # The service is not published yet: refused here, so no directive can land
+        # later on a restored loop this call never saw.
+        return f"{tool_name}: NOT applied — {SERVICE_STARTING_MESSAGE}"
     if not isinstance(reading, dict) or reading.get("error"):
         return ""
     hosting_refusal = reading.get("hosting_refusal")

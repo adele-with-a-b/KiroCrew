@@ -36,6 +36,7 @@ from kiro_crew import (
     session_directive,
 )
 from kiro_crew.autonudge import MANUAL_STOP_REASON, AutoNudgeService
+from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
 from kiro_crew.dashboard import patrol_hand_back
 from kiro_crew.dashboard import session_directive_apply as sda
 from kiro_crew.dashboard.handlers import work_ledger as ledger_routes
@@ -548,12 +549,24 @@ async def test_a_structured_monitor_is_not_replaced(service, env):
 
 @pytest.mark.asyncio
 async def test_with_auto_nudge_off_nothing_is_changed(env, monkeypatch):
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
     monkeypatch.setattr(autonudge, "get_instance", lambda: None)
 
     result = await _hand_back(producer_is_user_facing=True)
 
     assert result.startswith(patrol_hand_back.NOT_RESTORED)
     assert "disabled" in result
+
+
+@pytest.mark.asyncio
+async def test_before_the_service_is_up_the_hand_back_says_it_is_starting(env, monkeypatch):
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    monkeypatch.setattr(autonudge, "get_instance", lambda: None)
+
+    result = await _hand_back(producer_is_user_facing=True)
+
+    assert result.startswith(patrol_hand_back.NOT_RESTORED + SERVICE_STARTING_MESSAGE)
+    assert "disabled" not in result
 
 
 @pytest.mark.asyncio

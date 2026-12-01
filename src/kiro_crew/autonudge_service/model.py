@@ -181,6 +181,20 @@ SERVICE_SHUTTING_DOWN_MESSAGE = (
     "The gateway is restarting, so this was not applied. Try again once it is back."
 )
 
+#: What a caller is told while auto-nudge is switched on but the gateway has not yet
+#: published its service: the dashboard routes answer from the socket bind, and
+#: ``AutoNudgeService.start`` publishes only after it has restored the stored loops,
+#: late in the gateway's start. Answered by the bind and session_create patrol line,
+#: ``monitor_inspect`` and the arming tools, so none of them reads that window as
+#: "switched off" or "nothing is armed". The route spells it with
+#: :data:`SERVICE_STARTING_CODE`.
+SERVICE_STARTING_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so no loop can be "
+    "read or armed yet. Loops it stored come back on their own once it is up: start "
+    "nothing now (no monitor_start), and read monitor_inspect again later to see yours."
+)
+SERVICE_STARTING_CODE = "autonudge_starting"
+
 #: The conflict an add raises when its caller's ``precondition`` refuses the slot's row
 #: under the lock. The caller's own check knows why, and says it in its own words.
 ARM_PRECONDITION_REFUSED = "the session's automation changed before this arm was written"

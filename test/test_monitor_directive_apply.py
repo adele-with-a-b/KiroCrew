@@ -116,7 +116,8 @@ async def test_channel_origin_retarget_downgrades_dashboard_monitor_credentials(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["monitor_watch", "monitor_update", "monitor_stop"])
-async def test_disabled_structured_monitor_directives_are_audited_as_denied(kind):
+async def test_disabled_structured_monitor_directives_are_audited_as_denied(kind, monkeypatch):
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
     audit = MagicMock()
     with (
         patch("kiro_crew.autonudge.get_instance", return_value=None),
