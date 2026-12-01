@@ -155,6 +155,28 @@ history-cache owners are listed in
 sub-agent and MCP App state in [side](side.md), [subagent](subagent.md) and
 [mcp-apps](mcp-apps.md).
 
+## Waiting on the model: a running turn that is silent
+
+A running turn can wait on a model call that sends nothing for many minutes, and
+`running: true` alone reads the same as a dead chat. Every `slots` row carries
+`model_wait_since`: `null`, or the epoch milliseconds at which the running turn
+began waiting on the model, that is silent past the turn-anomaly line's
+`slow_model_gap` bar (`MODEL_GAP_SLOW_SECS`, 60 s) with no tool call and no ask
+open. The client's prompt loop computes it, and nothing else does
+([acp-client](acp-client.md#waiting-on-the-model-acpclient));
+`dashboard/slot_model_wait.py` only reads it for a running slot, and the loop's
+watcher pushes the slot list when the answer changes, so the row turns true and
+false again without a poll. The chat's working indicator (`ChatFooter`) then
+reads "Waiting on the model for 1m 5s", ticking, in place of "Thinking…"; the
+quiet-turn stall notice shows and counts beside it exactly as without the wait,
+since a hung backend reads the same. A chat on the shared-runtime arm never
+shows the line (its read loop keeps its own clocks). The
+session-control read and status replies carry the same fact as `model_wait_s`
+(whole seconds, absent when not waiting), and `session_read_message` and
+`session_status` render it: `still working, waiting on the model for 1m`, and
+`working, waiting on the model for 1m` on a status row. Nothing here changes a
+cutoff or ends a turn, and no transcript row is written.
+
 ## Needs you: what a chat waits on its owner for
 
 Every `slots` row carries `needs_you`, projected by `SlotProjection.to_dict`

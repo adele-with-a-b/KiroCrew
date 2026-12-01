@@ -18,6 +18,7 @@ from kiro_crew.dashboard.chat_utils import (
     slot_history_key,
     tighten_live_slot_memory_mode,
 )
+from kiro_crew.dashboard.slot_model_wait import watch_model_wait
 from kiro_crew.dashboard.slot_queue_repository import UNREADABLE_SOURCE_CHANNEL
 from kiro_crew.dashboard.state import durable_row_count
 from kiro_crew.llm_helpers import _billing_stats
@@ -1444,6 +1445,8 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
     # (the dashboard steer handler) can reach the running session's client
     # to inject a mid-turn steer. Cleared in _turn_release_handles (chat_turn/turn_entry.py).
     slot._acp_client = getattr(client, "client", None)
+    # The same client says when its turn starts or stops waiting on the model.
+    watch_model_wait(state, slot._acp_client)
     # A turn the agent starts on its own between this session's prompts runs on
     # this slot (chat_turn/agent_started.py); set again by every turn, so the
     # agent.agent_started_turns switch applies from the next one.

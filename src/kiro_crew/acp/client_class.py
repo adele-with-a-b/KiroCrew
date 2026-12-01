@@ -31,6 +31,7 @@ from kiro_crew.acp import client_transport as _client_transport
 from kiro_crew.acp import client_turn as _client_turn
 from kiro_crew.acp import client_turn_control as _client_turn_control
 from kiro_crew.acp import client_usage as _client_usage
+from kiro_crew.acp import model_wait as _model_wait
 from kiro_crew.acp._dispatch import (
     ACP_BACKENDS_META_IDENTITY,
     BackgroundLaunchRecord,
@@ -736,6 +737,11 @@ class AcpClient:
         # single progress frame.  Gates the _TOOL_STALL_TIMEOUT watchdog so a
         # dispatched-but-never-resolved tool can't hang the whole turn.
         self._tool_dispatched: bool = False
+        # The prompt loop's silence clock and what it last told the watcher the
+        # dashboard sets (``acp.model_wait``): whether the turn waits on the model.
+        self._model_wait_from: float | None = None
+        self._model_wait_shown = False
+        self.on_model_wait_change: Callable[[], None] | None = None
         # The open calls' ids, bounded like the session handle's attribution
         # map (``_dispatch.InFlightIdSet``: the shared key and count bound, the
         # oldest evicted first, evictions counted). After an eviction the set
@@ -1467,6 +1473,8 @@ class AcpClient:
     _defer_mimocode_shell_permission = _client_turn._defer_mimocode_shell_permission
     _prompt_loop = _client_turn._prompt_loop
     _consult_liveness_model_wait = _client_turn._consult_liveness_model_wait
+    # Whether the running turn waits on the model, from that loop's clock: ``kiro_crew.acp.model_wait``.
+    model_wait_secs = _model_wait.model_wait_secs
     send_message = _client_turn.send_message
     send_message_stream = _client_turn.send_message_stream
     stream_events = _client_turn.stream_events

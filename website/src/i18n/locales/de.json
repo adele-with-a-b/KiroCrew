@@ -12891,6 +12891,8 @@
       "chatFooter": {
         "compacting": "Wird verdichtet…",
         "killing": "Stopp wird erzwungen…",
+        "model_wait": "Wartet auf das Modell",
+        "model_wait_for": "Wartet seit {{elapsed}} auf das Modell",
         "stall_elapsed": "Seit {{elapsed}} ruhig",
         "stalled": "Seit einer Weile keine neue Ausgabe. Warte weiter oder stoppe es, falls es hängt.",
         "stopping": "Wird gestoppt…",

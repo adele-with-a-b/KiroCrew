@@ -7280,6 +7280,8 @@
       "chatFooter": {
         "compacting": "Compacting…",
         "killing": "Force stopping…",
+        "model_wait": "Waiting on the model",
+        "model_wait_for": "Waiting on the model for {{elapsed}}",
         "stall_elapsed": "Quiet for {{elapsed}}",
         "stalled": "No new output for a while. Keep waiting, or stop it if it seems stuck.",
         "stopping": "Stopping…",

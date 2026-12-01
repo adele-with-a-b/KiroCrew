@@ -41,6 +41,7 @@ from kiro_crew.acp import (
     disposed_session,
     harness_notices,
     launch_tuning,
+    model_wait,
     pi_steer_turn,
     plan_checklist,
     raw_sdk_tasks,
@@ -479,8 +480,10 @@ async def _prompt_loop(
                 await asyncio.sleep(0)
                 _last_yield = time.monotonic()
 
+            model_wait.silence_starts(self, time.monotonic())
             msg = await self._read_message(timeout=min(remaining, _READ_TIMEOUT))
             if msg is None:
+                model_wait.note_read(self, time.monotonic())
                 consecutive_empty += 1
                 if consecutive_empty >= _MAX_CONSECUTIVE_EMPTY and not self._is_process_alive():
                     rc = self._process.returncode if self._process else "?"
@@ -654,6 +657,7 @@ async def _prompt_loop(
                 continue
 
             consecutive_empty = 0
+            model_wait.note_frame(self)
             last_data_ts = time.monotonic()
             parked_at_data = parked_total
             # NB: do NOT clear _tool_dispatched here.  The last_data_ts reset
@@ -727,6 +731,7 @@ async def _prompt_loop(
             finally:
                 parked_total += max(0.0, time.monotonic() - _parked_since)
     finally:
+        model_wait.note_frame(self)
         self._turn_lock.release()
         # Nothing reads a steer's answer once this loop is gone, so the turn
         # stops taking steers on every exit.

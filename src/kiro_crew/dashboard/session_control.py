@@ -548,6 +548,7 @@ if TYPE_CHECKING:  # names this module re-exported from other modules
     from kiro_crew.dashboard.relay_archive import RELAY_ARCHIVE_ERROR  # noqa: F401
     from kiro_crew.dashboard.relay_archive import is_relay_archive  # noqa: F401
     from kiro_crew.dashboard.slot_color import write_slot_color  # noqa: F401
+    from kiro_crew.dashboard.slot_model_wait import model_wait_field  # noqa: F401
     from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry  # noqa: F401
     from kiro_crew.dashboard.state import MAX_LIVE_SLOTS  # noqa: F401
     from kiro_crew.dashboard.state import SlotOrigin  # noqa: F401

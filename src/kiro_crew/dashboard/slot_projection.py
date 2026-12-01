@@ -19,6 +19,7 @@ from kiro_crew.dashboard.needs_you import (
 )
 from kiro_crew.dashboard.needs_you_aside import FIELD as REPLY_ASK_FIELD
 from kiro_crew.dashboard.needs_you_aside import split_set_aside
+from kiro_crew.dashboard.slot_model_wait import model_wait_since_ms
 from kiro_crew.dashboard.slot_preparing import is_preparing, preparing_caption
 from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry
 from kiro_crew.dashboard.slot_row_memo import memo_redacted, memo_row_summary, summarize_rows
@@ -591,6 +592,10 @@ class SlotProjection:
             # idle while it holds the session, which without this field looks
             # like a stall worth pressing Stop on.
             "compacting": bool(getattr(slot, "_compacting", False)),
+            # When the running turn began waiting on the model (epoch ms), or null:
+            # silent past the slow-model-gap bar with no tool call and no ask open,
+            # as the client's prompt loop reads it (``dashboard/slot_model_wait.py``).
+            "model_wait_since": model_wait_since_ms(slot),
             # A background assistant message is being prepared outside any
             # turn (``slot_preparing``). Separate from `running` for the same
             # reason as `compacting`: it must not make the slot look busy to
