@@ -61,7 +61,7 @@ export function needsYouOf(row: NeedsYouRow | null | undefined, crewApprovals = 
   if (offeredReplyOptions(row).length > 0) kinds.push('options')
   return {
     count: 1,
-    oldest_ts: (kinds[0] === 'options' && epochSeconds(row.options_ts)) || epochSeconds(row.last_turn_ts || row.last_ts || row.created),
+    oldest_ts: (kinds[0] === 'options' && epochSeconds(row.options_ts)) || epochSeconds(row.last_turn_ts || row.last_ts || row.created), // last-ts: reached only without last_turn_ts, whose rows take every bump (the sessionOrder ladder)
     first_words: '',
     row_id: null,
     kinds,
