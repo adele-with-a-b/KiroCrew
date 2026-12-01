@@ -21,7 +21,7 @@ export function useTypingLockKeys({ lockedRich, isRunning, allowIdleSend = false
   wrapperRef: React.RefObject<HTMLDivElement>
   ownsFocusRef: React.MutableRefObject<boolean>
   optimizingRef: React.MutableRefObject<boolean>
-  /** The composer's bare-Escape gate: it cancels an in-flight optimize, never the turn. */
+  /** The composer's bare-Escape gate: it cancels an in-flight optimize, or else stops the turn. */
   escapeKey: ComposerEscapeKey
   ime: ReturnType<typeof useImeGuard>
 }): (e: React.KeyboardEvent<HTMLTextAreaElement>) => void {

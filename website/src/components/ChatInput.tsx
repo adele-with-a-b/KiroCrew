@@ -753,13 +753,13 @@ function ChatInput({
     () => (promptOptimizer ? () => { if (connected) optimizeUnlessLocked() } : undefined),
     [promptOptimizer, connected, optimizeUnlessLocked],
   )
-  // A bare Escape in the prompt box cancels an in-flight optimize, yielding to
-  // a picker, dictation, an approval, a dialog, IME composition or an Escape
-  // that stopped voice read-back. Wired into BOTH editors: the textarea's
-  // keydown and the rich-text editor's Escape command. Escape never stops a
-  // running turn; the Stop button does.
+  // A bare Escape in the prompt box cancels an in-flight optimize, or else
+  // stops the running turn, yielding to a picker, dictation, an approval, a
+  // dialog, IME composition or an Escape that stopped voice read-back. Wired
+  // into BOTH editors: the textarea's keydown and the rich-text editor's
+  // Escape command.
   const composerEscape = useComposerOptimizeEscape({
-    anyPickerOpenRef, voiceRecording, voiceDrainCancellable, hasApproval, approvalNudgeActive,
+    isRunning, onStop, anyPickerOpenRef, voiceRecording, voiceDrainCancellable, hasApproval, approvalNudgeActive,
     optimizingRef, onCancelOptimize: cancelOptimize,
   })
   // While an optimize runs the rich-text editor is not editable, so Lexical
