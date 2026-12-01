@@ -54,7 +54,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from kiro_crew.dashboard.chat_delivery_owner_steer import durable_queue as owner_steer_durable_queue
 from kiro_crew.dashboard.chat_utils import (
     effective_session_key,
     slot_history_key,
@@ -854,6 +853,12 @@ def _read_queued_prompts(r: _Read) -> None:
     # Handed back as queue cards: the user's own words, admitted while a turn
     # was running and never dispatched. Nothing drains an idle slot on boot, so
     # they wait for the user to send, edit or delete them.
+    # Imported here: the facade does not import it, and an owner adds nothing to
+    # the facade's import closure.
+    from kiro_crew.dashboard.chat_delivery_owner_steer import (
+        durable_queue as owner_steer_durable_queue,
+    )
+
     slot = r.slot
     queue = sanitize_restored_queue(r.meta.get("queued_prompts"))
     if queue:
