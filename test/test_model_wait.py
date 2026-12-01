@@ -24,14 +24,25 @@ from kiro_crew.dashboard.slot_model_wait import (
 )
 from kiro_crew.mcp_dashboard_session_runs import _run_session_read_message, _run_session_status
 from kiro_crew.mcp_session_crew import run_crew_read
+from kiro_crew.testing.clock import ManualClock
 from kiro_crew.tracing.turn_anomalies import MODEL_GAP_SLOW_SECS
 
 REQ = 7
 
 
 class _Clock:
+    """The suite's manual clock, read and moved as ``t`` (its monotonic reading)."""
+
     def __init__(self, t: float) -> None:
-        self.t = t
+        self.manual = ManualClock(monotonic_start=t)
+
+    @property
+    def t(self) -> float:
+        return self.manual.monotonic()
+
+    @t.setter
+    def t(self, value: float) -> None:
+        self.manual.advance(value - self.manual.monotonic())
 
     def __call__(self) -> float:
         return self.t
@@ -138,9 +149,9 @@ class TestTheRule:
 def clocked(tmp_path, monkeypatch):
     """An AcpClient whose prompt loop reads a scripted stdout on an injected clock."""
     clock = _Clock(1000.0)
-    # Through the facade: more than one module of the client family binds ``time``,
-    # and the facade's patch and undo reach every holder alike.
-    monkeypatch.setattr(acp_client, "time", SimpleNamespace(monotonic=clock))
+    # Installed through the facade, as the client's other clocked tests do: more than
+    # one module of the client family binds ``time``.
+    clock.manual.install(monkeypatch, acp_client)
     client = AcpClient(work_dir=tmp_path)
     proc = MagicMock()
     proc.returncode = None
