@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from kiro_crew import session_process, steer_refusal
+from kiro_crew import mcp_model_wait, session_process, steer_refusal
 from kiro_crew.conductor_patrol import reply_line
 from kiro_crew.mcp_dashboard_caller_scope import (
     CREW_MODE_FOLDER_NOTE,
@@ -1156,7 +1156,7 @@ def _run_session_status(args: dict[str, Any], ctx: ToolContext) -> str:
             )
             continue
         mark = {"working": "\U0001f503", "queued": "\u23f8\ufe0f"}.get(status, "\U0001f4a4")
-        extra = _status_activity_suffix(row)
+        extra = mcp_model_wait.words(row) + _status_activity_suffix(row)
         if row.get("pending_approval"):
             status_lines.append(
                 f"  \u270b `{target}` ({title}) — {status}, "
@@ -1316,7 +1316,7 @@ def _run_session_read_message(args: dict[str, Any], ctx: ToolContext) -> str:
     except DashboardError as refused:
         return f"Error: could not read that session: {refused.error}"
     msg_rows = resp.get("messages") or []
-    state_line = "still working" if resp.get("running") else "idle"
+    state_line = "still working" + mcp_model_wait.words(resp) if resp.get("running") else "idle"
     if resp.get("pending_approval"):
         state_line = _pending_approval_phrase(resp)
     queued = resp.get("queue_depth", 0)

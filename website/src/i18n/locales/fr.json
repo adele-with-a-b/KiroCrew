@@ -13180,6 +13180,8 @@
       "chatFooter": {
         "compacting": "Compactage…",
         "killing": "Arrêt forcé en cours…",
+        "model_wait": "En attente du modèle",
+        "model_wait_for": "En attente du modèle depuis {{elapsed}}",
         "stall_elapsed": "Calme depuis {{elapsed}}",
         "stalled": "Aucune nouvelle sortie depuis un moment. Patiente encore, ou arrête si ça semble bloqué.",
         "stopping": "Arrêt…",

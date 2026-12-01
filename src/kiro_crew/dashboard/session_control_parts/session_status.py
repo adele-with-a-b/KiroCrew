@@ -35,6 +35,7 @@ from kiro_crew.dashboard.session_control_parts.target_authorization import (
     refuse_caller_identity,
     refuse_caller_surface,
 )
+from kiro_crew.dashboard.slot_model_wait import model_wait_field
 from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry
 from kiro_crew.metrics.sessions import END_REASON_REMOVED
 from kiro_crew.metrics.turns import turn_outcome
@@ -700,6 +701,8 @@ async def created_session_status(
             **queue_age.oldest_field(slot),
             "process": process_state(state, slot),
             **_pending_approval_fields(state, slot),
+            # A working turn silent with no tool or ask open: how long the model held it.
+            **model_wait_field(slot),
             **(_activity_fields(slot) if via_code_channel else {}),
             **({"dashboard_link": link} if link else {}),
             "source": "+".join(sources),
@@ -897,6 +900,8 @@ def read_messages(
         # A turn parked on a tool approval is still ``running``; this says it is
         # waiting on a person rather than working.
         **_pending_approval_fields(state, slot),
+        # And ``model_wait_s`` says it is waiting on the model: silent, no tool or ask open.
+        **model_wait_field(slot),
         # The model the target's turns use, a session_set_model pick still
         # waiting for its next turn, and the last one its turn start dropped, so
         # a caller can see whether its pick took.

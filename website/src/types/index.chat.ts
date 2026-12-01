@@ -523,6 +523,11 @@ export interface ChatSlot extends TurnIdentityFields {
    * like a stall worth pressing Stop on (#14841). The composer shows it and
    * the Stop button becomes a warning while it is set. */
   compacting?: boolean
+  /** When the running turn began waiting on the model (epoch ms): silent past
+   * the slow-model-gap bar with no tool call and no ask open, as the gateway's
+   * prompt loop reads it. Null otherwise; absent from an older gateway. The
+   * chat's working indicator says so in place of "Thinking…". */
+  model_wait_since?: number | null
   /** The gateway is preparing an assistant message for this slot outside any
    * turn (a background model call whose reply will land as an ordinary row).
    * Not a turn: `running` stays false, so sends and queueing are unchanged;

@@ -1077,6 +1077,7 @@ export default function ChatPane({
                       browserSessionKey={slotKey}
                       waitingOnUser={!!paneSlot?.pending_approval || !!paneSlot?.needs_input}
                       toolsReturned={toolsReturned}
+                      modelWaitSince={paneSlot?.model_wait_since ?? null}
                     />
                     <PreparingReplyBubble caption={preparingCaption} shown={preparing && !crewmateLive} testId="chat-pane-preparing-catch-up" />
                     </>

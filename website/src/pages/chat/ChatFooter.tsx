@@ -370,13 +370,29 @@ function StallNotice({ since }: { since: number }) {
   )
 }
 
+/** "Waiting on the model for 1m 05s", ticking from the gateway's `since`. Only
+ *  the visible text ticks: the status row's aria-label carries the plain words. */
+function ModelWaitLabel({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  const elapsed = Math.floor(Math.max(0, now - since) / 1000) * 1000
+  return <span aria-hidden="true" className="text-muted text-[13px] font-mono tabular-nums" data-testid="chat-footer-model-wait">{i18nT('pages.chat.chatFooter.model_wait_for', { elapsed: fmtElapsed(elapsed, { wholeSeconds: true }) })}</span>
+}
+
 /** `streamIdleMs` is how long `streamTick` must hold still before a quiet
  *  stream counts as quiet. A live-socket host keeps the default; a POLLING host
  *  (ChatEmbed) passes a window wider than its poll interval, because its tick
  *  only advances once per poll and a shorter window would flash the indicator
  *  between every two reads of a reply that is still arriving. */
-const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole, regenerating, stopState, streamTick = 0, sendUnconfirmed = false, streamIdleMs = STREAM_IDLE_MS, statusLabel, browserSessionKey = null, activityKey, sentHere = false, waitingOnUser = false, toolsReturned = false }: {
+const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole, regenerating, stopState, streamTick = 0, sendUnconfirmed = false, streamIdleMs = STREAM_IDLE_MS, statusLabel, browserSessionKey = null, activityKey, sentHere = false, waitingOnUser = false, toolsReturned = false, modelWaitSince = null }: {
   running: boolean; stopping: boolean; state: string; lastRole: string; regenerating?: boolean; stopState?: StopState; streamTick?: number; sendUnconfirmed?: boolean; streamIdleMs?: number
+  /** The slot's `model_wait_since`: the gateway says the turn has waited on the
+   *  model since then, with no tool call and no ask open. The line says so, and
+   *  how long, in place of "Thinking…"; the gateway clears it on the next frame. */
+  modelWaitSince?: number | null
   /** `transcriptActivityKey(messages)` whenever the host's transcript is
    *  authoritative (loaded, no switch in flight), running or not; a host may
    *  pass it only while a turn runs. A host that passes it opts in to the
@@ -422,9 +438,10 @@ const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole
   // which may rightly run for many minutes, a stop, a compaction, an
   // environment start, a browser hand-back), while the turn waits on the
   // person, and while the newest send is unconfirmed.
+  const modelWaiting = modelWaitSince != null && running && !stopping && !waitingOnUser
   const stallArmed = useStallArmed(browserSessionKey ?? '', running, activityKey, sentHere)
   const stallWatched = stallArmed && activityKey !== undefined && running && !stopping && !sendUnconfirmed && !waitingOnUser
-    && !statusLabel && !browserInControl && (state !== 'tool_running' || toolsReturned) && state !== 'compacting'
+    && !statusLabel && !browserInControl && !modelWaiting && (state !== 'tool_running' || toolsReturned) && state !== 'compacting'
     && stopState !== 'soft_pending' && stopState !== 'killing'
   const stallSince = useStallSince(`${browserSessionKey ?? ''}:${activityKey ?? ''}`, stallWatched)
   // Hidden once the turn is inactive. While the turn RUNS the indicator shows for
@@ -475,7 +492,7 @@ const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole
             role="status"
             // The stage name only, not the ticking elapsed time, so assistive
             // tech is not re-announced every second.
-            aria-label={browserInControl ? i18nT('pages.chat.browserLiveCard.waiting_for_hand_back') : statusLabel ? statusLabel.stage : i18nT('pages.chat.chatFooter.thinking')}
+            aria-label={browserInControl ? i18nT('pages.chat.browserLiveCard.waiting_for_hand_back') : statusLabel ? statusLabel.stage : modelWaiting ? i18nT('pages.chat.chatFooter.model_wait') : i18nT('pages.chat.chatFooter.thinking')}
           >
             {/* A throwing theme loader must not reach the route-level boundary and
                 blank the chat; it renders nothing (the label alone then carries
@@ -506,6 +523,8 @@ const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole
               ? <span aria-hidden="true" className="text-muted text-[13px] font-mono">{i18nT('pages.chat.browserLiveCard.waiting_for_hand_back')}</span>
               : statusLabel
               ? <span aria-hidden="true" className="text-muted text-[13px] font-mono tabular-nums">{statusLabel.label}</span>
+              : modelWaiting && modelWaitSince != null
+              ? <ModelWaitLabel since={modelWaitSince} />
               : <span aria-hidden="true" className="text-muted text-[13px] font-mono">{i18nT('pages.chat.chatFooter.thinking')}</span>}
           </div>
         )}

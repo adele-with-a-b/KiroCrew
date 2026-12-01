@@ -720,3 +720,45 @@ describe('ChatFooter stall notice', () => {
     expect(transcriptActivityKey([{ role: 'user', content: 'old' }, ...rows('ab')])).toBe(transcriptActivityKey(rows('ab')))
   })
 })
+
+describe('ChatFooter model wait', () => {
+  // The gateway's `model_wait_since`: the turn has been silent past the
+  // slow-model-gap bar with no tool call and no ask open.
+  const turn = { ...base, running: true, state: 'streaming', lastRole: 'user' }
+  const now = new Date('2026-11-06T12:00:00Z').getTime()
+  const fakeClock = () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
+    onTestFinished(() => { vi.useRealTimers() })
+  }
+
+  it('says the chat waits on the model, with how long, and goes on the next frame', () => {
+    fakeClock()
+    const { rerender } = render(<ChatFooter {...turn} modelWaitSince={now - 61_000} />)
+    expect(screen.getByTestId('chat-footer-model-wait')).toHaveTextContent('Waiting on the model for 1m 1s')
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', 'Waiting on the model')
+    expect(screen.queryByText('Thinking…')).toBeNull()
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(screen.getByTestId('chat-footer-model-wait')).toHaveTextContent('Waiting on the model for 1m 5s')
+    // The next frame: the gateway clears the field and the line reads as before.
+    rerender(<ChatFooter {...turn} modelWaitSince={null} />)
+    expect(screen.queryByTestId('chat-footer-model-wait')).toBeNull()
+    expect(screen.getByText('Thinking…')).toBeInTheDocument()
+  })
+
+  it('names the wait itself, so the quiet-turn notice stays off', () => {
+    fakeClock()
+    const view = render(<ChatFooter {...turn} running={false} activityKey="3:user:5" modelWaitSince={now} />)
+    view.rerender(<ChatFooter {...turn} activityKey="3:user:5" modelWaitSince={now} />)
+    act(() => { vi.advanceTimersByTime(STALL_MS + 30_000) })
+    expect(screen.getByTestId('chat-footer-model-wait')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-footer-stall')).toBeNull()
+  })
+
+  it('is not shown while the turn waits on the person or is stopping', () => {
+    const { rerender } = render(<ChatFooter {...turn} waitingOnUser modelWaitSince={now} />)
+    expect(screen.queryByTestId('chat-footer-model-wait')).toBeNull()
+    rerender(<ChatFooter {...turn} stopping modelWaitSince={now} />)
+    expect(screen.queryByTestId('chat-footer-model-wait')).toBeNull()
+  })
+})

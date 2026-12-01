@@ -56,6 +56,7 @@ _TO_DICT_KEYS = (
     "turn",
     "turn_gen",
     "compacting",
+    "model_wait_since",
     "preparing",
     "preparing_text",
     "preparing_lang",

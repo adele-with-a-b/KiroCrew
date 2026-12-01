@@ -14,7 +14,7 @@ import copy
 from typing import Any
 from urllib.parse import quote
 
-from kiro_crew import steer_refusal
+from kiro_crew import mcp_model_wait, steer_refusal
 from kiro_crew.mcp_tools.dashboard_client import DashboardError
 from kiro_crew.mcp_tools.table import ToolContext
 from kiro_crew.platform import redact_via_context as redact
@@ -272,7 +272,7 @@ def run_crew_read(args: dict[str, Any], ctx: ToolContext) -> str:
         resp = ctx.client.get(f"/api/session-control/read?{query}", session_key=ctx.caller_key)
     except DashboardError as refused:
         return redact(f"Error: could not read that crew session: {refused.error}")
-    state = "still working" if resp.get("running") else "idle"
+    state = "still working" + mcp_model_wait.words(resp) if resp.get("running") else "idle"
     lines = [
         f"\U0001f4d6 `{resp.get('target', '')}` {_on(resp)} — {resp.get('title', '')} ({state})"
     ]
