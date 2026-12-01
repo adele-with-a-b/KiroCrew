@@ -69,6 +69,7 @@ def test_goal_conductor_steers_every_direct_worker_follow_up():
     assert "A steer does not withdraw what is already queued" in section
     assert "`queue_depth`" in section
 
+
 def test_goal_conductor_steers_the_next_item_goal_to_a_reused_worker():
     section = _section(_flat(GOAL_SKILL), "### Patrol", "### Close the round")
     sentence = (

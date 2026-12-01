@@ -163,7 +163,7 @@ def carried_note(count: object) -> str:
     """What a sender reads when its steer took earlier queued notes in with it, else "".
 
     Not a refusal: those notes are in the turn, ahead of the new one, in the order
-    they were sent, and no longer queued.
+    they were sent, and not queued.
     """
     if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
         return ""

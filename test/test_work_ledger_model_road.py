@@ -211,7 +211,7 @@ class _Turns:
     async def run(self, text: str = "carry on") -> None:
         from kiro_crew.dashboard.chat import _run_chat
 
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        with patch("asyncio.sleep", new_callable=AsyncMock):  # flake-ok: this one turn only
             await _run_chat(self.state, self.slot, text)
             await _TransientSuite._drain_bg(self.state)
 

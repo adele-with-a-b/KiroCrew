@@ -172,7 +172,7 @@ async def before_reset(cleanup: SessionCleanup, key: str, session: Any) -> Runti
     """
     if cleanup._harness_background_launch(session) is None:
         return None
-    pid = cleanup._owner.get_pid(key)
+    pid = cleanup._owner.get_pid(key)  # pid-owner-ok: the recycle reads the runtime it ends
     if pid is None:
         return None
     try:

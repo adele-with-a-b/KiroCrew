@@ -19,6 +19,7 @@ from kiro_crew.dashboard.slot_buffers import SlotBufferCoordinator
 from kiro_crew.dashboard.slot_projection import SlotProjection
 from kiro_crew.dashboard.slot_queue_repository import (
     SlotQueueRepository,
+    after_owner_front,
     durable_queue_entries,
     durable_queue_view,
     queue_persist_signature,
@@ -1419,7 +1420,8 @@ class _ChatSlot:
 
         *at_head* queues the entry at the HEAD instead of the tail, for a held
         peer steer its turn outlived: steers outrank queued messages, as the
-        unconsumed-steer requeue (``_requeue_unconsumed_steers``) has them.
+        unconsumed-steer requeue (``_requeue_unconsumed_steers``) has them. The
+        head is behind the owner's waiting entries (``after_owner_front``).
         Ignored on the run arm.
 
         Concurrency: the check (``self.running``) and mutation (``self.task = ...``)
@@ -1461,9 +1463,15 @@ class _ChatSlot:
             if at_head:
                 from kiro_crew.tracing import steps as trace_steps
 
-                # Its queue wait is timed as an appended entry's is.
+                # Behind the owner's waiting entries: text no person sent never runs
+                # ahead of them. Its queue wait is timed as an appended entry's is.
                 trace_steps.note_queued(
-                    self.queue_insert(0, prompt, kind=gateway_prompt_kind, meta=_meta)
+                    self.queue_insert(
+                        after_owner_front(self._queue),
+                        prompt,
+                        kind=gateway_prompt_kind,
+                        meta=_meta,
+                    )
                 )
             else:
                 self.queue_append(prompt, kind=gateway_prompt_kind, meta=_meta)

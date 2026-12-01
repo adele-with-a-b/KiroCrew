@@ -664,7 +664,12 @@ class TestCompactionFailureTurnBudget:
 
         client._read_message = _read
 
-        events = [ev async for ev in client.stream_events("hello", timeout=30.0)]
+        events = [
+            ev
+            async for ev in client.stream_events(
+                "hello", timeout=30.0  # flake-ok: stubbed reads on the test's own clock
+            )
+        ]
 
         assert events[-1].kind == EVENT_COMPLETE
         # On the armed budget the turn ended ``error: compaction failed`` here.

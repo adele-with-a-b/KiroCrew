@@ -864,7 +864,7 @@ def _read_queued_prompts(r: _Read) -> None:
         logger.info("Restored %d queued prompt(s) for slot %s", len(queue), name)
     # Stamped whatever was restored, so the first flush re-persists only a queue
     # that actually changed. A restored card's parked-work link is such a change:
-    # the stamp is the line as read, and the writer no longer emits the link.
+    # the stamp is the line as read, and the writer does not emit the link.
     slot._queue_persisted_sig = queue_persist_signature(
         durable_queue_entries(owner_steer_durable_queue(slot), restored_links=True)
     )

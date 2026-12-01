@@ -206,6 +206,7 @@ _BASELINE: dict[str, tuple[int, int]] = {
     "session_parts/claims.py": (2, 0),
     "session_parts/provider_probes.py": (1, 0),
     "session_pid_provider_kill.py": (1, 0),
+    "session_recycle_jobs.py": (0, 1),
     "session_pid_sig.py": (3, 0),
     "session_pid_tracking.py": (1, 0),
     "session_pool.py": (9, 2),

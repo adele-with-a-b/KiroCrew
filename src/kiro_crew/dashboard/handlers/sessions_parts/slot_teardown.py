@@ -66,7 +66,7 @@ async def _remove_slot_for_history_key(
             popped = state._slots.pop(claim.registry_key, None)
             if popped is claim.slot:
                 slot = claim.slot
-                # A deleted conversation's queued peer notes are no longer provable:
+                # Once a conversation is deleted its queued peer notes are not provable:
                 # a line written back under its key must not bring one that runs.
                 from kiro_crew.dashboard import peer_note_receipts
 

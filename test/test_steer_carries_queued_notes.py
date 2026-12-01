@@ -268,9 +268,11 @@ def test_a_turn_that_ends_under_a_carried_note_does_not_take_the_new_one(tmp_pat
 
 def _a_start_wait(monkeypatch):
     """The suite's floor sets the start wait to zero; these tests need one."""
-    monkeypatch.setattr(steer_refusal, "START_WAIT_SECS", 2.0)
-    monkeypatch.setattr(steer_refusal, "START_WAIT_PATIENT_SECS", 2.0)
-    monkeypatch.setattr(steer_refusal, "START_POLL_SECS", 0.25)
+    monkeypatch.setattr(steer_refusal, "START_WAIT_SECS", 2.0)  # flake-ok: the pause is stubbed
+    monkeypatch.setattr(
+        steer_refusal, "START_WAIT_PATIENT_SECS", 2.0
+    )  # flake-ok: the pause is stubbed
+    monkeypatch.setattr(steer_refusal, "START_POLL_SECS", 0.25)  # flake-ok: the pause is stubbed
 
 
 def test_a_note_sent_again_cuts_in_and_its_queued_twin_stays(tmp_path):

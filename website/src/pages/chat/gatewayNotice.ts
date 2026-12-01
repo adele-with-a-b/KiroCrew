@@ -472,11 +472,11 @@ const LEGACY: readonly Legacy[] = [
     token: 'model_server_error_fallback',
   },
   {
-    re: /^⚠\uFE0F? (?<primary>.+?) could not be used: its model account could not sign in\. This chat is running on (?<fallback>.+?) until the next turn starts, when .+? is tried again\.$/u,
+    re: /^⚠\uFE0F? (?<primary>.+?) could not be used: its model account could not sign in\. This chat is running on (?<fallback>.+?) until the next turn starts, when .+? is tried again\.$/u, // emoji-ok: the gateway's own notice text
     token: 'model_account_fallback',
   },
   {
-    re: /^⚠\uFE0F? (?<model>.+?) was not accepted when this session started\. This chat is running on (?<served>.+?) until the session restarts or you pick a model\.$/u,
+    re: /^⚠\uFE0F? (?<model>.+?) was not accepted when this session started\. This chat is running on (?<served>.+?) until the session restarts or you pick a model\.$/u, // emoji-ok: the gateway's own notice text
     token: 'model_pin_refused',
   },
   { re: /^⟳ The agent lost this chat's session — reconnecting…$/u, token: 'session_reconnecting' },
@@ -611,7 +611,7 @@ const LEGACY: readonly Legacy[] = [
     token: 'queued_message_dropped',
   },
   {
-    re: /^⚠\uFE0F? Not sent, kept held: (?<change>.+?)\. The words stay in the queue for you to send, edit or delete\.$/u,
+    re: /^⚠\uFE0F? Not sent, kept held: (?<change>.+?)\. The words stay in the queue for you to send, edit or delete\.$/u, // emoji-ok: the gateway's own notice text
     token: 'held_message_kept',
   },
   {

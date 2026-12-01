@@ -26,10 +26,12 @@ from test_queue_send_held import (
     _mirror,
     _notices,
     _press,
+)
+from test_queue_send_held import _quiet as _held_quiet
+from test_queue_send_held import (
     _sent_rows,
     _state,
 )
-from test_queue_send_held import _quiet as _held_quiet
 from test_queue_send_held import turns as _held_turns
 from test_shared_crew_queued_admission import BOB
 from test_shared_crew_turn_outcome import _limits, _service

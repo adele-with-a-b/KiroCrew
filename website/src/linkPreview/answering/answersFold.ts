@@ -23,7 +23,7 @@ export function readAnswersFold(meta: unknown): AnswersFold | null {
   return { count, app: app.trim() }
 }
 
-/** The fold's one line: "✓ 2 answers sent · <app>". */
+/** The fold's one line: "2 answers sent · <app>". The row draws a check icon before it. */
 export function answersFoldLine(fold: AnswersFold): string {
-  return `✓ ${i18nT('components.linkPreview.answering.answers_sent', { count: fold.count })} · ${fold.app}`
+  return `${i18nT('components.linkPreview.answering.answers_sent', { count: fold.count })} · ${fold.app}`
 }

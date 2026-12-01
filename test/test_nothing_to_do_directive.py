@@ -737,9 +737,9 @@ async def _worker_reports_to_its_bot(state, monkeypatch, *, person_sent: bool):
     patrol). Returns the Bot's thread, idle, and the wake prompts dispatched to it.
     """
     from kiro_crew import members as members_mod
+    from kiro_crew.config.loader import KiroCrewAgentConfig, KiroCrewConfig
     from kiro_crew.dashboard import mate_thread_wakes as wakes
     from kiro_crew.dashboard import session_control as sc
-    from kiro_crew.config.loader import KiroCrewAgentConfig, KiroCrewConfig
     from kiro_crew.dashboard.chat_utils import slot_history_key
     from kiro_crew.memory_stores import provision_member_memory
 

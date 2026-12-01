@@ -305,7 +305,9 @@ def test_every_export_names_what_it_leaves_out_on_stderr(
 def _tables(db_path: Path) -> set[str]:
     con = sqlite3.connect(db_path)
     try:
-        rows = con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        rows = con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"  # wokeignore:rule=master
+        ).fetchall()
     finally:
         con.close()
     # FTS5's shadow tables belong to their virtual table.

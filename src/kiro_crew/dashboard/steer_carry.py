@@ -2,8 +2,8 @@
 
 Session A sends notes to busy session B. Some wait on B's queue: sent to queue,
 or a steer that fell back. A later note from A that cuts into B's running turn
-used to go in alone, so B read "this replaces my earlier notes" without having
-seen them, and the old ones ran after the turn, stale and out of order.
+must not go in alone: B would read "this replaces my earlier notes" without having
+seen them, and the old ones would run after the turn, stale and out of order.
 
 So before the new note is steered, A's own entries still queued on B are steered
 into the same turn, oldest first, and each one that went in leaves B's queue and

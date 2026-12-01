@@ -175,12 +175,15 @@ html:root .liquid-glass.crew-chip[aria-pressed="true"]:not(:disabled):not([aria-
 
 /* The merged ring (`components/board/MergedRing.tsx`): a quiet track and the
    merged share in the theme's green, at a mark's share so it holds 3:1. */
-.crew-board-ring-track {
-  stroke: color-mix(in srgb, var(--muted) 35%, transparent);
-}
-
-.crew-board-ring-done {
-  stroke: color-mix(in srgb, var(--ok) var(--crew-tone-mix, 78%), var(--text-strong, var(--text)));
+.crew-board-ring {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: conic-gradient(
+    color-mix(in srgb, var(--ok) var(--crew-tone-mix, 78%), var(--text-strong, var(--text))) var(--crew-board-ring-share, 0deg),
+    color-mix(in srgb, var(--muted) 35%, transparent) 0deg
+  );
 }
 
 .crew-tone-aim {
