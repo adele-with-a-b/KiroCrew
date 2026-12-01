@@ -284,6 +284,8 @@ def test_running_and_turn_running_slot_readers_are_enumerated() -> None:
                 ("session_deliver.py", "_deliver_peer"),
                 # A steer waits for a starting turn only while that turn still runs.
                 ("session_deliver.py", "_steer_once_the_turn_has_a_prompt"),
+                # The carry stops once the turn its notes were going into is over.
+                ("steer_carry.py", "take_earlier_in"),
                 ("session_control_parts/session_create.py", "create_session"),
                 # The queue verb reports liveness beside the listing, for the
                 # same reason.

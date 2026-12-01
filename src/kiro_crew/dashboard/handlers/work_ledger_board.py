@@ -666,7 +666,7 @@ def _runs_on_names(state: DashboardState, items: list[work_ledger.WorkItem]) -> 
     """Which machine each bound item's worker runs on, by item id: another crew's
     name (the conductor read's ``runs_on``), or this machine's own name, the one the
     Crew list shows, where that read says ``local``. BLOCKING; never raises."""
-    from kiro_crew.dashboard.handlers.work_ledger_read import _crew_names, _runs_on
+    from kiro_crew.dashboard.handlers.work_ledger import _crew_names, _runs_on
     from kiro_crew.relay_client.lease import default_display_name
 
     bound = [item for item in items if item.worker_session_key]

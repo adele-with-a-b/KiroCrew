@@ -154,6 +154,8 @@ test("a refresh tag, a base, a script and a frame break-out in the page all stay
       + "<base href=\"https://example.invalid/\" target=\"_top\">"
       + "<p title=\"a&quot;b\">x</p>\"></iframe><script>parent.location='https://example.invalid/'</script>"
       + "<iframe srcdoc=\"&lt;script&gt;\"></iframe>";
+    // A hostile page as test data, written to a file and never rendered.
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
     assert.deepStrictEqual(await openCopy(h.deps, "a&b.html", Buffer.from(page)), { ok: true });
     const { outer, inner } = splitShell(fs.readFileSync(h.opened[0], "utf8"));
     // Nothing of the page reaches the shell's own markup.
@@ -206,7 +208,7 @@ test("pruning removes only this app's real copy folders, by age", () => {
     const old = fs.mkdtempSync(path.join(h.tmp, COPY_PREFIX));
     fs.writeFileSync(path.join(old, "a.md"), "x", { mode: 0o400 });
     const young = fs.mkdtempSync(path.join(h.tmp, COPY_PREFIX));
-    const twoDaysAgo = (Date.now() - 2 * 24 * 3600 * 1000) / 1000;
+    const twoDaysAgo = (Date.now() - 2 * 24 * 3600 * 1000) / 1000; // flake-ok: a file time behind the real clock the pruner reads
     fs.utimesSync(old, twoDaysAgo, twoDaysAgo);
     // Look-alikes that must survive: a symlink, a file, another name.
     const target = fs.mkdtempSync(path.join(h.tmp, "keep-"));
@@ -247,7 +249,7 @@ test("making a copy removes the copies older than a day", async () => {
   const h = harness();
   try {
     const old = fs.mkdtempSync(path.join(h.tmp, COPY_PREFIX));
-    const twoDaysAgo = (Date.now() - 2 * 24 * 3600 * 1000) / 1000;
+    const twoDaysAgo = (Date.now() - 2 * 24 * 3600 * 1000) / 1000; // flake-ok: a file time behind the real clock the pruner reads
     fs.utimesSync(old, twoDaysAgo, twoDaysAgo);
     assert.deepStrictEqual(await openCopy(h.deps, "n.md", Buffer.from("x")), { ok: true });
     assert.ok(!fs.existsSync(old));

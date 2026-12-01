@@ -822,6 +822,13 @@ NON_EGRESS_REDACTION_MODULES: frozenset[str] = frozenset(
         "dashboard/session_control_parts/session_create.py",
         # The create verb's model-pin refusal, moved verbatim out of session_create.py.
         "dashboard/session_control_parts/session_create_pins.py",
+        # The attachment paths a delivered message carries, moved verbatim out of
+        # dashboard/chat_delivery.py: that module's registered sink row names the
+        # persisted row and the pushed card they ride in.
+        "dashboard/chat_attachment_meta.py",
+        # The needs-you words: each function takes its caller's redactor as an
+        # argument and returns the cleaned line; it writes and sends nothing.
+        "dashboard/needs_you.py",
         # The runner's own stream loop scrubs a tool call's id before the id keys a row;
         # the rows reach the browser through the dashboard's sinks.
         "dashboard/chat_runner.py",
@@ -833,6 +840,7 @@ NON_EGRESS_REDACTION_MODULES: frozenset[str] = frozenset(
         # agent-switch name, the /compact summary and failure reason, the partial reply and stream
         # flushes, spec-hook notices, the stats footer). Their output reaches the runner's surfaces.
         "dashboard/chat_turn/acp_recovery.py",
+        "dashboard/chat_turn/base_load_notice.py",
         "dashboard/chat_turn/builtin_tools_notice.py",
         "dashboard/chat_turn/deny_chokepoints.py",
         "dashboard/chat_turn/drained_rows.py",

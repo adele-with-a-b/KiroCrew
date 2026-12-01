@@ -2,8 +2,8 @@
 
 Session A sends notes to busy session B. Some wait on B's queue: sent to queue,
 or a steer that fell back. A later note from A that cuts into B's running turn
-used to go in alone, so B read "this replaces my earlier notes" without having
-seen them, and the old ones ran after the turn, stale and out of order.
+must not go in alone: B would read "this replaces my earlier notes" without having
+seen them, and the old ones would run after the turn, stale and out of order.
 
 So before the new note is steered, A's own entries still queued on B are steered
 into the same turn, oldest first, and each one that went in leaves B's queue and
@@ -48,7 +48,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.acp.types import ACP_BACKEND_CLAUDE, MAX_STEERING_TEXT_CHARS
+from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE
+from kiro_crew.agent_sdk.drivers.acp_vocab import MAX_STEERING_TEXT_CHARS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Awaitable, Callable
@@ -366,7 +367,8 @@ def _retire_requeued_row(state: "DashboardState", slot: Any, entry: dict[str, An
     It is marked ``superseded`` by the newest steer row of the same text, as the
     drain marks it for the turn it runs. Best-effort: a row not found keeps it.
     """
-    from kiro_crew.dashboard.chat_turn.superseded_steer import (
+    # Through the runner, the one import path of a turn owner's function.
+    from kiro_crew.dashboard.chat_runner import (
         _requeued_steer_row,
         _retire_superseded_steer_row,
     )

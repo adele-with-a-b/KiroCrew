@@ -734,7 +734,12 @@ async def _stopped_claude_turn(answer: dict):
         yield "complete", JsonRpcMessage(id=req_id, result=answer)
 
     client._prompt_loop = answered
-    events = [_to_llm_event(ev) async for ev in client._dispatch_events(req_id=1, timeout=5.0)]
+    events = [
+        _to_llm_event(ev)
+        async for ev in client._dispatch_events(
+            req_id=1, timeout=5.0  # flake-ok: the prompt loop is a stub, nothing waits
+        )
+    ]
     terminal = events[-1]
     assert (terminal.kind, terminal.stop_reason) == (EVENT_COMPLETE, "cancelled")
     held_blocks.begin_turn(KEY, fresh=True)

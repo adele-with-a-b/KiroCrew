@@ -6,7 +6,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { shallowEqual } from 'react-redux'
 import type { SessionFilterKey, Slot } from './types'
 import { safeGetItem, safeSetItem } from '../../utils/safeStorage'
-import { readStoredHiddenFolders, HIDDEN_FOLDERS_LS_KEY, readStoredTagFilter, TAG_FILTER_LS_KEY, FOLDERS_SHELVED_LS_KEY, FOLDERS_UNREAD_FIRST_LS_KEY, GROUP_BY_KIND_LS_KEY, readStoredRecentWindow, RECENT_WINDOW_LS_KEY, UNREAD_HIDDEN_LS_KEY, RUNNING_HIDDEN_LS_KEY, PINNED_HIDDEN_LS_KEY, readStoredModelFilter, writeStoredModelFilter, type StoredModelFilter } from './persistence'
+import { readStoredHiddenFolders, HIDDEN_FOLDERS_LS_KEY, readStoredTagFilter, TAG_FILTER_LS_KEY, FOLDERS_SHELVED_LS_KEY, FOLDERS_UNREAD_FIRST_LS_KEY, GROUP_BY_KIND_LS_KEY, readStoredRecentWindow, RECENT_WINDOW_LS_KEY, UNREAD_HIDDEN_LS_KEY, RUNNING_HIDDEN_LS_KEY, PINNED_HIDDEN_LS_KEY, NEEDS_YOU_ONLY_LS_KEY, readStoredModelFilter, writeStoredModelFilter, type StoredModelFilter } from './persistence'
 import { useAppSelector } from '../../store'
 import { useCrewMode } from '../../hooks/usePreviewFlag'
 import { previewFlagsLocked } from '../../utils/previewFlags'
@@ -33,7 +33,7 @@ export const SESSION_FILTERS: SessionFilterDef[] = [
   {
     // First: the chats that wait on the person (`needsYouOf`), drawn in the one
     // colour only those rows wear. No hide: a waiting chat is never put away by a chip.
-    key: 'needs_you', storageKey: 'mc-session-needs-you-only',
+    key: 'needs_you', storageKey: NEEDS_YOU_ONLY_LS_KEY,
     color: 'var(--needs)',
     icon: (active) => <Hand size={12} className={active ? 'text-needs' : 'text-muted'} aria-hidden="true" />,
   },

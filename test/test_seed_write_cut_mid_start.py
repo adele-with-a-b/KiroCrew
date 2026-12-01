@@ -2,12 +2,12 @@
 chat whose tools a missing seed withholds says so.
 
 The seed write (``_write_claude_local_settings``) runs on a worker thread. A
-cancellation delivered to the start that awaits it used to return at once while the
-thread kept writing: the cut start's teardown then found nothing to hand back, and
-the thread went on to create the file and publish the owner holder for a client
+cancellation delivered to the start that awaits it must not return while the
+thread keeps writing: the cut start's teardown would find nothing to hand back, and
+the thread would go on to create the file and publish the owner holder for a client
 nobody would tear down again. That holder carries the gateway's live identity, so
-it read as a live sibling until the gateway exited, and every later chat on that
-folder that could neither share those bytes nor leave the file out ran with its
+it would read as a live sibling until the gateway exited, and every later chat on that
+folder that could neither share those bytes nor leave the file out would run with its
 whole ``mcpServers`` array withheld.
 
 Each test here holds the write thread at its first line, cuts the start, lets the

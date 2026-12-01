@@ -16,7 +16,7 @@ The failures are faked frames with made-up names. Reuses the two-conductor fixtu
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,7 +34,14 @@ from test_work_ledger_tools import (  # noqa: F401 - the autouse fixtures ride a
     _report,
     two_by_two,
 )
-from test_work_ledger_worker_waits import _conductor_wakes, _events, _item, _reports, _waits
+from test_work_ledger_worker_waits import (
+    _conductor_wakes,
+    _events,
+    _item,
+    _names,
+    _reports,
+    _waits,
+)
 
 from kiro_crew import credential_errors as ce
 from kiro_crew import llm_helpers
@@ -77,7 +84,7 @@ def a_second_per_stamp(monkeypatch):
     here the clock says so, whichever second the host is in. It starts at the host's
     own second, so no report reads as stale.
     """
-    start = datetime.now().astimezone().replace(microsecond=0)
+    start = datetime.now(timezone.utc).astimezone().replace(microsecond=0)
     ticks = iter(range(100_000))
 
     def _tick() -> str:
@@ -211,7 +218,7 @@ class _Turns:
     async def run(self, text: str = "carry on") -> None:
         from kiro_crew.dashboard.chat import _run_chat
 
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        with patch("asyncio.sleep", new_callable=AsyncMock):  # flake-ok: this one turn only
             await _run_chat(self.state, self.slot, text)
             await _TransientSuite._drain_bg(self.state)
 
@@ -405,13 +412,15 @@ async def test_a_question_the_gateway_filed_for_the_person_is_not_replaced():
     state = _state()
     routes.note_question_card(state, WORKER_A, [{"question": "Which account?", "options": []}])
     await asyncio.wait_for(asyncio.gather(*list(state._background_tasks)), timeout=30)
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
+    # The worker's own wait: "checking" until its conductor records the ask.
+    assert _names(CONDUCTOR_A, ids["item_a"]) is True
+    assert _waits(CONDUCTOR_A, ids["item_a"]) is False
 
     await _dies(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
     assert (item.status, item.reason) == ("question", "needs_human")
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
+    assert _names(CONDUCTOR_A, ids["item_a"]) is True
 
 
 @pytest.mark.asyncio

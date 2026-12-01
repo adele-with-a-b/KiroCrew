@@ -34,22 +34,22 @@ _BOUND_S = 60.0
 
 
 @pytest.fixture(autouse=True)
-def _isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
+def _isolated_home(tmp_path, _floor_monkeypatch):
+    _floor_monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
     yield
     assert flight._waiting == {} and flight._running == {}, "a build was left behind"
 
 
 @pytest.fixture(autouse=True)
-def _open_route(monkeypatch):
+def _open_route(_floor_monkeypatch):
     """Session recognition, restriction and the channel probe have their own suites."""
 
     async def _recognized(*a: Any, **k: Any) -> None:
         return None
 
-    monkeypatch.setattr(routes, "_recognize_session", _recognized)
-    monkeypatch.setattr(routes, "_is_restricted_session", lambda *a: False)
-    monkeypatch.setattr(routes, "reaches_a_channel", lambda state, sk: False)
+    _floor_monkeypatch.setattr(routes, "_recognize_session", _recognized)
+    _floor_monkeypatch.setattr(routes, "_is_restricted_session", lambda *a: False)
+    _floor_monkeypatch.setattr(routes, "reaches_a_channel", lambda state, sk: False)
 
 
 class _Arrivals:

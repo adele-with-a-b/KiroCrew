@@ -137,9 +137,9 @@ _INIT = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "agen
 
 
 @pytest.fixture(autouse=True)
-def _a_keeper_process(monkeypatch):
+def _a_keeper_process(_floor_monkeypatch):
     # The stand-in process stands for a KeeperProcess wherever the module asks.
-    monkeypatch.setattr(client_keeper, "keeper_process", lambda client: client._process)
+    _floor_monkeypatch.setattr(client_keeper, "keeper_process", lambda client: client._process)
 
 
 @pytest.mark.asyncio
@@ -761,6 +761,9 @@ async def test_an_adopted_session_gets_no_initial_effort_request() -> None:
         _resolve_effort=lambda: "high",
         _set_effort_config_option=_set,
         _client=client,
+        # No level stored for the model: the resolved one is the one to push.
+        _effort_per_model={},
+        _effort_model="auto",
     )
     await acp_model_effort._apply_initial_effort(provider)  # type: ignore[arg-type]
     assert sent == [], "its answer would be read through the replay the adopted turn is owed"
@@ -831,8 +834,8 @@ def _one_keeper(monkeypatch, attach: Any) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
-def _no_holds(monkeypatch):
-    monkeypatch.setattr(client_keeper, "_HOLDS", {})
+def _no_holds(_floor_monkeypatch):
+    _floor_monkeypatch.setattr(client_keeper, "_HOLDS", {})
 
 
 @pytest.mark.asyncio

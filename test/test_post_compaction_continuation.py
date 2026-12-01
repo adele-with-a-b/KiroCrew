@@ -445,7 +445,12 @@ async def test_the_dispatch_path_flags_the_notice_chunk_it_forwards() -> None:
     client = AcpClient(acp_backend=ACP_BACKEND_CLAUDE)
     client._session_id = "sess-1"
     client._prompt_loop = _prompt_loop  # type: ignore[assignment]
-    events = [event async for event in client._dispatch_events(req_id=1, timeout=30.0)]
+    events = [
+        event
+        async for event in client._dispatch_events(
+            req_id=1, timeout=30.0  # flake-ok: the prompt loop is a stub, nothing waits
+        )
+    ]
 
     chunks = [(e.text, e.control_notice) for e in events if e.kind == EVENT_TEXT_CHUNK]
     assert chunks == [("Compacting...", True), ("Here is the answer", False)]

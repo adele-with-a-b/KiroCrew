@@ -82,7 +82,7 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
   folderTree: boolean
   frozen: boolean
   hiddenByFilter: number
-}): NeedsGroup {
+}): NeedsGroup & { holding: boolean } {
   const liveList = useMemo(
     () => (listOnTop ? oldestWaitFirst(listRows.filter(s => needsOf(s) !== null), needsOf) : NO_ROWS),
     [listRows, needsOf, listOnTop],
@@ -112,8 +112,11 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
       else underCollapsed.set(holder, [s])
     }
     const drawnElsewhere = new Set([...rows, ...under].map(sessionRowIdentity))
-    return { rows, hiddenByFilter, underCollapsed, drawnElsewhere }
-  }, [rows, under, folders, folderOf, hiddenByFilter])
+    // True while the join hold keeps a waiting row back: the list root re-renders
+    // on the pointer's leave only then.
+    const holding = rows.length !== liveList.length || under.length !== liveUnder.length
+    return { rows, hiddenByFilter, underCollapsed, drawnElsewhere, holding }
+  }, [rows, under, liveList, liveUnder, folders, folderOf, hiddenByFilter])
 }
 
 /** The "Needs you" chip while the filter is off: how many chats wait, one click

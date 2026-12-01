@@ -96,7 +96,7 @@ def _validated(spec: Any, agent: str) -> dict[str, Any]:
         kept = {
             k: v
             for k, v in env.items()
-            if isinstance(k, str) and isinstance(v, str) and _ENV_NAME.match(k)
+            if isinstance(k, str) and isinstance(v, str) and _ENV_NAME.fullmatch(k)
         }
         if len(kept) != len(env) or len(kept) > _MAX_ENV:
             logger.warning(

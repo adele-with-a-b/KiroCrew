@@ -45,7 +45,7 @@ CANDIDATE = "candidate-model"
 #: fails on the row, not on a name.
 PIN_REFUSED = "model_pin_refused"
 ACCOUNT_FALLBACK = "model_account_fallback"
-THROTTLED_FALLBACK = "model_throttled_fallback"
+SERVER_ERROR_FALLBACK = "model_server_error_fallback"
 
 
 class _Chat:
@@ -75,7 +75,7 @@ class _Chat:
     async def run(self, text: str = "hello") -> None:
         from kiro_crew.dashboard.chat import _run_chat
 
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        with patch("asyncio.sleep", new_callable=AsyncMock):  # flake-ok: this one turn only
             await _run_chat(self.state, self.slot, text)
             await _FallbackSuite._drain_bg(self.state)
 
@@ -234,7 +234,8 @@ async def test_a_turn_that_died_on_its_model_account_names_the_account_not_a_thr
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_turn_keeps_its_row_byte_for_byte(tmp_path, monkeypatch):
+async def test_a_plain_server_error_turn_keeps_its_row_byte_for_byte(tmp_path, monkeypatch):
+    # A plain 5xx with a healthy model account: the server-error row, never the account row.
     chat = _Chat(
         tmp_path,
         monkeypatch,
@@ -248,9 +249,9 @@ async def test_a_throttled_turn_keeps_its_row_byte_for_byte(tmp_path, monkeypatc
     notices = chat.notices()
     assert len(notices) == 1, notices
     assert notices[0]["content"] == (
-        f"⚠️ {was} is throttled — running on {CANDIDATE} until {was} recovers."
+        f"⚠️ {was} keeps returning server errors — running on {CANDIDATE} until {was} recovers."
     )
     assert chat.told(notices[0]) == {
-        "notice": THROTTLED_FALLBACK,
+        "notice": SERVER_ERROR_FALLBACK,
         "notice_args": {"primary": was, "fallback": CANDIDATE},
     }

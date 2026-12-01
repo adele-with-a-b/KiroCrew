@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import type { InstanceView } from '../api/client'
 import { crewBadge, useInstanceSessions } from '../hooks/useInstanceSessions'
+import { useChatSetting } from '../hooks/useChatSetting'
 import { useConnected } from '../hooks/useConnected'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useSessionPalette } from '../hooks/useSessionPalette'
@@ -24,11 +25,7 @@ import { setActiveId } from '../store/instancesSlice'
 import { isTouchDevice } from '../utils/isTouchDevice'
 import { compareBySort } from '../pages/chat/sessionOrder'
 import { useCrewWindow } from '../pages/chat/crew-window/crewWindowStore'
-import { useSessionCreate } from '../pages/chat-sidebar/create'
-import { CrewOfflineContext, crewBadgeLabel } from '../pages/chat-sidebar/CrewGroups'
-import { peerRowView, type RowShell } from '../pages/chat-sidebar/rows'
-import { SessionRow } from '../pages/chat-sidebar/SessionRow'
-import type { Slot } from '../pages/chat-sidebar/types'
+import { CrewOfflineContext, SessionRow, crewBadgeLabel, peerRowView, useSessionCreate, type RowShell, type Slot } from '../pages/ChatSidebar'
 import ErrorNotice from './ErrorNotice'
 import { useAskingNavigate, useMayLeaveForNavigation, useNavigationStakeNow } from './NavigationLeaveGuard'
 import { Btn } from './ui'
@@ -105,16 +102,17 @@ export default function RemoteCrewChatList({ instance, id, name }: {
 
   const gatewayConnected = useConnected()
   const isMobile = useIsMobile()
+  const compactSessionCards = useChatSetting('compactSessionCards')
   const { paletteColors, boost, boostFor, colorMode } = useSessionPalette()
   // No local default agent: a peer row names its own agent, as New chat on crew
   // leaves the agent to the peer.
   const shell: RowShell = useMemo(() => ({
-    connected: gatewayConnected, mode: undefined, isMobile: isMobile || isTouchDevice(), colorMode,
+    connected: gatewayConnected, mode: undefined, isMobile: isMobile || isTouchDevice(), compactSessionCards, colorMode,
     defaultAgent: '', installedAgents: [], memoryRows: [], tagById: {}, paletteColors, boost, boostFor,
     recentTintCount: 0, showUnreadDot: false, manualReorderOff: true,
     dragInFlight: false, activeDraggedKey: null, activeDraggedPinnedIndex: -1, activeDraggedDrawnIndex: -1,
-    manualSort: false, guideOnRowControl: false,
-  }), [gatewayConnected, isMobile, colorMode, paletteColors, boost, boostFor])
+    manualSort: false, guideOnRowControl: undefined,
+  }), [gatewayConnected, isMobile, compactSessionCards, colorMode, paletteColors, boost, boostFor])
   const crewWindow = useCrewWindow()
   const scope = `crew:${id}`
 

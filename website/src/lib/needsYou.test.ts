@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { needsYouAge, needsYouOf, oldestWaitFirst, NEEDS_YOU_FIRST_WORDS_MAX, type NeedsYouRow } from './needsYou'
+import { slotNeedsMe } from '../pages/chat-sidebar/needsMeCard'
 
 const row = (over: Partial<NeedsYouRow> = {}): NeedsYouRow => ({ key: 'k', running: false, ...over })
 
@@ -49,6 +50,25 @@ describe('needsYouOf — the fallback, with no summary field', () => {
     expect(needsYouOf(row({ crew_mode_root: true }), 2)?.kinds).toEqual(['approval'])
     expect(needsYouOf(row(), 2)).toBeNull()
     expect(needsYouOf(row({ crew_mode_root: true }), 0)).toBeNull()
+  })
+
+  it('with no crew approval, waits exactly when the needs-me hover card would open with no question card', () => {
+    const idleAsk = { has_options: true, options: ['Ship it', 'Wait'] }
+    const rows = [
+      row(),
+      row({ pending_approval: true }),
+      row({ needs_input: true }),
+      row({ pending_approval: true, needs_input: true }),
+      row(idleAsk),
+      row({ ...idleAsk, running: true }),
+      row({ ...idleAsk, interrupted: true }),
+      row({ ...idleAsk, queue_depth: 1 }),
+      row({ ...idleAsk, options: [] }),
+      row({ ...idleAsk, running: true, pending_approval: true }),
+    ]
+    expect(rows.map(r => needsYouOf(r) !== null)).toEqual(rows.map(r => slotNeedsMe(r, false)))
+    // Both answers occur, so the comparison cannot hold on one constant.
+    expect(new Set(rows.map(r => slotNeedsMe(r, false))).size).toBe(2)
   })
 })
 

@@ -550,7 +550,7 @@ async def deliver_restored(state: Any) -> None:
                 ),
             }
             # The drain would refuse, and delete, a note the target's present
-            # limits no longer allow (its workspace moved, a channel was linked).
+            # limits do not allow (its workspace moved, a channel was linked).
             # Asked here first, with the drain's own test: such a note is not
             # proven, so it stays a card a person can see and its sender is told.
             if now is None:

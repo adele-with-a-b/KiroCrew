@@ -27,8 +27,8 @@ def _stamp(at: float) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _frozen(monkeypatch: pytest.MonkeyPatch) -> None:
-    ManualClock(NOW).install(monkeypatch, slot_projection)
+def _frozen(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
+    ManualClock(NOW).install(_floor_monkeypatch, slot_projection)
 
 
 @pytest.fixture

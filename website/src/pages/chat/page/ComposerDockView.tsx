@@ -35,6 +35,7 @@ import { isUntitledSession, sessionDisplayTitle } from '../../../utils/sessionDi
 import { sessionMemoryTag } from '../../../lib/agentMemorySource'
 import { dismissFollowupItem, type FollowupItem } from '../../../store/chatSlice'
 import { usePersistedBool } from '../../../hooks/usePersistedBool'
+import { useIsMobile } from '../../../hooks/useIsMobile'
 import { FOLLOWUP_START_SENDS_KEY } from '../followupStartSends'
 import { Input } from '../../../components/ui'
 import { KnowledgeBubbleChip } from '../ChatPageMessageContent'
@@ -380,6 +381,7 @@ export default function ComposerDockView({
   // A chat on a Session Environment runs in its workspace; see ChatPane.
   const runsHere = useSlotRunsHere(currentSlot && currentSlot.executor !== 'remote' ? currentSlot.key : null)
   const crewModeNoteId = useId()
+  const isMobile = useIsMobile()
   // "Send follow-ups with one click": browser-local, off unless stored as '1'
   // (followupStartSends.ts). The card renders its footer and its Start mode
   // from this one value.

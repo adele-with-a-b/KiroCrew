@@ -32,9 +32,9 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from chat_test_helpers import _make_state
-from conftest import requires_symlinks
 from test_mate_worker_dispatch import _create, _fresh_create_budget, crewmate  # noqa: F401
 
+from conftest import requires_symlinks
 from kiro_crew import atomic_write, kept_grants
 from kiro_crew.config.loader import KiroCrewConfig, _invalidate_config_cache
 from kiro_crew.dashboard import chat_persistence, chat_trust_restart
@@ -513,7 +513,7 @@ class TestARecordItCannotTrustKeepsNothing:
         before = await _booted_with_mode(home, "trust")
         before._flush_dirty_slots()
         assert _record(home).exists()
-        # Closed: no longer an open chat, so the next write drops it.
+        # Closed: not an open chat, so the next write drops it.
         before._slots.pop(KEY)
         chat_persistence.save_all_slots_to_history(before)
         assert not _record(home).exists()

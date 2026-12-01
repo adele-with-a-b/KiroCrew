@@ -34,6 +34,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
 
   // Agent
   'agent.engine': ['agent engine', 'kas', 'kiro agent engine', 'engine version', 'switch engine'],
+  'agent.guard-claude-code-chats': ['ask before claude code runs a tool', 'claude code approvals', 'claude code permission rules', 'blocked commands in claude code'],
   'agent.kiro-memory': ['kiro memories', 'use my kiro memory', 'kiro cli memory', 'memories from kiro'],
 
   // Browser
@@ -182,6 +183,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'chat.message-font-size': ['chat text size', 'bigger chat text', 'smaller chat text', 'message text size'],
   'chat.minimap-location': ['minimap', 'conversation minimap', 'scroll map', 'minimap side'],
   'chat.new-session-folders': ['folder per chat', 'working directory for new chats', 'new chat workspace folder', 'project folder for each chat'],
+  'chat.open-file-links-in-default-app': ['open files in my editor', 'open a file outside the dashboard', 'file opens in the browser', 'default app for files'],
   'chat.open-sidebar-sessions-in-a-session-tab': ['open chats in tabs', 'session tabs', 'tabbed sessions'],
   'chat.optimize-before-sending': ['improve my prompt', 'rewrite prompt before sending', 'prompt optimizer', 'auto optimize prompt'],
   'chat.optimize-prompt-effort': ['prompt optimizer effort', 'optimize effort'],

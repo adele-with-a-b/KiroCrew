@@ -247,4 +247,32 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # The owner or a teammate, as the Discord config read
     # (messaging_api/discord_settings.py); one read-only call to Discord, writes nothing.
     ("GET", "/api/discord/intents"): RouteAccess("discord.intents.read", UNSTABLE),
+    # An app token for its own app only, else the owner dashboard
+    # (handlers/app_status_changed.py); sends owner windows one frame, stores nothing.
+    ("POST", "/api/apps/{name}/status-changed"): RouteAccess("apps.status_changed", UNSTABLE),
+    # Owner dashboard only (attach_conversation.py); binds an existing conversation to
+    # the chat.
+    ("POST", "/api/chat/slots/{slot}/attach-conversation"): RouteAccess(
+        "chat.attach_conversation", UNSTABLE
+    ),
+    # Owner dashboard only (queue_send_held.py); sends the held queue cards it names.
+    ("POST", "/api/chat/slots/{slot}/queue/send-held"): RouteAccess(
+        "chat.queue.send_held", UNSTABLE
+    ),
+    # Dashboard user only (chat_folders.user_owned_slot): 403 for an app token and an
+    # internal caller (needs_you_aside.py).
+    ("PATCH", "/api/chat/slots/{slot}/set-aside"): RouteAccess("chat.set_aside.change", UNSTABLE),
+    # The slot-ownership checkpoint's SLOT_SCOPE row (handlers/slot_sids.py): the person
+    # and internal callers any live slot, an app the slots its declared scope shows it;
+    # the title and native session ids, writes nothing.
+    ("GET", "/api/chat/slots/{slot}/sids"): RouteAccess("chat.sids.read", UNSTABLE),
+    # Owner dashboard only (handlers/crew_board_capacity.py); writes nothing.
+    ("GET", "/api/crew-board/capacity"): RouteAccess("crew_board.capacity.read", UNSTABLE),
+    # Owner dashboard only, then the ledger's own caller check
+    # (handlers/crew_board_timeline.py); writes nothing.
+    ("GET", "/api/crew-board/timeline"): RouteAccess("crew_board.timeline.read", UNSTABLE),
+    # Owner dashboard only, refused for a chat that runs remotely
+    # (file_api/html_view.py); one .html file through the file viewer's checks and the
+    # credential pass, writes nothing.
+    ("GET", "/api/file-html"): RouteAccess("files.html.read", UNSTABLE),
 }

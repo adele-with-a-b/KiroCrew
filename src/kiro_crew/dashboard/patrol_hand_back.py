@@ -32,7 +32,7 @@ What the applier does, in order, and why each step is where it is:
    watch and bounds, as an outside arm, create-only. No trust record is written. On a
    wake whose loop the gateway stopped, step 4 removed nothing and the arm itself
    replaces that row, so the arm carries the wake's identity to the service's add
-   (``_monitor._WakeArmGuard``), which takes it under the lock that writes: a person's
+   (``_apply._WakeArmGuard``), which takes it under the lock that writes: a person's
    Delete or pause during the arm's awaits leaves nothing armed.
 
 What the new patrol's wakes may do is not decided here. The owner-dispatch record is
@@ -40,9 +40,9 @@ keyed by loop id, the new patrol is a new loop, and the record's two writers are
 dispatch routes; the reply says so.
 
 Reached from ``session_directive_apply`` for the ``monitor_update`` directive. It
-reads the monitor owner's helpers from ``session_directive_apply_monitor`` at call
-time (``_monitor.<name>``), and the facade's mirror carries a patch on the facade to
-that module, so the patch reaches the code that runs here.
+is outside that family, so it reads the owners' helpers through the facade at call
+time (``_apply.<name>``) and imports no owner: a patch on the facade reaches the
+code that runs here.
 """
 
 from __future__ import annotations
@@ -52,8 +52,7 @@ from typing import Any
 
 from kiro_crew import conductor_patrol
 from kiro_crew.autonudge_service.model import SERVICE_STARTING_MESSAGE
-from kiro_crew.dashboard import session_directive_apply_monitor as _monitor
-from kiro_crew.dashboard import session_directive_apply_outcome as _outcome
+from kiro_crew.dashboard import session_directive_apply as _apply
 
 logger = logging.getLogger("kiro_crew.dashboard.session_directive_apply")
 
@@ -146,21 +145,21 @@ _STOP_REFUSALS: dict[str, str] = {
 }
 
 
-class HandBackLeftNoLoop(_outcome._DirectiveDenied):
+class HandBackLeftNoLoop(_apply._DirectiveDenied):
     """The arm failed, so no loop runs on the session. The dispatcher opens the
     notice of a denial that carries ``notice_prefix`` with those words."""
 
     notice_prefix = NO_LOOP_NOTICE_PREFIX
 
 
-class HandBackLeftOtherLoop(_outcome._DirectiveDenied):
+class HandBackLeftOtherLoop(_apply._DirectiveDenied):
     """The arm failed because another loop was armed after the removal; it runs."""
 
     notice_prefix = OTHER_LOOP_NOTICE_PREFIX
 
 
 def _denied(text: str) -> Exception:
-    return _outcome._DirectiveDenied(NOT_RESTORED + text)
+    return _apply._DirectiveDenied(NOT_RESTORED + text)
 
 
 def _outside_arm_refusal(slot: Any) -> str:
@@ -191,7 +190,7 @@ async def hand_back_default_patrol(
     svc = get_instance()
     if svc is None:
         raise _denied(_REFUSALS[conductor_patrol.no_service_reason()])
-    binding = _monitor._binding(session_key)
+    binding = _apply._binding(session_key)
     if not binding:
         raise _denied("monitor_update is not supported from this session type.")
     if not own_turn:
@@ -233,7 +232,7 @@ async def hand_back_default_patrol(
                 "this session's loop is a structured monitor (monitor_watch), and a "
                 "hand-back replaces a prompt loop only." + _LEFT_ALONE
             )
-        if _monitor._keeps_stopped_loop(slot, binding):
+        if _apply._keeps_stopped_loop(slot, binding):
             raise _denied(
                 "this chat keeps its stopped loop as a finish record for the app that "
                 "drives it, so its loop cannot be replaced." + _LEFT_ALONE
@@ -248,13 +247,13 @@ async def hand_back_default_patrol(
             if getattr(row, "active", False) is True:
                 admitted.append(True)
                 return True
-            stopped_meanwhile.append("system" if _monitor._system_stopped(row) else "person")
+            stopped_meanwhile.append("system" if _apply._system_stopped(row) else "person")
             return False
 
         # The one stop implementation, with the wake's own identity: a stale wake
         # cannot end a loop a person armed after it, nor one a person paused.
         try:
-            await _monitor._stop_resolved_loop(
+            await _apply._stop_resolved_loop(
                 slot,
                 svc,
                 binding,
@@ -263,7 +262,7 @@ async def hand_back_default_patrol(
                 wake_loop_id=wake_loop_id,
                 precondition=_still_active,
             )
-        except _monitor._StopRefused as exc:
+        except _apply._StopRefused as exc:
             # The stop's own words name the stop; say what happened to the hand-back.
             if stopped_meanwhile:
                 system = stopped_meanwhile[-1] == "system"
@@ -278,7 +277,7 @@ async def hand_back_default_patrol(
             # while the removal waited on the lock.
             raise _denied(_WAKE_LOOP_GONE)
         removed = str(loop.id)
-    elif loop is not None and not _monitor._system_stopped(loop):
+    elif loop is not None and not _apply._system_stopped(loop):
         raise _denied(
             "this session's loop is stopped, and not by the gateway on its own: a person "
             "paused or stopped it, this chat's own stop was kept for the app that drives "
@@ -292,7 +291,7 @@ async def hand_back_default_patrol(
     # replaces that row, so it takes the wake's identity again under the lock that
     # writes. A Delete or a pause that landed after the read above arms nothing. After
     # a removal the slot is empty and the create-only arm refuses whatever came since.
-    wake_guard = _monitor._WakeArmGuard(wake_loop_id) if wake_loop_id and not removed else None
+    wake_guard = _apply._WakeArmGuard(wake_loop_id) if wake_loop_id and not removed else None
     outcome, reason = await conductor_patrol.hand_back(
         state, conductor_key, has_ledger=True, precondition=wake_guard
     )
@@ -317,7 +316,7 @@ async def hand_back_default_patrol(
             if not removed and armed.id == getattr(loop, "id", None):
                 # Nothing was removed, so the loop that runs is the stopped one read
                 # above: it was resumed while the arm waited, and runs as it did before.
-                raise _outcome._DirectiveDenied(
+                raise _apply._DirectiveDenied(
                     not_armed + f" Your loop ({armed.id}) was resumed and runs now. To hand "
                     "it back, call monitor_update with default_patrol=true again."
                 )
@@ -339,9 +338,9 @@ async def hand_back_default_patrol(
                 else ""
             )
         )
-    interval = _outcome._describe_interval(int(getattr(armed, "idle_secs", 0) or 0))
-    first_wake = _outcome._describe_next_wake(armed)
-    _outcome._surface_arm_success(
+    interval = _apply._describe_interval(int(getattr(armed, "idle_secs", 0) or 0))
+    first_wake = _apply._describe_next_wake(armed)
+    _apply._surface_arm_success(
         state,
         slot,
         f"default patrol {armed.id} · every {interval} · no cycle cap"

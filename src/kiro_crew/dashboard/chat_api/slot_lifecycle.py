@@ -663,7 +663,7 @@ async def _close_slot(
     # close observed the already-terminal record, leaving an active orphan.
     slot.begin_close()
     closed_at = note_slot_closed(state, name)
-    # A closed session's queued peer notes are no longer provable: a restart that
+    # Once a session is closed its queued peer notes are not provable: a restart that
     # finds the session open again (its line says so) holds them for a person.
     from kiro_crew.dashboard import peer_note_receipts
 
@@ -1553,7 +1553,7 @@ async def api_chat_slots_cleanup(request: web.Request) -> web.Response:
             # instant is persisted as closed_at for the same teardown-window
             # reason as the single-tab path.
             closed_at = note_slot_closed(state, name)
-            # A closed session's queued peer notes are no longer provable: a restart that
+            # Once a session is closed its queued peer notes are not provable: a restart that
             # finds the session open again (its line says so) holds them for a person.
             from kiro_crew.dashboard import peer_note_receipts
 

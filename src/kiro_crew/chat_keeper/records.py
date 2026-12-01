@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kiro_crew.atomic_write import replace_with_retry
 from kiro_crew.chat_keeper import SOCKET_SUFFIX, keepers_dir
 from kiro_crew.owner_only_files import mkdirs_owner_only
 
@@ -85,6 +86,8 @@ def ensure_dir(home: Path | None = None) -> Path:
     if not stat.S_ISDIR(info.st_mode):
         raise OSError(f"{path} is not a directory")
     if stat.S_IMODE(info.st_mode) != 0o700:
+        # Owner-only: a directory needs its search bit.
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(path, 0o700)
     return path
 
@@ -106,7 +109,7 @@ def _write_private(path: Path, data: bytes) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.replace(tmp, path)
+    replace_with_retry(tmp, path)
 
 
 def write_key(instance: str, secret: bytes, home: Path | None = None) -> None:

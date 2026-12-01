@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import kiro_crew
+from kiro_crew import kept_grants
 from kiro_crew.dashboard import chat_resume_all, restart_resume
 from kiro_crew.platform import update_governance
 from kiro_crew.testing.wait import async_wait_until
@@ -61,12 +62,23 @@ async def test_a_boot_on_another_build_resumes_the_stops_chats_once(home):
 
 
 @pytest.mark.asyncio
-async def test_a_stop_and_start_on_the_same_build_resumes_nothing_ever(home):
+async def test_a_stop_and_start_on_the_same_build_resumes_nothing_ever(home, monkeypatch):
+    # The owner's own stop (kirocrew stop, Quit, Ctrl+C): its mark is what the boot reads.
+    monkeypatch.setattr(kept_grants, "boot_verdict", lambda: kept_grants.VERDICT_USER_STOP)
     restart_resume.write_last_stop(["runaway"])
 
     assert await _boot(home) is None
     # The boot decided once: a later boot on an updated build does not bring it back.
     home.build.value = "2.0.0"
+    assert await _boot(home) is None
+
+
+@pytest.mark.asyncio
+async def test_a_stop_from_outside_resumes_its_chats_on_the_same_build_once(home):
+    # No owner's mark: an install's kickstart or a service manager ended the gateway.
+    restart_resume.write_last_stop(["cut"])
+
+    assert await _boot(home) == frozenset({"cut"})
     assert await _boot(home) is None
 
 

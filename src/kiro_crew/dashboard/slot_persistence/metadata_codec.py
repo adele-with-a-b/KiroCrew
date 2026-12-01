@@ -54,7 +54,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from kiro_crew.dashboard.chat_delivery_owner_steer import durable_queue as owner_steer_durable_queue
 from kiro_crew.dashboard.chat_utils import (
     effective_session_key,
     slot_history_key,
@@ -854,6 +853,12 @@ def _read_queued_prompts(r: _Read) -> None:
     # Handed back as queue cards: the user's own words, admitted while a turn
     # was running and never dispatched. Nothing drains an idle slot on boot, so
     # they wait for the user to send, edit or delete them.
+    # Imported here: the facade does not import it, and an owner adds nothing to
+    # the facade's import closure.
+    from kiro_crew.dashboard.chat_delivery_owner_steer import (
+        durable_queue as owner_steer_durable_queue,
+    )
+
     slot = r.slot
     queue = sanitize_restored_queue(r.meta.get("queued_prompts"))
     if queue:
@@ -864,7 +869,7 @@ def _read_queued_prompts(r: _Read) -> None:
         logger.info("Restored %d queued prompt(s) for slot %s", len(queue), name)
     # Stamped whatever was restored, so the first flush re-persists only a queue
     # that actually changed. A restored card's parked-work link is such a change:
-    # the stamp is the line as read, and the writer no longer emits the link.
+    # the stamp is the line as read, and the writer does not emit the link.
     slot._queue_persisted_sig = queue_persist_signature(
         durable_queue_entries(owner_steer_durable_queue(slot), restored_links=True)
     )

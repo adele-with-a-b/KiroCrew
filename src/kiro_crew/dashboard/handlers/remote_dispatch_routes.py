@@ -588,12 +588,14 @@ _SKEW_WARNED: set[tuple[str, str]] = set()
 
 
 async def check_version(mgr: Any, instance_id: str) -> str:
-    """Read the crew's version: it is ``""`` when unknown. A skew never refuses (RFC §5).
+    """Read the crew's version, and refuse a crew on another ``major.minor``.
 
-    A ``major.minor`` that differs from this hub's logs one warning per crew and
-    version, and the call goes ahead: whether a route works is decided by calling
-    it, and a reply that shows the crew lacks it is :func:`incompatible_error`.
-    A crew that is down, or whose version cannot be read, is still refused.
+    A ``major.minor`` that differs from this hub's, or a version that reads as
+    unknown, is refused ``crew_version_mismatch`` before anything reaches the crew.
+    On the same ``major.minor`` the call goes ahead: whether a route works is decided
+    by calling it, and a reply that shows the crew lacks it is
+    :func:`incompatible_error`. A crew that is down, or whose version cannot be
+    read, is refused too.
     """
     try:
         ok, payload = await mgr.peer_capability(instance_id, "/api/version")
@@ -649,8 +651,8 @@ def _ignores_turn_origin(peer: str) -> bool:
 
     The one parameter an older crew silently ignores that crosses a safety line:
     an agent turn read as person-sent gets the person's approval rights. This is
-    not a version gate: an unknown or unparseable version is not refused (it
-    only warns, in :func:`check_version`).
+    not the version gate: :func:`check_version` has already refused an unknown
+    or unparseable version, and a crew on another ``major.minor``.
     """
     if not peer:
         return False

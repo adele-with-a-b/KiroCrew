@@ -25,7 +25,6 @@ import logging
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew import held_blocks
 from kiro_crew.context_assembly import aws_access as _aws_access
 from kiro_crew.context_assembly import inclusion as _inclusion
 from kiro_crew.context_assembly import markers as _markers
@@ -207,6 +206,7 @@ def build_message(
     """
     from kiro_crew import claude_session_head as _claude_session_head
     from kiro_crew import context as ctx  # circular import: the facade imports this owner
+    from kiro_crew import held_blocks
     from kiro_crew import session_head as _session_head
     from kiro_crew.agent_sdk import context_provider_of
     from kiro_crew.essential_delivery import (

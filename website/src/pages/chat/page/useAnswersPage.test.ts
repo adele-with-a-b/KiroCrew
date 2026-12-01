@@ -52,7 +52,7 @@ describe('the "N answers sent" fold', () => {
     for (const bad of [{}, { answers: 'x' }, { answers: { count: 0, app: 'A' } }, { answers: { count: 2.5, app: 'A' } }, { answers: { count: 2, app: '' } }, null]) {
       expect(readAnswersFold(bad)).toBeNull()
     }
-    expect(answersFoldLine({ count: 2, app: 'Answer Cards' })).toBe('✓ 2 answers sent · Answer Cards')
-    expect(answersFoldLine({ count: 1, app: 'Answer Cards' })).toBe('✓ 1 answer sent · Answer Cards')
+    expect(answersFoldLine({ count: 2, app: 'Answer Cards' })).toBe('2 answers sent · Answer Cards')
+    expect(answersFoldLine({ count: 1, app: 'Answer Cards' })).toBe('1 answer sent · Answer Cards')
   })
 })

@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from kiro_crew.acp_backends import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS, ACP_BACKEND_KIRO
+from kiro_crew.agent_sdk.capabilities import capabilities_for
 from kiro_crew.config import KiroCrewConfig
 from kiro_crew.config.loader import KiroCrewAgentConfig
 from kiro_crew.providers import acp_turns
@@ -49,10 +50,10 @@ def cfg() -> KiroCrewConfig:
 
 
 @pytest.fixture(autouse=True)
-def _claude_branch(monkeypatch) -> None:
+def _claude_branch(_floor_monkeypatch) -> None:
     """Route the doubles through the claude branch of ``_compact_session``, as a real
     claude ``AcpProvider`` is routed."""
-    monkeypatch.setattr("kiro_crew.session._is_claude_backend", lambda p: True)
+    _floor_monkeypatch.setattr("kiro_crew.session._is_claude_backend", lambda p: True)
 
 
 class _Claude:
@@ -80,6 +81,7 @@ def _factory(claude: _Claude):
         m.context_usage_unknown = lambda: False
         # claude's capability answers, set explicitly: a bare mock attribute would
         # read as no answer at all.
+        m.capabilities = capabilities_for(ACP_BACKEND_CLAUDE)
         m.manual_compact_unsupported_backend = None
         m.harness_managed_compaction_backend = ACP_BACKEND_CLAUDE
         m.compaction_unmanaged_backend = None

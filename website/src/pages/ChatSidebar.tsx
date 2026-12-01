@@ -126,6 +126,14 @@ import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
 export { SIDEBAR_MIN, SIDEBAR_MAX } from './chat/sidebarWidth'
+// A crew's chat list on an address that cannot embed its pane
+// (components/RemoteCrewChatList) draws this list's own rows and starts a chat
+// the way this list does: it takes the owners' names from here.
+export { useSessionCreate } from './chat-sidebar/create'
+export { CrewOfflineContext, crewBadgeLabel } from './chat-sidebar/CrewGroups'
+export { peerRowView, type RowShell } from './chat-sidebar/rows'
+export { SessionRow } from './chat-sidebar/SessionRow'
+export type { Slot } from './chat-sidebar/types'
 
 /**
  * The Sessions sidebar: composes the owners under ./chat-sidebar/ (state, projections,
@@ -688,9 +696,14 @@ function ChatSidebarBody({
     listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
     listOnTop: needsNarrows && !boardLaneActive && !searchRanked,
     folderTree: shownLane === 'tree' && !searchRanked,
-    frozen: listHovered || dragFrozen || nativeSessionDrag !== null,
+    // The pointer is read from its ref: a chat that starts waiting re-renders the
+    // list itself, and with the unread-first option off a hover sets no state.
+    frozen: listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null,
     hiddenByFilter: needsNarrows ? allRows.length - filterCounts.needs_you : 0,
   })
+  // The pointer's leave draws the rows the join hold kept back, and re-renders
+  // nothing when it kept none.
+  const [, setNeedsJoinRelease] = useState(0)
 
   // Scroll memory for the session lane. Collapsing the sessions sidebar (or
   // closing the mobile drawer) UNMOUNTS ChatSidebar — OverlayDrawer gates its
@@ -1135,7 +1148,7 @@ function ChatSidebarBody({
     <>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="slot-rename-status">{renameAnnouncement}</span>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="folder-rename-status">{folderRenameAnnouncement}</span>
-      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
+      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (needsGroup.holding) setNeedsJoinRelease(n => n + 1); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
       {/* Scroll peek: full titles in a floating, click-through layer. The
           card itself keeps `sidebarWidth`. */}
       <ScrollPeekLayer titles={peekTitles} />

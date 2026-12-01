@@ -5,12 +5,13 @@
  *
  *  The gateway's `needs_you` summary is the answer whenever the row carries the
  *  field, null included. A row from a gateway that does not build it yet has no
- *  such field, and the answer then comes from the rule the needs-me hover card
- *  and the Command Center already read (`slotNeedsMe`, `offeredReplyOptions`),
- *  plus a crew member's tool approval rolled onto its Crew Mode root
- *  (`crewWaitingApprovals`): one ask each. */
+ *  such field, and the answer then comes from the states the needs-me hover card
+ *  and the Command Center already read (`slotNeedsMe` with no question card,
+ *  `offeredReplyOptions`), plus a crew member's tool approval rolled onto its
+ *  Crew Mode root (`crewWaitingApprovals`): one ask each. The sidebar's owners
+ *  are imported by the sidebar alone, so the states are read here by name and
+ *  the rule's own test holds the two to one answer. */
 import type { ChatSlot, NeedsYou, NeedsYouKind } from '../types'
-import { slotNeedsMe } from '../pages/chat-sidebar/needsMeCard'
 import { offeredReplyOptions } from '../pages/chat/command-center/model'
 import { fmtMinutes } from './crewWork'
 
@@ -54,14 +55,14 @@ export function needsYouOf(row: NeedsYouRow | null | undefined, crewApprovals = 
   if (!row) return null
   if (row.needs_you !== undefined) return checkedSummary(row.needs_you)
   const crewApproval = !!row.crew_mode_root && crewApprovals > 0
-  if (!slotNeedsMe(row, false) && !crewApproval) return null
   const kinds: NeedsYouKind[] = []
   if (row.pending_approval || crewApproval) kinds.push('approval')
   if (row.needs_input) kinds.push('question')
   if (offeredReplyOptions(row).length > 0) kinds.push('options')
+  if (kinds.length === 0) return null
   return {
     count: 1,
-    oldest_ts: (kinds[0] === 'options' && epochSeconds(row.options_ts)) || epochSeconds(row.last_turn_ts || row.last_ts || row.created),
+    oldest_ts: (kinds[0] === 'options' && epochSeconds(row.options_ts)) || epochSeconds(row.last_turn_ts || row.last_ts || row.created), // last-ts: reached only without last_turn_ts, whose rows take every bump (the sessionOrder ladder)
     first_words: '',
     row_id: null,
     kinds,

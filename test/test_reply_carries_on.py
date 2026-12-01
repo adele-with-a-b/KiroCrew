@@ -21,8 +21,8 @@ from kiro_crew.dashboard.chat_turn.agent_started import REPLY_CARRIES_ON_META_KE
 
 
 @pytest.fixture(autouse=True)
-def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
+def _home(tmp_path, _floor_monkeypatch):
+    _floor_monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
 
 
 def _state_and_slot(tmp_path: Path):

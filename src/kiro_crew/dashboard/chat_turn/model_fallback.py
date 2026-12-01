@@ -1025,8 +1025,8 @@ def _say_refused_pin(slot: Any, client: Any) -> None:
         "Slot %s asked for %s, which its session did not accept at start; "
         "the session is on %s until it starts again or a model is picked",
         getattr(slot, "key", ""),
-        refused_safe,
-        served_safe,
+        redact_log_via_context(refused),
+        redact_log_via_context(served),
     )
     slot.append(
         "notice",

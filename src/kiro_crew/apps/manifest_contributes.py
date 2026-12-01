@@ -22,7 +22,6 @@ from typing import Any
 from kiro_crew.apps.app_hosts import HOST_RE as _HOST_RE
 from kiro_crew.apps.app_hosts import host_list_errors, normalize_host
 from kiro_crew.apps.manifest_memory_providers import MemoryProvidersConfig
-from kiro_crew.apps.manifest_session_create import SessionCreateItemsConfig
 
 # Re-exported under the session-control names `manifest.py` and the
 # session-control tests import from this module.
@@ -50,6 +49,7 @@ from kiro_crew.apps.manifest_session_controls import (  # noqa: F401
     session_control_dock_errors,
     session_control_key_default_error,
 )
+from kiro_crew.apps.manifest_session_create import SessionCreateItemsConfig
 from kiro_crew.apps.manifest_status_items import (
     StatusItemContribution,
     parse_status_items,

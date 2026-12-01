@@ -10,8 +10,8 @@ import time
 from typing import TYPE_CHECKING, Any, Callable
 
 from kiro_crew import resource_status
-from kiro_crew.acp.client_keeper import KeeperHeldElsewhere
 from kiro_crew.agent_capabilities import CapabilityError
+from kiro_crew.agent_sdk.chat_keeper import KeeperHeldElsewhere
 from kiro_crew.agent_sdk.tool_search import resume_takes_tool_search_replay
 from kiro_crew.config.loader import normalize_agent_model
 from kiro_crew.dashboard.effort_overlay_mark import (

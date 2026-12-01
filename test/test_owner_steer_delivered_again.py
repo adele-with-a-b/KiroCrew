@@ -452,9 +452,18 @@ async def _restarted(live: _Conductor):
         lambda: not slot._queue_persist_inflight and not slot.queue_persist_pending,
         describe=lambda: "the queue write the steer path started",
     )
-    restored = _rehydrate_slot_from_history(_make_state(live.tmp_path), slot.key)
-    assert restored is not None
-    return restored
+    # The chat's first write makes its file: read it once it is there. The flags
+    # above can read idle a moment before that file can be read back.
+    found: list = []
+
+    def _on_disk() -> bool:
+        restored = _rehydrate_slot_from_history(_make_state(live.tmp_path), slot.key)
+        if restored is not None:
+            found.append(restored)
+        return bool(found)
+
+    await async_wait_until(_on_disk, describe=lambda: "the chat's file on disk")
+    return found[-1]
 
 
 @pytest.mark.asyncio

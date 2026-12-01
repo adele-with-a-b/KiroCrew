@@ -24,10 +24,10 @@ export interface BackSpot {
   bottom?: boolean
 }
 
-/** Keys that scroll the transcript by hand. */
-const SCROLL_KEYS = new Set(['ArrowDown', 'PageDown', 'End', ' '])
-/** Keys that move the transcript by hand, either way. */
-const MOVE_KEYS = new Set([...SCROLL_KEYS, 'ArrowUp', 'PageUp', 'Home'])
+/** Whether *key* scrolls the transcript by hand. */
+const scrollsByHand = (key: string) => key === 'ArrowDown' || key === 'PageDown' || key === 'End' || key === ' '
+/** Whether *key* moves the transcript by hand, either way. */
+const movesByHand = (key: string) => scrollsByHand(key) || key === 'ArrowUp' || key === 'PageUp' || key === 'Home'
 
 /** The index of `ref` in `messages`: by `mid` when it has one, else by `ts`. */
 function indexOf(messages: ChatMessage[], ref: MessageRef): number {
@@ -231,9 +231,9 @@ export function useTranscriptJumps({
     const mark = () => { byHandRef.current = true }
     const moved = () => { byHandRef.current = true; movedRef.current = true }
     const onKey = (e: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(e.key)) mark()
+      if (scrollsByHand(e.key)) mark()
       const t = e.target
-      if (MOVE_KEYS.has(e.key) && (t === document.body || (t instanceof Node && sc.contains(t) && !(t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))))) movedRef.current = true
+      if (movesByHand(e.key) && (t === document.body || (t instanceof Node && sc.contains(t) && !(t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))))) movedRef.current = true
     }
     sc.addEventListener('wheel', moved, { passive: true })
     sc.addEventListener('touchmove', moved, { passive: true })

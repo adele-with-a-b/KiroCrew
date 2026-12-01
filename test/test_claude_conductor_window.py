@@ -17,6 +17,7 @@ claude and the setting is above 0; and then both tiers carry the same number.
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any
 
@@ -72,7 +73,17 @@ def _window(options: dict) -> tuple[str | None, str | None]:
 
 
 def _options(client: AcpClient) -> dict:
-    return client._claude_session_meta()["claudeCode"]["options"]
+    """The envelope's options apart from the scheduler ask rules every claude session
+    carries (``settings.permissions``), which are checked here to be exactly those."""
+    options = copy.deepcopy(client._claude_session_meta()["claudeCode"]["options"])
+    settings = options.get("settings")
+    if isinstance(settings, dict) and "permissions" in settings:
+        assert settings.pop("permissions") == {
+            "ask": list(client_claude_session._CLAUDE_SCHEDULER_ASK_RULES)
+        }
+        if not settings:
+            del options["settings"]
+    return options
 
 
 # ── the setting ──────────────────────────────────────────────────────────────

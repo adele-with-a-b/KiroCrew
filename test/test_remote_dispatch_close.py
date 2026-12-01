@@ -37,8 +37,9 @@ from test_session_control_crew import (  # noqa: F401 -- ``env`` is a fixture
 
 from kiro_crew import mcp_session_crew as tools
 from kiro_crew import work_ledger
-from kiro_crew.dashboard.handlers import crew_workers_remote, remote_puller
+from kiro_crew.dashboard.handlers import crew_workers_remote
 from kiro_crew.dashboard.handlers import remote_dispatch_routes as crew
+from kiro_crew.dashboard.handlers import remote_puller
 from kiro_crew.dashboard.handlers import session_control as handlers_sc
 from kiro_crew.dashboard.handlers_instances_peer import PeerSlots, PeerSlotsUnavailable
 from kiro_crew.mcp_dashboard_session_runs import _run_session_status

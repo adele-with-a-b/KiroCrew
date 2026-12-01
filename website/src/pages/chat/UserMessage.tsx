@@ -871,7 +871,7 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
       {carriedQuote && <QuoteCard quote={carriedQuote} variant="sent" onJump={carriedQuote.ts ? onJumpToQuote : undefined} />}
       {rowBanner ? (
         <>
-          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{rowBanner}</p>
+          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{answersFold && <Check className="lucide-inline mr-1" aria-hidden="true" />}{rowBanner}</p>
           <button
             type="button"
             onClick={() => setBannerExpanded(v => !v)}

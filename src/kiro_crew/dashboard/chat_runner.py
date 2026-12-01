@@ -297,6 +297,10 @@ from kiro_crew.dashboard.chat_turn.stream_chunks import (
     _release_held_text,
     _settle_echo_hold,
 )
+from kiro_crew.dashboard.chat_turn.superseded_steer import (  # noqa: F401
+    _requeued_steer_row,
+    _retire_superseded_steer_row,
+)
 from kiro_crew.dashboard.chat_turn.tool_approval import (  # noqa: F401
     _auto_approve_reason,
     _on_permission_request,

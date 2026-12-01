@@ -767,12 +767,12 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
     if merge_enabled and len(slot._queue) > 1:
         # Local: a module-level import would serve the name through the chat_utils facade.
         from kiro_crew.dashboard.channel_prompt import entry_prompt_on_channel
-        from kiro_crew.shared_crew.attribution import message_author
-        from kiro_crew.shared_crew.owner import is_owner_principal
-        from kiro_crew.shared_crew.turn_gate import queued_initiator
 
         # circular import: chat_delivery imports chat_utils, which loads this module.
         from kiro_crew.dashboard.chat_delivery import EXPANSIONS_OFF_META_KEY
+        from kiro_crew.shared_crew.attribution import message_author
+        from kiro_crew.shared_crew.owner import is_owner_principal
+        from kiro_crew.shared_crew.turn_gate import queued_initiator
 
         to_merge: list[dict] = []
         run_author: str | None = None

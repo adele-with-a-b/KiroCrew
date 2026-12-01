@@ -62,8 +62,8 @@ _STREAK_FIELD = {
 
 
 @pytest.fixture(autouse=True)
-def _enable(monkeypatch):
-    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+def _enable(_floor_monkeypatch):
+    _floor_monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
 
 
 @pytest.fixture(autouse=True)
@@ -110,9 +110,9 @@ def _nosleep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _nobody_waits_on_a_person(monkeypatch):
+def _nobody_waits_on_a_person(_floor_monkeypatch):
     """The timer's person-wait read of a work-ledger watch: nothing is held here."""
-    monkeypatch.setattr(firing, "_ledger_person_wait_fp", lambda _key, *_a: None)
+    _floor_monkeypatch.setattr(firing, "_ledger_person_wait_fp", lambda _key, *_a: None)
 
 
 def _patrol(reason: str = CONSECUTIVE_FAILURE_REASON, **over: Any) -> NudgeLoop:

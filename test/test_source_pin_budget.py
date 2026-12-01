@@ -69,6 +69,9 @@ BUDGET: dict[str, int] = {
     "test/metrics/test_context_trace.py": 2,
     "test/metrics/test_usage_turns.py": 1,
     "test/test_autonudge_banner.py": 1,
+    # The turn end's one notify_cycle_landed call passes the turn's own outcome: a
+    # property of that call's text (the reason is in the test's docstring).
+    "test/test_autonudge_standdown_resume.py": 1,
     "test/test_channel_connect_row.py": 2,
     "test/test_chat_hooks.py": 1,
     "test/test_chat_runner_composition_contract.py": 5,

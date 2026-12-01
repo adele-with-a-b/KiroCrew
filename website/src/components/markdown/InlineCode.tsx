@@ -96,9 +96,9 @@ function codeTextOf(node: React.ReactNode): string | null {
  *  in its overrides.css; unset, the stock look is unchanged. */
 const CHIP_BASE = 'bg-[var(--inline-code-bg,var(--bg-elevated))] px-1.5 py-0.5 rounded text-sm font-mono'
 
-/** A chip that only copies: plain code, in the pack's inline-code colour when it
- *  sets one, else the surrounding text's. */
-const CHIP_PLAIN = `${CHIP_BASE} text-[color:var(--inline-code-fg,currentColor)]`
+// A chip that only copies is plain code in the pack's inline-code colour when it
+// sets one, else the surrounding text's: `text-[color:var(--inline-code-fg,currentColor)]`
+// after CHIP_BASE, written at each `className` that draws one.
 
 /** The look of a chip whose click NAVIGATES or OPENS something — a confirmed
  *  path, a session, an autolinked work item: the accent colour and the hover
@@ -602,7 +602,7 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
     // raw child, an image), or there is no visible text at all (an image-only
     // span, where a button would write '' — clearing the clipboard — and then
     // confirm it). Stay an inert, selectable code span.
-    if (visibleText === null || raw === '') return keep(<code className={CHIP_PLAIN} {...safeProps}>{reserve}{children}</code>)
+    if (visibleText === null || raw === '') return keep(<code className={`${CHIP_BASE} text-[color:var(--inline-code-fg,currentColor)]`} {...safeProps}>{reserve}{children}</code>)
     // A path-shaped span (a separator plus an extension or a root) waits for its
     // probe's answer, held or in flight; no `chat-<n>-<ts>` key or short name is
     // path-shaped, so theirs never waits.
@@ -674,7 +674,7 @@ export function InlineCode({ children, ...props }: { children?: React.ReactNode 
     // to it, and becomes the path chip below if it names a file or directory.
     // Until then it is a copy chip, and its click copies.
     const onIntent = !probeEnabled && pathResolution.shaped ? () => setAsked(true) : undefined
-    return keep(<CopyableCode className={CHIP_PLAIN} safeProps={safeProps} text={codeStr} onIntent={onIntent}>{reserve}{children}</CopyableCode>)
+    return keep(<CopyableCode className={`${CHIP_BASE} text-[color:var(--inline-code-fg,currentColor)]`} safeProps={safeProps} text={codeStr} onIntent={onIntent}>{reserve}{children}</CopyableCode>)
   }
   const isDir = pathResolution.kind === 'dir'
   const { path, splitPath, kind, line: targetLine, endLine: targetEndLine } = pathResolution

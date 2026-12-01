@@ -30,8 +30,8 @@ SESSION = "dashboard:chat-1-123"
 
 
 @pytest.fixture(autouse=True)
-def _enable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+def _enable(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
+    _floor_monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
 
 
 @pytest.fixture

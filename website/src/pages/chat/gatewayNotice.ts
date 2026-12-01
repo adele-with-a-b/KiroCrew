@@ -471,14 +471,9 @@ const LEGACY: readonly Legacy[] = [
     re: /^⚠\uFE0F? (?<primary>.+?) keeps returning server errors — running on (?<fallback>.+?) until .+? recovers\.$/u,
     token: 'model_server_error_fallback',
   },
-  {
-    re: /^⚠\uFE0F? (?<primary>.+?) could not be used: its model account could not sign in\. This chat is running on (?<fallback>.+?) until the next turn starts, when .+? is tried again\.$/u,
-    token: 'model_account_fallback',
-  },
-  {
-    re: /^⚠\uFE0F? (?<model>.+?) was not accepted when this session started\. This chat is running on (?<served>.+?) until the session restarts or you pick a model\.$/u,
-    token: 'model_pin_refused',
-  },
+  // The next two rows and `held_message_kept` are each one line: the icon gate's marker sits on the glyph's line, after the row, so nothing stands between a pattern and its token.
+  { re: /^⚠\uFE0F? (?<primary>.+?) could not be used: its model account could not sign in\. This chat is running on (?<fallback>.+?) until the next turn starts, when .+? is tried again\.$/u, token: 'model_account_fallback' }, // emoji-ok: the gateway's own notice text
+  { re: /^⚠\uFE0F? (?<model>.+?) was not accepted when this session started\. This chat is running on (?<served>.+?) until the session restarts or you pick a model\.$/u, token: 'model_pin_refused' }, // emoji-ok: the gateway's own notice text
   { re: /^⟳ The agent lost this chat's session — reconnecting…$/u, token: 'session_reconnecting' },
   {
     re: /^❌ Could not reconnect this chat's session\. Send your message again, or start a new chat if this keeps happening\.$/u,
@@ -610,10 +605,7 @@ const LEGACY: readonly Legacy[] = [
     re: /^⚠\uFE0F? Queued message dropped: (?<change>.+?) after it was queued, so the authorization that admitted it no longer holds\.$/u,
     token: 'queued_message_dropped',
   },
-  {
-    re: /^⚠\uFE0F? Not sent, kept held: (?<change>.+?)\. The words stay in the queue for you to send, edit or delete\.$/u,
-    token: 'held_message_kept',
-  },
+  { re: /^⚠\uFE0F? Not sent, kept held: (?<change>.+?)\. The words stay in the queue for you to send, edit or delete\.$/u, token: 'held_message_kept' }, // emoji-ok: the gateway's own notice text
   {
     re: /^⚠\uFE0F? Message you sent to (?<target>.+?) was dropped before it ran: (?<change>.+?) after it was queued, so the authorization that admitted it no longer holds\. It was not delivered and will not run\.(?<excerpt>.*)$/u,
     token: 'send_dropped',

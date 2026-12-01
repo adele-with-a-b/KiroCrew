@@ -228,11 +228,11 @@ def test_a_disk_that_fills_part_way_exits_1_and_leaves_the_path_as_it_was(
         return _DiskFillsPartWay(fh) if in_out_dir and mode != "r" else fh
 
     # `io.open` is what `Path.write_text` opens with; the builtin is the same object.
-    monkeypatch.setattr(builtins, "open", open_on_a_full_disk)
-    monkeypatch.setattr(io, "open", open_on_a_full_disk)
-    with pytest.raises(SystemExit) as exc_info:
-        _export_to(out)
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", open_on_a_full_disk)
+        patched.setattr(io, "open", open_on_a_full_disk)
+        with pytest.raises(SystemExit) as exc_info:
+            _export_to(out)
     assert exc_info.value.code == 1
     assert out.read_text(encoding="utf-8") == "an older export"
     assert [p.name for p in out_dir.iterdir()] == ["export.json"], "no partial file is left"
@@ -275,11 +275,11 @@ def test_no_byte_goes_to_stdout_while_the_read_snapshot_is_open(
     _seed_default_store(episodes=5)
     whole = _full_reads()
     pipe = _UnreadPipe(resolve_store_path(DEFAULT_MEMORY_STORE))
-    monkeypatch.setattr(sys, "stdout", pipe)
     try:
-        _export_to(None)
+        with monkeypatch.context() as patched:
+            patched.setattr(sys, "stdout", pipe)
+            _export_to(None)
     finally:
-        monkeypatch.undo()
         pipe.close()
     assert pipe.busy, "the export must have written"
     assert pipe.busy == [0] * len(pipe.busy), "a piece went out with the snapshot open"
@@ -305,7 +305,9 @@ def test_every_export_names_what_it_leaves_out_on_stderr(
 def _tables(db_path: Path) -> set[str]:
     con = sqlite3.connect(db_path)
     try:
-        rows = con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        rows = con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"  # wokeignore:rule=master
+        ).fetchall()
     finally:
         con.close()
     # FTS5's shadow tables belong to their virtual table.

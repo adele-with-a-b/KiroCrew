@@ -19,7 +19,6 @@ import { setQuestionCard, sseWorkflowEvent } from '../../../store/chatSlice'
 import ConductorModeCrewPanel from './ConductorModeCrewPanel'
 import { crewBoardQueryKey, type WorkBoardItem } from '../../../api/crewBoard'
 import type { ConductorModeRun, CrewWorker } from '../../../types'
-import type { SessionSummary } from '../../../types/sessionSummary'
 import { crewWorkersQueryKey } from './CrewWorkerList'
 
 const ITEM = (over: Partial<WorkBoardItem>): WorkBoardItem => ({
@@ -42,6 +41,9 @@ function renderPanel(viewing = 'root-1', slots: unknown[] = [], qc = new QueryCl
 async function runLine() {
   return screen.findByTestId('conductor-mode-run')
 }
+
+/** The Moves section that holds what waits on the person. */
+const needsYou = () => screen.getByTestId('conductor-mode-needs-you')
 
 describe('Conductor mode run line', () => {
   beforeEach(() => {
@@ -161,9 +163,12 @@ describe('Conductor mode run line', () => {
     })
     const store = renderPanel('root-1', [{ key: 'worker-1', title: 'Worker', crew_root: 'root-1', created_by: 'root-1' }])
     await waitFor(() => expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'quiet'))
+    expect(screen.getByTestId('board-section-stuck')).toHaveAttribute('data-count', '1')
     act(() => { store.dispatch(sseWorkflowEvent({ run_id: 'wf-worker', session_key: 'worker-1', type: 'run_started', data: { name: 'Review' } })) })
     await waitFor(() => expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'running'))
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('1 running')
+    // It moved from Stuck to Working: one row, under the move that names who acts.
+    expect(within(screen.getByTestId('board-section-working')).getByTestId('conductor-mode-milestone')).toBeInTheDocument()
+    expect(screen.getByTestId('board-section-stuck')).toHaveAttribute('data-count', '0')
   })
 
   it('says Waiting for you over a settled verdict when an item asks the person', async () => {
@@ -198,16 +203,18 @@ describe('Conductor mode run line', () => {
     }] : []
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderPanel('root-1', slots, qc)
+    // On the Board the ask is ONE thing under Needs you: the story's own ask row,
+    // or its worker's approval card in place of that row, never both and never a
+    // second row under another move.
     const expectAsking = () => {
       expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'waiting')
-      expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'needs_you')
-      expect(within(screen.getByTestId('conductor-mode-needs-you')).getByRole('heading', { name: /^Needs your input/ })).toHaveTextContent('Needs your input · 1')
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('Ship the fix waits on you')
+      expect(needsYou()).toHaveAttribute('data-count', '1')
+      expect(screen.queryByTestId('conductor-mode-milestone')).toBeNull()
       if (pendingApproval) {
-        expect(screen.getByTestId('crew-approval-cards')).toBeInTheDocument()
+        expect(within(needsYou()).getByTestId('crew-approval-cards')).toBeInTheDocument()
         expect(screen.queryByTestId('conductor-mode-person-ask')).toBeNull()
       } else {
-        expect(screen.getByTestId('conductor-mode-person-ask')).toBeInTheDocument()
+        expect(within(needsYou()).getByTestId('conductor-mode-person-ask')).toHaveTextContent('Pick a region')
         expect(screen.queryByTestId('crew-approval-cards')).toBeNull()
       }
     }
@@ -232,16 +239,17 @@ describe('Conductor mode run line', () => {
     await waitFor(() => {
       expect(qc.getQueryData(crewBoardQueryKey('root-1'))).toEqual(moved)
       expect(screen.queryByTestId('conductor-mode-person-ask')).toBeNull()
-      expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', pendingApproval ? 'needs_you' : 'running')
       expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', pendingApproval ? 'waiting' : 'working')
-      expect(within(screen.getByTestId('conductor-mode-needs-you')).getByRole('heading', { name: /^Needs your input/ })).toHaveTextContent(`Needs your input · ${pendingApproval ? 1 : 0}`)
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent(pendingApproval ? 'Ship the fix waits on you' : '1 running')
+      expect(needsYou()).toHaveAttribute('data-count', pendingApproval ? '1' : '0')
       if (pendingApproval) {
-        expect(screen.getByTestId('crew-approval-cards')).toBeInTheDocument()
-        expect(screen.getByTestId('conductor-mode-milestone')).toHaveTextContent('Waiting on your approval above')
+        // The live approval still waits on the person: its card stays, and the
+        // story is that card, not a row.
+        expect(within(needsYou()).getByTestId('crew-approval-cards')).toBeInTheDocument()
+        expect(screen.queryByTestId('conductor-mode-milestone')).toBeNull()
       } else {
         expect(screen.queryByTestId('crew-approval-cards')).toBeNull()
-        expect(screen.getByTestId('conductor-mode-needs-you-none')).toBeInTheDocument()
+        expect(within(needsYou()).getByTestId('board-section-none')).toBeInTheDocument()
+        expect(within(screen.getByTestId('board-section-working')).getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'running')
       }
     })
   })
@@ -272,42 +280,26 @@ describe('Conductor mode run line', () => {
     await waitFor(() => expect(screen.getAllByText('Could not reopen that session. Try again.')).toHaveLength(1))
   })
 
-  const SUMMARY = (line: string): SessionSummary => ({
-    enabled: true, stale: false, constraints: [], generated_at: 1, user_turns: 3, last_activity: null,
-    intents: [{ title: 'Fix the login bug', initial_intent: '', progress: [line], next_steps: [], ranges: [[1, 3]], status: 'active', verified: null, state: 'in-progress', last_touched_turn: 3, origin_turn: 1 }],
-  })
-
-  async function recapReady(qc: QueryClient) {
-    // Board, crew and summary reads settle independently.
-    await waitFor(() => {
-      for (const key of [crewBoardQueryKey('root-1'), crewWorkersQueryKey('root-1'), ['session-summary', 'root-1']]) {
-        expect(qc.getQueryState(key)).toMatchObject({ status: 'success', fetchStatus: 'idle' })
-      }
-    })
-  }
-
+  // The Board draws no recap line and reads no session summary: what is live shows
+  // as the story's own state, the section it is filed under and the run word.
   it.each([
-    { state: 'running', facts: { alive: 'running' as const }, summary: 'Ship the fix has gone quiet.', recap: '0 of 1 done; 1 running.' },
-    { state: 'needs_you', facts: { alive: 'running' as const, status: 'blocked' as const, awaits_person: true, reason: 'needs_human' }, summary: 'Ship the fix is running.', recap: '0 of 1 done; Ship the fix waits on you.' },
-    { state: 'stuck', facts: { alive: 'closed' as const }, summary: 'Ship the fix is running.', recap: '0 of 1 done; Ship the fix is stuck.' },
-    { state: 'quiet', facts: { stale: true }, summary: 'Ship the fix is running.', recap: '0 of 1 done; Ship the fix has gone quiet.' },
-  ])('Recap keeps the Board $state state over an enabled cached summary', async ({ state, facts, summary, recap }) => {
+    { state: 'running', section: 'board-section-working', facts: { alive: 'running' as const } },
+    { state: 'needs_you', section: 'conductor-mode-needs-you', facts: { alive: 'running' as const, status: 'blocked' as const, awaits_person: true, reason: 'needs_human' } },
+    { state: 'stuck', section: 'board-section-stuck', facts: { alive: 'closed' as const } },
+    { state: 'quiet', section: 'board-section-stuck', facts: { stale: true } },
+  ])('files a $state story under the move that names who must act', async ({ state, section, facts }) => {
     const open = ITEM({ state: 'open', status: 'progress', terminal: false, verdict: null, alive: 'idle', closed_at: null, ...facts })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], run: RUN({ settled: 'stopped', open: 1, accepted: 0 }) })
-    api.sessionSummary.mockResolvedValue(SUMMARY(summary))
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    renderPanel('root-1', [], qc)
-    await recapReady(qc)
-    await waitFor(() => {
-      expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', state)
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent(recap)
-    })
+    renderPanel()
+    const row = await screen.findByTestId('conductor-mode-milestone')
+    expect(row).toHaveAttribute('data-state', state)
+    expect(within(screen.getByTestId(section)).getByTestId('conductor-mode-milestone')).toBe(row)
+    expect(screen.getByTestId(section)).toHaveAttribute('data-count', '1')
   })
 
-  it.each(['bound', 'unbound', 'root'] as const)('Recap keeps a real %s tool approval over an enabled summary', async kind => {
+  it.each(['bound', 'unbound', 'root'] as const)('says Waiting for you on a real %s tool approval, whatever the story last reported', async kind => {
     const open = ITEM({ state: 'open', status: 'progress', terminal: false, verdict: null, alive: 'running', closed_at: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], run: RUN({ settled: '', open: 1, accepted: 0 }) })
-    api.sessionSummary.mockResolvedValue(SUMMARY('Ship the fix is running.'))
     api.crewWorkers.mockResolvedValue({ root: 'root-1', workers: kind === 'root' ? [] : [{
       key: 'worker-1', title: 'Worker', agent: 'kirocrew-worker', status: 'needs_approval', group: 'approval',
       last_activity: '', ledger_item: kind === 'bound' ? open.item_id : '', created_by: 'root-1',
@@ -317,27 +309,34 @@ describe('Conductor mode run line', () => {
       crew_root: kind === 'root' ? undefined : 'root-1', running: true, pending_approval: true,
       pending_approval_info: { request_id: `approve-${kind}`, tool: 'execute_bash', tool_input: 'pwd', tool_kind: 'shell', message: 'Run pwd' },
     }]
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    renderPanel('root-1', slots, qc)
-    await recapReady(qc)
+    renderPanel('root-1', slots)
     await waitFor(() => {
+      expect(api.crewWorkers).toHaveBeenCalled()
       expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'waiting')
-      const who = kind === 'bound' ? 'Ship the fix' : kind === 'root' ? 'Main' : 'Worker'
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent(`${who} waits on you`)
-      if (kind === 'bound') expect(screen.getByTestId('conductor-mode-recap')).not.toHaveTextContent('Worker')
+      if (kind === 'root') {
+        // The main chat's own approval is answered in the main chat: the story keeps its row.
+        expect(within(screen.getByTestId('board-section-working')).getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'running')
+        return
+      }
+      expect(within(needsYou()).getByTestId('crew-approval-cards')).toBeInTheDocument()
+      expect(needsYou()).toHaveAttribute('data-count', '1')
+      // The bound worker's story is that card, not a second row; an unbound
+      // worker's approval leaves the story where it runs.
+      if (kind === 'bound') expect(screen.queryByTestId('conductor-mode-milestone')).toBeNull()
+      else expect(within(screen.getByTestId('board-section-working')).getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'running')
     })
   })
 
-  it('Recap keeps the main chat question over an enabled summary', async () => {
+  it('puts the main chat question first under Needs you, over a stopped verdict', async () => {
     const open = ITEM({ state: 'open', status: 'progress', terminal: false, verdict: null, alive: 'idle', closed_at: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], run: RUN({ settled: 'stopped', open: 1, accepted: 0 }) })
-    api.sessionSummary.mockResolvedValue(SUMMARY('Ship the fix has gone quiet.'))
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const store = renderPanel('root-1', [], qc)
-    await recapReady(qc)
+    const store = renderPanel()
+    await screen.findByTestId('conductor-mode-milestone')
+    expect(needsYou()).toHaveAttribute('data-count', '0')
     act(() => { store.dispatch(setQuestionCard({ slot: 'root-1', card_id: 'recap-question', questions: [{ question: 'Which environment?' }] })) })
-    expect(screen.getByTestId('conductor-mode-main-question')).toHaveTextContent('Which environment?')
-    expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent('a question for you waits on you')
+    expect(within(needsYou()).getByTestId('conductor-mode-main-question')).toHaveTextContent('Which environment?')
+    expect(needsYou()).toHaveAttribute('data-count', '1')
+    expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'waiting')
     // A long question is cut to one line; its whole text shows in the tip on
     // keyboard focus, never in a native title.
     const line = within(screen.getByTestId('conductor-mode-main-question')).getByText('Which environment?')
@@ -347,31 +346,23 @@ describe('Conductor mode run line', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('Which environment?')
   })
 
-  it('Recap keeps root background work from being described as quiet', async () => {
+  it('says Working, with no quiet pulse, while the board read says the main chat works in the background', async () => {
     const open = ITEM({ state: 'open', status: 'progress', terminal: false, verdict: null, alive: 'idle', closed_at: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], conductor_working: true, run: RUN({ settled: 'stopped', open: 1, accepted: 0 }) })
-    api.sessionSummary.mockResolvedValue(SUMMARY('Ship the fix has gone quiet.'))
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    renderPanel('root-1', [], qc)
-    await recapReady(qc)
-    await waitFor(() => {
-      expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'working')
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent(/^0 of 1 done\.$/)
-    })
+    renderPanel()
+    await waitFor(() => expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'working'))
+    expect(screen.queryByTestId('conductor-mode-pulse')).toBeNull()
   })
 
-  it('Recap preserves a descriptive enabled summary when no live state or ask overrides it', async () => {
-    const description = 'Ship the fix covers keyboard focus and narrow screens.'
+  it('reads an idle open story with no live state and no ask as waiting, under Working', async () => {
     const open = ITEM({ state: 'open', status: 'progress', terminal: false, verdict: null, alive: 'idle', closed_at: null })
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [open], run: RUN({ settled: 'stopped', open: 1, accepted: 0 }) })
-    api.sessionSummary.mockResolvedValue(SUMMARY(description))
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    renderPanel('root-1', [], qc)
-    await recapReady(qc)
-    await waitFor(() => {
-      expect(screen.getByTestId('conductor-mode-milestone')).toHaveAttribute('data-state', 'waiting')
-      expect(screen.getByTestId('conductor-mode-recap')).toHaveTextContent(description)
-    })
+    renderPanel()
+    const row = await screen.findByTestId('conductor-mode-milestone')
+    expect(row).toHaveAttribute('data-state', 'waiting')
+    expect(within(screen.getByTestId('board-section-working')).getByTestId('conductor-mode-milestone')).toBe(row)
+    expect(needsYou()).toHaveAttribute('data-empty', 'true')
+    expect(screen.getByTestId('conductor-mode-run')).toHaveAttribute('data-state', 'stopped')
   })
 
   it('draws no line for a chat with no goal and no milestone', async () => {

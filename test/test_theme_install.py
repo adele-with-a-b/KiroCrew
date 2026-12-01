@@ -1204,9 +1204,7 @@ class TestWideEncodedPackText:
         assert err is None, err
         assert summary is not None
 
-    def test_descriptor_omits_persona_info_for_a_wide_encoded_persona(
-        self, tmp_path: Path
-    ) -> None:
+    def test_descriptor_omits_persona_info_for_a_wide_encoded_persona(self, tmp_path: Path) -> None:
         pack = _make_full_l2(tmp_path)
         (pack / "persona.md").write_bytes(_VALID_PERSONA.encode("utf-16"))
         manifest = json.loads((pack / "theme.json").read_text(encoding="utf-8"))

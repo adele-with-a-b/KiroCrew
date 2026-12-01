@@ -24,14 +24,15 @@ from kiro_crew import conductor_wake, work_ledger, work_ledger_records, work_led
 from kiro_crew.dashboard import chat_utils, slot_retention
 from kiro_crew.probes import work_ledger as probe_module
 from kiro_crew.testing.clock import ManualClock
+from kiro_crew.testing.wait import await_until
 
 CONDUCTOR = "chat-conductor"
 WORKER = "chat-worker"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
+def _isolated_home(tmp_path, _floor_monkeypatch):
+    _floor_monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "home"))
 
 
 @pytest.fixture
@@ -373,7 +374,8 @@ async def test_a_run_end_arms_the_conductors_tick_one_idle_threshold_later(monke
 
     future = await asyncio.to_thread(conductor_wake.wake_for_idle_worker, WORKER)
     assert future is not None
-    assert await asyncio.wait_for(asyncio.wrap_future(future), 5) == "loop-wl"
+    armed_loop = await await_until(asyncio.wrap_future(future), what="the idle wake armed")
+    assert armed_loop == "loop-wl"
     assert waits == [work_ledger.IDLE_WAKE_SECS + conductor_wake._IDLE_PUSH_SLACK_SECS]
     # Its own budget: many short turns cannot spend the one its done report needs.
     assert fired == [(CONDUCTOR, item, f"idle:{item}")]
@@ -402,7 +404,8 @@ async def test_a_worker_that_started_again_in_the_wait_costs_no_tick(monkeypatch
     monkeypatch.setattr(conductor_wake, "_fire", _fire)
     future = await asyncio.to_thread(conductor_wake.wake_for_idle_worker, WORKER)
     assert future is not None
-    assert await asyncio.wait_for(asyncio.wrap_future(future), 5) == ""
+    answered = await await_until(asyncio.wrap_future(future), what="the idle wake answered")
+    assert answered == ""
     assert fired == [] and svc.asked == [WORKER]
 
 
@@ -442,7 +445,7 @@ async def test_only_a_run_end_arms_the_idle_push(monkeypatch, payload, armed):
     monkeypatch.setattr(conductor_wake, "wake_for_idle_worker", _push)
     queue_cycle._push_idle_wake(SimpleNamespace(key=f"dashboard_{WORKER}"), payload)
     if armed:
-        await asyncio.wait_for(done.wait(), 5)
+        await await_until(done, what="the idle wake was pushed")
         assert seen == [f"dashboard_{WORKER}"]
     else:
         # Refused before anything is scheduled, so there is nothing to wait for.

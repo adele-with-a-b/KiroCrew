@@ -36,6 +36,12 @@ class _Provider(ScriptedProvider):
     label = _KIRO
     conversation = "conversation-1"
     reading = (0, 0)
+    #: Whether this session's own envelope loaded the project's memory files.
+    memory = False
+
+    @property
+    def loads_project_memory(self) -> bool:
+        return self.memory
 
     @property
     def cwd(self) -> str:
@@ -94,9 +100,9 @@ def _turn(
 
 
 @pytest.fixture(autouse=True)
-def _own_kiro_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _own_kiro_home(_floor_monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # kiro-cli's user-level settings, which decide inheritance, come from KIRO_HOME.
-    monkeypatch.setenv("KIRO_HOME", str(tmp_path))
+    _floor_monkeypatch.setenv("KIRO_HOME", str(tmp_path))
 
 
 @pytest.fixture
@@ -256,7 +262,9 @@ _STEERING_SENT = {"steering": 481_200, "your_message": 40}
 
 @pytest.mark.asyncio
 async def test_claude_gets_agents_md_when_crews_load_sends_it(rows, loaded_folder):
-    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+    turn = _turn(
+        _provider(loaded_folder, _LOADED, label=_CLAUDE, memory=True), blocks=_STEERING_SENT
+    )
 
     await chat_runner._notice_base_load(turn)
 
@@ -266,7 +274,9 @@ async def test_claude_gets_agents_md_when_crews_load_sends_it(rows, loaded_folde
 @pytest.mark.asyncio
 async def test_claude_is_not_told_about_agents_md_its_prompt_did_not_carry(rows, loaded_folder):
     # A custom agent, a member chat, the project group off or no Crew spec: no block.
-    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks={"your_message": 40})
+    turn = _turn(
+        _provider(loaded_folder, _LOADED, label=_CLAUDE, memory=True), blocks={"your_message": 40}
+    )
 
     await chat_runner._notice_base_load(turn)
 
@@ -279,7 +289,9 @@ async def test_claude_is_not_told_about_agents_md_the_chat_switched_off(
 ):
     off = frozenset({str((loaded_folder / "AGENTS.md").resolve())})
     monkeypatch.setattr(steering_off, "steering_off_for", lambda key: off if key else frozenset())
-    turn = _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+    turn = _turn(
+        _provider(loaded_folder, _LOADED, label=_CLAUDE, memory=True), blocks=_STEERING_SENT
+    )
 
     await chat_runner._notice_base_load(turn)
 
@@ -294,7 +306,7 @@ async def test_claude_is_not_told_about_agents_md_the_load_does_not_admit(rows, 
     elsewhere.mkdir()
     (elsewhere / "AGENTS.md").write_bytes(b"x" * _FILE_BYTES)
     (project / "AGENTS.md").symlink_to(elsewhere / "AGENTS.md")
-    turn = _turn(_provider(project, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+    turn = _turn(_provider(project, _LOADED, label=_CLAUDE, memory=True), blocks=_STEERING_SENT)
 
     await chat_runner._notice_base_load(turn)
 
@@ -304,7 +316,7 @@ async def test_claude_is_not_told_about_agents_md_the_load_does_not_admit(rows, 
 @pytest.mark.asyncio
 async def test_claude_is_not_told_about_agents_md_the_load_withholds(rows, tmp_path):
     (tmp_path / "AGENTS.md").write_bytes(b"---\ninclusion: manual\n---\n" + b"x" * _FILE_BYTES)
-    turn = _turn(_provider(tmp_path, _LOADED, label=_CLAUDE), blocks=_STEERING_SENT)
+    turn = _turn(_provider(tmp_path, _LOADED, label=_CLAUDE, memory=True), blocks=_STEERING_SENT)
 
     await chat_runner._notice_base_load(turn)
 
@@ -356,10 +368,22 @@ async def test_a_claude_memory_file_that_only_imports_counts_the_imported_one(ro
     (tmp_path / "docs" / "rules.md").write_bytes(b"y" * _FILE_BYTES)
     (tmp_path / "CLAUDE.md").write_text("@docs/rules.md\n\n", encoding="utf-8")
 
-    await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED, label=_CLAUDE)))
+    await chat_runner._notice_base_load(
+        _turn(_provider(tmp_path, _LOADED, label=_CLAUDE, memory=True))
+    )
 
     assert len(rows) == 1
     assert "instruction file docs/rules.md (481,155 bytes) is loaded" in rows[0]
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_loads_no_project_memory_is_not_told_of_a_memory_file(rows, tmp_path):
+    # The harness's name decides nothing: the session's own record of what it loaded does.
+    (tmp_path / "CLAUDE.md").write_bytes(b"y" * _FILE_BYTES)
+
+    await chat_runner._notice_base_load(_turn(_provider(tmp_path, _LOADED, label=_CLAUDE)))
+
+    assert rows == []
 
 
 @pytest.mark.asyncio
@@ -369,7 +393,9 @@ async def test_each_file_is_named_once_with_its_size(rows, loaded_folder):
     (loaded_folder / ".claude").mkdir()
     (loaded_folder / ".claude" / "CLAUDE.md").write_bytes(b"z" * 2_048)
 
-    await chat_runner._notice_base_load(_turn(_provider(loaded_folder, _LOADED, label=_CLAUDE)))
+    await chat_runner._notice_base_load(
+        _turn(_provider(loaded_folder, _LOADED, label=_CLAUDE, memory=True))
+    )
 
     assert len(rows) == 1
     assert (

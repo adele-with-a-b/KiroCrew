@@ -359,7 +359,8 @@ async def requeue_all(state: "DashboardState", slot: "_ChatSlot") -> None:
     Called by ``_hand_off_queue`` before it drains, so the next turn starts in the
     same call. The queue entry carries the same text and provenance as a steer would,
     and joins the HEAD of the queue, as an unconsumed steer does: a held steer runs
-    ahead of messages queued meanwhile. The held list is walked newest first, so
+    ahead of messages queued meanwhile, and behind the owner's waiting entries
+    (``after_owner_front``). The held list is walked newest first, so
     after the head inserts the held steers run in the order they were sent.
     A steer already marked delivered (its injection may have reached the harness) is
     settled without a queue entry, so it never runs a second time.

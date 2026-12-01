@@ -171,7 +171,18 @@ async def test_the_runner_keeps_a_turn_and_never_a_restricted_ones(
     slot = state.get_or_create_slot(SLOT)
     slot.memory_mode = memory_mode
     slot.append("user", "the prompt")
-    await asyncio.wait_for(chat_runner._run_chat(state, slot, "the prompt"), 30)
+    # The owner's own turn: a turn nobody typed opens with the gateway's note here,
+    # and that note is not the prompt this trace is about.
+    await asyncio.wait_for(
+        chat_runner._run_chat(
+            state,
+            slot,
+            "the prompt",
+            _directive_user_origin=True,
+            _directive_owner_origin=True,
+        ),
+        30,
+    )
     await asyncio.wait_for(drain_background_tasks(state), 30)
     kept = [text for _, text in prompt_trace._sessions.get("unit-runner", [])]
     assert kept == (["the prompt"] if memory_mode == "persistent" else [])
@@ -239,7 +250,18 @@ async def test_a_slash_command_at_a_rewound_turn_number_leaves_no_older_text(tmp
     slot = state.get_or_create_slot(SLOT)
     slot.memory_mode = "persistent"
     slot.append("user", "the prompt")
-    await asyncio.wait_for(chat_runner._run_chat(state, slot, "the prompt"), 30)
+    # The owner's own turn: a turn nobody typed opens with the gateway's note here,
+    # and that note is not the prompt this trace is about.
+    await asyncio.wait_for(
+        chat_runner._run_chat(
+            state,
+            slot,
+            "the prompt",
+            _directive_user_origin=True,
+            _directive_owner_origin=True,
+        ),
+        30,
+    )
     await asyncio.wait_for(drain_background_tasks(state), 30)
     [(turn, kept)] = prompt_trace._sessions["unit-runner"]
     assert kept == "the prompt"
