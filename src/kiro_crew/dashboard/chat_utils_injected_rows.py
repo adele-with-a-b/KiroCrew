@@ -688,8 +688,10 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
     changes, so an app's queued send never folds into the user's own words, and
     where the stamped source channels change, so a turn admission refuses for one
     channel never carries another message with it, and where the channel challenge
-    mark changes (``channel_prompt``), so a typed message keeps its echo; an
-    entry that starts no run
+    mark changes (``channel_prompt``), so a typed message keeps its echo, and
+    where the Shared Crew author of the entries a person sent changes
+    (``turn_gate.queued_initiator``), so two people's words never share a turn
+    or a row; an entry that starts no run
     pops alone.
 
     A run that holds entries a person sent (``_directive_user_origin``) beside
@@ -702,8 +704,10 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
     if merge_enabled and len(slot._queue) > 1:
         # Local: a module-level import would serve the name through the chat_utils facade.
         from kiro_crew.dashboard.channel_prompt import entry_prompt_on_channel
+        from kiro_crew.shared_crew.turn_gate import queued_initiator
 
         to_merge: list[dict] = []
+        run_author: str | None = None
         for item in list(slot._queue):
             if (
                 is_system_injection_item(item)
@@ -727,6 +731,16 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
             # Words already in the linked thread skip its echo; typed words keep it.
             if to_merge and entry_prompt_on_channel(item) != entry_prompt_on_channel(to_merge[0]):
                 break
+            # One person's words per turn: a second Shared Crew author ends the run,
+            # so a merged row never speaks for two people. Only entries a person sent
+            # are compared, since the rest leave the run below, and the owner's local
+            # subjects share one budget, so the owner's own messages still merge.
+            if item.get("_directive_user_origin") is True:
+                author = queued_initiator([item])
+                if run_author is None:
+                    run_author = author
+                elif author != run_author:
+                    break
             to_merge.append(item)
         # A person's words never share a turn with text no person sent: taken
         # first, without it, they keep the marks only their sender earned.

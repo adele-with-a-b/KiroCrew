@@ -797,8 +797,15 @@ its text, `[from: <display name> (<login>)]` (`attribution.sender_line`, added i
 person other than this machine's owner (the local operator's subjects and the
 owner's tailnet login), or when more than one person has written in the session,
 in which case the owner's rows read `[from: owner (<owner login>)]`. It reads the
-server-stamped author already on the row; a merged queue row whose entries name
-different people names no one and gets no line. Brackets, parentheses and control
+server-stamped author already on the row. A queue merge never folds two people's
+entries into one row: with `dashboard.merge_queued_messages` on, the merge run
+stops where the Shared Crew author changes (`turn_gate.queued_initiator`, the
+owner's local subjects counting as one), so each person's entries drain as their
+own turn, in queue order, under their own author. A merged row of the owner's two
+local subjects, or of one person whose label changed between sends, keeps no
+author (`drained_rows` keeps one only when every entry's is the same): it names no
+one and gets no line, or, drained inside a request's own task, takes that
+request's author (`with_request_author`). Brackets, parentheses and control
 characters are stripped from the label. Only the prompt carries it: the stored row,
 the transcript the UI shows, the channel mirror and the system prompt are unchanged.
 
