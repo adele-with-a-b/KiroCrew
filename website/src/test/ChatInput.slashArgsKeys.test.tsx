@@ -42,10 +42,19 @@ describe('ChatInput: slash text with arguments does not hold the picker gate', (
     ['a lone slash', '/'],
   ])('NEGATIVE CONTROL: %s still holds the picker gate, and Escape does not stop the turn', (_name, draft) => {
     const onStop = vi.fn()
-    renderWithProviders(<Host isRunning onStop={onStop} />)
+    // Tab in an open picker chooses a row and closes it, so Tab and Escape
+    // each get their own render: both must meet the picker open.
+    const first = renderWithProviders(<Host isRunning onStop={onStop} />)
     typeInto(draft)
     expect(tabPasses()).toBe(false)
+    first.unmount()
+    renderWithProviders(<Host isRunning onStop={onStop} />)
+    typeInto(draft)
+    // The picker is open: Escape closes it, and the turn runs on.
     fireEvent.keyDown(textarea(), { key: 'Escape', code: 'Escape' })
     expect(onStop).not.toHaveBeenCalled()
+    // The picker is closed: Escape stops the turn.
+    fireEvent.keyDown(textarea(), { key: 'Escape', code: 'Escape' })
+    expect(onStop).toHaveBeenCalledTimes(1)
   })
 })
