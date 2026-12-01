@@ -6,6 +6,7 @@ import json
 
 from acp_session_mcp_helpers import agents_dir_fixture  # noqa: F401
 
+from kiro_crew.acp import client_claude_session
 from kiro_crew.acp.claude_agent_options import spec_claude_options
 from kiro_crew.acp.client import AcpClient
 from kiro_crew.acp.types import ACP_BACKEND_CLAUDE
@@ -14,6 +15,10 @@ from kiro_crew.acp.types import ACP_BACKEND_CLAUDE
 def _spec(agents_dir, name: str, block) -> None:
     spec = {"name": name, "mcpServers": {}, "claudeCode": block}
     (agents_dir / f"{name}.json").write_text(json.dumps(spec), encoding="utf-8")
+
+
+#: What a claude session with no settings of its own still carries.
+_SCHEDULER_ONLY = {"permissions": {"ask": list(client_claude_session._CLAUDE_SCHEDULER_ASK_RULES)}}
 
 
 def _options(tmp_path, agent: str, mode: str = "persistent") -> dict:
@@ -64,7 +69,9 @@ def test_no_block_leaves_the_envelope_alone(tmp_path, agents_dir):
         json.dumps({"name": "plain", "mcpServers": {}}), encoding="utf-8"
     )
     options = _options(tmp_path, "plain")
-    assert "settings" not in options and "env" not in options and "strictMcpConfig" not in options
+    # The scheduler ask rules every claude session carries are all its settings hold.
+    assert options.get("settings") == _SCHEDULER_ONLY
+    assert "env" not in options and "strictMcpConfig" not in options
 
 
 def test_tools_narrow_the_builtins_and_never_widen(tmp_path, agents_dir):
@@ -131,4 +138,5 @@ def test_a_bots_own_block_sets_its_memory_env_and_tools(tmp_path, agents_dir, mo
 def test_a_session_that_is_no_bots_is_left_alone(tmp_path, agents_dir, monkeypatch):
     _bot(monkeypatch, tmp_path, {"autoMemoryDirectory": str(tmp_path)})
     options = _session_options(tmp_path, "dashboard_plain-chat", agent="plain")
-    assert "strictMcpConfig" not in options and "env" not in options and "settings" not in options
+    assert "strictMcpConfig" not in options and "env" not in options
+    assert options.get("settings") == _SCHEDULER_ONLY

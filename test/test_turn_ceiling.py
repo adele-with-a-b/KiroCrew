@@ -961,6 +961,10 @@ EXEMPT = {
     "session_parts/claims.py": (
         "forwards to the gate's definition rather than opening a channel turn"
     ),
+    "dashboard/held_context.py": (
+        "calls held_blocks.begin_turn, which opens a session's record of what its "
+        "context holds for a dashboard turn already admitted; it opens no channel turn"
+    ),
 }
 
 

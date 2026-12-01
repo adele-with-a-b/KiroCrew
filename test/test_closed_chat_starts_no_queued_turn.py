@@ -32,6 +32,7 @@ from kiro_crew.dashboard.chat_turn.turn_admission import (
     _current_binding,
     _require_current_binding,
 )
+from kiro_crew.testing.wait import await_until
 
 _STEER = "the steer the cancelled turn put back"
 
@@ -102,9 +103,12 @@ async def test_closing_a_chat_whose_turn_holds_a_steer_starts_no_turn(
             raise
 
     slot.task = asyncio.create_task(_turn())
-    await asyncio.wait_for(running.wait(), timeout=5)
+    await await_until(running, what="the turn began")
 
-    await asyncio.wait_for(handlers.close_slot(state, slot, name), timeout=10)
+    await await_until(
+        asyncio.ensure_future(handlers.close_slot(state, slot, name)),
+        what="the close returned",
+    )
     if slot.task is not None and not slot.task.done():
         await asyncio.wait({slot.task}, timeout=5)
 
@@ -185,8 +189,11 @@ async def test_a_close_refused_before_the_pop_drains_the_queue_it_held(
     monkeypatch.setattr(handlers, "_retire_slot_nudge_loop", _a_turn_ends_while_the_close_awaits)
 
     with pytest.raises(handlers.SlotCloseError):
-        await asyncio.wait_for(
-            handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close), timeout=10
+        await await_until(
+            asyncio.ensure_future(
+                handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close)
+            ),
+            what="the refused close returned",
         )
     await _settle(state, slot)
 
@@ -227,10 +234,13 @@ async def test_a_close_rolled_back_after_a_failed_save_runs_the_put_back_steer(
             raise
 
     slot.task = asyncio.create_task(_turn())
-    await asyncio.wait_for(running.wait(), timeout=5)
+    await await_until(running, what="the turn began")
 
     with pytest.raises(handlers.SlotCloseError):
-        await asyncio.wait_for(handlers.close_slot(state, slot, name), timeout=10)
+        await await_until(
+            asyncio.ensure_future(handlers.close_slot(state, slot, name)),
+            what="the close returned",
+        )
     await _settle(state, slot)
 
     assert successor.messages == [_STEER]
@@ -249,8 +259,11 @@ async def test_a_refused_close_leaves_cards_no_drain_held_waiting(tmp_path, monk
     slot._queue.append({"id": "q7", "content": "a card waiting for the person"})
 
     with pytest.raises(handlers.SlotCloseError):
-        await asyncio.wait_for(
-            handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close), timeout=10
+        await await_until(
+            asyncio.ensure_future(
+                handlers.close_slot(state, slot, name, pre_pop_check=_refuse_the_close)
+            ),
+            what="the refused close returned",
         )
     await _settle(state, slot)
 

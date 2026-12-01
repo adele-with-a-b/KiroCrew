@@ -102,6 +102,9 @@ async def test_a_steer_the_turn_never_took_requeues_with_its_author(tmp_path, mo
 
     state, slot = _busy_state(tmp_path, monkeypatch)
     slot._acp_client = MagicMock(supports_steer=True, steer=AsyncMock(return_value=True))
+    # The running turn is the person's own: a steer into a turn they did not send is
+    # queued first here, which is another case.
+    slot._turn_user_sent = slot._turn_owner_sent = True
     assert (await _post(state, steer=True)).get("steered") is True
     _requeue_unconsumed_steers(state, slot)
     entry = next(i for i in slot._queue if i["content"] == "second thought")

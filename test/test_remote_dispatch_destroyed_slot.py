@@ -38,7 +38,9 @@ SLOT = "chat-77"
 NOT_DISPATCHED = (
     403,
     "crew_target_not_dispatched",
-    "that crew session was not opened by this session with session_create(crew=)",
+    "this session holds no record of opening that crew session with "
+    "session_create(crew=) on that crew, and your work ledger shows no open item "
+    "bound to it there; open a crew session you will keep driving with work_item=",
 )
 
 _VERBS = (("send", {"message": "again"}), ("read", {"limit": 5}), ("stop", {}))

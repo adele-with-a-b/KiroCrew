@@ -60,7 +60,7 @@ ROSTER_TIMEOUT_S = 22.0
 _MAX_WORKERS = 10_000
 
 #: Headroom fields shown, as placement and the peer gate read them.
-_NUMBER_FIELDS = ("mem_free_gb", "disk_free_gb", "load_per_cpu", "measured_at")
+_NUMBER_FIELDS = ("mem_free_gb", "disk_free_gb", "cpu_busy", "measured_at")
 
 
 def _headroom(payload: object) -> dict[str, Any] | None:
@@ -182,6 +182,9 @@ async def _placement_probe(
         await asyncio.wait_for(_probe(), PROBE_TIMEOUT_S)
     except routes.CrewCallError as exc:
         logger.info("crew_list: probe on %s refused (%s)", instance_id, exc.code)
+        if exc.code == "crew_version_mismatch":
+            # The version read refuses a crew on another major.minor: say so here.
+            out["version_match"] = False
         out["unavailable"].append("headroom")
     except asyncio.TimeoutError:
         logger.info("crew_list: probe on %s timed out", instance_id)

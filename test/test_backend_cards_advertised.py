@@ -76,6 +76,9 @@ SET_GATE_ALLOWLIST: Dict[Tuple[str, str], int] = {
     ("providers/acp.py", "ACP_BACKENDS_STEER"): 1,
     ("providers/acp.py", "ACP_BACKENDS_STEERING_REQUEST"): 2,
     ("providers/acp_model_effort.py", "ACP_BACKENDS_KIRO_FAMILY"): 2,
+    # The re-pin of a resumed session asks which channel its client's model takes;
+    # no advertised field says that, so it reads the set the client's own push reads.
+    ("providers/acp_model_effort.py", "ACP_BACKENDS_MODEL_VIA_CONFIG_OPTION"): 1,
     ("providers/acp_turns.py", "ACP_BACKENDS_KIRO_SLASH_COMMANDS"): 1,
     ("providers/acp_turns.py", "ACP_BACKENDS_STEERING_REQUEST"): 1,
     ("subagent_manager/continuation.py", "ACP_BACKENDS_STEERING_REQUEST"): 1,

@@ -902,8 +902,18 @@ async def send_to_target(
                     # A fresh delivery id per attempt: `steer_id` is a fixed hash, and
                     # an earlier row of the same text would match it as "already
                     # persisted" and report a requeue for a steer the client took.
+                    # The sender's older notes still queued here go in first, as on
+                    # the immediate steer; never with a reply into the creator's turn.
                     session_deliver.peer(
-                        steer=True, held=uuid.uuid4().hex, mark=steer_id, entry=held
+                        steer=True,
+                        held=uuid.uuid4().hex,
+                        mark=steer_id,
+                        entry=held,
+                        carry=(
+                            None
+                            if reply_to_creator
+                            else steer_carry.from_session(state, caller_key)
+                        ),
                     ),
                     admission=boundary_admission,
                     relay_meta=relay_meta,

@@ -560,11 +560,16 @@ def test_tunnel_down_keeps_the_last_state_and_says_the_crew_is_down(recorded, pe
     asyncio.run(go())
 
 
-def test_a_version_skewed_crew_still_ingests(recorded, peer):
+def test_a_version_skewed_crew_is_not_ingested_and_the_row_says_why(recorded, peer):
+    # This hub refuses a crew on another major.minor: its report is not filed, and
+    # the row names the mismatch. Back on the hub's version, the report comes in.
     async def go() -> None:
         item_id = await _remote_item(peer)
-        peer.version = "0.0.1"
+        good, peer.version = peer.version, "0.0.1"
         peer.report("done", "shipped", "2026-10-29T10:00:00+00:00", pr=1)
+        row = _row(await _read(peer), item_id)
+        assert row["status"] is None and row["remote_error"] == "crew_version_mismatch"
+        peer.version = good
         row = _row(await _read(peer), item_id)
         assert row["status"] == "done" and row["remote_error"] is None
 
@@ -615,10 +620,12 @@ def test_the_item_pair_fences_a_peer_slot(recorded, peer):
         assert not await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, PEER_SLOT)
         await _record(CONDUCTOR, {"action": "close", "item_id": item_id, "state": "abandoned"})
         assert not await remote_ingest.holds_peer_slot(CONDUCTOR, CREW, PEER_SLOT)
-        # The finished item still names its worker, which is what lets it be closed.
-        assert await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, PEER_SLOT)
-        assert not await remote_ingest.holds_finished_slot(CONDUCTOR, "inst-other", PEER_SLOT)
-        assert not await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, "chat-1")
+        # Closing a remote item retires its binding here (the hub closes the worker
+        # itself), so the finished item names no worker and admits nothing.
+        retires = [body for _unit, body in recorded if body.get("action") == "retire"]
+        assert [r["item_id"] for r in retires] == [item_id]
+        assert work_ledger.read_work_item(CONDUCTOR, item_id).worker_session_key is None
+        assert not await remote_ingest.holds_finished_slot(CONDUCTOR, CREW, PEER_SLOT)
         assert not await remote_ingest.holds_finished_slot("other-board", CREW, PEER_SLOT)
 
     asyncio.run(go())

@@ -444,7 +444,7 @@ def _waits_on_card(
     worker_key: str, report_id: str
 ) -> Callable[[work_ledger.WorkItem, list[dict[str, Any]]], bool]:
     """The item still waits on the question card the gateway filed as report *report_id*."""
-    from kiro_crew.dashboard.handlers.work_ledger_board import awaits_person
+    from kiro_crew.dashboard.handlers.work_ledger_board import names_person
 
     def waits(item: work_ledger.WorkItem, events: list[dict[str, Any]]) -> bool:
         return (
@@ -453,7 +453,7 @@ def _waits_on_card(
             and (item.artifacts or {}).get(WAIT_ARTIFACT) == WAIT_ON_CARD
             and bool(report_id)
             and _last_report_id(events) == report_id
-            and awaits_person(item, events)
+            and names_person(item, events)
         )
 
     return waits

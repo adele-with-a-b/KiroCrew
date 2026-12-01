@@ -707,6 +707,18 @@ _LEDGER_CASES = {
             },
         }
     ],
+    # The plan writes: where a story sits, a person's drag of its rank, and the
+    # board's release list. Each carries the whole value after the write.
+    "plan": [{"action": "plan", "item_id": "it_p", "plan": {"step": "mocks", "rank": 2}}],
+    "rank": [
+        {
+            "action": "rank",
+            "actor": "person",
+            "item_id": "it_p",
+            "plan": {"step": "mocks", "rank": 1},
+        }
+    ],
+    "release": [{"action": "release", "releases": [{"name": "0.5", "state": "planned"}]}],
 }
 
 
@@ -749,6 +761,9 @@ def test_every_ledger_write_and_every_report_status_refreshes_the_board(monkeypa
             "accept",
             "steer",
             "ask",
+            "plan",
+            "rank",
+            "release",
             "retire",
             "destroy",
             "close",

@@ -1462,6 +1462,8 @@ class TestSourceChannelHoldsPastAdmission:
         return SimpleNamespace(
             _commands_off=False,
             _directive_channel_origin=False,
+            _directive_loop_gen=0,
+            _directive_loop_id="",
             _directive_self_wake=False,
             _directive_user_origin=False,
             _prompt_depth=0,

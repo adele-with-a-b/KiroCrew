@@ -22,7 +22,7 @@ from kiro_crew.session_map import SessionMap
 
 #: The manifest read under the scope loader, so the loader primes the cache the
 #: own-slot revocation check reads, as it does in production.
-_EVENTS = "kiro_crew.dashboard.ws_event_scope._read_declared_events"
+_EVENTS = "kiro_crew.dashboard.ws_event_scope._read_declared_events_checked"
 _CACHE = "kiro_crew.dashboard.ws_event_scope._declared_cache"
 
 

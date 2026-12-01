@@ -201,9 +201,13 @@ async def _notice_base_load(turn: "_ChatTurn") -> None:
     if turn._base_load_judged:
         return
     try:
-        # Read inside the guard: a turn that ended before its session claim has
-        # bound neither ``is_new`` nor ``resumed``, and reading one raises.
-        if not turn.is_new:
+        new = turn.is_new
+    except UnboundLocalError:
+        # The turn ended before its session claim bound ``is_new``: nothing to judge,
+        # and nothing for the log either.
+        return
+    try:
+        if not new:
             return
         if turn.resumed or _carries_replay(turn):
             turn._base_load_judged = True

@@ -43,7 +43,7 @@ Moved verbatim from the goal-conductor `SKILL.md` core; the core says when to re
    (autonudge-starting)` says the gateway is still restoring its loops after a
    restart: arm nothing now. Your stored loop comes back on its own, or, with none
    stored, the gateway arms your default patrol once it is up, though its wakes
-   use no `crew=` until you dispatch again once the service is up; check with
+   name no other computer's crew until you dispatch again once the service is up; check with
    `monitor_inspect` later, and arm `monitor_start` only if it shows no loop. A
    stop there is not applied either: stop again once `monitor_inspect` answers.
 

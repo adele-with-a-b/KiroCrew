@@ -456,6 +456,7 @@
     "Patrol: {patrol_watch} Leave gate at its default. Never pass gate:false on a patrol. {patrol_bounds} {patrol_requested} If arming is refused, say so in a `progress` report and read your ledger at each of your own turns. {patrol_final_report}",
     "{dependent_calls}",
     "{worker_communication}",
+    "{step_bound}",
     "{act_by_status}",
     "{claimed_pr}",
     "{bar_pr_merged}",

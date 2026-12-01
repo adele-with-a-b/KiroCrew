@@ -88,7 +88,8 @@ class _Crew:
         self.task: asyncio.Future[None] | None = None
 
 
-_CACHE: "weakref.WeakKeyDictionary[Any, dict[str, _Crew]]" = weakref.WeakKeyDictionary()
+_CACHE: "weakref.WeakKeyDictionary[Any, dict[str, _Crew]]"
+_CACHE = weakref.WeakKeyDictionary()  # process-cache-ok: weakly keyed by the state, gone with it
 
 
 async def _read(state: Any, instance_id: str, crew: _Crew, wanted: frozenset[str]) -> None:

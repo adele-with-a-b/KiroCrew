@@ -25,6 +25,7 @@ from session_control_helpers import (  # noqa: F401 -- the autouse fixtures regi
 from kiro_crew import steer_refusal
 from kiro_crew.dashboard import agent_steer
 from kiro_crew.dashboard import chat_delivery as cd
+from kiro_crew.dashboard import deferred_steer
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard import session_deliver, steer_carry
 from kiro_crew.dashboard.chat_utils import slot_history_key
@@ -318,6 +319,11 @@ def test_a_note_waits_on_the_queue_while_the_turn_has_no_prompt_yet(tmp_path, mo
         # older notes stay queued in their place.
         assert during_the_wait == [] and handed == []
         assert [entry["id"] for entry in worker._queue] == ids
+        # The turn's next tool boundary: the sender's older notes go in first, then
+        # the held one, and none of them stays queued to run a second time.
+        asyncio.run(deferred_steer.flush_at_boundary(state, worker))
+        assert handed == ["first", "second", "third"]
+        assert worker._queue == [] and not worker._deferred_steers
         return
     assert during_the_wait == [ids]
     assert handed == ["first", "second", "third"]

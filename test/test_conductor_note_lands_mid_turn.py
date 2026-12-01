@@ -48,7 +48,7 @@ from kiro_crew import ledger_wake
 from kiro_crew.acp import client as acp_client
 from kiro_crew.acp.types import EVENT_COMPLETE, STOP_REASON_COMPACTION_FAILED, JsonRpcMessage
 from kiro_crew.dashboard import chat_delivery as cd
-from kiro_crew.dashboard import chat_runner, queue_age
+from kiro_crew.dashboard import chat_runner, deferred_steer, queue_age
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard import session_deliver, steer_carry
 from kiro_crew.dashboard.chat_delivery import (
@@ -57,7 +57,6 @@ from kiro_crew.dashboard.chat_delivery import (
     STEER_STEERED,
     steer_into_running_turn,
 )
-from kiro_crew.dashboard.chat_turn import steer_queue
 from kiro_crew.probes import work_ledger as work_ledger_probe
 from kiro_crew.testing.wait import async_wait_until, await_until
 
@@ -70,9 +69,19 @@ HELD = {2, 4, 5, 6}
 
 @pytest.fixture(autouse=True)
 def _peer_steers_on(_floor_monkeypatch):
-    """The live case: claude takes another session's steer only with the key on."""
+    """With the key on claude takes another session's steer at once, and one a failed
+    turn took is queued to run again."""
     _floor_monkeypatch.setattr(
         cd.live, "snapshot", lambda: MagicMock(agent=MagicMock(peer_steer_loss_recovery=True))
+    )
+
+
+@pytest.fixture
+def held_road(monkeypatch):
+    """The default (the key off): another session's steer is a held one, marked by its
+    sender before it is written, so a failed turn's teardown never queues it again."""
+    monkeypatch.setattr(
+        cd.live, "snapshot", lambda: MagicMock(agent=MagicMock(peer_steer_loss_recovery=False))
     )
 
 
@@ -92,8 +101,12 @@ def _admission(state, worker, conductor) -> dict:
     return {**sc.containment_meta(state, worker), **sc.send_origin_meta(state, conductor.key)}
 
 
+async def _not_reached(*_args, **_kwargs):
+    raise AssertionError("these tests write each held note themselves")
+
+
 async def _note(state, worker, conductor, text) -> str:
-    """What ``session_send``'s steer arm does with one note."""
+    """What ``session_send``'s steer arm does with one note, the key on."""
     return await steer_into_running_turn(
         state,
         worker,
@@ -102,6 +115,39 @@ async def _note(state, worker, conductor, text) -> str:
         admission=_admission(state, worker, conductor),
         relay_meta={"senderKey": conductor.key, "via": "session_send"},
     )
+
+
+async def _held_note(state, worker, conductor, text) -> str:
+    """What ``session_send``'s steer arm does with one note at a tool boundary: the
+    note is a held steer (``deferred_steer``), written with its sender's mark."""
+    relay = {"senderKey": conductor.key, "via": "session_send"}
+    steer_id = deferred_steer.steer_id_for(conductor.key, worker.key, text)
+    held_as = deferred_steer.hold(
+        worker,
+        steer_id=steer_id,
+        sender=conductor.key,
+        attempt=_not_reached,
+        to_queue=_not_reached,
+        origin_meta=sc.send_origin_meta(state, conductor.key),
+        text=text,
+        relay_meta=relay,
+    )
+    assert held_as == deferred_steer.HELD, held_as
+    held = worker._deferred_steers[-1]
+    outcome = await steer_into_running_turn(
+        state,
+        worker,
+        text,
+        user_origin=False,
+        admission=_admission(state, worker, conductor),
+        relay_meta=relay,
+        held_peer=True,
+        held_key=steer_id,
+        held_entry=held,
+    )
+    if outcome == STEER_STEERED:
+        deferred_steer.settle_held(worker, steer_id, deferred_steer.DELIVERED)
+    return outcome
 
 
 def _steer_rows(slot) -> list[dict]:
@@ -137,16 +183,8 @@ async def _teardown(state, worker, client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_nine_notes_in_a_long_turn_each_go_in_once_in_order(tmp_path, monkeypatch):
+async def test_nine_notes_in_a_long_turn_each_go_in_once_in_order(tmp_path, held_road, monkeypatch):
     state, conductor, worker = _pair(tmp_path)
-    told_about: list[str] = []
-    tell = steer_queue._tell_sender_unconfirmed
-
-    def _told(state, slot, steer_msg):
-        told_about.append(steer_msg)
-        return tell(state, slot, steer_msg)
-
-    monkeypatch.setattr(steer_queue, "_tell_sender_unconfirmed", _told)
     async with _Tasks() as spawned:
         client = _client()
         wire = _Wire(client)
@@ -160,13 +198,13 @@ async def test_nine_notes_in_a_long_turn_each_go_in_once_in_order(tmp_path, monk
             if n in HELD:
                 # Sent while the call runs: held, so the model is not handed it
                 # until the call returns, and the send answers at once.
-                assert await _note(state, worker, conductor, text) == STEER_STEERED
+                assert await _held_note(state, worker, conductor, text) == STEER_STEERED
                 assert _steered_texts(wire) == NOTES[: n - 1]
                 wire.inbound.put_nowait(_close_tool(tool))
             else:
                 wire.inbound.put_nowait(_close_tool(tool))
                 await _wait_closed(client, tool)
-                sent = asyncio.ensure_future(_note(state, worker, conductor, text))
+                sent = asyncio.ensure_future(_held_note(state, worker, conductor, text))
                 spawned.append(sent)
             # Written at the step after the call, and only then.
             await async_wait_until(lambda n=n: len(wire.steering_frames()) == n)
@@ -196,14 +234,16 @@ async def test_nine_notes_in_a_long_turn_each_go_in_once_in_order(tmp_path, monk
     told = _notices(conductor)
     assert len(told) == len(NOTES)
     assert all("may not have run" in line for line in told)
-    assert told_about == NOTES
+    assert [next(note for note in NOTES if note in line) for line in told] == NOTES
     # Its unread records are kept in the same order, so the cap drops the oldest.
     sent = [at for _origin, at in worker._steer_unconfirmed_waits.values()]
     assert sent == sorted(sent)
 
 
 @pytest.mark.asyncio
-async def test_the_next_note_after_a_failed_turn_goes_into_the_next_turn(tmp_path, monkeypatch):
+async def test_the_next_note_after_a_failed_turn_goes_into_the_next_turn(
+    tmp_path, held_road, monkeypatch
+):
     """The note sent while the next turn runs is not refused ``turn_ended``."""
     state, conductor, worker = _pair(tmp_path)
     async with _Tasks() as spawned:
@@ -211,7 +251,7 @@ async def test_the_next_note_after_a_failed_turn_goes_into_the_next_turn(tmp_pat
         wire = _Wire(client)
         turn = await _start_turn(client, spawned)
         _running(worker, client)
-        sent = asyncio.ensure_future(_note(state, worker, conductor, NOTES[0]))
+        sent = asyncio.ensure_future(_held_note(state, worker, conductor, NOTES[0]))
         spawned.append(sent)
         wire.answer(await wire.next_steering_id(), "injected")
         assert await await_until(sent, what="the first note") == STEER_STEERED
@@ -225,8 +265,29 @@ async def test_the_next_note_after_a_failed_turn_goes_into_the_next_turn(tmp_pat
         _running(worker, client)
         wire.inbound.put_nowait(_open_tool("next"))
         await async_wait_until(lambda: "next" in client._active_tool_calls)
+        # The sender's boundary attempt, with its carry: nothing of the first note
+        # waits on the queue, so nothing refuses this one ``turn_ended`` behind it.
+        relay = {"senderKey": conductor.key, "via": "session_send"}
+        steer_id = deferred_steer.steer_id_for(conductor.key, worker.key, NOTES[1])
+        assert (
+            deferred_steer.hold(
+                worker,
+                steer_id=steer_id,
+                sender=conductor.key,
+                attempt=_not_reached,
+                to_queue=_not_reached,
+                origin_meta=sc.send_origin_meta(state, conductor.key),
+                text=NOTES[1],
+                relay_meta=relay,
+            )
+            == deferred_steer.HELD
+        )
         origin = session_deliver.peer(
-            steer=True, carry=steer_carry.from_session(state, conductor.key)
+            steer=True,
+            held="next-note",
+            mark=steer_id,
+            entry=worker._deferred_steers[-1],
+            carry=steer_carry.from_session(state, conductor.key),
         )
         outcome = await session_deliver.deliver(
             state,
@@ -234,9 +295,10 @@ async def test_the_next_note_after_a_failed_turn_goes_into_the_next_turn(tmp_pat
             NOTES[1],
             origin,
             admission=_admission(state, worker, conductor),
-            relay_meta={"senderKey": conductor.key, "via": "session_send"},
+            relay_meta=relay,
         )
         assert outcome == session_deliver.DELIVERED_STEERED
+        deferred_steer.settle_held(worker, steer_id, deferred_steer.DELIVERED)
         wire.inbound.put_nowait(_close_tool("next"))
         await async_wait_until(lambda: len(wire.steering_frames()) == 2)
         assert _steered_texts(wire) == NOTES[:2]
@@ -263,7 +325,7 @@ async def test_a_requeued_note_is_carried_in_ahead_of_the_new_one(tmp_path):
         def has_active_turn(self):
             return True
 
-        async def steer(self, text):
+        async def steer(self, text, **_origin):
             steered.append(text)
             return True
 
@@ -338,7 +400,7 @@ class _Took:
     def has_active_turn(self):
         return True
 
-    async def steer(self, text):
+    async def steer(self, text, **_origin):
         self.steers_taken_unconfirmed |= {text}
         return True
 
@@ -425,7 +487,7 @@ def _probe(state):
 
 
 @pytest.mark.asyncio
-async def test_a_settled_note_wakes_its_conductor_at_once(tmp_path, monkeypatch):
+async def test_a_settled_note_wakes_its_conductor_at_once(tmp_path, held_road, monkeypatch):
     """Nothing runs a settled note again, so the Conductor's work-ledger watch is
     pulled forward and its tick wakes it with ``reason=message_unconfirmed`` now,
     not after the unread threshold, and only once. The wait counts until the
@@ -442,7 +504,7 @@ async def test_a_settled_note_wakes_its_conductor_at_once(tmp_path, monkeypatch)
     agent = _Took()
     _running(worker, agent)
     for text in NOTES[:2]:
-        assert await _note(state, worker, conductor, text) == STEER_STEERED
+        assert await _held_note(state, worker, conductor, text) == STEER_STEERED
 
     await _teardown(state, worker, agent)
     await async_wait_until(lambda: len(pushed) == 2)
@@ -479,7 +541,7 @@ async def test_a_settled_note_wakes_its_conductor_at_once(tmp_path, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_a_settled_note_wakes_its_conductor_when_the_next_turn_starts_at_once(
-    tmp_path, monkeypatch
+    tmp_path, held_road, monkeypatch
 ):
     """The worker's queue held another message when the turn failed, so the hand-off
     starts that turn straight away. The settled notes still wake the Conductor."""
@@ -492,7 +554,7 @@ async def test_a_settled_note_wakes_its_conductor_when_the_next_turn_starts_at_o
     agent = _Took()
     _running(worker, agent)
     for text in NOTES[:7]:
-        assert await _note(state, worker, conductor, text) == STEER_STEERED
+        assert await _held_note(state, worker, conductor, text) == STEER_STEERED
     worker.queue_append("a message queued behind the turn")
     started = worker._turns_started
 
@@ -519,7 +581,9 @@ async def test_a_settled_note_wakes_its_conductor_when_the_next_turn_starts_at_o
 
 
 @pytest.mark.asyncio
-async def test_an_unconfirmed_wake_does_not_re_arm_an_older_unread_one(tmp_path, monkeypatch):
+async def test_an_unconfirmed_wake_does_not_re_arm_an_older_unread_one(
+    tmp_path, held_road, monkeypatch
+):
     """A queued note of the Conductor's already woke it as unread. A later note the
     failed turn took in wakes it again, as news; once that one stops counting, the
     older queued note does not wake it a second time."""
@@ -542,7 +606,7 @@ async def test_an_unconfirmed_wake_does_not_re_arm_an_older_unread_one(tmp_path,
     (first,) = probe._unread_observations(conductor.key, item)
     assert "reason=message_unread" in first.brief
 
-    assert await _note(state, worker, conductor, NOTES[0]) == STEER_STEERED
+    assert await _held_note(state, worker, conductor, NOTES[0]) == STEER_STEERED
     await _teardown(state, worker, agent)
     assert [e["content"] for e in worker._queue] == ["an older note"]
     (second,) = probe._unread_observations(conductor.key, item)
@@ -564,7 +628,7 @@ def test_past_the_cap_the_oldest_unconfirmed_record_goes(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_every_note_one_failed_turn_settles_is_counted(tmp_path, monkeypatch):
+async def test_every_note_one_failed_turn_settles_is_counted(tmp_path, held_road, monkeypatch):
     """A claude turn holds more than 32 written notes (``steer_carry``), so a failure
     can settle more than 32: the wake counts every one its sender was told about."""
     from kiro_crew import conductor_wake
@@ -577,7 +641,7 @@ async def test_every_note_one_failed_turn_settles_is_counted(tmp_path, monkeypat
     _running(worker, agent)
     notes = [f"note {n}" for n in range(40)]
     for text in notes:
-        assert await _note(state, worker, conductor, text) == STEER_STEERED
+        assert await _held_note(state, worker, conductor, text) == STEER_STEERED
 
     await _teardown(state, worker, agent)
 
@@ -625,7 +689,7 @@ async def test_a_refused_carry_puts_a_requeued_note_back_with_no_receipt(tmp_pat
         def has_active_turn(self):
             return True
 
-        async def steer(self, text):
+        async def steer(self, text, **_origin):
             return not self.refuse
 
     agent = _Agent()

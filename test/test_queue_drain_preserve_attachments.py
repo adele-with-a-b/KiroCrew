@@ -244,7 +244,8 @@ class TestQueuePushFrameCarriesTheLists:
         state, slot = _busy_state(tmp_path, monkeypatch)
         # The idle-slot hold branch: no turn is running and the only child is
         # stalled, so a composer send joins the queue behind a message parked
-        # while that child was live (the parked one drains; this one waits).
+        # while that child was live. The send is the owner's own, so it runs next,
+        # ahead of the parked one, which waits.
         slot.task = None
         state.subagents = MagicMock(
             running_agents_for=MagicMock(return_value=[{"id": "agent-1", "stalled": True}])
@@ -255,14 +256,30 @@ class TestQueuePushFrameCarriesTheLists:
         load = MagicMock()
         load.return_value.dashboard.merge_queued_messages = False
         monkeypatch.setattr(chat_runner.KiroCrewConfig, "load", load)
+        # The drain takes the held send off the queue before the reply comes back,
+        # so its entry is read as it is queued.
+        queued: list[dict] = []
+        append = type(slot).queue_append
+
+        def _queue_append(self, content, **kwargs):
+            queued.append({"content": content, "meta": dict(kwargs.get("meta") or {})})
+            return append(self, content, **kwargs)
+
+        # On the class: a slot's own attributes are fixed.
+        monkeypatch.setattr(type(slot), "queue_append", _queue_append)
         receipt = await _post_busy(state, "busy-chat", _WIRE, {"files": [_PATH]})
         (frame,) = _queue_push_frames(state)
         assert frame["queue_id"] == receipt["queue_id"]
         assert _frame_meta(frame) == {"files": [_PATH]}
         # The held send's frame names its sender, as the busy-slot frame does.
-        entry = next(i for i in slot._queue if i["content"] == _WIRE)
+        (entry,) = [i for i in queued if i["content"] == _WIRE]
         assert entry["meta"]["author"]["id"]
         assert frame["meta"]["author"] == entry["meta"]["author"]
+        # The owner's send is never behind the parked message: its turn was begun, or
+        # it is first in line. Whether the drain's turn begins is not this test's.
+        waiting = [i["content"] for i in slot._queue]
+        assert waiting[-1] == "parked while the child was live"
+        assert _WIRE not in waiting[1:]
 
     @pytest.mark.asyncio
     async def test_requeued_steer_frame(self, tmp_path, monkeypatch):

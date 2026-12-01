@@ -497,7 +497,10 @@ def _blocks(payload: str) -> dict[str, str]:
 #: then edit different lines (testing-conventions.md § Merge-safe ratchets and
 #: counts), and each block's extent stays exact.
 EXPECTED_EXTENTS = {
-    "[CRITICAL RULES": 5057,
+    # 5057 in upstream v0.14.0, plus this fork's 426: the sentences after "Users can
+    # select multiple options before submitting." that say when a reply may end on
+    # [OPTIONS:] or open a line with a question's label (output_contract.py).
+    "[CRITICAL RULES": 5483,
     "[CURRENT DATE]": 48,
     "[CURRENT AGENT]": 196,
     "[WORKSPACE IDENTITY]": 376,

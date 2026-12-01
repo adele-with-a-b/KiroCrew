@@ -13,8 +13,8 @@ left out of a message only by its byte-equal check (``session_head.holds``).
 The claude client's members that put the head on the wire and record it are in
 ``kiro_crew.acp.client_claude_head``.
 
-A claude chat carries no ``[TOOL NAMES]`` block, so its head holds none: a head
-never adds text the chat would not have had.
+The head holds no ``[TOOL NAMES]`` block: a claude chat's own block rides its
+message, and a head never adds text the chat would not have had.
 
 Sent only to an adapter whose ``initialize`` answer advertises
 ``sessionCapabilities.systemPrompt``. Any other adapter is sent nothing and
@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from kiro_crew import session_head
+from kiro_crew.bounded_read import bounded_read
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def _read_head_file(path: Path) -> str | None:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HEAD_FILE_BYTES:
             return None
         with os.fdopen(os.dup(fd), "rb") as handle:
-            return handle.read(MAX_HEAD_FILE_BYTES + 1).decode("utf-8", "surrogatepass")
+            return bounded_read(handle, MAX_HEAD_FILE_BYTES + 1).decode("utf-8", "surrogatepass")
     except (OSError, ValueError):
         return None
     finally:

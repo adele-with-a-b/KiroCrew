@@ -127,7 +127,17 @@ def running_build() -> str:
 def write_last_stop(names: list[str]) -> None:
     """Write *names* with this build, or remove an earlier record when no chat is running."""
     if names:
-        record = {"names": names, "build": running_build()}
+        from kiro_crew import kept_grants
+
+        # Whether the owner chose this stop, read without taking the mark: the boot
+        # that takes it may die before it reads this record, and the boot after it
+        # must still know.
+        mark = kept_grants.kept_dir() / kept_grants.USER_STOP_FILE
+        record = {
+            "names": names,
+            "build": running_build(),
+            "user_stop": mark.is_symlink() or mark.exists(),
+        }
         atomic_write(last_stop_path(), json.dumps(record), restrict_to_owner=True)
     else:
         last_stop_path().unlink(missing_ok=True)
@@ -245,7 +255,10 @@ def take_stop_cut_by_update() -> frozenset[str]:
     # owner ending Kiro Crew, so its chats resume on the same build too.
     from kiro_crew import kept_grants
 
-    chosen = kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+    chosen = (
+        kept_grants.boot_verdict() == kept_grants.VERDICT_USER_STOP
+        or record.get("user_stop") is True
+    )
     resume = (
         record.get("build") != build or not chosen
     ) and time.time() - mtime <= _INTENT_MAX_AGE_SECS

@@ -761,6 +761,9 @@ async def test_an_adopted_session_gets_no_initial_effort_request() -> None:
         _resolve_effort=lambda: "high",
         _set_effort_config_option=_set,
         _client=client,
+        # No level stored for the model: the resolved one is the one to push.
+        _effort_per_model={},
+        _effort_model="auto",
     )
     await acp_model_effort._apply_initial_effort(provider)  # type: ignore[arg-type]
     assert sent == [], "its answer would be read through the replay the adopted turn is owed"

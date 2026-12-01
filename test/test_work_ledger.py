@@ -1732,12 +1732,18 @@ _PERMITTED_STORE_IMPORTERS = frozenset(
         # ``plan.rank``, through ``apply_person_rank`` and the same record path every
         # ledger write takes.
         "dashboard/handlers/crew_board_rank.py",
-        # ``conductor_wake.py`` was listed here while it resolved a worker slot to its
-        # conductor's binding for the close and turn-end triggers. Both triggers are
-        # gone and the one that remains is a crew-log bus subscription whose event
-        # already names the conductor's board, so the module reads no store at all and
-        # the seam is closed again. The guard checks both directions, so leaving the
-        # entry would fail this test rather than sit unused.
+        # The wakes that start from a worker's slot (an idle worker, a note its failed
+        # turn took unconfirmed): the gateway resolves that slot (its own key, never a
+        # supplied one) to its conductor's binding and reads the bound item to decide
+        # the wake. Reads only (``read_binding``, ``read_work_item``, ``idle_spell``).
+        "conductor_wake.py",
+        # The Crew board's timeline: the items and events of the board the board route
+        # already resolved and checked the caller owns. Reads only.
+        "dashboard/handlers/crew_board_timeline.py",
+        # The hub's kept closes: it reads and writes ONE record, the closes a crew
+        # still owes (``read_crew_closes`` / ``write_crew_closes``), and never an item
+        # or a binding; the crew id comes from the hub's own dispatch record.
+        "dashboard/handlers/remote_kept_closes.py",
     }
 )
 

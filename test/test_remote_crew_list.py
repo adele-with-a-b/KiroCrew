@@ -48,7 +48,7 @@ class Crews:
             "headroom": {
                 "mem_free_gb": 12.5,
                 "disk_free_gb": 80.0,
-                "load_per_cpu": 0.3,
+                "cpu_busy": 0.3,
                 "cpu_count": 8,
                 "posture": "ample",
                 "open_workers": 2,
@@ -126,7 +126,7 @@ def test_a_connected_crew_lists_its_headroom_rosters_and_reservations():
     assert row["headroom"] == {
         "mem_free_gb": 12.5,
         "disk_free_gb": 80.0,
-        "load_per_cpu": 0.3,
+        "cpu_busy": 0.3,
         "measured_at": 1.5,
         "cpu_count": 8,
         "posture": "ample",
@@ -229,12 +229,15 @@ def test_a_disconnected_crew_is_listed_but_never_probed():
     assert crews.paths == []
 
 
-def test_a_version_mismatch_is_flagged_but_the_crew_is_still_read():
+def test_a_version_mismatch_is_flagged_and_the_crew_is_listed_unread():
+    # This hub refuses a crew on another major.minor at the version read, so the
+    # list names the mismatch and reads nothing more from that crew.
     crews = Crews()
     crews.add("c", version="0.0.1")
     row = _list(crews)["c"]
-    assert row["version_match"] is False and row["headroom"] is not None
-    assert ("c", "api/chat/headroom") in crews.paths
+    assert row["name"] == "name-c" and row["version_match"] is False
+    assert row["headroom"] is None and "headroom" in row["unavailable"]
+    assert ("c", "api/chat/headroom") not in crews.paths
 
 
 def test_a_hostile_headroom_is_retyped():

@@ -119,7 +119,8 @@ def test_the_retired_slot_is_closed_once_the_stopped_crew_answers(recorded, peer
         await remote_ingest.ingest_board(state, CONDUCTOR)
         await _closes_done()
         assert all(call["method"] != "DELETE" for call in peer.calls)
-        assert not remote_ingest._CLOSE_RETRY
+        # The try that never reached the crew is kept to be made again, not spent.
+        assert list(remote_ingest._CLOSE_RETRY) == [(CREW, PEER_SLOT)]
         _start_the_crew(peer)
         peer.clock.now += remote_ingest._UNANSWERED_FRESH_SECS + 1  # type: ignore[attr-defined]
         await remote_ingest.ingest_board(state, CONDUCTOR)

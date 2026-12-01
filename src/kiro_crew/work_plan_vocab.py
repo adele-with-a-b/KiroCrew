@@ -61,7 +61,7 @@ def plan_problem(raw: Any) -> tuple[str, str] | None:
             return "plan.level", f"level must be one of {list(PLAN_LEVELS)}"
         if key == "step" and value not in PLAN_STEPS:
             return "plan.step", f"step must be one of {list(PLAN_STEPS)}"
-        if key == "parent" and (not isinstance(value, str) or not _ITEM_ID_RE.match(value)):
+        if key == "parent" and (not isinstance(value, str) or not _ITEM_ID_RE.fullmatch(value)):
             return "plan.parent", "parent must be an item id (it_ and 8 hex digits)"
         if key == "backlog" and not isinstance(value, bool):
             return "plan.backlog", "backlog must be true or false"
@@ -108,7 +108,7 @@ def coerce_plan(raw: Any) -> dict[str, Any] | None:
     if level in PLAN_LEVELS:
         out["level"] = level
     parent = raw.get("parent")
-    if isinstance(parent, str) and _ITEM_ID_RE.match(parent):
+    if isinstance(parent, str) and _ITEM_ID_RE.fullmatch(parent):
         out["parent"] = parent
     rank = rank_value(raw.get("rank"))
     if rank is not None:
