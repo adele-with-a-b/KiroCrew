@@ -457,26 +457,45 @@ def test_a_relative_import_resolves_against_the_owner_own_package(family: Family
 
 
 def test_every_mirrored_facade_is_installed_and_holds_one_object_per_name() -> None:
+    out_of_step = {}
     for name, facade in _FACADES.items():
-        assert type(facade) is _facade_mirror.MirroredModule, name
-        assert vars(facade)[_facade_mirror.INDEX_ATTRIBUTE].divergent() == (), name
+        found = {}
+        if type(facade) is not _facade_mirror.MirroredModule:
+            found["type"] = type(facade)
+        divergent = vars(facade)[_facade_mirror.INDEX_ATTRIBUTE].divergent()
+        if divergent != ():
+            found["divergent"] = divergent
+        if found:
+            out_of_step[name] = found
+    assert out_of_step == {}
 
 
 def test_every_mirrored_facade_manifest_names_what_it_forwards() -> None:
+    out_of_step = {}
     for name, facade in _FACADES.items():
         index = vars(facade)[_facade_mirror.INDEX_ATTRIBUTE]
-        assert manifest_mismatches(index, _family_sources(index)) == [], name
+        found = manifest_mismatches(index, _family_sources(index))
+        if found != []:
+            out_of_step[name] = found
+    assert out_of_step == {}
 
 
 def test_no_owner_imports_its_facade_or_rebinds_a_shared_global() -> None:
+    out_of_step = {}
     for name, facade in _FACADES.items():
         index = vars(facade)[_facade_mirror.INDEX_ATTRIBUTE]
         sources = _family_sources(index)
-        assert owner_imports_of_facade(index, sources) == [], name
-        assert shared_global_rebinds(index, sources) == [], name
-        assert facade_global_shadows(index, sources) == [], name
-        assert owner_package_strays(index) == [], name
-        assert resolver_overlaps(facade) == [], name
+        checks = {
+            "owner_imports_of_facade": owner_imports_of_facade(index, sources),
+            "shared_global_rebinds": shared_global_rebinds(index, sources),
+            "facade_global_shadows": facade_global_shadows(index, sources),
+            "owner_package_strays": owner_package_strays(index),
+            "resolver_overlaps": resolver_overlaps(facade),
+        }
+        found = {check: rows for check, rows in checks.items() if rows != []}
+        if found:
+            out_of_step[name] = found
+    assert out_of_step == {}
 
 
 def test_no_mirrored_facade_forwards_a_builtin_name() -> None:
@@ -1197,13 +1216,20 @@ def reach_sample(names: Iterable[str], index: _facade_mirror.MirrorIndex) -> lis
 
 def test_every_name_the_test_trees_patch_through_a_facade_reaches_its_readers() -> None:
     corpus = _corpus_patched_names()
+    out_of_step = {}
     for name, facade in _FACADES.items():
         index = vars(facade)[_facade_mirror.INDEX_ATTRIBUTE]
         names = corpus.get(name, set())
-        assert names, f"no test patches {name}, so this case measured nothing"
-        assert unrouted_patches(index, names) == [], name
-        assert unreached_readers(index, _family_sources(index)) == [], name
-        assert patch_reach_failures(facade, reach_sample(names, index)) == [], name
+        checks = {
+            "patched names": [] if names else ["no test patches it, so this case measured nothing"],
+            "unrouted_patches": unrouted_patches(index, names),
+            "unreached_readers": unreached_readers(index, _family_sources(index)),
+            "patch_reach_failures": patch_reach_failures(facade, reach_sample(names, index)),
+        }
+        found = {check: rows for check, rows in checks.items() if rows != []}
+        if found:
+            out_of_step[name] = found
+    assert out_of_step == {}
 
 
 def test_the_corpus_reads_patches_through_an_alias_of_a_module_binding_the_facade() -> None:

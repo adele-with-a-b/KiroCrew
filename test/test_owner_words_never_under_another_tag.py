@@ -604,5 +604,5 @@ def test_the_mark_is_not_in_what_another_session_reads_of_the_chat(_floor_monkey
     (read,) = reads
     assert read.get("messages"), read
     assert MARK not in json.dumps(read, default=str)
-    assert audits, "the send wrote its audit row"
+    assert [kw for _, kw in audits if kw.get("operation") == "send"], "the send wrote its audit row"
     assert MARK not in repr(audits)
