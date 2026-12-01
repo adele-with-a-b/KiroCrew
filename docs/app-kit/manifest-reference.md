@@ -1476,9 +1476,10 @@ Two ways to draw:
   card mode, and for up to 10 s from the click (the frame's ready timeout). Its
   card then opens beside the link where the link is now (the module's `show`
   `rect` is that place when the frame was still loading). A click kept so ends
-  as the scroll would end it when the scroll takes the link out of view, or when
-  the 10 s run out with no card open; a click whose card is not open by then ends
-  on such a scroll, and an overlay is told `hide('scroll')` as before.
+  as the scroll would end it when the scroll takes the link out of view. Only a
+  card-mode click is kept: an overlay is told `hide('scroll')` as before, and a
+  click whose card is not open by the 10 s ends on the next scroll that moves
+  the link.
 - **Overlay mode**, for a provider that keeps windows of its own (pinned cards, a
   dock, a settings dialog). Its first `ctx.setRegions` makes the frame cover the
   viewport, clipped to the rects it reports; outside them the page stays

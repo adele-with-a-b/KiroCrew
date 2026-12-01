@@ -772,13 +772,50 @@ describe('link-preview cards: a clicked card and a scroll', () => {
     expect(await hoverAnother()).toContain('hover:[R5]')
   })
 
-  it('a click kept on its way by a scroll ends when no card came by the ready timeout, though the chat stopped moving: hover works again', async () => {
+  it('a clicked card on its way whose span the chat moves partly past the window top opens nowhere', async () => {
+    const span = await mount([app(true)])
+    layOut(span, 400)
+    click(span)
+    const frame = await ready()
+    scrollChat(span, -405)
+    expect(closes(frame)).toEqual(['hide:scroll'])
+  })
+
+  it('a clicked card already open stays put on a scroll that moves its span, and on a later resize', async () => {
+    const span = await mount([app(true)])
+    layOut(span, 400)
+    click(span)
+    const frame = await ready()
+    ask(frame, 'open', {})
+    const at = { left: frame.style.left, top: frame.style.top }
+    scrollChat(span, -120)
+    expect({ left: frame.style.left, top: frame.style.top }).toEqual(at)
+    ask(frame, 'resize', { width: 360, height: 200 })
+    expect({ left: frame.style.left, top: frame.style.top }).toEqual(at)
+    expect(closes(frame)).toEqual([])
+  })
+
+  it('a clicked overlay that drew a window after a scroll kept its click is told nothing at the ready timeout with no scroll', async () => {
     const span = await mount([app(true)])
     click(span)
     const frame = await ready()
     scrollChat(span)
     expect(closes(frame)).toEqual([])
+    fromFrame(frame, 'regions', { rects: [{ left: 0, top: 0, width: 100, height: 100 }] })
     await act(async () => { await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS) })
+    expect(closes(frame)).toEqual([])
+  })
+
+  it('a click kept on its way by a scroll is not ended past the ready timeout by a scroll that leaves its span where that scroll put it: the next move ends it', async () => {
+    const span = await mount([app(true)])
+    layOut(span, 400)
+    click(span)
+    const frame = await ready()
+    scrollChat(span)
+    await act(async () => { await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS) })
+    scrollElsewhere()
+    expect(closes(frame)).toEqual([])
+    scrollChat(span)
     expect(closes(frame)).toEqual(['hide:scroll'])
     expect(await hoverAnother()).toContain('hover:[R5]')
   })

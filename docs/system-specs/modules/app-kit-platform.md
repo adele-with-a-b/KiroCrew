@@ -5288,9 +5288,9 @@ The boundary:
   open; a click's or tap's show is kept through such a scroll in card mode for
   `READY_TIMEOUT_MS` from the click, never once its frame is an overlay (after
   its first `regions`), and its card opens beside the link where the scroll put
-  it (`moveAnchor`); a link the scroll took out of view ends it there, and with
-  no card up when that timeout runs out it ends then) retires the current
-  invocation too, and a ready card
+  it (`moveAnchor`); a link the scroll took out of view ends it there, and past
+  that timeout with no card up the next scroll that moves the link ends it)
+  retires the current invocation too, and a ready card
   that was not yet visible is still sent `hide`, so a late `open` never shows a
   dismissed card. A card's `openPanelTab`, `openSessionControl` and `jump` need `hasGesture` on its
   frame (live activation, focus in that iframe), with one exception: a show the
