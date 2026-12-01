@@ -81,6 +81,8 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
     if denied is not None:
         return denied
     if request.method == "GET":
+        from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_PROMPT
+
         harness_managed = await _slot_harness_managed_backend(state, slot)
         return web.json_response(
             {
@@ -89,6 +91,13 @@ async def api_chat_slot_autocompact(request: web.Request) -> web.Response:
                 **await _slot_agent_autocompact_fields(state, slot),
                 "harness_managed": harness_managed,
                 "threshold_compacts": _slot_threshold_compacts(state, slot, harness_managed),
+                # Only where it is true, so every other backend's answer is as before:
+                # the harness still compacts first when its own point comes sooner.
+                **(
+                    {"harness_may_compact_first": True}
+                    if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_PROMPT
+                    else {}
+                ),
                 "min": AUTOCOMPACT_PCT_MIN,
                 "max": AUTOCOMPACT_PCT_MAX,
             }
@@ -321,19 +330,25 @@ def _slot_threshold_compacts(
     The turn-end gate's own capability answer for a harness-managed backend
     (:func:`~kiro_crew.session_compaction.explicit_threshold_compacts`), read off
     the live provider: True on a KAS session whose engine advertised the compaction
-    verb, False on claude, which compacts at its own window whatever is set here.
-    With no live session (before the first message, after a restart, a reset or the
-    idle timeout) no engine has answered yet: ``None`` (unknown) for
-    *harness_managed*, the backend the next session starts on, when it is in
-    ``ACP_BACKENDS_HARNESS_COMPACT_VERB``, else False.
+    verb and on claude, which Crew hands ``/compact`` as a prompt. With no live
+    session (before the first message, after a restart, a reset or the idle timeout)
+    the answer is for *harness_managed*, the backend the next session starts on:
+    True in ``ACP_BACKENDS_HARNESS_COMPACT_PROMPT``, which needs no engine answer;
+    ``None`` (unknown) in ``ACP_BACKENDS_HARNESS_COMPACT_VERB``, whose engine has not
+    answered yet; else False.
     """
-    from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_VERB
+    from kiro_crew.agent_sdk.backends import (
+        ACP_BACKENDS_HARNESS_COMPACT_PROMPT,
+        ACP_BACKENDS_HARNESS_COMPACT_VERB,
+    )
     from kiro_crew.session_compaction import explicit_threshold_compacts
 
     get_provider = getattr(state.sessions, "get_provider", None)
     provider = get_provider(effective_session_key(slot)) if callable(get_provider) else None
     if provider is not None:
         return explicit_threshold_compacts(provider)
+    if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_PROMPT:
+        return True
     if harness_managed in ACP_BACKENDS_HARNESS_COMPACT_VERB:
         return None
     return False

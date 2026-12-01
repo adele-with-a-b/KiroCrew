@@ -152,6 +152,9 @@ with no row here.
    * - ``ACP_BACKENDS_HARNESS_COMPACT_VERB``
      - pre-session registry query (whether a threshold set for a chat with no live
        session may act once its engine answers ``initialize``)
+   * - ``ACP_BACKENDS_HARNESS_COMPACT_PROMPT``
+     - semantic question (whether a threshold set for the session makes Crew send
+       a harness-managed backend ``/compact`` as a prompt, live or not)
    * - ``ACP_BACKENDS_CONTEXT_RECYCLE``
      - semantic question (whether a full context is answered by recycling)
    * - ``ACP_BACKENDS_INTERNAL_SANDBOX``
@@ -1503,6 +1506,7 @@ from kiro_crew.agent_sdk.backends_turns import (  # noqa: E402,F401 - re-exporte
     ACP_BACKENDS_COMPACTION_REPORTED,
     ACP_BACKENDS_COMPACTION_SUMMARY,
     ACP_BACKENDS_CONTEXT_RECYCLE,
+    ACP_BACKENDS_HARNESS_COMPACT_PROMPT,
     ACP_BACKENDS_HARNESS_COMPACT_VERB,
     ACP_BACKENDS_HARNESS_MANAGED_COMPACTION,
     ACP_BACKENDS_HARNESS_NOTICES,

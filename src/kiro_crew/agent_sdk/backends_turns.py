@@ -377,10 +377,12 @@ ACP_BACKENDS_COMPACT = frozenset(
 #
 # This set makes a decline HONEST: a member is left alone at the global
 # ``session.autocompact_pct`` because the context is bounded anyway. A threshold set
-# for the session or its agent is honoured only where the engine advertised the
-# compaction verb Crew sends (``harness_compact_verb_advertised``, KAS alone):
-# there Crew compacts through :data:`ACP_BACKENDS_COMPACT`. On claude such a
-# threshold is declined too, and Claude Code's own window decides
+# for the session or its agent is Crew's to apply, and Crew compacts the session at
+# it through :data:`ACP_BACKENDS_COMPACT` where it can hand the member ``/compact``:
+# on KAS when the engine advertised the verb Crew sends
+# (``harness_compact_verb_advertised``), on claude always, as a prompt
+# (:data:`ACP_BACKENDS_HARNESS_COMPACT_PROMPT`). Claude Code's own window still
+# decides a claude chat that follows the global
 # (``session_compaction.explicit_threshold_compacts``).
 #
 # KAS is the member. It runs auto-summarization and emits ``summarization_started``
@@ -432,10 +434,26 @@ ACP_BACKENDS_HARNESS_MANAGED_COMPACTION = frozenset({ACP_BACKEND_KAS, ACP_BACKEN
 # ``_meta.kiro.extensionMethods`` (LIVE on KAS 0.66.43,
 # ``test/fixtures/acp_frames/kas/compact-live.jsonl``).
 #
-# claude is not a member: Crew sends Claude Code no threshold, and its own window
-# decides. kiro-cli is not a member: it is not harness-managed, so Crew compacts it
-# at any threshold through ``ACP_BACKENDS_COMPACT``.
+# claude is not a member: it advertises no such verb, and Crew hands it ``/compact``
+# as a prompt (:data:`ACP_BACKENDS_HARNESS_COMPACT_PROMPT`). kiro-cli is not a
+# member: it is not harness-managed, so Crew compacts it at any threshold through
+# ``ACP_BACKENDS_COMPACT``.
 ACP_BACKENDS_HARNESS_COMPACT_VERB = frozenset({ACP_BACKEND_KAS})
+
+# Members of :data:`ACP_BACKENDS_HARNESS_MANAGED_COMPACTION` whose ``/compact`` Crew
+# sends as a ``session/prompt`` that the harness runs as its own command, so a
+# threshold set for the session or its agent makes Crew compact it sooner, with or
+# without a running session. One with no threshold of its own is left to the harness.
+#
+# claude is the member: claude-agent-acp runs a ``/compact`` prompt as Claude Code's
+# own compaction inside that ``session/prompt``, a ``Compact conversation`` tool call
+# whose rawOutput reads preTokens 31250 and postTokens 4148, and the next turn reads
+# ``used`` 26171 (LIVE on 0.94.0, ``test/fixtures/acp_frames/claude/compact-live.jsonl``).
+#
+# KAS is not a member: as prompt text its model only writes a summary, so its
+# ``/compact`` rides the verb its engine advertises
+# (:data:`ACP_BACKENDS_HARNESS_COMPACT_VERB`).
+ACP_BACKENDS_HARNESS_COMPACT_PROMPT = frozenset({ACP_BACKEND_CLAUDE})
 
 # Backends whose FULL context is answered by recycling the session, because no
 # compaction reaches them from either side.

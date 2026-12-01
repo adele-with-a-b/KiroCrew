@@ -173,14 +173,18 @@ class TestAutocompactEndpoint:
         assert data["harness_managed"] is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("backend", "expected"), [("kas", None), ("claude", False)])
+    @pytest.mark.parametrize(
+        ("backend", "harness_managed", "expected"),
+        [("kas", "kas", None), ("claude", "claude", True), ("", None, False)],
+    )
     async def test_get_without_a_live_session_asks_the_backend_selector(
-        self, backend: str, expected: bool | None
+        self, backend: str, harness_managed: str | None, expected: bool | None
     ) -> None:
         """No live session: the answer is for the backend the next session
         starts on, from the same selector a new session uses. Before an idle,
         restarted or reset KAS chat's next turn no engine has listed its verbs, so
-        whether a threshold acts is unknown (None); on claude it never does."""
+        whether a threshold acts is unknown (None); claude needs no verb, Crew hands
+        it ``/compact`` as a prompt (True); kiro-cli is not harness-managed."""
         slot = _ChatSlot("test")
         state = _mock_state(slot)
         state.sessions.get_provider.return_value = None
@@ -190,20 +194,27 @@ class TestAutocompactEndpoint:
         ):
             async with TestClient(TestServer(_make_app(state))) as client:
                 data = await (await client.get("/api/chat/slots/test/autocompact")).json()
-        assert data["harness_managed"] == backend
+        assert data["harness_managed"] == harness_managed
         assert data["threshold_compacts"] is expected
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("backend", "advertised", "expected"),
-        [("kas", True, True), ("kas", False, False), ("claude", True, False)],
+        ("backend", "advertised", "harness_managed", "expected"),
+        [
+            ("kas", True, "kas", True),
+            ("kas", False, "kas", False),
+            ("claude", True, "claude", True),
+            ("claude", False, "claude", True),
+            ("", True, None, False),
+        ],
     )
     async def test_get_says_whether_a_threshold_compacts_the_live_session(
-        self, backend: str, advertised: bool, expected: bool
+        self, backend: str, advertised: bool, harness_managed: str | None, expected: bool
     ) -> None:
         """The gate's own answer, from a real session provider: a threshold compacts
-        sooner only on a KAS engine that listed the verb. claude has no such verb, so
-        even a handle that says True leaves it compacting at its own window."""
+        sooner on a KAS engine that listed the verb, and on claude, which Crew hands
+        ``/compact`` as a prompt whatever the handle says. kiro-cli is not
+        harness-managed."""
         from kiro_crew.acp.session_provider import AcpSessionProvider
 
         provider = object.__new__(AcpSessionProvider)
@@ -214,8 +225,50 @@ class TestAutocompactEndpoint:
         state.sessions.get_provider.return_value = provider
         async with TestClient(TestServer(_make_app(state))) as client:
             data = await (await client.get("/api/chat/slots/test/autocompact")).json()
-        assert data["harness_managed"] == backend
+        assert data["harness_managed"] == harness_managed
         assert data["threshold_compacts"] is expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("live", [True, False])
+    @pytest.mark.parametrize("pct", [None, 40.0])
+    @pytest.mark.parametrize("backend", ["claude", "kas"])
+    async def test_get_says_claude_may_still_compact_first(
+        self, backend: str, pct: float | None, live: bool
+    ) -> None:
+        """claude, live or idle, with or without a threshold of its own, answers
+        ``harness_may_compact_first`` so the popover keeps its note beside a set
+        number. KAS answers with the keys it always had, and no such key."""
+        from kiro_crew.acp.session_provider import AcpSessionProvider
+
+        slot = _ChatSlot("test")
+        slot.autocompact_pct = pct
+        state = _mock_state(slot)
+        provider = None
+        if live:
+            provider = object.__new__(AcpSessionProvider)
+            provider._runtime = SimpleNamespace(acp_backend=backend)
+            provider._handle = SimpleNamespace(_kas_compact_advertised=lambda: True)
+        state.sessions.get_provider.return_value = provider
+        with patch("kiro_crew.members.select_provider_backend", return_value=backend):
+            async with TestClient(TestServer(_make_app(state))) as client:
+                data = await (await client.get("/api/chat/slots/test/autocompact")).json()
+        assert data["pct"] == pct
+        assert data["harness_managed"] == backend
+        base_keys = [
+            "agent",
+            "agent_pct",
+            "global_pct",
+            "harness_managed",
+            "max",
+            "min",
+            "pct",
+            "threshold_compacts",
+        ]
+        if backend == "claude":
+            assert data["harness_may_compact_first"] is True
+            assert sorted(data) == sorted([*base_keys, "harness_may_compact_first"])
+        else:
+            assert sorted(data) == base_keys
 
     @pytest.mark.asyncio
     async def test_post_sets_slot_and_live_session(self) -> None:

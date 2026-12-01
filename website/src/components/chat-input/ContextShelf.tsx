@@ -291,6 +291,8 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
 }) {
   const { autoCompactQuery, autoCompact, autoCompactError, setAutoCompactError, pushAutoCompact } = autoCompactThreshold
   const harnessManagedNote = harnessManagedNoteBackend(autoCompact)
+  // A harness that may still compact first keeps its note beside a threshold set here.
+  const harnessNote = harnessManagedNote ?? (autoCompact?.harness_may_compact_first === true ? autoCompact.harness_managed ?? null : null)
   // The agent default's labels name the crew in mono so it reads as a name, and
   // their tooltip says where that number is set (config only, no UI edits it).
   const agentName = <span className="font-mono">{autoCompact?.agent ?? ''}</span>
@@ -435,11 +437,11 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                           : i18nT('components.chatInput.reset_to_global', { pct: Math.round(autoCompact.global_pct) })}
                       </Btn>
                     )}
-                    {harnessManagedNote ? (
+                    {harnessNote ? (
                       <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
                         {autoCompact.threshold_compacts === false
-                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessManagedNote.toUpperCase() })
-                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessManagedNote.toUpperCase() })}
+                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessNote.toUpperCase() })
+                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessNote.toUpperCase() })}
                       </div>
                     ) : autoCompact.pct == null && (
                       <div className="mt-1 text-[10px] text-muted" title={agentDefaultSource}>
