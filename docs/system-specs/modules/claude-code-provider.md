@@ -1623,6 +1623,19 @@ server) still inherit the gateway's own value; an app backend's allowlisted env
 on a shared runtime names the agent its stored skill-view name was built from, as a new
 one does (`_load_session_with_harness_state` maps it through `_source_agent`).
 
+It is a label from Crew's own session record, not a credential: it names the agent
+template the session runs, not who started it. Any chat able to create a session
+(`session_create`, a sub-agent spawn) can create one that runs `kirocrew-conductor`, and
+that session carries the name. A gate that reads it stops a worker from acting as a
+Conductor by mistake, not a chat that sets out to; a signal of who created the session,
+from the same record, is the known next step. Every process the child starts (a Bash
+command, a nested `claude`, a hook) inherits it, and a command can set it for what it
+starts, so a reader that acts on it must take it from the chat's own `claude` and tell a
+subagent's hook call apart (`agent_id`) itself. A chat the chat keeper adopts keeps
+the envelope its child started with, so a child started before this variable existed
+carries none until its session restarts.
+Contract tests: `test_claude_session_agent_env.py`.
+
 ### A Conductor chat's context window
 
 Claude Code compacts a session on its own against its auto-compact window, and
@@ -1679,19 +1692,6 @@ context cap reads the same setting for its 400K line
 ([context-management](../../architecture/context-management.md), "The conductor
 context cap"). Contract tests: `test_claude_conductor_window.py`,
 `test_conductor_context_cap.py`.
-
-It is a label from Crew's own session record, not a credential: it names the agent
-template the session runs, not who started it. Any chat able to create a session
-(`session_create`, a sub-agent spawn) can create one that runs `kirocrew-conductor`, and
-that session carries the name. A gate that reads it stops a worker from acting as a
-Conductor by mistake, not a chat that sets out to; a signal of who created the session,
-from the same record, is the known next step. Every process the child starts (a Bash
-command, a nested `claude`, a hook) inherits it, and a command can set it for what it
-starts, so a reader that acts on it must take it from the chat's own `claude` and tell a
-subagent's hook call apart (`agent_id`) itself. A chat the chat keeper adopts keeps
-the envelope its child started with, so a child started before this variable existed
-carries none until its session restarts.
-Contract tests: `test_claude_session_agent_env.py`.
 
 ### The window a Claude chat's meter divides by
 

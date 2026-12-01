@@ -164,3 +164,15 @@ def test_a_shared_runtime_session_follows_the_same_rule(backend, window):
     stats = handle.last_prompt_stats
     assert stats.context_window_tokens == window
     assert stats.context_pct == round(240_000 / window * 100, 1)
+
+
+def test_a_shared_runtime_session_keeps_the_window_past_a_size_under_one_token():
+    runtime = MagicMock()
+    runtime.acp_backend = ACP_BACKEND_CLAUDE
+    handle = AcpSessionHandle("sA", asyncio.Queue(), runtime)
+    handle._handle_update_frame(_usage(150_000, RUNS_WITH))
+    handle._handle_update_frame(_usage(1, 0.5))
+    handle._handle_update_frame(_usage(240_000, MODEL_WINDOW))
+    stats = handle.last_prompt_stats
+    assert (stats.context_window_tokens, stats.context_pct) == (RUNS_WITH, 80.0)
+    assert stats.context_window_reported_min == RUNS_WITH

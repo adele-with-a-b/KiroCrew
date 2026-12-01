@@ -653,3 +653,8 @@ class AcpEvent:
         events are always eligible (never low-fidelity).
         """
         return not self.child_low_fidelity or self.child_mcp_identity_trusted
+
+
+# The import path callers use, and the module ``typing.get_type_hints`` reads the string
+# annotations in: ``types.py`` binds the two names this module imports only for type checks.
+AcpEvent.__module__ = "kiro_crew.acp.types"
