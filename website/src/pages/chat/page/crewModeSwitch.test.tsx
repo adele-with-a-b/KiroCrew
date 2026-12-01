@@ -447,7 +447,8 @@ describe('useCrewModeSwitch a conductor chat another chat created', () => {
     const store = createTestStore()
     const openView = vi.fn()
     const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>
-    const hook = renderHook(() => useCrewModeSwitch({ currentSlot: slot, defaultAgent: 'default', hasUserMessage: true, switchAgent: vi.fn(), openView }), { wrapper })
+    // Auto-Open Board in Side Panel is on, as it is by default: a held chat opens no Board even so.
+    const hook = renderHook(() => useCrewModeSwitch({ currentSlot: slot, defaultAgent: 'default', hasUserMessage: true, switchAgent: vi.fn(), openView, autoOpenBoard: true }), { wrapper })
     return { hook, store, openView }
   }
 
