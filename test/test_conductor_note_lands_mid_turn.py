@@ -263,7 +263,7 @@ async def test_a_requeued_note_is_carried_in_ahead_of_the_new_one(tmp_path):
         def has_active_turn(self):
             return True
 
-        async def steer(self, text):
+        async def steer(self, text, **_origin):
             steered.append(text)
             return True
 
@@ -338,7 +338,7 @@ class _Took:
     def has_active_turn(self):
         return True
 
-    async def steer(self, text):
+    async def steer(self, text, **_origin):
         self.steers_taken_unconfirmed |= {text}
         return True
 
@@ -625,7 +625,7 @@ async def test_a_refused_carry_puts_a_requeued_note_back_with_no_receipt(tmp_pat
         def has_active_turn(self):
             return True
 
-        async def steer(self, text):
+        async def steer(self, text, **_origin):
             return not self.refuse
 
     agent = _Agent()
