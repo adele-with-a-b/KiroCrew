@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kiro_crew.atomic_write import replace_with_retry
 from kiro_crew.chat_keeper import SOCKET_SUFFIX, keepers_dir
 from kiro_crew.owner_only_files import mkdirs_owner_only
 
@@ -108,7 +109,7 @@ def _write_private(path: Path, data: bytes) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.replace(tmp, path)
+    replace_with_retry(tmp, path)
 
 
 def write_key(instance: str, secret: bytes, home: Path | None = None) -> None:

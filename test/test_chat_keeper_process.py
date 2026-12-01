@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from spawn_test_helpers import unblocked_signals
 
 from kiro_crew import chat_keeper, platform_compat
 from kiro_crew.acp import client_keeper
@@ -58,13 +59,14 @@ async def _start(home: Path, *, adopt_secs: int = 60) -> KeeperProcess:
         home=home,
     )
     assert await asyncio.to_thread(spawn.prepare)
-    launcher = await asyncio.create_subprocess_exec(
-        *spawn.wrap([sys.executable, str(FAKE_ADAPTER)]),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
+    with unblocked_signals():
+        launcher = await asyncio.create_subprocess_exec(
+            *spawn.wrap([sys.executable, str(FAKE_ADAPTER)]),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
     return await spawn.finish(launcher)
 
 
@@ -396,13 +398,14 @@ async def test_a_gateway_on_another_home_does_not_take_a_keeper_for_an_orphan(
     from kiro_crew import session_pid_orphan_scan as scan
 
     keeper = await _start(home)
-    control = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-c",
-        "import sys; sys.stdin.read()",
-        "/x/kirocrew_sandbox_probe",
-        stdin=asyncio.subprocess.PIPE,
-    )
+    with unblocked_signals():
+        control = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.read()",
+            "/x/kirocrew_sandbox_probe",
+            stdin=asyncio.subprocess.PIPE,
+        )
     try:
         home_b = tmp_path / "home-b"
         home_b.mkdir()

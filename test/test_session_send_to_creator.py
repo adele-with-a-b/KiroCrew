@@ -48,6 +48,7 @@ OTHER_VERBS = (
     "read",
     "summary",
     "queue",
+    "run_queued",
     "stop",
     "close",
     "adopt",
