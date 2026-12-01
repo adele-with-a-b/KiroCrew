@@ -43,9 +43,10 @@ const OpenFileChips = memo(function OpenFileChips({ content, onFileOpen, slot }:
 }) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   const paths = useMemo(() => openFileMarkerPaths(content), [content])
-  // A failed open is told under the chip that was clicked, and a click on any
-  // chip clears it.
-  const failure = useRevealFailure(content)
+  // A failed open is told under the chip that was clicked. A click on any chip
+  // clears it, and so does a change of the files offered: the text around the
+  // markers may change with nothing to reset.
+  const failure = useRevealFailure(paths.join('\n'))
   const [failedPath, setFailedPath] = useState<string | null>(null)
   if (!onFileOpen || paths.length === 0) return null
   return (
