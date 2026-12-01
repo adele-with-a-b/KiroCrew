@@ -4289,7 +4289,13 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   back behind his entries already waiting, and one `queue_reorder` frame gives
   open tabs the order. A card being edited with one of his entries behind it is
   inside that front, so nothing put back lands between it and his entries; one
-  behind his last entry ends the front. The card,
+  behind the owner's last entry ends the front. The card stays inside it once
+  its hold ends while the turn still runs (a save, a close, the deadline): the
+  owner's front order marks a card it keeps (`OWNER_FRONT_KEPT_KEY`), nothing
+  moves on screen, and a later sort that puts the card behind the owner's
+  entries drops the mark. The mark is process-local; the restart copy
+  (`durable_queue`) already wrote the queue in that order, and a restored entry
+  is no one's front. The card,
   the row and the send's reply carry the code (`meta.steerRefusal`,
   `steerRefusal`). The responsive path takes its own queue arm for a steer that
   did not go in: the message waits as a priority entry, the running turn is asked

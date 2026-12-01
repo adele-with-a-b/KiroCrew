@@ -39,9 +39,9 @@ _clock = time.monotonic
 RELEASE_GRACE_SECONDS = 2.0
 
 
-def edit_held(item: dict[str, Any]) -> bool:
+def edit_held(item: Any) -> bool:
     """Whether *item*'s editor is open and its deadline has not passed."""
-    until = item.get(EDIT_HOLD_KEY)
+    until = item.get(EDIT_HOLD_KEY) if isinstance(item, dict) else None
     return isinstance(until, float) and until > _clock()
 
 
