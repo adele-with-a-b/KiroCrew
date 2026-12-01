@@ -4287,7 +4287,9 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   the owner's entries at the front, never ahead of them
   (`_requeue_unconsumed_steers`, `after_owner_front`); his own unread steer goes
   back behind his entries already waiting, and one `queue_reorder` frame gives
-  open tabs the order. The card,
+  open tabs the order. A card being edited with one of his entries behind it is
+  inside that front, so nothing put back lands between it and his entries; one
+  behind his last entry ends the front. The card,
   the row and the send's reply carry the code (`meta.steerRefusal`,
   `steerRefusal`). The responsive path takes its own queue arm for a steer that
   did not go in: the message waits as a priority entry, the running turn is asked

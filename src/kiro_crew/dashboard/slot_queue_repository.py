@@ -195,11 +195,27 @@ def after_owner_front(queue: list[dict[str, Any]]) -> int:
     """The index just past the queue's front: the runner's retries that lead
     it, then the completions and owner's entries that follow them. Text no
     person sent and put back at the head goes here, so it never runs ahead of
-    the owner."""
+    the owner.
+
+    A card whose editor is open (``queue_edit_hold``) with one of his entries
+    behind it in that run is inside his front (:func:`put_owner_entries_first`
+    leaves it there), so it is stepped over too; one with none of his behind it
+    ends the front."""
+    # Local: queue_edit_hold's imports load this module.
+    from kiro_crew.dashboard.queue_edit_hold import edit_held
+
     index, completion = _front_parts(queue)
-    while index < len(queue) and (completion(queue[index]) or is_owner_queue_entry(queue[index])):
+    end = index
+    while index < len(queue) and (
+        completion(queue[index]) or is_owner_queue_entry(queue[index]) or edit_held(queue[index])
+    ):
+        item = queue[index]
         index += 1
-    return index
+        # A held card counts only once an owner entry behind it does, and a
+        # completion behind a held card counts with that owner entry.
+        if is_owner_queue_entry(item) or (completion(item) and end == index - 1):
+            end = index
+    return end
 
 
 def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
