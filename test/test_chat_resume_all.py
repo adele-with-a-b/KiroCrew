@@ -1371,6 +1371,15 @@ def _record(monkeypatch, tmp_path, names: list[str] | None) -> Path:
     return path
 
 
+def _stop_record(monkeypatch, tmp_path) -> Path:
+    """Point the last stop's record at *tmp_path*: what a stop writes and a boot reads."""
+    from kiro_crew.dashboard import restart_resume
+
+    path = tmp_path / "resume-after-stop.json"
+    monkeypatch.setattr(restart_resume, "last_stop_path", lambda: path)
+    return path
+
+
 def _boot(state) -> MagicMock:
     from kiro_crew.dashboard import restart_resume
 
@@ -1544,11 +1553,12 @@ def test_a_stop_from_outside_records_the_chats_mid_turn_and_the_boot_resumes_the
     _interrupted(crashed)
     _mid_turn(first)
     _mid_turn(second)
-    path = _record(monkeypatch, tmp_path, None)
+    _record(monkeypatch, tmp_path, None)
+    path = _stop_record(monkeypatch, tmp_path)
 
     _stop_from_outside(state, monkeypatch)
 
-    assert json.loads(path.read_text()) == ["first", "second"]
+    assert json.loads(path.read_text())["names"] == ["first", "second"]
     _boot_reconciles(first, second)
     ((event, outcome),) = [c.args for c in _boot(state).call_args_list]
     assert event == mod.RESUME_ALL_DONE_FRAME
@@ -1557,7 +1567,9 @@ def test_a_stop_from_outside_records_the_chats_mid_turn_and_the_boot_resumes_the
     assert [(m["role"], m["content"]) for m in crashed.messages] == [
         ("user", "refactor the parser")
     ]
-    assert not path.exists()
+    # The record stays for `kirocrew resume`, marked so no later boot runs it again.
+    assert json.loads(path.read_text())["boot_seen"] is True
+    assert _boot(state).call_args_list == []
 
 
 def test_a_hard_kill_leaves_no_record_and_its_chats_keep_resume(tmp_path, dispatched, monkeypatch):
@@ -1583,9 +1595,10 @@ def test_a_stop_record_older_than_thirty_minutes_resumes_nothing(tmp_path, dispa
     state = _make_state(tmp_path)
     cut = state.get_or_create_slot("cut")
     _mid_turn(cut)
-    path = _record(monkeypatch, tmp_path, None)
+    _record(monkeypatch, tmp_path, None)
+    path = _stop_record(monkeypatch, tmp_path)
     _stop_from_outside(state, monkeypatch)
-    assert json.loads(path.read_text()) == ["cut"]
+    assert json.loads(path.read_text())["names"] == ["cut"]
 
     stopped_at = path.stat().st_mtime
     later = stopped_at + restart_resume._INTENT_MAX_AGE_SECS + 1
@@ -1594,7 +1607,7 @@ def test_a_stop_record_older_than_thirty_minutes_resumes_nothing(tmp_path, dispa
 
     assert _boot(state).call_args_list == []
     dispatched.started.assert_not_awaited()
-    assert not path.exists()
+    assert json.loads(path.read_text())["boot_seen"] is True
 
 
 def test_a_stop_with_no_chat_mid_turn_removes_an_older_record(tmp_path, monkeypatch):
