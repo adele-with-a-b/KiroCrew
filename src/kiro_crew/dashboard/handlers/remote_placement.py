@@ -29,8 +29,11 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from kiro_crew.dashboard.handlers.remote_dispatch_routes import CrewCallError
 from kiro_crew.dashboard.remote_dispatch_headroom import (
-    CPU_LOAD_THRESHOLD,
+    CPU_BUSY_THRESHOLD,
     NO_LOGINS_QUERY,
+    SHORT_CPU,
+    SHORT_DISK,
+    SHORT_MEMORY,
     WITH_LOGINS_QUERY,
     remote_dispatch_settings,
 )
@@ -239,24 +242,20 @@ def _headroom_params(requires: Requires) -> dict[str, str]:
     return dict(WITH_LOGINS_QUERY if requires.logins else NO_LOGINS_QUERY)
 
 
-async def _candidate(
-    state: "DashboardState",
-    mgr: Any,
-    row: Any,
-    mem_gb: float,
-    disk_gb: float,
-    requires: Requires = Requires(),
-) -> Candidate | Unmet | str | None:
-    """*row* as a :class:`Candidate`; :class:`Unmet` when its headroom lacks part of
-    *requires*; :data:`_NO_ROOM` when it meets *requires* but is short;
-    :data:`_UNREAD` when it is connected but its version or headroom read failed,
-    timed out or answered non-2xx or a non-object; ``None`` when it has no id or is
-    not connected."""
-    from kiro_crew.dashboard.handlers import remote_dispatch_routes as routes
+#: What :func:`room_short` answers for a snapshot missing a reading it needs.
+ROOM_UNREAD = "unknown"
 
-    instance_id = str(getattr(row, "id", "") or "")
-    if not instance_id or not _connected(mgr, instance_id):
-        return None
+
+async def read_headroom(
+    mgr: Any, instance_id: str, requires: Requires = Requires()
+) -> dict[str, Any] | None:
+    """A connected crew's headroom snapshot, or ``None`` when it gave none in time.
+
+    Bounded by :data:`PROBE_TIMEOUT_S`. Placement and the patrol's ``[seats]`` line
+    (``dashboard/patrol_seats.py``) both read a crew's room through this. Logins are
+    asked for only when *requires* names one (:func:`_headroom_params`).
+    """
+    from kiro_crew.dashboard.handlers import remote_dispatch_routes as routes
 
     async def _probe() -> tuple[int, Any]:
         await routes.check_version(mgr, instance_id)
@@ -267,15 +266,60 @@ async def _candidate(
     try:
         status, payload = await asyncio.wait_for(_probe(), PROBE_TIMEOUT_S)
     except routes.CrewCallError as exc:
-        logger.info("placement skips crew %s (%s)", instance_id, exc.code)
-        return _UNREAD
+        logger.info("crew %s headroom unread (%s)", instance_id, exc.code)
+        return None
     except asyncio.TimeoutError:
-        logger.info("placement skips crew %s (headroom read timed out)", instance_id)
-        return _UNREAD
-    except Exception:  # noqa: BLE001 - one crew's fault must not fail the placement
-        logger.warning("placement skips crew %s (probe failed)", instance_id, exc_info=True)
-        return _UNREAD
+        logger.info("crew %s headroom unread (the read timed out)", instance_id)
+        return None
+    except Exception:  # noqa: BLE001 - one crew's fault must not fail its caller
+        logger.warning("crew %s headroom unread (probe failed)", instance_id, exc_info=True)
+        return None
     if not 200 <= status < 300 or not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def room_short(payload: dict[str, Any], mem_gb: float, disk_gb: float) -> str:
+    """What *payload* leaves its crew short of for one item: "" when it has room.
+
+    Otherwise ``memory``, ``disk`` or ``cpu``, or :data:`ROOM_UNREAD` when the
+    snapshot lacks a memory or disk reading. The same bar placement admits a crew by.
+    """
+    mem, disk = (
+        _number(payload.get("mem_free_gb")),
+        _number(payload.get("disk_free_gb")),
+    )
+    if mem is None or disk is None:
+        return ROOM_UNREAD
+    if mem < mem_gb:
+        return SHORT_MEMORY
+    if disk < disk_gb:
+        return SHORT_DISK
+    # The peer gate's own number; an older peer sends none and its gate decides.
+    cpu_busy = _number(payload.get("cpu_busy"))
+    if cpu_busy is not None and cpu_busy >= CPU_BUSY_THRESHOLD:
+        return SHORT_CPU
+    return ""
+
+
+async def _candidate(
+    state: "DashboardState",
+    mgr: Any,
+    row: Any,
+    mem_gb: float,
+    disk_gb: float,
+    requires: Requires = Requires(),
+) -> Candidate | Unmet | str | None:
+    """*row* as a :class:`Candidate`; :class:`Unmet` when its headroom lacks part of
+    *requires*; :data:`_NO_ROOM` when it meets *requires* but is short
+    (:func:`room_short`); :data:`_UNREAD` when it is connected but its version or
+    headroom read failed, timed out or answered non-2xx or a non-object; ``None``
+    when it has no id or is not connected."""
+    instance_id = str(getattr(row, "id", "") or "")
+    if not instance_id or not _connected(mgr, instance_id):
+        return None
+    payload = await read_headroom(mgr, instance_id, requires)
+    if payload is None:
         return _UNREAD
     name = _display_name(row, instance_id)
     lacks = missing(requires, payload)
@@ -283,14 +327,10 @@ async def _candidate(
         # Filtered before it is ranked: a crew without the capability is never
         # picked, however much room it has.
         return Unmet(name, lacks)
-    mem, disk = (
-        _number(payload.get("mem_free_gb")),
-        _number(payload.get("disk_free_gb")),
-    )
-    load = _number(payload.get("load_per_cpu"))
-    if mem is None or disk is None or mem < mem_gb or disk < disk_gb:
+    if room_short(payload, mem_gb, disk_gb):
         return _NO_ROOM
-    if load is not None and load >= CPU_LOAD_THRESHOLD:
+    mem, disk = _number(payload.get("mem_free_gb")), _number(payload.get("disk_free_gb"))
+    if mem is None or disk is None:
         return _NO_ROOM
     return Candidate(instance_id, name, mem, disk)
 
@@ -480,6 +520,5 @@ async def place(
     raise routes.CrewCallError(
         503,
         CREW_NONE_AVAILABLE,
-        f"no connected crew has room for this item{tried}; it stays open and unbound. "
-        "Retry from a turn the owner sends: a patrol wake cannot use crew placement",
+        f"no connected crew has room for this item{tried}; it stays open and unbound",
     )

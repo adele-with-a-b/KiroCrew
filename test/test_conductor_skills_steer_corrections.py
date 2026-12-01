@@ -4,6 +4,13 @@ A plain ``session_send`` to a busy target queues behind its running turn, so a
 ruling or correction sent that way may arrive after the worker has spent a whole
 turn without it. The initial dispatch seed is the only plain send because the
 new session has no turn to steer.
+
+In this fork a ``session_send`` with no ``steer`` to a busy worker the conductor manages cuts
+into its running turn (``session_control.send_to_target``), so a correction lands
+at the worker's next step instead of after it has spent the whole turn going the
+wrong way. These tests pin that the goal and pipeline conductor skills say so,
+name ``steer: false`` as the only way to wait for the turn boundary, and warn
+that a steer does not withdraw messages already queued.
 """
 
 from __future__ import annotations
@@ -13,7 +20,7 @@ from pathlib import Path
 import pytest
 from skill_script_helpers import skill_text
 
-from kiro_crew import agent, conductor_patrol, crewmate_prompts
+from kiro_crew import agent, conductor_patrol, crewmate_prompts, ledger_wake
 from kiro_crew.mcp_dashboard import TABLE
 from kiro_crew.mcp_tools.dashboard_client import InMemoryDashboardClient
 from kiro_crew.mcp_tools.table import Caller, ToolContext
@@ -51,10 +58,16 @@ def test_goal_conductor_steers_every_direct_worker_follow_up():
         _flat(GOAL_SKILL), "### Goal changes mid-flight", "## When a conductor dispatched you"
     )
     assert "`session_send` the correction straight into it with `steer: true`" in section
-    assert "**Steer every direct follow-up; never queue it.**" in section
-    assert "Follow your prompt's direct-worker communication rule after the seed" in section
-    assert "Leave `steer` off" not in section
-    assert "If `session_read_message` reports a non-zero `queue_depth`" in section
+    assert "**Your message reaches your worker now.**" in section
+    # Only what must wait for the turn boundary asks for the queue by name.
+    assert "Pass `steer: false` only for something that must wait for the turn boundary" in (
+        section
+    )
+    # The reply comes back into the asking turn, and only `wait` can see it there.
+    assert "`wait` returns early when the reply lands" in section
+    # A steer is additive: what is already queued still runs.
+    assert "A steer does not withdraw what is already queued" in section
+    assert "`queue_depth`" in section
 
 
 def test_goal_conductor_steers_the_next_item_goal_to_a_reused_worker():
@@ -82,13 +95,11 @@ def test_pipeline_conductor_steers_every_direct_worker_message():
     assert "Every direct message to an existing worker is a steer" in prompt
     assert "pass `steer: true` on every `session_send`" in prompt
     section = _section(_flat(PIPELINE_SKILL), "## Live steering", "## Merge, cleanup, reconcile")
-    assert (
-        "Every direct message to an existing worker uses `session_send` with `steer: true`"
-        in section
+    assert "a send with no `steer` lands in its running turn at its next step" in section
+    assert "Pass `steer: false` only for something that must wait for the turn boundary" in (
+        section
     )
-    assert "including mode changes, rulings and nudges" in section
-    assert "The initial seed stays plain" in section
-    assert "Keep `steer` off" not in section
+    assert "`steer: true` for a busy session you do not manage" in section
     assert "A steer does not withdraw messages already queued" in section
 
 
@@ -166,3 +177,23 @@ def test_debate_receipt_guidance_matches_session_send_tool(
     assert request.body["steer"] is True
     if not steered and not started and not pending:
         assert "Your steer could not go into the running turn" in result
+
+
+def test_goal_conductor_resends_an_unconfirmed_message_only_when_its_turn_failed():
+    """``reason=message_unconfirmed`` covers a failed turn (send again) and a turn
+    still running (most likely read): the skill branches on the wake's ``turn=``,
+    in the words the one writer of that wake emits."""
+    section = _section(
+        _flat(GOAL_SKILL),
+        "A wake with `reason=message_unconfirmed`",
+        "A wake with `reason=report_unread`",
+    )
+    assert "`turn=running`:" in section, "the skill names the case it must not resend"
+    failed, running = section.split("`turn=running`:")
+    assert "`turn=failed`:" in failed and "send again what still matters" in failed
+    assert "Do not send it again on the wake alone" in running
+    assert "send again only if that shows it missed the message" in running
+
+    brief = ledger_wake.unconfirmed_wake_brief
+    assert brief(item_id="it_1", count=1).endswith(" turn=failed")
+    assert " turn=running" in brief(item_id="it_1", count=1, running=True)

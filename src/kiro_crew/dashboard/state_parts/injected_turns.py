@@ -15,6 +15,7 @@ import re
 from kiro_crew.constants import SUBAGENT_BATCH_COMPLETION_PREFIX, SUBAGENT_COMPLETION_PREFIX
 from kiro_crew.deny_guidance import remediation_for, rule_id_for
 from kiro_crew.deny_notice import POLICY_REROUTE_TEXT
+from kiro_crew.session_recycle_jobs import FATE_OPENS
 from kiro_crew.timed_out_call import TOOL_STALL_RECOVERY_PREFIX as _TOOL_STALL_RECOVERY_PREFIX
 from kiro_crew.timed_out_call import timed_out_call_body
 
@@ -225,7 +226,20 @@ SESSION_RESTARTED_NOTICE_PREFIX = "[Session process restarted by Kiro Crew]"
 
 
 def session_restarted_notice(reason: str) -> str:
-    """The note the next prompt carries after a recycle that ended for *reason*."""
+    """The note the next prompt carries after a recycle that ended for *reason*.
+
+    A *reason* that carries the per-job fate (``session_recycle_jobs.fate_clause``)
+    already says, by pid, what stopped and what still runs, so the fixed sentence
+    that everything ended gives way to it: the two must not disagree in one note.
+    """
+    if FATE_OPENS in reason:
+        return (
+            f"{SESSION_RESTARTED_NOTICE_PREFIX} The watchdog ended this session's process "
+            f"({reason}). Go by that list for work your harness ran in the background: "
+            "what it names as stopped will not report back, so do not describe it as "
+            "still running; check what it left behind and start it again if it is "
+            "still needed. Kiro Crew sub-agents started with spawn_run were not stopped."
+        )
     return (
         f"{SESSION_RESTARTED_NOTICE_PREFIX} The watchdog ended this session's process "
         f"({reason}). Work your harness ran in the background inside that process (a "

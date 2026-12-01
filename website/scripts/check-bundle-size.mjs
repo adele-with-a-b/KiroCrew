@@ -187,15 +187,21 @@ export const CHUNK_BUDGETS = {
   // `first-load-0` re-measured on an analyze build of main @ 25d043f993, same
   // 5% rule (#41880): it was 232 B over its 1053 KB ceiling, its headroom spent
   // by first-load growth across many features since 666d93c742.
-  'first-load-0': 1106 * KB, // measured 1,078,504 B
+  //
+  // The three parts re-measured on this tree's own build, 2% headroom: the fork's
+  // first-load features on top of release v0.14.0 put them 32.7 KB, 12.5 KB and
+  // 15.5 KB over the release's ceilings (about 61 KB together), spread over the
+  // sidebar, the board and the chat page, with no one module to move behind a
+  // lazy boundary.
+  'first-load-0': 1162 * KB, // measured 1,166,029 B
   //
   // `first-load-2` re-measured on an analyze build of main @ c71731b56d, same
   // 5% rule (#39726): it was 1,940 B over its 1179 KB ceiling after first-load
   // growth spread across many features; the other parts were still under.
   // Re-measured over main @ 5bfaa5f4a9 with 2% headroom, not 5%: moving the status-row checks
   // into `lib/` shifted the size cut, +18,077 B here while the four parts grew 280 B together.
-  'first-load-1': 1164 * KB, // measured 1,134,732 B
-  'first-load-2': 1273 * KB, // measured 1,277,803 B
+  'first-load-1': 1200 * KB, // measured 1,204,736 B
+  'first-load-2': 1315 * KB, // measured 1,319,424 B
   //
   // `main` re-measured on an analyze build of main @ d95060b87c, same 5% rule
   // (#43195): it was 338 B over its 1410 KB ceiling, its headroom spent by

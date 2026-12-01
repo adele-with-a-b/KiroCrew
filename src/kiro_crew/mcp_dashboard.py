@@ -759,6 +759,7 @@ from kiro_crew.mcp_dashboard_references import (  # noqa: E402, F401
     _walk_chat_folder_segments,
 )
 from kiro_crew.mcp_dashboard_session_runs import (  # noqa: E402, F401
+    _DROP_STAGE_WORDS,
     _PROFILE_COPY_NOTE,
     _WORK_RECORD_ROUTE,
     GENERATE_TITLE_TIMEOUT_SECS,
@@ -772,6 +773,7 @@ from kiro_crew.mcp_dashboard_session_runs import (  # noqa: E402, F401
     _dispatch_failed,
     _dispatch_outcome,
     _first_message_line,
+    _oldest_wait,
     _pending_approval_phrase,
     _RefusalCodes,
     _render_session_queue,
@@ -973,6 +975,9 @@ _sys.modules[__name__].__class__ = _facade_mirror.MirroredModule
 __all__ = sorted(n for n in set(globals()) | set(_EXPORTS) if not n.startswith("_"))
 
 if TYPE_CHECKING:  # the project names this module imported that only its owners read
+    from kiro_crew import mcp_model_wait  # noqa: F401
+    from kiro_crew import session_process  # noqa: F401
+    from kiro_crew import steer_refusal  # noqa: F401
     from kiro_crew.conductor_patrol import reply_line  # noqa: F401
     from kiro_crew.config.loader import KiroCrewConfig  # noqa: F401
     from kiro_crew.config.sections import (  # noqa: F401

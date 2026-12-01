@@ -24,6 +24,10 @@ from kiro_crew.autonudge import (
     AutoNudgeService,
 )
 from kiro_crew.autonudge_authz import authorize_and_update_monitor
+from kiro_crew.autonudge_service.model import (
+    SERVICE_STARTING_MESSAGE,
+    SERVICE_STARTING_STOP_MESSAGE,
+)
 from kiro_crew.dashboard import session_directive_apply as sda
 from kiro_crew.dashboard.session_directive_apply import apply_session_directive
 from kiro_crew.monitoring.models import (
@@ -114,9 +118,34 @@ async def test_channel_origin_retarget_downgrades_dashboard_monitor_credentials(
     assert monitor.creation_surface is MonitorCreationSurface.CHANNEL
 
 
+_NO_SERVICE_DIRECTIVES = [
+    # (setting, kind, audited outcome, the words the session reads)
+    ("0", "monitor_watch", "denied", "auto-nudge is disabled on this host."),
+    ("0", "monitor_update", "denied", "auto-nudge is disabled on this host."),
+    ("0", "monitor_stop", "denied", "auto-nudge is disabled on this host."),
+    # With the setting off no loop can be running, so "nothing to stop" holds: an
+    # idempotent success, as it always was.
+    (
+        "0",
+        "autonudge_stop",
+        "success",
+        "No auto-nudge loop to stop (auto-nudge is disabled on this host).",
+    ),
+    # On but not published yet: every one is refused, and a stop says it comes back.
+    ("1", "monitor_watch", "denied", SERVICE_STARTING_MESSAGE),
+    ("1", "monitor_update", "denied", SERVICE_STARTING_MESSAGE),
+    ("1", "monitor_stop", "denied", SERVICE_STARTING_STOP_MESSAGE),
+    ("1", "autonudge_stop", "denied", SERVICE_STARTING_STOP_MESSAGE),
+]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["monitor_watch", "monitor_update", "monitor_stop"])
-async def test_disabled_structured_monitor_directives_are_audited_as_denied(kind):
+@pytest.mark.parametrize(("setting", "kind", "outcome", "words"), _NO_SERVICE_DIRECTIVES)
+async def test_disabled_structured_monitor_directives_are_audited_as_denied(
+    setting, kind, outcome, words, monkeypatch
+):
+    """No published service: switched off by the setting, or on and still starting."""
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", setting)
     audit = MagicMock()
     with (
         patch("kiro_crew.autonudge.get_instance", return_value=None),
@@ -130,12 +159,12 @@ async def test_disabled_structured_monitor_directives_are_audited_as_denied(kind
             {},
         )
 
-    assert "disabled" in result
+    assert words in result
     audit.log_tool_invocation.assert_called_once_with(
         session_key="dashboard:chat-1",
         source="mcp-directive",
         tool_name=kind,
-        outcome="denied",
+        outcome=outcome,
     )
 
 

@@ -89,6 +89,8 @@
           "deepseek": false
         },
         "agent_started_turns": true,
+        "chat_keeper": false,
+        "claude_guards": false,
         "max_subagents": 0,
         "max_stop_hook_nudges": 100,
         "spawn_min_memory_gb": 2.0,
@@ -1479,6 +1481,34 @@
       "defaultValue": true
     },
     {
+      "path": "agent.chat_keeper",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Chat Keeper",
+      "help": "Keep a claude chat running when the gateway restarts (an update, kirocrew restart, a crash): its reply in progress, background agents and background commands carry on, and the restarted gateway shows the chat live again. Each chat's agent runs under a small keeper process that outlives the gateway. Needs Agent-started Turns on. macOS and Linux only. Applies to chats started after the change.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false
+    },
+    {
+      "path": "agent.claude_guards",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Guard Claude Code Chats",
+      "help": "Make every claude chat that has Crew's tools ask Crew before a tool call, even when your own Claude Code settings (~/.claude) or a resumed conversation start it in a mode that approves calls on its own (bypassPermissions or auto). The chat is moved to Claude Code's asking mode before its first message, so Crew's blocked commands, protected paths, approvals and policy apply to it. A call your own Claude Code allow rules already approve still runs without asking, and a chat that asked for auto keeps it. A chat that reports no mode is moved too, and one Claude Code will not move is stopped before its first message. A chat on a claude-agent-acp older than 0.84.0, or one that names no version, keeps its mode. Setting KIROCREW_CC_PIN_INHERITED_MODE=1 turns it on whatever this switch says, and a config file Crew could not read keeps it on until the gateway restarts. Applies to chats started or resumed after the change; an open chat, including one Chat Keeper keeps running across a restart, keeps its mode until its agent starts again. Other backends ignore it. Off by default.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false
+    },
+    {
       "path": "agent.max_subagents",
       "kind": "core",
       "type": "integer",
@@ -2502,6 +2532,7 @@
         "autocompact_pct": 70.0,
         "context_cap": true,
         "worker_context_cap": false,
+        "conductor_context_window": 600000,
         "idle_compaction": false,
         "idle_compaction_min_context_pct": 50.0,
         "claude_prompt_cache_ttl": "1h",
@@ -2629,7 +2660,7 @@
       "sensitive": false,
       "tags": [],
       "label": "Conductor Context Cap",
-      "help": "Trim a goal conductor's chat on the KAS backend at the start of a dashboard turn, only once its prompt cache has expired: a chat over 200K tokens whose previous turn ended 5 minutes or more ago starts that turn on a new session seeded with its session-ledger snapshot, a list of its tool results and the newest messages as text. A chat whose cache is still warm is never trimmed, at any size. Older messages and tool output stay in the chat's transcript. Read at each turn start, so a change needs no restart.",
+      "help": "Trim a goal conductor's chat on the KAS or Claude backend at the start of a dashboard turn, only once its prompt cache has expired: a chat over 200K tokens whose previous turn ended a prompt-cache life ago (5 minutes on KAS; on Claude the life its launch names, else never) starts that turn on a new session seeded with its session-ledger snapshot, a list of its tool results and the newest messages as text. A chat whose cache is still warm is never trimmed, at any size. Older messages and tool output stay in the chat's transcript. Read at each turn start, so a change needs no restart.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": true
@@ -2647,6 +2678,20 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false
+    },
+    {
+      "path": "session.conductor_context_window",
+      "kind": "core",
+      "type": "integer",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Conductor Context Window",
+      "help": "The context window a Conductor chat on the Claude backend runs with, in tokens (0-2000000): Claude Code's auto-compact window for those chats. Claude Code compacts a chat some way under its window, and the chat's context meter reads a percent of it. It outranks the autoCompactWindow in Claude Code's own settings for those chats only: worker chats, Bots and Claude Code in a terminal keep theirs. 0 sends nothing, so a Conductor chat follows Claude Code's own settings too. Read when a chat's Claude session starts, so a change reaches a chat at its next new session and needs no restart of Kiro Crew.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": 600000
     },
     {
       "path": "session.idle_compaction",
@@ -2872,7 +2917,7 @@
       "sensitive": false,
       "tags": [],
       "label": "Background Work Hold (seconds)",
-      "help": "On the Claude backend, how long after the agent starts background work (a Workflow or a backgrounded command) the idle timeout and the Watchdog RSS Limit still leave its session running (default 3600, 300-86400). Claude Code does not report when that work ends, so after this time the work is treated as finished and the session can be ended; the chat then says the work may have been stopped. Raise it for work that runs longer. Twice the Watchdog RSS Limit still ends a session inside the hold.",
+      "help": "On the Claude backend, how long after the agent starts background work (a Workflow or a backgrounded command) the idle timeout and the Watchdog RSS Limit still leave its session running (default 3600, 300-86400). Claude Code does not report when that work ends, so after this time the work is treated as finished and the session can be ended; the chat then says which of its processes were stopped and which still run, by pid. Raise it for work that runs longer. Twice the Watchdog RSS Limit still ends a session inside the hold.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": 3600
@@ -7899,7 +7944,9 @@
         "remote_dispatch_memory_gb": 5.0,
         "remote_dispatch_disk_gb": 5.0,
         "remote_dispatch_retire_minutes": 30.0,
-        "remote_dispatch_tags": []
+        "remote_dispatch_tags": [],
+        "remote_dispatch_patrol_wake": false,
+        "remote_dispatch_granted_turns": false
       }
     },
     {
@@ -7999,6 +8046,34 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": null
+    },
+    {
+      "path": "work_ledger.remote_dispatch_patrol_wake",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Remote dispatch from the conductor's patrol",
+      "help": "Lets a conductor use crew= in a wake of its own shipped work-ledger patrol, so it can open, message, read, stop and close a worker on another crew while nobody is typing. Off (the default): only a turn the owner sent may. Every other automated turn (a cron, a message from another session, a worker, a loop with any other text) is refused either way. Used only with remote_dispatch on; read on every call.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false
+    },
+    {
+      "path": "work_ledger.remote_dispatch_granted_turns",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Remote dispatch from any turn of a granted conductor",
+      "help": "Lets a conductor use crew= in any turn of its own chat (a message from another session, a notice, a check-in) once the owner has dispatched from that chat under its shipped work-ledger patrol, which is what the trust record names. Off (the default): only a turn the owner sent may, plus a patrol wake when remote_dispatch_patrol_wake is on. A worker, a chat that is not a conductor mode chat and a conductor whose patrol was changed, stopped or never dispatched under are refused either way. Used only with remote_dispatch on; read on every call.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false
     },
     {
       "path": "power",
@@ -11176,11 +11251,13 @@
         "quick_send": false,
         "model_picker_configured": false,
         "model_picker_hidden_models": [],
+        "model_picker_extra_models": {},
         "session_grid": false,
         "mcp_app_panel": false,
         "auto_open_git_panel": false,
         "side_panel_always_open": false,
         "side_panel_pin_summary": false,
+        "file_links_open_default_app": true,
         "show_bot_sessions_in_list": false,
         "auto_open_conductor_board": true,
         "session_card_source_links": true,
@@ -12521,6 +12598,34 @@
       "defaultValue": null
     },
     {
+      "path": "dashboard.model_picker_extra_models",
+      "kind": "core",
+      "type": "object",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Extra Picker Models",
+      "help": "Model IDs added to the chat model picker, per agent backend (for example {\"claude\": [\"<model id>\"]}), for a model the backend runs but does not advertise. Read by the claude backend only; a pick goes to the backend as written, and the backend still decides whether it runs. Edit config.json; an open dashboard shows a change after a reload.",
+      "hasChildren": true,
+      "enumValues": null,
+      "defaultValue": {}
+    },
+    {
+      "path": "dashboard.model_picker_extra_models.*",
+      "kind": "core",
+      "type": "array",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "*",
+      "help": "",
+      "hasChildren": true,
+      "enumValues": null,
+      "defaultValue": null
+    },
+    {
       "path": "dashboard.session_grid",
       "kind": "core",
       "type": "boolean",
@@ -12589,6 +12694,20 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false
+    },
+    {
+      "path": "dashboard.file_links_open_default_app",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Open file links in the default app",
+      "help": "A click on a file link in a chat opens the file in your computer's default app for its type, full size: a web page in your browser, a Markdown or text file in its editor, an image in its viewer. A web page opens as a copy with its scripts blocked, as the side panel shows it. A file from a Crew on another computer opens as a copy, and edits to a copy do not save back. PDF, CSV and SVG files, and a link to a line, still open in the side panel. Alt+click (Option+click on a Mac) does the other one. In a browser tab, a web page opens in a new tab and other files in the side panel. Off: every file link opens in the side panel.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": true
     },
     {
       "path": "dashboard.show_bot_sessions_in_list",

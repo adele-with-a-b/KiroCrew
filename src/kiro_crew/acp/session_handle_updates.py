@@ -25,7 +25,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.acp import batch_guard, kas_approve_for_me
+from kiro_crew.acp import batch_guard, kas_approve_for_me, reply_end
 from kiro_crew.acp._dispatch import (
     MAX_ACTIVE_TOOL_CALLS,
     liveness_key,
@@ -35,6 +35,7 @@ from kiro_crew.acp._dispatch import (
     release_tool_call_provenance,
     scoped_tool_cache_key,
 )
+from kiro_crew.acp.claude_usage_window import usage_window
 from kiro_crew.acp.codex_subagent_wire import SUBAGENT_LIFECYCLE_UPDATES
 from kiro_crew.acp.kas_child_finished import mark_child_call_finished
 from kiro_crew.acp.liveness import (
@@ -380,6 +381,9 @@ def _handle_update_frame(self: AcpSessionHandle, msg: JsonRpcMessage) -> list[Ac
         if used is not None and size:
             try:
                 if size > 0:
+                    # The same window rule as ``AcpClient._track_usage_update``; a
+                    # shared runtime's session is started with no window of Crew's.
+                    size = usage_window(self.last_prompt_stats, self._runtime.acp_backend, size)
                     self.last_prompt_stats.context_pct = round((used / size) * 100, 1)
                     self.last_prompt_stats.context_used_tokens = int(used)
                     self.last_prompt_stats.context_window_tokens = int(size)
@@ -546,6 +550,7 @@ def _handle_update_frame(self: AcpSessionHandle, msg: JsonRpcMessage) -> list[Ac
             ):
                 continue
         filtered_events.append(ev)
+        reply_end.note_event(self, ev)
         if ev.kind == EVENT_TEXT_CHUNK:
             batch_guard.note_text(getattr(self, "_batch_window", None), ev.text)
             self.last_prompt_stats.text_chunks += 1

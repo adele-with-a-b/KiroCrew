@@ -117,6 +117,7 @@ from kiro_crew.sandbox import (
     wrap_argv_async,
     wrapped_by_crew_sandbox,
 )
+from kiro_crew.session_agent_env import KIROCREW_SESSION_AGENT_ENV
 from kiro_crew.session_pid import (
     _pid_start_token,
     _track_pid,
@@ -880,6 +881,10 @@ async def _spawn_admitted(self: AcpRuntime) -> None:
             env[KIROCREW_RUNTIME_AGENT_ENV] = self._agent
         else:
             env.pop(KIROCREW_RUNTIME_AGENT_ENV, None)
+        # A process serves many sessions, so it never names one session's
+        # agent: claude's envelope does (``_name_the_session_agent``), and a
+        # value inherited from the gateway's own parent is dropped here.
+        env.pop(KIROCREW_SESSION_AGENT_ENV, None)
 
     def _env_after_scratch(env: dict[str, str]) -> None:
         # A host whose state cannot be shared between processes (codex's SQLite

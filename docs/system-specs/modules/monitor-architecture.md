@@ -173,9 +173,34 @@ logged at DEBUG instead. the bind reply carries `patrol: armed | existing | refu
 unsupported` and `patrol_reason` (`no-loop`, `replaced-system-stopped`,
 `active-work-ledger`, `active-other-watch`, `user-stopped`,
 `outside-arm-refused`, `session-cannot-host-loop`, `arm-failed`,
-`autonudge-disabled`, `no-ledger`), plus a `patrol_note` telling the conductor to arm its own
+`autonudge-disabled`, `autonudge-starting`, `no-ledger`), plus a `patrol_note` telling the conductor to arm its own
 `monitor_start` in the same turn whenever no `work-ledger` watch is active after
-the bind. The MCP tool renders all three on every bind reply. A `session_create`
+the bind. `autonudge-disabled` means the `KIROCREW_AUTONUDGE` setting switched the
+loop service off; `autonudge-starting` means the setting is on but the gateway has
+not published the service yet (see *When the gateway starts* below), and its note is
+`model.SERVICE_STARTING_MESSAGE`: the stored loops come back on their own, so start
+nothing, instead of the arm-yourself note (`conductor_patrol.no_service_reason`). The
+note then says what a caller that stored no loop gets: with a ledger, its default patrol
+once the service is up (`STARTING_OWED_NOTE`); without one, nothing, so it arms its
+own once `monitor_inspect` answers (`STARTING_NO_LEDGER_NOTE`). When a `work-ledger` watch IS active but the loop is not the fixed
+default patrol (`is_fixed_patrol_payload` is false: the caller's own
+`monitor_start`, or a default patrol whose text it revised), the outcome line
+reads `existing (active-work-ledger)` exactly as it does for the default, so the
+note is `conductor_patrol.OWN_LOOP_NOTE` instead: the loop is the caller's own,
+calls to a second computer's workers (`crew=`) are refused on its wakes, and
+`monitor_update` with `default_patrol=true` gets the default back. The note also
+says what that call does not do: it restores the patrol and grants its wakes
+nothing, because `_record_owner_dispatch` first writes the owner-dispatch record
+for a loop only on a turn the owner sent that binds an item, opens a session (here
+or on another crew) or makes another `crew=` call under it, and never on a
+crewmate's thread. The same
+sentence closes the `monitor_start` tool reply for a `work-ledger` watch, unless
+it would push the directive past its size cap: the tool then leaves it out, so a
+request that fits is never refused for it. It also closes the
+applier's reply when the new loop reads the work ledger or displaced an ACTIVE
+default patrol (`model.is_active_default_patrol`, the same test the arm's own
+displacement reads). The MCP
+tool renders all three on every bind reply. A `session_create`
 (`POST /api/session-control/create`, not a dry run) is a dispatch too and runs
 the same `ensure_patrol` on its caller, with the same fields on its reply. A
 caller that holds no work ledger gets nothing armed (`no-ledger`): the watch
@@ -190,7 +215,8 @@ arm nothing else, and the repository owner accepted that residual. The armed loo
 exception to create-only: ANY create-only arm of a loop that is not itself a
 default patrol -- the conductor's own `monitor_start` or `monitor_watch`, and
 equally a person's dashboard create or a channel arm -- displaces an ACTIVE
-default patrol (prompt and structured add paths alike) instead
+default patrol (prompt and structured add paths alike, and the authorizer's
+wake-in-flight check, through the one test `model.is_active_default_patrol`) instead
 of answering 409, even while its wake is in flight. That wake is not cancelled:
 its timer is unregistered, not cancelled, so a channel turn issuing the arm runs
 to its end. Its completion is then dropped (its record is gone), and the
@@ -198,6 +224,147 @@ replacement starts its own cycle count. As a backstop, `work_ledger_read` flags 
 `unpatrolled` while the conductor holds no ACTIVE `work-ledger` watch, compact
 read included -- a loop watching something else reads no ledger, so it does not
 count. The Crew page board does not show the flag yet.
+
+A session gives its own loop back to the default patrol with one call:
+`monitor_update` with `default_patrol=true` and no other field (the tool refuses
+`false` and any field beside it, since the default takes no text, cadence or
+bound from the caller). It travels as the `monitor_update` directive, so the
+applier (`dashboard/patrol_hand_back.hand_back_default_patrol`) knows the turn:
+it admits a turn a person started in the session and the delivered wake of the
+session's own loop, which is the unattended road, and refuses every other turn.
+Before anything is removed it reads whether the default could be armed at all
+(`conductor_patrol.hand_back_refusal`: auto-nudge on and published, a slot that can host a
+loop, a held work ledger, not a crew or crewmate thread), so a hand-back that
+cannot finish leaves the loop it found. A crewmate (Bot) thread is refused
+there: the default reaches it only through a dispatch the gateway attests, and
+the refusal names the steps that work (`autonudge_stop`, then the next
+`work_ledger_record action=bind` or `session_create`). A crew thread never takes
+the default patrol, so its refusal says there is none to hand back to. An ACTIVE
+fixed default is a no-op; a
+structured monitor (`monitor_watch`) and a chat whose app keeps its stopped loop
+as a finish record are refused. A loop stopped by anyone but the gateway on its
+own (a person, this chat's own stop kept for the app that drives it, that app's
+own stop, a reason this version does not know) is refused and kept as it is,
+from any turn, and the refusal names those
+four: the split is the `_stopped_row_is_replaceable` allowlist
+every re-arm uses, and the hand-back stores no marker of its own, so an agent's
+call leaves nothing behind that could later read as an agent's stop. Otherwise
+the session's active prompt loop is removed through the stop implementation its
+own `autonudge_stop` uses (the stale-wake guard included: the wake of a loop that
+is gone cannot remove the loop armed after it). The loop was read lock-free, so
+the removal carries a still-active precondition the service takes on the live row
+inside the lock hold that removes it: a pause that reached the lock first leaves
+the loop paused and the hand-back refused. A stop the gateway made there (a
+spent bound, a finished subject, a stand-down) is refused as well, and the reply
+says a second call now arms the default, since the arm replaces a loop the
+gateway stopped. On a wake, the wake's own loop must still be there. When a
+person's Stop removed it after the dispatcher's check, during the ledger read
+(the slot then reads empty or holds a stopped row), while the removal waited
+on the lock (the guard finds the row gone) or, for a loop the gateway stopped,
+which nothing removes because the arm itself replaces it, while the arm waited
+(the arm hands the wake's identity to the service's add as its `precondition`, a
+`_WakeArmGuard` the add takes on the slot's row inside the lock hold that
+writes), nothing is armed: a check-in a person stopped never comes back by
+itself, and the refusal says a new request from a person is needed. A wake that
+names no loop is refused before anything is read
+(`patrol_hand_back.WAKE_NAMES_NO_LOOP`), since every one of these fences keys on
+that id. A person's turn passes no precondition. A removal the stop refuses is
+told in the hand-back's own
+words, chosen by the check that refused it (`_StopRefused.why`), never the
+stop's ("Retry the stop", "Stop it again"). Then
+`conductor_patrol.hand_back` arms the fixed patrol through the same outside,
+create-only arm a bind uses, audited with source `patrol-hand-back`. Remove and
+arm are two steps: when the arm fails after the removal the reply says that no
+loop runs and that the next bind or `session_create` arms the default, and its
+notice opens with `patrol_hand_back.NO_LOOP_NOTICE_PREFIX` ("Default patrol NOT
+armed — no loop runs on this session now") in place of the revision wording
+every other refusal of it keeps, since those leave the loop running. When
+another loop was armed between the removal and the arm, the create-only arm
+finds it and arms nothing; that loop runs, so the reply names it and the notice
+opens with `OTHER_LOOP_NOTICE_PREFIX` ("Default patrol NOT armed — another loop
+runs on this session now"). When nothing was removed and the loop that runs is
+the one the hand-back read, resumed while the arm waited, the reply says "Your
+loop (...) was resumed and runs now" under the revision wording, since it runs
+as before. The
+hand-back writes no trust record and carries none over. The owner-dispatch record
+is keyed by loop id and its only writers are the dispatch routes (a bind, a create
+here or on another crew, and a `crew=` call an owner's turn made); only their
+`ensure_patrol` moves a grant to the loop that replaces a system-stopped fixed
+patrol ([session-control](session-control.md), rule 8). So the new patrol's wakes are
+admitted to `crew=` once the conductor next binds an item or opens a session in
+a turn the owner sent; the reply says so
+(`conductor_patrol.AFTER_HAND_BACK_NOTE`). The tests that hold "no trust record"
+for the hand-back and the restart below run the code with every writer patched
+to record or raise. The name scans beside them
+(`test_the_new_code_names_no_trust_record_writer`,
+`test_the_hand_back_arm_is_the_arm_without_the_owner_record`) read source text
+only: a writer reached through a renamed helper passes them.
+
+A prompt loop whose turns keep failing stands down: five cycles in a row that
+never got a model session (`session_start_failures`), or five delivered cycles in
+a row that ended `error` or `timeout` (`consecutive_failures`). An outage that
+fails every model call therefore stops every conductor's patrol. A turn that ends
+`ok` on the slot, a person's as much as a cycle's, is the evidence the cause is
+gone: `notify_cycle_landed(slot, succeeded=True)` clears both streaks and restarts
+a loop already stopped for one of those two reasons
+(`model.FAILURE_STANDDOWN_REASONS`). The restart is `update(active=True)`, the
+writer every other resume uses, with the stop read again under the lock, so it
+keeps the record, its watch and its counts, starts a fresh streak and arms one
+countdown at the loop's interval; no bind or `monitor_start` is needed. A turn the
+person stopped reaches the same hook with `succeeded=False` and restarts nothing.
+Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
+finished subject, the stop file, a spent cap or budget, and any reason this
+version does not know. A pause pressed on a loop that already stood down for one
+of those two reasons (off a reading that still said running) records `manual` in
+place of the stand-down reason, so the loop stays stopped; every other reason in
+`_KEPT_STOP_REASONS` is kept under such a pause.
+
+A conductor whose only turns were its patrol's wakes gets no such turn, so a
+stood-down DEFAULT patrol also comes back without one
+(`patrol_standdown_retry`, run from the reconciler's beat after its own pass).
+It restarts only a loop stopped for one of the two failure reasons that still
+carries the fixed default patrol byte for byte (`is_fixed_patrol_payload`), and
+only while its ledger has open items, read at the moment of the restart; an
+unreadable ledger restarts nothing. A person's pause (which records `manual`
+even over a stand-down), a spent cap or runtime budget, a finished subject, and
+every loop an agent wrote or revised are left stopped. The restart is the same
+`update(active=True)` under the stand-down precondition, so the row keeps its
+id; no loop is armed and no trust record is written. It does not spin while the
+outage lasts: the first restart waits `RETRY_BASE_SECS` (900) after the
+stand-down is first seen, each stand-down after a restart doubles the wait up to
+`RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
+one short of the threshold that stopped it, so one failed cycle stops it again
+instead of five. A turn that lands clears the streak and the wait starts over at
+the base. The schedule is in memory: after a gateway restart a patrol read back
+stood down waits the base again. Each restart is logged at WARNING (the landed
+turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
+the service's `update`, which audits nothing, not the authorizer.
+
+A gateway restart can catch a loop mid-delivery. Its cycle claim reaches disk
+before the turn it claims, so the load cannot tell whether the reader already got
+that turn, and it holds the loop stopped under `interrupted_cycle` with the claim
+kept (`store_loader._hold_interrupted_claim`). A loop that carries a person's, an
+agent's or an app's own prompt is therefore never delivered twice; a re-activation
+(`update(active=True)`: a person's Resume, or a re-arm that displaces the row)
+charges the claim. A pause saved during the fire keeps its own reason. The
+gateway's default patrol is the one loop the load keeps running instead
+(`store_loader._settle_patrol_claim`): a row that was still active and still
+carries exactly the fixed patrol (`is_fixed_patrol_payload`). Its turn is the
+fixed read-your-board text, so a second delivery costs one turn, while a held
+patrol leaves the conductor with no wake and nobody to resume it. The load
+charges the claim as a resume does, so the row keeps its id, its count and
+whatever the trust record holds for it, and `start()` gives it the boot tick
+every running work-ledger loop gets, at delay 0. That tick reads the ledger and
+wakes the conductor when anything is actionable; it is the one extra delivery the
+interrupted turn can cost. It is bounded: the load writes the count it charged
+under the disk-only row key `interrupted_resume_cycle`, kept only until a later
+cycle lands. A load that finds the patrol's claim unresolved again with that key
+still equal to its count holds it as any loop is held, so a cycle that itself
+takes the gateway down costs one more restart, not one per restart. A restart
+before the patrol's next claim write leaves no claim and does not count. Only an
+integer equal to the count holds; any other value reads as absent, and that load
+writes its own. `test_autonudge_patrol_interrupted_cycle.py` pins the resume, the
+hold of every other loop and of a paused patrol, and the bound.
 
 A `work-ledger` watch has its own quiet floor while no worker has reported.
 Every gated loop is delivered anyway after `_MAX_QUIET_STREAK` (10) quiet
@@ -262,6 +429,32 @@ patrol's floor turn. The stall's observation key carries the episode too, so the
 kernel's `realert_secs` mask does not hide a re-armed stall. An item with an open
 `ask` record waits on a person, so the probe raises no stall for it while its
 worker session is open; the board's `stale` flag is unchanged.
+
+A stall token is one per report, so it cannot find a worker that stops again
+without reporting. The idle wake can: a worker bound to an open local item whose
+chat has been idle `work_ledger.IDLE_WAKE_SECS` (60 s), owing the next move (its
+last report is not `done`, `question` or `blocked`), wakes its conductor with
+`[work-ledger wake] item=<id> reason=worker_idle last_status=<status> idle_secs=<n>`.
+One rule, `work_ledger.idle_spell`, decides it, and the Board's `stale` (Quiet)
+reads the same rule through `is_stale(worker_idle_since=)`. Idle is positive
+evidence from the slot (`slot_retention.worker_idle_since`): no turn running, no
+approval or question card open, nothing that will start the chat's next turn by
+itself, and not a standing manager (sidebar title starting `Manager:`). "Nothing
+that will start it" is Crew's one rule for that question,
+`chat_utils.background_wake_pending`, read in memory
+(`background_wake_pending_now`, queued sub-agents as last published): no pending
+synthesis, no sub-agents running, queued or delivering, no unfinished workflow run
+and no active monitor loop. So the probe's thread, the event loop and the fold
+worker read it alike, and no store read is taken. A looping worker, a remote one,
+an unbound, backlog or closed item never counts. Its token is `idle:<spell start>`, spent
+through the same seen set and hourly budget as the others, so one idle spell wakes
+once and a worker that runs a turn and stops again starts a new spell. The patrol
+tick alone would find it minutes late, so a run that ends without a waking report
+pushes its conductor's tick one threshold later
+(`conductor_wake.wake_for_idle_worker`, from `queue_cycle._push_idle_wake`), on its
+own pull-forward budget (`idle:<item>`), and the push fires nothing if the worker
+started again in the wait.
+
 A token is marked seen when the probe emits it, not when the turn lands. A woken
 turn that fails, a recovery it queued for itself that fails, or the turn that
 carries a steered wake (the running turn that took it, or the steer's own requeued
@@ -299,6 +492,61 @@ naming what moved (truncated at `MAX_WAKE_BRIEF_CHARS`, 4000) and then one
 `work_ledger_read(compact=true)` for the board. The conductor reads the ledger
 itself, through its own identity-gated, audited and containment-judged route.
 
+Every turn a work-ledger watch delivers on a dashboard slot, quiet cycle or
+wake, also ENDS with the `[seats]` lines (`dashboard/patrol_seats.py`), because
+conductors left worker seats empty while tasks waited and a prompt rule alone
+did not change that. A Conductor chat whose context already holds them is the
+one exception: the fact line goes out only when it differs from the last one
+sent in that context, and the instruction line once per context
+(`held_blocks.py`; [context-management](../../architecture/context-management.md),
+"What a Conductor's context already holds"). The session-ledger snapshot a
+fired cycle opens with follows the same record: whole once per context, then
+the rows that changed, and no ledger block when none did
+(`held_blocks.lean_snapshot`). A steered wake never carried the snapshot and
+is not touched by that. A seat is a `concurrency_cap` slot, counted as the store
+refuses on (`work_ledger.count_seated`, read by `probes.work_ledger.seat_facts`).
+The fact line names the open stories holding a seat with no worker, in
+`next_pick` order (`work_plan_vocab.pick_key`); then, only while a seat is free
+(cap minus seats held, or no goal recorded), the marked backlog's count, the
+free seats and its next pick; the room on this computer (`resource_status`
+posture) and, with `work_ledger.remote_dispatch` on, on each registered crew
+(`remote_placement.read_headroom` judged by `room_short`, the bar placement
+admits by); and the finished worker sessions still open. That last part counts
+sessions, not items: a Conductor may bind a new item to the session a closed one
+used, so a session any open item names is never a finished worker, and a session
+several closed items shared is one worker, named by its newest closed item and
+read from that item alone. It takes positive evidence only: a slot present in the
+registry (`has_slot`, never `slot_exists`, which answers open for every name
+while a restore runs), or for a crew-bound item a FRESH read of that crew's slot
+list naming the slot (`patrol_seats.crew_slot_open`: the list `remote_ingest._slot_list`
+reads, taken in the background for the crews a finished worker was on and kept
+`ROOM_FRESH_SECS`; an unreadable or truncated list keeps no reading, so its workers
+are left out, never guessed). The hub's stored record alone is no evidence: no pull
+reads a finished item again, so that record is what the list said while the item
+was open, and a chat closed on the crew afterwards would read open for good. A
+stored record marked closed once its crew confirmed the close
+(`remote_ingest.mark_slot_closed`, the one writer every confirmed close goes
+through: `session_close(crew=)`, on a retired binding's slot too, and the sweep
+that closes retired slots, since another item may still name the slot) still
+takes the worker off at once, before the next list read. A pull reads the slot
+list outside the board lock, so the mark is counted under it
+(`remote_ingest._CLOSE_MARKS`): a pull whose list read came before a mark files
+no open answer over it. A crew-bound worker is named only while that close can reach
+its crew: the preview on and the crew registered and connected
+(`patrol_seats.crew_reachable`); otherwise no close could take it off the line.
+Epics and sub-tasks are never named. One fixed `SEATS_INSTRUCTION`
+line follows. Ids, counts, postures and fixed words only, never a title or a
+worker's summary, so no report can forge a line; ids are listed up to
+`MAX_LISTED_IDS` with the whole count. A board with nothing to start or close
+adds nothing, a full board's backlog included, and its room is not read. A crew never delays the wake: the line shows
+its last reading within `ROOM_FRESH_SECS` (else `unknown`), a crew that is not
+connected reads `unreachable` at once (`patrol_seats.rooms_now`, the rule the
+Board's run line reads too), and one refresh bounded by
+`PROBE_TIMEOUT_S` runs in the background for the next wake. The lines come last,
+so the turn still opens with `[auto-nudge cycle N]` or `[work-ledger wake]`; a
+steered wake carries them after its briefs, and a cycle with no wake still steers
+nothing.
+
 The wake does not carry the board inline. That would make the cost of one item
 moving proportional to the whole goal -- on a twenty-item board, around 20 KB of
 mostly-closed rows re-sent on every wake to save one tool call. Leaving the board
@@ -308,23 +556,46 @@ fence belongs to the read route alone.
 
 A wake that lands while the slot is already running is STEERED into that running
 turn (`_steer_work_ledger_wake`) rather than declined, because its payload is small.
-The steer and the fire now carry the SAME text, which the pointer is what makes
-possible: a steer can be requeued, a requeue drops the running turn's fence, and the
+The steer and the fire are composed from the SAME text (each then leaves out the
+fixed lines the Conductor's context already holds, `held_blocks.lean_wake`), which
+the pointer is what makes possible: a steer can be requeued, a requeue drops the running turn's fence, and the
 board could therefore never ride one -- while briefs and a read pointer disclose only
 item ids and statuses, the same text `irq` may already persist outside the store's
 gated read path. `AutoNudgeService.notify_turn_complete` brings the busy-retry
 forward to `delay=0` on turn end instead of waiting for the loop deadline, and the
 per-loop wake text is held in `_pending_monitor_wake`, a `dict` keyed by loop id.
 
+One running turn takes no wake: a turn that holds the owner's mark
+(`_turn_owner_sent`, the owner's own request). A steer that is not the owner's ends
+that mark for the rest of the turn, so a wake steered in would have the owner's
+turn refused a crew-scoped call it makes afterwards (a `crew=` create followed by
+its first send). `session_deliver._deliver_running` answers `NOT_DELIVERED` for an
+automation origin on such a turn, before the steer seam is reached; the fire
+declines as for any steer that did not go in, the wake stays owed, and the turn-end
+retry above delivers it as its own turn. Every other running turn (a wake's, a
+note's, another person's) takes the steer.
+
 The steered wake keeps the ROW the fire writes. `steer_into_running_turn` takes the
 loop's `nudge_meta` (`{"cycle", "loop_id"}`) and persists the steer as a `nudge` row
 with `meta.steer`, so it draws as the nudge chip and never as a bubble the person
 typed; the sender names the origin, the role follows from it. A steer the turn ends
 before taking is requeued with `AUTOMATION_STEER_META` on its entry: the drain
-writes it as a `nudge` row too, and the entry drains alone, never merged into the
-person's own queued text. Its queue card carries `meta.automationSteer` on the
-`queue_push` frame and in the slot-detail queue view, so a crewmate chat
-(`withQueuedAsBubbles`) does not draw the waiting wake as the person's bubble.
+writes it as a `nudge` row too, never merged into the person's own queued text.
+It goes back behind the owner's own waiting messages at the front of the
+queue, never ahead of them ([instances](instances.md), "never granted by a steer").
+Beside other agents' queued rows it drains in their one turn, still as its own
+`nudge` row; only a turn of one loop's wakes alone charges that loop (see
+[session](session.md#agents-rows-drain-as-one-turn)). Its queue card carries
+`meta.automationSteer` on the `queue_push` frame and in the slot-detail queue view,
+so a crewmate chat (`withQueuedAsBubbles`) does not draw the waiting wake as the
+person's bubble.
+
+The steered wake of the fixed work-ledger patrol also names itself
+(`session_deliver.automation(patrol_news=)`), and only while the stored row still
+carries that patrol and the trust record names an owner dispatch. That one steer
+leaves a running patrol wake's `crew=` mark as it is and gives none to a turn that
+held none; every other steer ends the mark. The rule and its proof are owned by
+[session-control](session-control.md), under the patrol-wake setting.
 
 The wake reaches the steer through `session_deliver.deliver`, the session-side entry
 point a non-human sender calls with its origin (`automation`, `cron`, `app`). The
@@ -584,10 +855,17 @@ agent instruction names `monitor_inspect` only for the monitor tools and stays
 tool-neutral for every other directive tool, as does the turn-end notice for a parked
 record no call claimed. A delivered maintenance wake may outlive
 a user's Stop, including the prompt-loop path that removes its row, so the wake
-carries its loop id and an arm it issues is refused when that row is gone or
+carries its loop id (its `/prompts get` re-run too) and an arm it issues is refused when that row is gone or
 was stopped by a person (a retained `USER_STOP`, a manual pause); a row that is
 active or that its own cycle cap or runtime budget deactivated admits the arm.
-The wake cannot revive a stopped loop except one its own bound deactivated, by
+That check is read lock-free (`_refuse_stale_wake_arm`), and the arm awaits
+after it (the default cycle cap's session-log read, the authorizer's audit and
+trust writes), so a wake's `monitor_start` and `monitor_watch` hand the same
+check to the service's `add` / `add_monitor` as its `precondition`
+(`_WakeArmGuard`), which takes it on the slot's row inside the lock hold that
+writes the arm: a Stop or Delete that lands during those awaits leaves nothing
+armed, and the reply is the early check's own refusal. The authorizer only hands
+it through; a person's turn passes none. The wake cannot revive a stopped loop except one its own bound deactivated, by
 raising that bound. Existing update, stop, terminal and repair-budget rules
 still apply.
 
@@ -1372,6 +1650,44 @@ consumes it. Unlike the boot pacer the hold has no longest wait: a scheduled tic
 only starts a turn, and on a host that stays critical that turn is what the hold
 exists to stop.
 
+The loop service is published late in that start. `service_boot.run` binds the
+dashboard socket (`_init_dashboard`), so every route answers, waits for memory
+preparation, starts the dashboard workers, so restored chats run turns, and only
+then calls `_init_autonudge`, which builds the service; `AutoNudgeService.start`
+sets the `get_instance()` singleton after `_load` has restored the stored loops and
+armed their timers. Until then `get_instance()` is None, as it is when the
+`KIROCREW_AUTONUDGE` setting switches auto-nudge off, and `autonudge.enabled()` is
+what tells the two apart. In that window a bind or `session_create` answers
+`patrol=unsupported (autonudge-starting)` with `model.SERVICE_STARTING_MESSAGE` as its
+note; the session-monitor route answers 503 `autonudge_starting` with the same text,
+so `monitor_inspect` reports it, and `monitor_start`, `monitor_watch` and
+`monitor_update` refuse in band with it and emit no directive, so none can land on a
+restored loop later. Every monitor applier (`monitor_start`, `monitor_watch`,
+`monitor_update`, `monitor_stop`, `autonudge_stop`; `session_directive_apply_monitor._no_service`)
+and the default-patrol hand-back refuse with it too, a stop included: "nothing to
+stop" would be untrue, because the stored loop comes back as it was stored. A stop
+is told so in its own words (`model.SERVICE_STARTING_STOP_MESSAGE`: stop it again once
+`monitor_inspect` answers). A person's Stop, Pause, Delete, Play or save on the dashboard
+(`PATCH` and `DELETE /api/autonudge/{id}`, `POST /api/monitors/{id}/stop`) answers 503
+`autonudge_starting` with `model.SERVICE_STARTING_PRESS_MESSAGE`: it was not applied,
+press it again. Nothing is written in the window, so no stored loop is replaced or
+lost. A bind or `session_create` answered `autonudge-starting` by a caller that holds
+a ledger is remembered on the dashboard state (`conductor_patrol.ensure_patrol`,
+in memory, at most 256 callers), and once `AutoNudgeService.start` has returned,
+`nudge_wiring._init_autonudge` calls `conductor_patrol.arm_owed_patrols`: each one
+goes through the same arm a bind runs (`_ensure_patrol`), so a restored loop is
+`existing` and left alone, a loop a person stopped is kept, and a session that cannot
+host a loop gets none. Before its first await it notes which callers hold a stored
+loop. One whose loop is gone at its turn was deleted while an earlier arm awaited: it
+is refused `user-stopped` and nothing is armed. One whose loop is deleted during its
+own arm is refused by the add's `precondition`, taken under the store's lock. That arm
+writes no owner-dispatch record, because the turn that dispatched may be over, so the
+patrol's wakes use no `crew=` until the caller dispatches again once the service is up
+(the bind note says so). With the setting off each of them keeps its "disabled" answer
+and nothing is remembered. Shutdown
+is not this window: the closed service stays published until every dashboard handler
+is gone.
+
 ### 7. Delivery and turn injection
 
 A verdict becomes at most one agent turn, through a fixed sequence:
@@ -1515,6 +1831,22 @@ enforced nowhere:
   it fails open on an unreadable record and the turn boundary is what enforces.
   Two copies of the rule is what lets the ack and the applier disagree on the
   classification itself, which is the false-acknowledgement class of bug.
+  A stopped LEGACY loop has no outcome, so the session-monitor reading
+  (`api_session_monitor_get`) marks it `retained_stop: true` when
+  `_stopped_row_is_replaceable` keeps it -- a person's Pause from the goal popover
+  (`stopped_reason: "manual"`) is the common case -- and the preflight refuses
+  `monitor_start`, `monitor_watch` and `monitor_update` in band, naming the stop
+  reason and the person's remedy (Play or Clear in the goal popover). The
+  turn-boundary refusal of the same arm is a transcript `notice`, which no model
+  reads, so without this the agent holds "requested" and is never woken. The
+  agent's own `monitor_stop` of a legacy loop REMOVES the row, so it never blocks
+  that agent's next `monitor_start` -- except on a slot the
+  `stopped_loop_tombstone` seam owns, where the stop is kept as an
+  `autonudge_stop` finish record. That row still refuses the re-arm, and the
+  refusal names the agent's own stop and offers no Play or Clear, since either
+  would revive the finished loop or delete the record its campaign reads.
+  `monitor_update` on a person's pause no
+  longer names `monitor_start` as a remedy, since that arm is refused too.
 
 ## Adding a new monitored kind
 

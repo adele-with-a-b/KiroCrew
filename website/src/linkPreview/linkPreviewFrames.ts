@@ -4,6 +4,8 @@
  * One hover frame per provider shows the card for the link under the pointer. A
  * card the app pins is detached from hovering: it keeps its own frame, stays when
  * the pointer leaves or the chat scrolls, and the next hover gets a fresh frame.
+ * A clicked or tapped card the app pinned to ask for the answering mode goes back
+ * to the hover when the app unpins it, while that click is still the latest.
  * Each frame is `sandbox="allow-scripts"` (no `allow-same-origin`) and loads the
  * gateway's frame document, so the app's code never runs in the dashboard's
  * document. See `linkPreviewProtocol.ts` for the messages.
@@ -11,6 +13,7 @@
  * @module linkPreview/linkPreviewFrames
  */
 import { freshRate, isRelayMessage, takeMessage, type RateState } from '../appFrame/frameProtocol'
+import { hasGesture } from '../hooks/useFrameOpenLink'
 import {
   createSandboxedFrame,
   loadMintedFrame,
@@ -25,20 +28,49 @@ import {
   readFrameMessage,
   type AnchorRect,
   type FromFrame,
+  type MessageRef,
   type Modifiers,
+  type PreviewLink,
+  type Placement,
+  type ShowTrigger,
+  type StepRefusal,
   type ToFrame,
 } from './linkPreviewProtocol'
+import { MAX_OPEN_PAYLOAD_BYTES, jsonBytes, type AppOpenTarget, type OpenRefusal } from './linkPreviewNav'
+import { MARGIN, beside } from './linkPreviewPlace'
+import { MAX_ANSWERING_MESSAGE_BYTES, type AnsweringMessage, type AnsweringRefusal } from './answering/answeringProtocol'
 
 export { FRAME_SANDBOX, type Minted } from '../appFrame/sandboxFrame'
 /** Waiting for the module to activate; a frame that has not said `ready` by then failed. */
 export const READY_TIMEOUT_MS = 10_000
 /** At most this many pinned cards at once; pinning one more closes the oldest. */
 export const MAX_PINNED = 8
-const MARGIN = 8
-const GAP = 6
+/** An overlay frame keeps the scope of this many latest shows: its windows outlive the hover. */
+const MAX_SCOPES = 16
 const DEFAULT_SIZE = { width: 360, height: 200 }
 const MIN_SIZE = { width: 40, height: 24 }
 const MAX_SIZE = { width: 720, height: 800 }
+/** How long a card a click or tap showed may open its app's own tab without a
+ *  click inside it: the label click is the person's ask (see `takeClickGrant`).
+ *  Counted from the show, which on a cold frame waits for the module. Measured
+ *  on a test Crew (2026-11-22) with a real provider (Ref Links' label card):
+ *  show to its card's `open` took 7-34 ms on a chat it had read; its server's
+ *  first read of a never-read 43 MB chat took 2.9-4.0 s (its own 4 s cap). A
+ *  provider that opens the tab at once on a click, before its own read, is far
+ *  inside the bound.
+ *  shortcut: a fixed bound; measure again if a provider must read before it opens. */
+export const CLICK_GRANT_MS = 3_000
+
+/** Where one show's link or text sits, known to the dashboard only. A frame's
+ *  `openPanelTab` and `jump` act on this chat and nothing else. */
+export interface ShowScope {
+  /** The LOCAL slot of the chat the message is in; absent in another gateway's rows. */
+  slot?: string
+  /** The message the link or text sits in. */
+  origin?: MessageRef
+  /** The owner approved this app for `sessionKey`, so it may name a message. */
+  messages: boolean
+}
 
 /** Why a frame failed: no `ready` in time, the app said `failed`, or no frame
  *  could be minted for it (disabled, not approved, gone). */
@@ -58,7 +90,12 @@ export interface PreviewFrame {
   left: number
   top: number
   width: number
+  /** The height the app asked for. Next to its link the card is drawn shorter
+   *  when the room there is smaller (`place`); this stays, so the card is that
+   *  tall again once it has the room. */
   height: number
+  /** Px Crew draws of its own under the card (`setBelow`), kept free there. */
+  below: number
   anchor: AnchorRect | null
   frameId?: string
   /** Overlay mode (`regions`): the frame covers the viewport, clipped to `regions`. */
@@ -66,8 +103,21 @@ export interface PreviewFrame {
   regions: AnchorRect[]
   /** The latest show's number; a card message for an older one is dropped. */
   invocation: number
+  /** Where each recent show sat, by invocation (the latest only, in card mode). */
+  scopes: Map<number, ShowScope>
   /** Burst allowance left, and when it was last refilled. */
   rate: RateState
+  /** Which side of its link the card was put on by the latest `place`; null when
+   *  docked or dropped where the user dragged it. */
+  placement: Placement | null
+  /** The side the latest show's card was last told (in `show`, then `placement`). */
+  toldPlacement: Placement | null
+  /** The latest show was the host's own click or tap on the link: that show may
+   *  open its app's tab once, until `CLICK_GRANT_MS` after `at` (`performance.now()`). */
+  clickGrant: { invocation: number; at: number } | null
+  /** A click or tap show is waiting for the frame to be ready: until when, at most
+   *  (`performance.now()`), so a popover holding its close knows an open may come. */
+  clickPendingUntil: number
 }
 
 export interface FrameHostOptions {
@@ -83,6 +133,46 @@ export interface FrameHostOptions {
   onEscape(): void
   /** The set of live frames changed (the link bridge listens to them). */
   onFramesChanged(frames: HTMLIFrameElement[]): void
+  /** A shown card of an app approved for `sessionKey` asked to open its app's own
+   *  `target` (a side-panel tab or its session control) in the chat `scope` is in:
+   *  true when the chat took it, else why not. */
+  onOpen?(appName: string, target: AppOpenTarget, payload: unknown, scope: ShowScope): true | OpenRefusal
+  /** A shown card of an app approved for `sessionKey` asked to jump to `target` in the chat `scope` is in. */
+  onJump?(appName: string, target: MessageRef, scope: ShowScope): void
+  /** A pinned card of an app approved for `sessionKey` asked to step to its
+   *  provider's label `text` in message `target` of the chat `slot` is on screen
+   *  in (`linkPreviewStep.ts`): bring it into view, call `land` with where it is
+   *  (again while the scroll settles), and `done` once. Returns its cancel. */
+  onStep?(key: string, ask: StepRequest, hooks: StepLanding): () => void
+  /** The provider's card-mode hover card closed itself (`card.close`). */
+  onClosed?(key: string): void
+  /** A card's answering-mode message (`answering/answeringMode.ts`). `gate` is,
+   *  for an `enter`, the chat the pinned card may enter the mode in (or why not:
+   *  the same rules as a step, a click or key in the card included); null for
+   *  the other ops, which act only on the mode `frame` itself started. `reply`
+   *  answers a numbered message. Nothing here sends: the person's press does. */
+  onAnswering?(frame: PreviewFrame, msg: AnsweringMessage, gate: (ShowScope & { slot: string }) | StepRefusal | null, reply: (result: true | AnsweringRefusal) => void): void
+  /** A pinned card stopped standing where it was: closed, unpinned, turned into
+   *  an overlay or gone. The answering mode it started ends. */
+  onCardGone?(frame: PreviewFrame): void
+  /** Whether `frame`'s step or jump may count as the person's press though focus
+   *  is not in the card: its own answering mode is on and Crew just relayed their
+   *  key or click to it (`AnsweringMode.takePress`). Asking uses that press up. */
+  relayedPress?(frame: PreviewFrame): boolean
+}
+
+/** What a card's `step` names, in the chat its show sat in. */
+export interface StepRequest {
+  slot: string
+  target: MessageRef
+  text: string
+  line?: string
+}
+
+/** How the host side of a step reports back to the frame host. */
+export interface StepLanding {
+  land(rect: AnchorRect, link: PreviewLink): void
+  done(result: true | StepRefusal): void
 }
 
 export function mintFrame(appName: string, frameId?: string, providerId = ''): Promise<Minted> {
@@ -93,11 +183,6 @@ export function mintFrame(appName: string, frameId?: string, providerId = ''): P
 const providerIdOf = (frame: { key: string; appName: string }): string => frame.key.slice(frame.appName.length + 1)
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, Math.max(lo, hi)))
-/** A card `h` tall goes below its anchor when it fits, otherwise above it. */
-const topBeside = (a: AnchorRect, h: number, vh: number) => {
-  const below = a.top + a.height + GAP
-  return below + h <= vh - MARGIN ? below : a.top - GAP - h
-}
 
 export class FrameHost {
   private readonly opts: FrameHostOptions
@@ -112,6 +197,13 @@ export class FrameHost {
   /** Bumped by every leave and dismissal, so a show still waiting for a loading
    *  frame is dropped instead of opening a card the user already left. */
   private readonly showTokens = new Map<PreviewFrame, number>()
+  /** A card's step still settling, by frame: ending it answers it `replaced`. */
+  private readonly steps = new Map<PreviewFrame, () => void>()
+  /** Cards pinned during their click's or tap's show, or back in the hover from
+   *  such a pin, while that click is still the latest of their provider (no
+   *  `leave` or dismissal since): true once the card asked for the answering
+   *  mode while pinned, so the pin was the mode's. */
+  private readonly clickPins = new Map<PreviewFrame, boolean>()
 
   constructor(opts: FrameHostOptions, root: HTMLElement = document.body) {
     this.opts = opts
@@ -149,45 +241,82 @@ export class FrameHost {
   }
 
   /** Where a card of the default size would sit next to `anchor`: the same rule
-   *  `place` uses, so a host-drawn card lands where the app's card would. */
+   *  `place` uses, so a host-drawn card lands where the app's card would. A
+   *  host-drawn card has one height, so it is never drawn shorter. */
   static cardSpot(anchor: AnchorRect, height: number): { left: number; top: number; width: number } {
     const vw = window.innerWidth
     const vh = window.innerHeight
     const w = clamp(DEFAULT_SIZE.width, MIN_SIZE.width, Math.min(MAX_SIZE.width, vw - 2 * MARGIN))
-    const top = topBeside(anchor, height, vh)
+    const { top } = beside(anchor, height, height)
     return { left: clamp(anchor.left, MARGIN, vw - w - MARGIN), top: clamp(top, MARGIN, vh - height - MARGIN), width: w }
   }
 
   /** Show `link` in the provider's hover frame, next to `anchor`. */
   async show(
     frame: PreviewFrame,
-    link: { url?: string; text?: string },
+    link: PreviewLink,
     anchor: AnchorRect,
     modifiers?: Modifiers,
+    extra?: { trigger?: ShowTrigger; scope?: ShowScope },
   ): Promise<boolean> {
     const token = this.cancelShow(frame)
-    const ok = await frame.ready
-    if (!ok || !frame.el.isConnected || this.showTokens.get(frame) !== token) return false
+    const asked = extra?.trigger === 'click' || extra?.trigger === 'tap'
+    if (asked) frame.clickPendingUntil = performance.now() + READY_TIMEOUT_MS
+    // A hover's show ends a click's note: the card is no longer that click's.
+    // A pinned card's show is its step, which keeps it.
+    else if (!frame.pinned) this.clickPins.delete(frame)
+    // Set before the wait, so a move of the label meanwhile (`moveAnchor`) is
+    // where the card is placed and what the show says.
     frame.anchor = anchor
+    const ok = await frame.ready
+    if (this.showTokens.get(frame) === token) frame.clickPendingUntil = 0
+    if (!ok || !frame.el.isConnected || this.showTokens.get(frame) !== token) return false
+    frame.toldPlacement = null
     if (!frame.overlay) {
       frame.moved = false
       frame.dock = null
       this.place(frame)
     }
     frame.invocation += 1
-    this.post(frame, { type: 'show', invocation: frame.invocation, ...link, rect: anchor, theme: this.opts.theme(), ...(modifiers ? { modifiers } : {}) })
+    // Only the host's own click or tap handler names these triggers; nothing a
+    // frame sends can set one.
+    frame.clickGrant = asked ? { invocation: frame.invocation, at: performance.now() } : null
+    if (extra?.scope) {
+      frame.scopes.set(frame.invocation, extra.scope)
+      for (const k of frame.scopes.keys()) {
+        if (frame.scopes.size <= MAX_SCOPES) break
+        frame.scopes.delete(k)
+      }
+    }
+    const trigger = extra?.trigger ? { trigger: extra.trigger } : {}
+    frame.toldPlacement = frame.overlay ? null : frame.placement
+    const placement = frame.toldPlacement ? { placement: frame.toldPlacement } : {}
+    this.post(frame, { type: 'show', invocation: frame.invocation, ...link, rect: frame.anchor ?? anchor, theme: this.opts.theme(), ...(modifiers ? { modifiers } : {}), ...trigger, ...placement })
     return true
   }
 
+  /** The label of the provider's latest show moved before its card opened (a
+   *  click kept through a scroll that moves it, `LinkPreviewLayer`): the card
+   *  opens beside where the label is now, a show still waiting for its frame
+   *  included. A card on screen, or an overlay, is left where it is. */
+  moveAnchor(key: string, anchor: AnchorRect): void {
+    const frame = this.hover.get(key)
+    if (frame && !frame.visible && !frame.overlay) frame.anchor = anchor
+  }
+
   leave(key: string): void {
+    // The pointer went on: a card pinned during this provider's click is no longer that click's.
+    for (const f of this.clickPins.keys()) if (f.key === key) this.clickPins.delete(f)
     const frame = this.hover.get(key)
     if (!frame) return
     this.cancelShow(frame)
     if (frame.state === 'ready') this.post(frame, { type: 'leave' })
   }
 
-  /** Invalidate a pending show; returns the new token. */
+  /** Invalidate a pending show, and the click grant of the shown one; returns the new token. */
   private cancelShow(frame: PreviewFrame): number {
+    frame.clickGrant = null
+    frame.clickPendingUntil = 0
     const next = (this.showTokens.get(frame) ?? 0) + 1
     this.showTokens.set(frame, next)
     return next
@@ -195,6 +324,7 @@ export class FrameHost {
 
   /** Scroll, Escape, blur, another provider: every card that is not pinned goes. */
   hideUnpinned(reason: string, except?: string): void {
+    for (const f of this.clickPins.keys()) if (f.key !== except) this.clickPins.delete(f)
     for (const [key, frame] of this.hover) {
       if (key === except) continue
       this.cancelShow(frame)
@@ -216,6 +346,24 @@ export class FrameHost {
     }
   }
 
+  /** The provider still has a hover frame, loading or shown: it was not pinned away or destroyed. */
+  hasHoverFrame(key: string): boolean {
+    return this.hover.has(key)
+  }
+
+  /** The provider's hover frame is an overlay drawing nothing. `regions` names no
+   *  show, so this may answer an earlier one: it says nothing is drawn, not that the
+   *  latest show ended. */
+  drawsNoRegions(key: string): boolean {
+    const frame = this.hover.get(key)
+    return Boolean(frame?.overlay && !frame.regions.length)
+  }
+
+  /** The provider's hover frame is an overlay: it draws its own windows. */
+  isOverlay(key: string): boolean {
+    return Boolean(this.hover.get(key)?.overlay)
+  }
+
   /** The provider's card-mode hover card is on screen. */
   isShown(key: string): boolean {
     const frame = this.hover.get(key)
@@ -223,7 +371,8 @@ export class FrameHost {
   }
 
   /** A once-pinned card the app unpinned is still on screen: it belongs to an
-   *  earlier hover, not the latest one. */
+   *  earlier hover, not the latest one (the latest click's card pinned for the
+   *  answering mode goes back to the hover instead, `pin`). */
   hasUnpinnedDetached(): boolean {
     return this.detached.some((f) => !f.pinned)
   }
@@ -275,7 +424,8 @@ export class FrameHost {
     const frame: PreviewFrame = {
       key, appName, el, state: 'loading', ready, visible: false, pinned: false, moved: false, dock: null,
       left: 0, top: 0, width: DEFAULT_SIZE.width, height: DEFAULT_SIZE.height, anchor: null,
-      overlay: false, regions: [], invocation: 0, rate: freshRate(),
+      overlay: false, regions: [], invocation: 0, scopes: new Map(), rate: freshRate(),
+      below: 0, placement: null, toldPlacement: null, clickGrant: null, clickPendingUntil: 0,
     }
     const fail = (why: string, cause: FailureCause) => {
       if (frame.state !== 'loading') return
@@ -341,6 +491,9 @@ export class FrameHost {
     this.settlers.get(frame)?.cancel()
     this.settlers.delete(frame)
     this.showTokens.delete(frame)
+    this.steps.get(frame)?.()
+    this.clickPins.delete(frame)
+    this.opts.onCardGone?.(frame)
     if (this.hover.get(frame.key) === frame) this.hover.delete(frame.key)
     const at = this.detached.indexOf(frame)
     if (at >= 0) this.detached.splice(at, 1)
@@ -356,6 +509,15 @@ export class FrameHost {
     this.opts.onFramesChanged(this.frames().map((f) => f.el))
   }
 
+  /** Crew draws `px` of its own under this card (the answering bar): the card
+   *  is placed so that fits under it too, above the message box. 0 takes it back. */
+  setBelow(frame: PreviewFrame, px: number): void {
+    const below = Math.max(0, Math.round(px))
+    if (frame.below === below) return
+    frame.below = below
+    if (frame.visible && !frame.overlay && frame.el.isConnected) this.place(frame)
+  }
+
   private setVisible(frame: PreviewFrame, visible: boolean): void {
     frame.visible = visible
     frame.el.style.visibility = visible ? 'visible' : 'hidden'
@@ -367,13 +529,21 @@ export class FrameHost {
     const vh = window.innerHeight
     frame.width = clamp(frame.width, MIN_SIZE.width, Math.min(MAX_SIZE.width, vw - 2 * MARGIN))
     frame.height = clamp(frame.height, MIN_SIZE.height, Math.min(MAX_SIZE.height, vh - 2 * MARGIN))
-    const { width: w, height: h } = frame
+    const w = frame.width
+    // A card the person dragged or docked keeps its wanted height: the window bounds it.
+    let h = frame.height
     if (frame.dock) {
       frame.left = frame.dock === 'left' ? MARGIN : vw - w - MARGIN
+      frame.placement = null
     } else if (!frame.moved && frame.anchor) {
       const a = frame.anchor
+      const at = beside(a, h, MIN_SIZE.height, frame.below)
       frame.left = a.left
-      frame.top = topBeside(a, h, vh)
+      frame.top = at.top
+      frame.placement = at.side
+      h = at.height
+    } else if (frame.moved) {
+      frame.placement = null
     }
     frame.left = clamp(frame.left, MARGIN, vw - w - MARGIN)
     frame.top = clamp(frame.top, MARGIN, vh - h - MARGIN)
@@ -383,6 +553,12 @@ export class FrameHost {
       width: `${Math.round(w)}px`,
       height: `${Math.round(h)}px`,
     })
+    // The show named a side from the card's size before it had drawn; its own
+    // `resize` (or the window's) may move it to the other one.
+    if (frame.toldPlacement && frame.placement && frame.placement !== frame.toldPlacement && frame.state === 'ready') {
+      frame.toldPlacement = frame.placement
+      this.post(frame, { type: 'placement', invocation: frame.invocation, placement: frame.placement })
+    }
   }
 
   /** Overlay mode: the whole viewport, clipped to the regions the provider draws in.
@@ -425,9 +601,129 @@ export class FrameHost {
     if (isRelayMessage(e.data)) return
     // Bounded: an oversized message, or one past the burst allowance, is dropped unread.
     if (!takeMessage(frame.rate)) return
-    if (messageBytes(e.data) > MAX_MESSAGE_BYTES) return
+    // A handed answering message may carry up to 32,000 characters of text.
+    const answering = !!e.data && typeof e.data === 'object' && (e.data as { type?: unknown }).type === 'answering'
+    if (messageBytes(e.data) > (answering ? MAX_ANSWERING_MESSAGE_BYTES : MAX_MESSAGE_BYTES)) return
     const msg = readFrameMessage(e.data)
     if (msg) this.handle(frame, msg)
+  }
+
+  /** The scope of the show `invocation` answers, while its card is on screen and
+   *  right after the person's own click or key in it (`hasGesture`: so a card can
+   *  never open a tab or move the chat on its own), or, for `granted`, right after
+   *  the click on its link that showed it (`takeClickGrant`): in card mode the
+   *  latest show of a visible frame only; in overlay mode any of the recent shows,
+   *  since the provider's own windows outlive their hover. */
+  private scopeOf(frame: PreviewFrame, invocation: number, granted = false): ShowScope | undefined {
+    if (!frame.visible || !(granted || hasGesture(frame.el))) return undefined
+    if (!frame.overlay && invocation !== frame.invocation) return undefined
+    return frame.scopes.get(invocation)
+  }
+
+  /** `scopeOf` for an open, approved for `sessionKey`, or why not, so the card
+   *  can be told. */
+  private openScope(frame: PreviewFrame, invocation: number, granted: boolean): ShowScope | OpenRefusal {
+    if (!frame.visible) return 'not_shown'
+    if (!(granted || hasGesture(frame.el))) return 'no_click'
+    const scope = this.scopeOf(frame, invocation, granted)
+    if (!scope) return 'not_shown'
+    return scope.messages ? scope : 'not_approved'
+  }
+
+  /** The end (`performance.now()`) of the window a click or tap show may still open
+   *  something in: a show waiting for its frame (then the grant's bound after it),
+   *  or a live, unspent grant. 0 when there is none. */
+  clickOpenEnd(): number {
+    let end = 0
+    for (const frame of this.hover.values()) {
+      if (frame.clickPendingUntil) end = Math.max(end, frame.clickPendingUntil + CLICK_GRANT_MS)
+      const g = frame.clickGrant
+      if (g && g.invocation === frame.invocation) end = Math.max(end, g.at + CLICK_GRANT_MS)
+    }
+    return end
+  }
+
+  /** Spend the frame's click grant: true when it was made for `invocation`, the
+   *  latest show, no more than `CLICK_GRANT_MS` ago. The first open of that show
+   *  (`openPanelTab` or `openSessionControl`) spends it whatever it asks, so one
+   *  click opens at most one target; a late one from an earlier show leaves it alone. */
+  private takeClickGrant(frame: PreviewFrame, invocation: number): boolean {
+    const grant = frame.clickGrant
+    if (!grant || grant.invocation !== invocation) return false
+    frame.clickGrant = null
+    if (invocation !== frame.invocation) return false
+    const age = performance.now() - grant.at
+    return age >= 0 && age <= CLICK_GRANT_MS
+  }
+
+  /** Why the card `frame` may not step for `invocation`, or the scope it steps in.
+   *  `pressed`: a press Crew relayed to the card stands in for a click in it
+   *  (`relayedPress`); a step passes it, an answering `enter` never does. */
+  private stepScope(frame: PreviewFrame, invocation: number, pressed = false): (ShowScope & { slot: string }) | StepRefusal {
+    if (!frame.visible || frame.overlay || invocation !== frame.invocation) return 'not_shown'
+    if (!frame.pinned) return 'not_pinned'
+    if (!(pressed || hasGesture(frame.el))) return 'no_click'
+    const scope = frame.scopes.get(invocation)
+    if (!scope) return 'not_shown'
+    if (!scope.messages) return 'not_approved'
+    return scope.slot ? { ...scope, slot: scope.slot } : 'not_on_screen'
+  }
+
+  /** The person's press Crew relayed to `frame` while its answering mode is on,
+   *  used up by this ask (a step or a jump, nothing else): false outside the mode. */
+  private relayedPress(frame: PreviewFrame): boolean {
+    return this.opts.relayedPress?.(frame) === true
+  }
+
+  /** A pinned card's `step`: the host brings the label into view, and the card is
+   *  shown again beside it (`trigger: 'step'`, a fresh scope for that message),
+   *  then kept beside it while the scroll settles. One step per card at a time. */
+  private step(frame: PreviewFrame, msg: Extract<FromFrame, { type: 'step' }>): void {
+    const reply = (result: true | StepRefusal) => {
+      if (msg.request === undefined || !frame.el.isConnected) return
+      this.post(frame, result === true
+        ? { type: 'stepped', request: msg.request, ok: true }
+        : { type: 'stepped', request: msg.request, ok: false, reason: result })
+    }
+    const scope = this.stepScope(frame, msg.invocation, this.relayedPress(frame))
+    const onStep = this.opts.onStep
+    if (typeof scope === 'string' || !onStep) { reply(typeof scope === 'string' ? scope : 'not_on_screen'); return }
+    this.steps.get(frame)?.()
+    let answered = false
+    let showing: Promise<boolean> | null = null
+    let cancel: () => void = () => {}
+    const answer = (result: true | StepRefusal) => {
+      if (answered) return
+      answered = true
+      reply(result)
+    }
+    const end = () => {
+      if (this.steps.get(frame) === end) this.steps.delete(frame)
+      cancel()
+      answer('replaced')
+    }
+    this.steps.set(frame, end)
+    cancel = onStep(frame.key, { slot: scope.slot, target: msg.target, text: msg.text, ...(msg.line ? { line: msg.line } : {}) }, {
+      land: (rect, link) => {
+        if (this.steps.get(frame) !== end || !frame.pinned) return
+        if (!showing) {
+          showing = this.show(frame, link, rect, undefined, { trigger: 'step', scope: { slot: scope.slot, origin: msg.target, messages: true } })
+          return
+        }
+        frame.anchor = rect
+        if (!frame.moved && !frame.dock) this.place(frame)
+      },
+      done: (result) => {
+        if (this.steps.get(frame) !== end) return
+        if (result !== true) {
+          this.steps.delete(frame)
+          answer(result)
+          return
+        }
+        // Answered after the card's new `show`, so the app hears where it is first.
+        void (showing ?? Promise.resolve(false)).then((ok) => answer(ok ? true : 'replaced'))
+      },
+    })
   }
 
   /** Act on one message from `frame`. Public for tests. */
@@ -440,7 +736,62 @@ export class FrameHost {
       case 'escape': this.opts.onEscape(); return
     }
     if (frame.state !== 'ready') return
+    if (msg.type === 'openPanelTab' || msg.type === 'openSessionControl') {
+      // One request shape for both targets. Both need the owner's `sessionKey`
+      // approval: a tab or control is told its chat, so opening one from a card
+      // says which chat the card's text was in. Either may be the click on the
+      // link the card was shown for, and that click opens ONE of them: the
+      // first open of the show spends the grant, whatever it names.
+      const target: AppOpenTarget = msg.type === 'openPanelTab'
+        ? { kind: 'panelTab', id: msg.tab }
+        : { kind: 'sessionControl', id: msg.control }
+      // A control's payload is capped like a status target's arg. Refused before
+      // the grant is taken, so an oversized ask leaves the click its open (the
+      // bootstrap refuses it before sending; this is for a frame that does not).
+      const tooLarge = target.kind === 'sessionControl' && jsonBytes(msg.payload) > MAX_OPEN_PAYLOAD_BYTES
+      const granted = !tooLarge && this.takeClickGrant(frame, msg.invocation)
+      const scope = tooLarge ? 'too_large' as const : this.openScope(frame, msg.invocation, granted)
+      const result = typeof scope === 'string' ? scope
+        : scope.slot ? this.opts.onOpen?.(frame.appName, target, msg.payload, scope) ?? 'not_on_screen'
+          : 'not_on_screen'
+      if (msg.request !== undefined) {
+        this.post(frame, result === true
+          ? { type: 'opened', request: msg.request, ok: true }
+          : { type: 'opened', request: msg.request, ok: false, reason: result })
+      }
+      return
+    }
+    if (msg.type === 'jump') {
+      // A `jump` always needs a click in the card, or, while the card's answering
+      // mode is on, the press Crew just relayed to it.
+      const scope = this.scopeOf(frame, msg.invocation, this.relayedPress(frame))
+      if (!scope?.slot || !scope.messages) return
+      this.opts.onJump?.(frame.appName, msg.target, scope)
+      return
+    }
+    if (msg.type === 'step') {
+      this.step(frame, msg)
+      return
+    }
+    if (msg.type === 'answering') {
+      const reply = (result: true | AnsweringRefusal) => {
+        if (!('request' in msg) || msg.request === undefined || !frame.el.isConnected) return
+        this.post(frame, result === true
+          ? { type: 'answered', request: msg.request, ok: true }
+          : { type: 'answered', request: msg.request, ok: false, reason: result })
+      }
+      // A clicked card asking for the mode while pinned: the pin was the mode's (`pin`).
+      if (msg.op === 'enter' && frame.pinned && this.clickPins.has(frame)) this.clickPins.set(frame, true)
+      const gate = msg.op === 'enter' ? this.stepScope(frame, msg.invocation) : null
+      if (this.opts.onAnswering) this.opts.onAnswering(frame, msg, gate, reply)
+      else reply('not_on_screen')
+      return
+    }
     if (msg.type === 'regions') {
+      // A card turning itself into an overlay keeps no earlier show's scope: only
+      // shows made while it is an overlay can ask.
+      if (!frame.overlay) frame.scopes.clear()
+      this.opts.onCardGone?.(frame)
       frame.overlay = true
       frame.regions = msg.rects
       this.layoutOverlay(frame)
@@ -457,16 +808,28 @@ export class FrameHost {
         return
       case 'close':
         if (this.detached.includes(frame)) this.destroy(frame)
-        else this.setVisible(frame, false)
+        else {
+          this.setVisible(frame, false)
+          this.opts.onCardGone?.(frame)
+          this.opts.onClosed?.(frame.key)
+        }
         return
       case 'resize':
         frame.width = msg.width
         frame.height = msg.height
         this.place(frame)
         return
-      case 'pin':
+      case 'pin': {
+        const hovering = this.hover.get(frame.key) === frame
+        // A pinned card leaves the hover, out of reach of `leave` and dismissal:
+        // it keeps no click grant. One pinned during its click's or tap's show
+        // (the grant still names that show) is noted in `clickPins`.
+        if (msg.pinned) {
+          if (hovering && frame.clickGrant?.invocation === frame.invocation) this.clickPins.set(frame, false)
+          frame.clickGrant = null
+        } else if (frame.pinned) this.opts.onCardGone?.(frame)
         frame.pinned = msg.pinned
-        if (msg.pinned && this.hover.get(frame.key) === frame) {
+        if (msg.pinned && hovering) {
           this.hover.delete(frame.key)
           this.detached.push(frame)
           while (this.detached.filter((f) => f.pinned).length > MAX_PINNED) {
@@ -475,8 +838,25 @@ export class FrameHost {
             this.destroy(oldest, 'other')
           }
           this.changed()
+        } else if (!msg.pinned) {
+          const forMode = this.clickPins.get(frame)
+          this.clickPins.delete(frame)
+          // The app pinned the card of the click just made to ask for the
+          // answering mode, and unpins it now the mode was refused or ended: it is
+          // that click's card again, not one of an earlier hover, unless a newer
+          // hover or click of its provider holds the slot. A card the person
+          // pinned and unpinned asked for no mode and stays detached. Back, it is
+          // noted again, so a second mode ask on it counts as the first did.
+          const at = this.detached.indexOf(frame)
+          if (forMode && at >= 0 && !this.hover.has(frame.key)) {
+            this.detached.splice(at, 1)
+            this.hover.set(frame.key, frame)
+            this.clickPins.set(frame, false)
+            this.changed()
+          }
         }
         return
+      }
       case 'drag':
         frame.moved = true
         frame.dock = null

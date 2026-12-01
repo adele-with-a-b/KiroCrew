@@ -31,7 +31,7 @@ export interface JumpMarkTarget { ts: string; mid: string | null }
 export function useJumpMark(
   setHighlightTs: Dispatch<SetStateAction<string | null>>,
   setLandedTs: Dispatch<SetStateAction<string | null>>,
-): { markJump: MarkJump; markStep: MarkStep; jumpSeq: number; jumpTarget: JumpMarkTarget | null } {
+): { markJump: MarkJump; markStep: MarkStep; clearJump: () => void; jumpSeq: number; jumpTarget: JumpMarkTarget | null } {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Counts every mark, so a repeat jump to the row already marked (a second click
   // on the same pin) still reruns the effects keyed on the target.
@@ -62,5 +62,14 @@ export function useJumpMark(
       setHighlightTs(null)
     }, STEP_HIGHLIGHT_MS)
   }, [setHighlightTs, setLandedTs])
-  return { markJump, markStep, jumpSeq, jumpTarget }
+  // A jump its caller took back (a card's step whose label was not there): no
+  // highlight and no target are left behind.
+  const clearJump = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = null
+    setJumpTarget(null)
+    setLandedTs(null)
+    setHighlightTs(null)
+  }, [setHighlightTs, setLandedTs])
+  return { markJump, markStep, clearJump, jumpSeq, jumpTarget }
 }

@@ -268,6 +268,7 @@ from kiro_crew.crew_log.emit_tree import (  # noqa: F401
     _record_session_tree_decision,
     _record_session_tree_edge,
     _record_session_tree_spawn,
+    _refused_for_another_slot,
     _tree_settle_hooks,
     _TreeSettle,
     awaiting_commit,

@@ -66,6 +66,7 @@ from kiro_crew.dashboard.slot_buffers import (
     sanitize_restored_deferred_notes,
 )
 from kiro_crew.dashboard.slot_queue_repository import (
+    durable_queue_entries,
     queue_persist_signature,
     sanitize_restored_queue,
 )
@@ -831,6 +832,14 @@ def _read_session_notice_marks(r: _Read) -> None:
         r.slot._session_notice_marks = kept[-SESSION_NOTICE_MARKS:]
 
 
+def _read_needs_you_set_aside(r: _Read) -> None:
+    from kiro_crew.dashboard.needs_you_aside import ROW_ID_MAX
+
+    row_id = r.meta.get("needs_you_set_aside")
+    if isinstance(row_id, str) and 0 < len(row_id) <= ROW_ID_MAX:
+        r.slot._needs_you_set_aside = row_id
+
+
 def _read_deferred_notes(r: _Read) -> None:
     # Sanitized and bounded by the DURABLE CEILING; entries whose delivered row
     # is already committed are dropped by ``settle``, against the loaded rows.
@@ -844,6 +853,12 @@ def _read_queued_prompts(r: _Read) -> None:
     # Handed back as queue cards: the user's own words, admitted while a turn
     # was running and never dispatched. Nothing drains an idle slot on boot, so
     # they wait for the user to send, edit or delete them.
+    # Imported here: the facade does not import it, and an owner adds nothing to
+    # the facade's import closure.
+    from kiro_crew.dashboard.chat_delivery_owner_steer import (
+        durable_queue as owner_steer_durable_queue,
+    )
+
     slot = r.slot
     queue = sanitize_restored_queue(r.meta.get("queued_prompts"))
     if queue:
@@ -853,8 +868,11 @@ def _read_queued_prompts(r: _Read) -> None:
         name = slot.key if isinstance(r.purpose, Resume) else r.purpose.name
         logger.info("Restored %d queued prompt(s) for slot %s", len(queue), name)
     # Stamped whatever was restored, so the first flush re-persists only a queue
-    # that actually changed.
-    slot._queue_persisted_sig = queue_persist_signature(slot.durable_queue_entries())
+    # that actually changed. A restored card's parked-work link is such a change:
+    # the stamp is the line as read, and the writer does not emit the link.
+    slot._queue_persisted_sig = queue_persist_signature(
+        durable_queue_entries(owner_steer_durable_queue(slot), restored_links=True)
+    )
 
 
 def _read_memory_mode(r: _Read) -> None:
@@ -1472,6 +1490,16 @@ FIELDS: tuple[Field, ...] = (
         merge=_truthy(lambda s: s._session_notice_marks),
         read=_read_session_notice_marks,
     ),
+    # The reply ask the owner set aside with "Not now" (``dashboard.needs_you_aside``).
+    # Slot-owned: "Bring back" writes no key, and the merge writes "" to clear it.
+    Field(
+        "needs_you_set_aside",
+        _ALL,
+        attr="_needs_you_set_aside",
+        line=_truthy(lambda s: s._needs_you_set_aside),
+        merge=_or_cleared(lambda s: s._needs_you_set_aside, ""),
+        read=_read_needs_you_set_aside,
+    ),
     Field(
         "last_user_at",
         frozenset(),
@@ -1662,6 +1690,7 @@ LINE_ORDER: tuple[str, ...] = (
     "telemetry_notice_shown",
     "project_hook_files_notice_shown",
     "session_notice_marks",
+    "needs_you_set_aside",
     "last_user_at",
     "deferred_notes",
     "queued_prompts",
@@ -1728,6 +1757,7 @@ MERGE_ORDER: tuple[str, ...] = (
     "telemetry_notice_shown",
     "project_hook_files_notice_shown",
     "session_notice_marks",
+    "needs_you_set_aside",
     "channel_folder_filed",
     "closed",
     "closed_at",

@@ -260,6 +260,9 @@ _EDITABLE_CONFIG: dict[str, dict] = {
     # Settings > Developer > Feature Previews > Session control. Read on every
     # session-control call, so no restart.
     "agent.session_control": {"type": "bool"},
+    # Moves every claude session that carries Crew's tools to the asking mode.
+    # Read when each session starts, so no restart; see ``acp/claude_guards.py``.
+    "agent.claude_guards": {"type": "bool"},
     "agent.completion_keep": {"type": "enum", "values": ["head", "tail", "both"]},
     "agent.completion_keep_chars": {
         "type": "int",

@@ -400,12 +400,13 @@ new work": edit the instruction to `DRAIN MODE: no backfill, no new
 dispatches; patrol until in-flight items resolve; then final tally +
 autonudge_stop.`
 
-Every direct message to an existing worker uses `session_send` with
-`steer: true`, including mode changes, rulings and nudges. It lands in a busy
-worker's running turn rather than queueing behind it, and starts an idle worker
-like a plain send. The initial seed stays plain because the new session has no
-turn to steer. A steer does not withdraw messages already queued (`queue_depth`
-from `session_read_message`), so name the instruction it supersedes.
+When that mode change invalidates what an in-flight worker is doing right now,
+forward it with `session_send`: to a worker you created or bound, a send with no
+`steer` lands in its running turn at its next step rather than after the turn.
+Pass `steer: false` only for something that must wait for the turn boundary,
+and `steer: true` for a busy session you do not manage. A steer does not withdraw
+messages already queued (`queue_depth` from `session_read_message`), so name the
+instruction it supersedes.
 
 ## Merge, cleanup, reconcile
 

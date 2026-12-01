@@ -6,7 +6,7 @@ import { readRelay } from './sessionRelay'
 import { pasteBlocksOf, unseededUserText } from './userMessageText'
 import SenderAvatar from './SenderAvatar'
 import { motion } from 'framer-motion'
-import { Pencil, Send, Copy, Check, Link2, MessageSquare, Target, Pin, PinOff, X, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronRight, type LucideIcon } from 'lucide-react'
+import { Pencil, Send, Copy, Check, Link2, MessageSquare, Target, Pin, PinOff, X, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronRight, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useDoneFlash } from '../../hooks/useDoneFlash'
 import QuotedMark, { QUOTED_BTN_CLS } from './QuotedMark'
 import { copyToClipboard } from '../../utils/clipboard'
@@ -36,6 +36,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { readSteerRecord } from './decisionRecord'
 import { useRowDisclosure } from './rowDisclosure'
 import { revealComposer } from './composerFocus'
+import { answersFoldLine, readAnswersFold } from '../../linkPreview/answering/answersFold'
 import type { SteerRetractAction, SteerRetractRefusalNotice } from '../../hooks/useSteerRetract'
 import { useChatSetting } from '../../hooks/useChatSetting'
 // Steer bubbles play a one-shot entrance (slide-in + ring pulse) when they land.
@@ -102,6 +103,10 @@ interface UserMessageProps {
   /** Returns `false` when the host could not take the edit right now: the
    *  editor then stays open with the text, so nothing typed is lost. */
   onEditResend?: (index: number, ts: string, newContent: string) => void | boolean
+  /** Called when the row unmounts with its editor open on text the person
+   *  changed (not empty, not the text it opened with), with that text: a host
+   *  that can close under an open editor keeps the words somewhere. */
+  onEditUnmount?: (text: string) => void
   /** Opt-in: a double-click on the read-only bubble opens the editor. Off by
    *  default because the gesture replaces native double-click word selection
    *  on the bubble. The pencil button is the edit path for everyone. Wired
@@ -191,7 +196,7 @@ interface UserMessageProps {
   steerActionRequestFailed?: boolean
 }
 
-const UserMessage = memo(function UserMessage({ content, meta, timestamp: timestampProp, timestampTitle, renderContent, canEdit, messageIndex, messageTs, onEditResend, doubleClickToEdit = false, slotKey, slotTitle, editSkillPicker, sessions, onSessionOpen, mode, pinned, onTogglePin, onReplyInThread, slotRunning, showQueuedSend, continuesRun, hideSteerBadge, tone = 'default', editRequest, onEditConsumed, onQuoteMessage, onJumpToQuote, onJumpToQuotedText, onSteerAction, steerActionPending, steerActionRefusal, steerActionRequestFailed }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ content, meta, timestamp: timestampProp, timestampTitle, renderContent, canEdit, messageIndex, messageTs, onEditResend, onEditUnmount, doubleClickToEdit = false, slotKey, slotTitle, editSkillPicker, sessions, onSessionOpen, mode, pinned, onTogglePin, onReplyInThread, slotRunning, showQueuedSend, continuesRun, hideSteerBadge, tone = 'default', editRequest, onEditConsumed, onQuoteMessage, onJumpToQuote, onJumpToQuotedText, onSteerAction, steerActionPending, steerActionRefusal, steerActionRequestFailed }: UserMessageProps) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   // Settings -> Chat -> Show Timestamps, read here so every surface that draws
   // this bubble follows it, as AssistantMessage does.
@@ -224,7 +229,11 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // A scripted send's short label (`meta.banner`): the bubble shows it, and the
   // full message the agent received opens behind a disclosure. Copy and Quote
   // still act on the full text.
-  const rowBanner = typeof meta?.banner === 'string' && meta.banner.trim() ? meta.banner : ''
+  // A send from a card's answering mode folds the same way, under Crew's own
+  // "N answers sent" line (`meta.answers`), and is not "sent by script".
+  const answersFold = readAnswersFold(meta)
+  const rowBanner = answersFold ? answersFoldLine(answersFold)
+    : typeof meta?.banner === 'string' && meta.banner.trim() ? meta.banner : ''
   const [bannerExpanded, setBannerExpanded] = useRowDisclosure(
     rowBanner && messageTs ? `user-banner:${messageTs}` : undefined,
     false,
@@ -277,6 +286,7 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
     && steerState !== 'written'
     && steerState !== 'requeued'
     && steerState !== 'superseded'
+    && steerState !== 'unconfirmed'
     && !(steerOptimistic && !steerState)
   // The two honest intermediate states get their own MUTED treatment (#8069),
   // so a steer never looks identical to an ordinary send while unconfirmed.
@@ -296,6 +306,10 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // row, and a surface that still draws it shows what main showed.
   const requeuedSteer = !hideSteerBadge && steerMeta
     && (steerState === 'requeued' || steerState === 'superseded')
+  // Another session's steer that went into the turn, which then ended with an
+  // error before the harness confirmed it: it is not run again, so the row says
+  // it may not have run instead of claiming the redirect landed.
+  const unconfirmedSteer = !hideSteerBadge && steerMeta && steerState === 'unconfirmed'
   // These rows run as their own message, not as a steer into a running turn: a
   // steer the turn ended before confirming (`requeued`, then `superseded` once
   // its new row lands), or a row with no `meta.steer` that carries the receipt
@@ -359,6 +373,24 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // carries it (the steer path drops its bubble on this receipt), so the two
   // pending treatments stay disjoint.
   const pendingSend = !!(meta as { deliveryUnconfirmed?: boolean } | undefined)?.deliveryUnconfirmed
+  // The owner's words went into a turn the owner did not start (`steerWithoutOwnerRights`,
+  // `chat_delivery_owner_steer.py`), so inside it they run without the owner's rights. Not on
+  // a steer the turn ended before reading: that one runs as the owner's own turn, with them.
+  const withoutOwnerRights = !hideSteerBadge && steerMeta
+    && steerState !== 'requeued' && steerState !== 'superseded'
+    && (meta as { steerWithoutOwnerRights?: unknown } | undefined)?.steerWithoutOwnerRights === true
+  // The same message, run again as the owner's own turn after a step in that turn needed
+  // their rights (`ownerSteerAgain` names the row it first ran as).
+  const ownerSteerAgain = !steerMeta && !!(meta as { ownerSteerAgain?: unknown } | undefined)?.ownerSteerAgain
+  const withoutOwnerRightsLine = withoutOwnerRights ? (
+    <div className="inline-flex items-center gap-1 text-[12px] leading-5 text-muted mb-1 pr-1" data-testid="steer-without-owner-rights">
+      <ShieldOff size={12} className="shrink-0" aria-hidden="true" /> {i18nT('pages.chat.userMessage.steer_without_owner_rights')}
+    </div>
+  ) : ownerSteerAgain ? (
+    <div className="inline-flex items-center gap-1 text-[12px] leading-5 text-muted mb-1 pr-1" data-testid="owner-steer-again">
+      <Undo2 size={12} className="shrink-0" aria-hidden="true" /> {i18nT('pages.chat.userMessage.owner_steer_again')}
+    </div>
+  ) : null
 
   useEffect(() => {
     if (editing && taRef.current) {
@@ -384,6 +416,8 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   const seedFrom = useSeedSender(senderKey, slotKey)
   const senderTitle = relay && sessions && onSessionOpen ? sessions.get(relay.senderKey) : undefined
   const unseeded = unseededUserText(content, meta)
+  // The text the editor opened with.
+  const editOpenedWith = useRef('')
   const startEdit = useCallback(() => {
     // Expand any collapsed paste tokens into their original content so the
     // user can actually edit the pasted text. Once edited, the message is
@@ -393,9 +427,17 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
     const pastes = (meta?.pastes as PasteBlock[] | undefined) || []
     const body = carriedQuote ? stripQuoteBlock(content, carriedQuote) : content
     const initial = pastes.length ? expandPasteTokens(body, pastes) : body
+    editOpenedWith.current = initial
     setDraft(initial)
     setEditing(true)
   }, [content, meta, carriedQuote])
+  // An unmount hands back only words the person changed (`onEditUnmount`),
+  // read as of the last render.
+  const leaveEdit = useRef(() => {})
+  leaveEdit.current = () => {
+    if (editing && draft.trim() && draft !== editOpenedWith.current) onEditUnmount?.(draft)
+  }
+  useEffect(() => () => leaveEdit.current(), [])
 
   // ⌘↑ / Ctrl+Up edit request: fire on the rising edge only, so a
   // re-render that re-delivers the same seq (or a memo-compare miss elsewhere)
@@ -825,11 +867,11 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
           ) : null}
         </p>
       )}
-      {rowBanner && <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide opacity-70" data-testid="user-message-banner-from" data-message-search-skip>{i18nT('pages.chat.userMessage.sent_by_script')}</p>}
+      {rowBanner && !answersFold && <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide opacity-70" data-testid="user-message-banner-from" data-message-search-skip>{i18nT('pages.chat.userMessage.sent_by_script')}</p>}
       {carriedQuote && <QuoteCard quote={carriedQuote} variant="sent" onJump={carriedQuote.ts ? onJumpToQuote : undefined} />}
       {rowBanner ? (
         <>
-          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{rowBanner}</p>
+          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{answersFold && <Check className="lucide-inline mr-1" aria-hidden="true" />}{rowBanner}</p>
           <button
             type="button"
             onClick={() => setBannerExpanded(v => !v)}
@@ -890,6 +932,7 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
           <div className="inline-flex items-center gap-1 text-[12px] leading-5 font-semibold text-accent mb-1 pr-1">
             <Target size={12} className="shrink-0" /> {i18nT('pages.chat.userMessage.steered_into_the_running_turn')}
           </div>
+          {withoutOwnerRightsLine}
           {/* WHICH app sent it, or WHO on a Shared Crew: a steered answer is still
               not the owner's typing, and a teammate's steer is their message too. */}
           <MessageByline meta={meta} slotKey={slotKey} continuesRun={continuesRun} />
@@ -1033,6 +1076,12 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
               <Target size={12} className="shrink-0" /> {i18nT('pages.chat.userMessage.turn_ended_before_this_applied_runs_as_its_own_message')}
             </div>
           )}
+          {unconfirmedSteer && (
+            <div className="inline-flex items-center gap-1 text-[12px] leading-5 text-muted mb-1 pr-1" data-testid="steer-unconfirmed">
+              <Target size={12} className="shrink-0" /> {i18nT('pages.chat.userMessage.went_in_turn_failed_may_not_have_run')}
+            </div>
+          )}
+          {withoutOwnerRightsLine}
           {/* A queued send has no badge of its own here, so on this arm the line
               is the only thing that says the handling was decided rather than
               chosen. Drawn in both arms rather than above them: the confirmed-steer

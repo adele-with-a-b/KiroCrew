@@ -58,6 +58,7 @@ def _to_llm_event(e: Any) -> LLMEvent:
         stop_reason=e.stop_reason,
         refusal=e.refusal,
         synthetic_completion=e.synthetic_completion,
+        answer_reported_usage=e.answer_reported_usage,
         request_id=e.request_id,
         options=e.options,
         tool_input=e.tool_input,
@@ -444,16 +445,31 @@ async def stream_unsolicited(
         await record_live_children_after_turn(client)
 
 
-async def compact(self: AcpProvider, context: str = "") -> None:
+class AgentTurnPending(Exception):
+    """``compact(stand_down_for_agent_turn=True)`` sent nothing: a turn the agent
+    started on its own waits unread, and a ``/compact`` written now would be read
+    into it."""
+
+
+async def compact(
+    self: AcpProvider, context: str = "", *, stand_down_for_agent_turn: bool = False
+) -> None:
     """Trigger native /compact with optional context-preserving prompt.
 
     While an earlier compaction status is unresolved, this sends nothing and
-    the next :func:`wait_for_compaction` returns one ``failed`` result.
+    the next :func:`wait_for_compaction` returns one ``failed`` result. With
+    *stand_down_for_agent_turn*, a pending agent-started turn
+    (:func:`agent_turn_pending`) read after the readiness wait, right before the
+    prompt is written, sends nothing and raises :class:`AgentTurnPending`. Only
+    the claude arm of ``_compact_session`` passes it; every other caller sends as
+    before.
     """
     if stale_compaction.refuse_provider_compaction(self):
         self._compact_result = None
         return
     await self._ready_confirmed_session()
+    if stand_down_for_agent_turn and self.agent_turn_pending():
+        raise AgentTurnPending
     self.essential_delivery.invalidate()
     if context:
         # Truncate to avoid overwhelming the compact prompt

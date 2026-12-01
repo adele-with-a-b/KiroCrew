@@ -35,6 +35,9 @@ MAX_AFTER_IDS = remote_work_items_pull.MAX_AFTER_IDS
 
 _FLAGS = ("live", "running", "pending_approval", "trust_active", "found", "more")
 
+#: On a batch row: the board's close-mark count taken before the batch was read.
+CLOSE_MARKS_AT_READ = "close_marks_at_read"
+
 
 @dataclass(frozen=True)
 class CrewBatch:
@@ -187,12 +190,17 @@ async def pull_batches(
             return None
 
     crews = list(by_crew)
+    # Taken before the reads, as the per-slot pull takes it before its list read: a
+    # close marked after this is newer than what a row says (``_apply_pull``).
+    marks = ri._CLOSE_MARKS.get(board, 0)
     batches = await asyncio.gather(*(one(crew, by_crew[crew]) for crew in crews))
     rows: dict[str, dict[str, Any]] = {}
     for crew, batch in zip(crews, batches):
         if batch is None:
             continue
-        rows.update({k: v for k, v in batch.rows.items() if not v["more"]})
+        rows.update(
+            {k: {**v, CLOSE_MARKS_AT_READ: marks} for k, v in batch.rows.items() if not v["more"]}
+        )
     return rows
 
 
@@ -234,6 +242,7 @@ async def ingest_batched(
         limit=work_ledger.MAX_EVENTS_PER_ITEM,
         listed=listed_of(slot, row),
         trust_active=row["trust_active"],
+        marks_at_read=row.get(CLOSE_MARKS_AT_READ),
     )
 
 

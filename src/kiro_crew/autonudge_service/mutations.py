@@ -38,8 +38,10 @@ from kiro_crew.autonudge_service.model import (
     _KEPT_STOP_REASONS,
     _MAX_IDLE_SECS,
     _MIN_IDLE_SECS,
+    ARM_PRECONDITION_REFUSED,
     AUTONUDGE_STOP_REASON,
     CYCLE_CAP_REASON,
+    FAILURE_STANDDOWN_REASONS,
     FINISHED_LOOP_REASONS,
     MANUAL_STOP_REASON,
     RUNTIME_BUDGET_REASON,
@@ -54,6 +56,7 @@ from kiro_crew.autonudge_service.model import (
     _stopped_row_is_replaceable,
     budget_elapsed,
     cap_reached,
+    is_active_default_patrol,
     is_structured_monitor_loop,
     new_goal_token,
     reason_in,
@@ -120,6 +123,11 @@ async def add(
     #: The stale stop file a finished goal left at this slot's default path, to be
     #: removed inside this transaction (``_retire_stale_stop_sentinel``).
     retire_stale_stop_sentinel: Path | None = None,
+    #: A caller's check of this slot's row, taken before an await and re-taken here on
+    #: the live row (``None`` for an empty slot) inside the ``_lock`` hold that writes,
+    #: as ``update`` and ``remove`` take theirs. A refusal raises
+    #: ``MonitorUpdateConflict`` and changes nothing. Only a wake's arm passes one.
+    precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
     # A stale stop file that cannot be removed saves the new loop finished, which is
     # a second write in this transaction, so only that add takes a multi-write lease.
@@ -152,6 +160,7 @@ async def add(
             default_patrol=default_patrol,
             retire_stale_stop_sentinel=retire_stale_stop_sentinel,
             admission=admission,
+            precondition=precondition,
         )
     )
     self._inflight_adds.add(inner)
@@ -273,6 +282,7 @@ async def _add_locked(
     default_patrol: bool = False,
     retire_stale_stop_sentinel: Path | None = None,
     admission: _MutationAdmission | None = None,
+    precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
     async with _maintenance_lock(self._base_dir):
         return await self._add_unserialized(
@@ -295,6 +305,7 @@ async def _add_locked(
             default_patrol=default_patrol,
             retire_stale_stop_sentinel=retire_stale_stop_sentinel,
             admission=admission,
+            precondition=precondition,
         )
 
 
@@ -320,6 +331,7 @@ async def _add_unserialized(
     default_patrol: bool = False,
     retire_stale_stop_sentinel: Path | None = None,
     admission: _MutationAdmission | None = None,
+    precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
     from kiro_crew import autonudge as seams  # read at call time: the facade imports us
 
@@ -348,6 +360,8 @@ async def _add_unserialized(
         # persist=False: the offloaded write below persists the combined
         # removal+add atomically, avoiding a duplicate blocking save here.
         existing = self._find_by_slot(slot_key)
+        if precondition is not None and not precondition(existing):
+            raise MonitorUpdateConflict(ARM_PRECONDITION_REFUSED)
         restore_existing_provider_credentials = False
         detached_timer: Any = None
         # An agent's own create-only arm replaces the gateway's ACTIVE default
@@ -355,12 +369,7 @@ async def _add_unserialized(
         # stopped default patrol keeps the ordinary retained-row rules below, so a
         # person's stop of it is still evidence, and one default never displaces
         # another.
-        displaces_default = bool(
-            existing is not None
-            and existing.default_patrol is True
-            and existing.active
-            and not default_patrol
-        )
+        displaces_default = is_active_default_patrol(existing) and not default_patrol
         if existing:
             # Create-only (``replace_existing=False``) refuses ANY existing record:
             # the dashboard REST creates promise a 409 that never discards a retained
@@ -1032,7 +1041,7 @@ async def _update_unserialized(
                 not active
                 and stopped_reason is None
                 and not loop.active
-                and reason_in(loop.stopped_reason, _KEPT_STOP_REASONS)
+                and reason_in(loop.stopped_reason, _KEPT_STOP_REASONS - FAILURE_STANDDOWN_REASONS)
             ):
                 # The MIRROR of the race above: the bound landed first and a
                 # reasonless pause (the goal popover's, pressed off a stale
@@ -1041,6 +1050,9 @@ async def _update_unserialized(
                 # the loop ended. A FINISHED stop is kept for one more reason:
                 # its reason is what refuses the revival, so "manual" over it
                 # would hand Play back on a loop with nothing to resume.
+                # The two failure stand-downs are left out: a completed turn
+                # restarts a loop stopped for one of them, so the pause falls
+                # through and records "manual", which nothing restarts.
                 logger.info(
                     "AutoNudge: loop %s keeps its %s stop on reasonless inactive update",
                     loop.id,

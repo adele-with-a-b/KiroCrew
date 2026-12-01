@@ -198,9 +198,31 @@ function renderSidebar(
   return { ...utils, store, pushFrame, qc }
 }
 
-/** Row keys in the conductor lane, in render order. */
+/** The "Needs you" list drawn on top of the lane while its filter narrows (../pages/chat-sidebar/needsGroup). */
+const NEEDS_GROUP = '[data-testid="needs-you-group"]'
+
+/** The lane's tree rows (every row outside the "Needs you" list), optionally of one key. */
+function treeRowEls(lane: HTMLElement, key?: string): Element[] {
+  return Array.from(lane.querySelectorAll(key ? `[data-slot-key="${key}"]` : '[data-slot-key]'))
+    .filter(el => !el.closest(NEEDS_GROUP))
+}
+
+/** Row keys in the conductor lane's tree, in render order. While the Needs you
+ *  filter narrows, a waiting chat is drawn in the list on top instead; `needsGroupRows`
+ *  reads that list, which is empty with the filter off. */
 function laneRows(lane: HTMLElement): string[] {
-  return Array.from(lane.querySelectorAll('[data-slot-key]')).map(el => el.getAttribute('data-slot-key') ?? '')
+  return treeRowEls(lane).map(el => el.getAttribute('data-slot-key') ?? '')
+}
+
+/** The row of `key` where the tree draws it. */
+function treeRow(lane: HTMLElement, key: string): Element | null {
+  return treeRowEls(lane, key)[0] ?? null
+}
+
+/** Row keys in the "Needs you" list on top of the lane, oldest wait first. */
+function needsGroupRows(lane: HTMLElement): string[] {
+  const group = lane.querySelector(NEEDS_GROUP)
+  return group ? Array.from(group.querySelectorAll('[data-slot-key]')).map(el => el.getAttribute('data-slot-key') ?? '') : []
 }
 
 /** Every row a fixture in this file cites as a creator. The lane is COLLAPSED by
@@ -439,6 +461,29 @@ describe('chat sidebar — conductor lane', () => {
     expect(part.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle')
     expect(getByTestId('crew-root-attention')).toHaveAttribute('title', '1 session and 1 working')
     expect(screen.queryByTestId('crew-root-counts')).toBeNull()
+  })
+
+  it('counts the crew members on another crew in "running" and says how many run there', async () => {
+    const R = (key: string, group: string, remote_crew?: string) => ({ key, title: key, agent: '', status: group === 'working' ? 'working' : 'idle', group, last_activity: '', ledger_item: '', created_by: 'k-root', remote_crew })
+    mocks.crewWorkersRows = [R('k-w1', 'working'), R('remote:it_1', 'working', 'Second Mac'), R('remote:inst-1:chat-9', 'working', 'Second Mac'), R('remote:inst-1:chat-8', 'waiting', 'Second Mac')]
+    const slots = [{ key: 'k-root', title: 'Crew root', agent: 'kirocrew-conductor', messages: 1, running: false, modified: 4000, crew_mode_root: true }]
+    const { getByTestId } = renderSidebar(slots, [], null, {}, [], slots)
+    await waitFor(() => expect(within(getByTestId('crew-root-attention')).getByTestId('crew-root-count')).toHaveTextContent(/^3 running$/))
+    expect(getByTestId('crew-root-remote')).toHaveTextContent(/^·2 on Second Mac$/)
+    expect(getByTestId('crew-root-remote').className).toContain('text-muted')
+    expect(getByTestId('crew-root-attention')).toHaveAttribute('title', '4 sessions, 3 working (2 on Second Mac), and 1 waiting')
+  })
+
+  it('says nothing about another crew when every running crew member is local', async () => {
+    mocks.crewWorkersRows = [
+      { key: 'k-w1', title: 'W1', agent: '', status: 'working', group: 'working', last_activity: '', ledger_item: '', created_by: 'k-root' },
+      { key: 'remote:it_2', title: 'R', agent: '', status: 'idle', group: 'waiting', last_activity: '', ledger_item: 'it_2', created_by: 'k-root', remote_crew: 'Second Mac' },
+    ]
+    const slots = [{ key: 'k-root', title: 'Crew root', agent: 'kirocrew-conductor', messages: 1, running: false, modified: 4000, crew_mode_root: true }]
+    const { getByTestId, queryByTestId } = renderSidebar(slots, [], null, {}, [], slots)
+    await waitFor(() => expect(getByTestId('crew-root-attention')).toHaveTextContent(/^1 running$/))
+    expect(queryByTestId('crew-root-remote')).toBeNull()
+    expect(getByTestId('crew-root-attention')).toHaveAttribute('title', '2 sessions, 1 working, and 1 waiting')
   })
 
   it('shows only what needs attention on the root row, needs you before running', async () => {
@@ -850,6 +895,10 @@ describe('chat sidebar — conductor lane', () => {
     const { getByTestId } = renderSidebar()
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor'])
     expect(getByTestId('conductor-child-count-k-conductor').textContent).toBe('2')
+    // k-deep waits on an answer behind the shut branch: the conductor's own count
+    // speaks for it, and no group on top draws it a second time.
+    expect(getByTestId('conductor-needs-you-k-conductor').textContent).toBe('1')
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
   })
 
   it('every level is shut by default, not just the root', () => {
@@ -861,6 +910,7 @@ describe('chat sidebar — conductor lane', () => {
     fireEvent.click(getByTestId('conductor-chevron-k-conductor'))
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor', 'k-worker-a', 'k-worker-b'])
     expect(getByTestId('conductor-child-count-k-worker-a').textContent).toBe('1')
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
   })
 
   it('collapsing hides that row\u2019s subtree and nothing else', () => {
@@ -870,6 +920,8 @@ describe('chat sidebar — conductor lane', () => {
     // Only Worker A's branch folds; Worker B is a sibling and stays.
     expect(laneRows(getByTestId('conductor-view-lane')))
       .toEqual(['k-conductor', 'k-worker-a', 'k-worker-b'])
+    // The waiting k-deep is drawn once: by Worker A's count while its branch is shut.
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
   })
 
   it('renders three levels open, with depth on the row', () => {
@@ -877,8 +929,9 @@ describe('chat sidebar — conductor lane', () => {
     const { getByTestId } = renderSidebar()
     const lane = getByTestId('conductor-view-lane')
     expect(laneRows(lane)).toEqual(['k-conductor', 'k-worker-a', 'k-deep', 'k-worker-b'])
+    expect(needsGroupRows(lane)).toEqual([])
     // Depth is on the row wrapper, which is what drives the indentation.
-    const deep = lane.querySelector('[data-slot-key="k-deep"]')!.closest('[data-conductor-depth]')
+    const deep = treeRow(lane, 'k-deep')!.closest('[data-conductor-depth]')
     expect(deep?.getAttribute('data-conductor-depth')).toBe('2')
   })
 
@@ -892,6 +945,7 @@ describe('chat sidebar — conductor lane', () => {
 
     const second = renderSidebar()
     expect(laneRows(second.getByTestId('conductor-view-lane'))).toEqual(['k-conductor', 'k-worker-a', 'k-worker-b'])
+    expect(needsGroupRows(second.getByTestId('conductor-view-lane'))).toEqual([])
   })
 
   it('a collapsed conductor shows its child count', () => {
@@ -909,6 +963,18 @@ describe('chat sidebar — conductor lane', () => {
     // k-deep needs input (two levels down) and k-worker-a is running.
     expect(getByTestId('conductor-needs-you-k-conductor').textContent).toBe('1')
     expect(getByTestId('conductor-running-k-conductor').textContent).toBe('1')
+  })
+
+  it('a collapsed conductor counts a child whose reply asks the person: the wait the Needs you chip counts', () => {
+    localStorage.setItem('mc-sidebar-lane', 'conductor')
+    openAllBut('k-conductor')
+    // No card and nothing unread: only the gateway's summary says Worker B waits.
+    const asks = { count: 1, oldest_ts: 1000, first_words: 'Q2a Which branch?', row_id: 'm-1', kinds: ['labelled'] }
+    const rows = NESTED.map(row => ({ ...row, needs_input: false, needs_you: row.key === 'k-worker-b' ? asks : null }))
+    const { getByTestId } = renderSidebar(rows)
+    expect(getByTestId('needs-you-off-chip')).toHaveTextContent('1')
+    expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor'])
+    expect(getByTestId('conductor-needs-you-k-conductor').textContent).toBe('1')
   })
 
   it('a conductor mode worker raises no needs-your-answer count on its conductor (S3)', () => {
@@ -1038,7 +1104,8 @@ describe('chat sidebar — conductor lane', () => {
     const lane = getByTestId('conductor-view-lane')
 
     expect(laneRows(lane)).toEqual(['k-conductor', 'k-worker-a', 'k-deep'])
-    const deep = lane.querySelector('[data-slot-key="k-deep"]')!.closest('[data-conductor-depth]')
+    expect(needsGroupRows(lane)).toEqual([])
+    const deep = treeRow(lane, 'k-deep')!.closest('[data-conductor-depth]')
     expect(deep?.getAttribute('data-conductor-depth')).toBe('2')
   })
 
@@ -1157,6 +1224,7 @@ describe('chat sidebar — conductor lane', () => {
     const { getByTestId } = renderSidebar(adopted as never)
     const lane = getByTestId('conductor-view-lane')
     expect(laneRows(lane)).toEqual(['k-new', 'k-conductor', 'k-worker-a', 'k-deep', 'k-worker-b'])
+    expect(needsGroupRows(lane)).toEqual([])
     const moved = lane
       .querySelector('[data-slot-key="k-worker-a"]')!
       .closest('[data-conductor-depth]')
@@ -1174,6 +1242,7 @@ describe('chat sidebar — conductor lane', () => {
     const { getByTestId } = renderSidebar(released as never)
     const lane = getByTestId('conductor-view-lane')
     expect(laneRows(lane)).toEqual(['k-conductor', 'k-worker-b', 'k-worker-a', 'k-deep'])
+    expect(needsGroupRows(lane)).toEqual([])
     const root = lane.querySelector('[data-slot-key="k-worker-a"]')!.closest('[data-conductor-depth]')
     expect(root?.getAttribute('data-conductor-depth')).toBe('0')
     expect(within(lane).queryByTestId('conductor-orphan-k-worker-a')).toBeNull()
@@ -1193,6 +1262,7 @@ describe('chat sidebar — conductor lane', () => {
     ]
     const { getByTestId, pushFrame } = renderSidebar(before as never)
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-new', 'k-conductor'])
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
 
     pushFrame(before.map(row =>
       row.key === 'k-conductor' ? { ...row, parent: { slot: 'k-new', key: 'k-new' } } : row,
@@ -1272,6 +1342,7 @@ describe('chat sidebar — conductor lane', () => {
     openAllBut('k-conductor')
     const { getByTestId, pushFrame } = renderSidebar()
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor'])
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
 
     pushFrame([
       ...NESTED,
@@ -1291,6 +1362,7 @@ describe('chat sidebar — conductor lane', () => {
     openAllBut('k-conductor')
     const { getByTestId, pushFrame } = renderSidebar()
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor'])
+    expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
 
     pushFrame(NESTED.map(row => (row.key === 'k-worker-a' ? { ...row, parent: null } : row)) as never)
 
@@ -1646,6 +1718,7 @@ describe('chat sidebar — conductor lane', () => {
     const { getByTestId, getByPlaceholderText } = renderSidebar()
     const lane = () => getByTestId('conductor-view-lane')
     expect(laneRows(lane())).toEqual(['k-conductor', 'k-worker-a', 'k-deep', 'k-worker-b'])
+    expect(needsGroupRows(lane())).toEqual([])
     const search = getByPlaceholderText(/search/i)
     fireEvent.change(search, { target: { value: 'Deep' } })
     // The match is two levels down and renders without any expanding.
@@ -1718,6 +1791,8 @@ describe('chat sidebar — conductor lane', () => {
       const { getByTestId } = renderSidebar(NESTED, [], null, {}, [], [MEMBER, ...NESTED])
       expect(laneRows(getByTestId('conductor-view-lane')))
         .toEqual(['k-conductor', 'k-worker-a', 'k-deep', 'k-worker-b'])
+      // No group on top: the listed waiting chat is drawn in its place, once.
+      expect(needsGroupRows(getByTestId('conductor-view-lane'))).toEqual([])
     })
 
     it('follows a chain of unlisted creators, not just one level', () => {

@@ -55,7 +55,7 @@ class Crews:
         self.headroom_params: list[Any] = []
 
     def add(self, iid: str, mem: float = 50.0, disk: float = 200.0, **over: Any) -> None:
-        room = {"mem_free_gb": mem, "disk_free_gb": disk, "load_per_cpu": 0.2}
+        room = {"mem_free_gb": mem, "disk_free_gb": disk, "cpu_busy": 0.2}
         self.crews[iid] = {"state": "connected", "version": kiro_crew.__version__, **over}
         self.crews[iid].setdefault("headroom", room)
 
@@ -275,7 +275,9 @@ def test_every_crew_busy_leaves_the_item_open_and_unbound(recorded, crews):
     async def body(state, items):
         exc = await _refused(state, items[0])
         assert (exc.status, exc.code) == (503, placement.CREW_NONE_AVAILABLE)
-        assert "a turn the owner sends" in exc.message
+        # One instruction: the tool reply adds how to run it on this machine.
+        assert exc.message.endswith("it stays open and unbound")
+        assert "Retry" not in exc.message and "patrol wake" not in exc.message
         stored = work_ledger.read_work_item(CONDUCTOR, items[0])
         assert stored is not None and not stored.is_terminal
         assert not stored.worker_session_key and not stored.worker_instance_id
@@ -295,8 +297,8 @@ def test_every_crew_busy_leaves_the_item_open_and_unbound(recorded, crews):
             "3.0 GB free, 1 open hub worker holding one estimate",
         ),
         (
-            {"short": "cpu", "headroom": {"load_per_cpu": 1.25, "open_workers": 0}},
-            "load 1.25 per cpu, 0 open hub workers",
+            {"short": "cpu", "headroom": {"cpu_busy": 0.95, "open_workers": 0}},
+            "cpu 95% busy, 0 open hub workers",
         ),
     ],
 )
@@ -364,11 +366,11 @@ def test_a_refusal_other_than_busy_stops_the_placement(recorded, crews):
     "over",
     [
         {"state": "disconnected"},
-        {"headroom": {"mem_free_gb": 50, "disk_free_gb": 200, "load_per_cpu": 1.0}},
-        {"headroom": {"mem_free_gb": 1.9, "disk_free_gb": 200, "load_per_cpu": 0}},
-        {"headroom": {"mem_free_gb": 50, "disk_free_gb": 9.9, "load_per_cpu": 0}},
-        {"headroom": {"mem_free_gb": None, "disk_free_gb": 200, "load_per_cpu": 0}},
-        {"headroom": {"mem_free_gb": 10**400, "disk_free_gb": 200, "load_per_cpu": 0}},
+        {"headroom": {"mem_free_gb": 50, "disk_free_gb": 200, "cpu_busy": 0.9}},
+        {"headroom": {"mem_free_gb": 1.9, "disk_free_gb": 200, "cpu_busy": 0}},
+        {"headroom": {"mem_free_gb": 50, "disk_free_gb": 9.9, "cpu_busy": 0}},
+        {"headroom": {"mem_free_gb": None, "disk_free_gb": 200, "cpu_busy": 0}},
+        {"headroom": {"mem_free_gb": 10**400, "disk_free_gb": 200, "cpu_busy": 0}},
         {"headroom_status": 404},
     ],
 )
@@ -383,8 +385,31 @@ def test_an_ineligible_crew_is_skipped(recorded, crews, over):
     assert crews.creates == ["b"]
 
 
-def test_a_version_skewed_crew_is_still_placed_on(recorded, crews):
+def test_a_version_skewed_crew_is_never_placed_on(recorded, crews):
+    # The roomier crew runs another major.minor: this hub refuses it, so the item
+    # goes to the crew it can drive.
     crews.add("a", mem=99, version="0.0.1")
+    crews.add("b", mem=4)
+
+    async def body(state, items):
+        assert await _place(state, items[0]) == "b"
+
+    _run(crews, 1, body)
+    assert crews.creates == ["b"]
+
+
+@pytest.mark.parametrize(
+    "room",
+    [
+        # The measured case: load per core 1.56 while 60% of the CPU is idle.
+        {"mem_free_gb": 99, "disk_free_gb": 200, "cpu_busy": 0.4, "load_per_cpu": 1.56},
+        # An older peer sends no cpu_busy; its own gate decides.
+        {"mem_free_gb": 99, "disk_free_gb": 200, "load_per_cpu": 1.56},
+    ],
+    ids=["idle-cpu-high-load", "older-peer"],
+)
+def test_the_load_average_never_skips_a_crew(recorded, crews, room):
+    crews.add("a", headroom=room)
     crews.add("b", mem=4)
 
     async def body(state, items):

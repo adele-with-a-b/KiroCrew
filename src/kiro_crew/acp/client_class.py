@@ -32,6 +32,7 @@ from kiro_crew.acp import client_transport as _client_transport
 from kiro_crew.acp import client_turn as _client_turn
 from kiro_crew.acp import client_turn_control as _client_turn_control
 from kiro_crew.acp import client_usage as _client_usage
+from kiro_crew.acp import model_wait as _model_wait
 from kiro_crew.acp._dispatch import (
     ACP_BACKENDS_META_IDENTITY,
     BackgroundLaunchRecord,
@@ -752,12 +753,19 @@ class AcpClient:
         # serialized here; if that ever changes, the readuntil race could recur.
         self._turn_lock: asyncio.Lock = asyncio.Lock()
         self._stale_eligible: bool = False  # set by _dispatch_events after text chunks
+        self._reply_text_open = False  # text came since the last tool call (acp.reply_end)
+        self._reply_end_pending = False  # a message ended on that text (acp.reply_end)
         # Set when a tool_call is yielded, cleared when the tool resolves
         # (tool_call_update result) or the turn starts/completes.  NOT cleared
         # on arbitrary inbound frames — that would disarm the watchdog after a
         # single progress frame.  Gates the _TOOL_STALL_TIMEOUT watchdog so a
         # dispatched-but-never-resolved tool can't hang the whole turn.
         self._tool_dispatched: bool = False
+        # The prompt loop's silence clock and what it last told the watcher the
+        # dashboard sets (``acp.model_wait``): whether the turn waits on the model.
+        self._model_wait_from: float | None = None
+        self._model_wait_shown = False
+        self.on_model_wait_change: Callable[[], None] | None = None
         # The open calls' ids, bounded like the session handle's attribution
         # map (``_dispatch.InFlightIdSet``: the shared key and count bound, the
         # oldest evicted first, evictions counted). After an eviction the set
@@ -1039,6 +1047,14 @@ class AcpClient:
     #: makes neither.
     _reads_back_session_mode: bool = False
 
+    #: A chat keeper's adopt (``acp.client_keeper``): whether this client already asked
+    #: for one (a refusal falls back to a spawn), and whether the process it holds is
+    #: the adopted keeper whose handshake is still owed, and the one whose session
+    #: it adopted. Each names its process, so a later process is neither.
+    _keeper_adopt_spent: bool = False
+    _keeper_adopting: Any = None
+    _keeper_adopted_process: Any = None
+
     #: What the completed-unasked tripwire tells the person to check when a gate
     #: extension's session ran a tool call Crew was never asked about
     #: (``_tripwire_pi_gate``): pi's adapter and pi itself here.
@@ -1114,6 +1130,26 @@ class AcpClient:
         or None for none of this backend's own (the caller's default stands)."""
         return None
 
+    #: Whether this backend records a session head once its session exists
+    #: (``_keep_session_head``). Only the claude client does.
+    _keeps_session_head: bool = False
+
+    def _harness_session_params(self, *, restoring: bool) -> dict[str, Any]:
+        """This backend's own top-level fields of a ``session/new`` (or, *restoring*,
+        of a restore) beside ``cwd``, ``mcpServers`` and ``_meta``: none here."""
+        return {}
+
+    async def _keep_session_head(self, *, adopted: bool = False) -> None:
+        """Record the session head the live session holds; *adopted* when no
+        request was sent for it. Reached only where ``_keeps_session_head`` is True."""
+
+    @property
+    def session_head_documents(self) -> dict[str, str]:
+        """The session-head blocks the harness holds as this live session's system
+        prompt, through a compaction and a restore (``kiro_crew.session_head``
+        keys); empty without one."""
+        return {}
+
     async def _retry_after_model_substitution(
         self, new_params: dict[str, Any], session_resp: dict, substitute: str
     ) -> dict:
@@ -1172,12 +1208,23 @@ class AcpClient:
         compaction. Not here: the shared codex-shaped record keeps it."""
         return False
 
+    def _compaction_holds_steers(self) -> bool:
+        """Whether a steer waits for a compaction of this turn to end. Not here: no
+        backend this class drives reports one a steer would abort."""
+        return False
+
     def _note_unhandled_session_update(self, kind: str) -> None:
         """A ``session/update`` kind this client does not handle: dropped silently here."""
 
     def _steering_adapter_floor_met(self) -> bool:
         """Whether this adapter's release takes ``_session/steering`` as this client
         sends it. None this class drives does."""
+        return False
+
+    def _folds_prompt_into_agent_turn(self) -> bool:
+        """Whether this adapter's release folds a ``session/prompt`` into a turn the
+        agent started on its own, so a steer can go into that turn. None this class
+        drives is shown to."""
         return False
 
     async def _fork_session(
@@ -1455,6 +1502,7 @@ class AcpClient:
     _cancel_idle_reader = _client_transport._cancel_idle_reader
     _agent_turn_pending = _client_transport._agent_turn_pending
     has_pending_agent_turn = _client_transport.has_pending_agent_turn
+    _requeue_unanswered_folds = _client_transport._requeue_unanswered_folds
     _maybe_start_idle_reader = _client_transport._maybe_start_idle_reader
     _idle_read_loop = _client_transport._idle_read_loop
     _note_advertised_commands = _client_transport._note_advertised_commands
@@ -1480,6 +1528,8 @@ class AcpClient:
     _defer_mimocode_shell_permission = _client_turn._defer_mimocode_shell_permission
     _prompt_loop = _client_turn._prompt_loop
     _consult_liveness_model_wait = _client_turn._consult_liveness_model_wait
+    # Whether the running turn waits on the model, from that loop's clock: ``kiro_crew.acp.model_wait``.
+    model_wait_secs = _model_wait.model_wait_secs
     send_message = _client_turn.send_message
     send_message_stream = _client_turn.send_message_stream
     stream_events = _client_turn.stream_events
@@ -1519,7 +1569,12 @@ class AcpClient:
     _unanswered_steering_ids = _client_turn_control._unanswered_steering_ids
     _settle_steering_answer = _client_turn_control._settle_steering_answer
     _steer_via_steering_request = _client_turn_control._steer_via_steering_request
+    _folded_prompts = _client_turn_control._folded_prompts
+    _steer_via_folded_prompt = _client_turn_control._steer_via_folded_prompt
+    _drop_folded_steer = _client_turn_control._drop_folded_steer
+    _steering_refusal = _client_turn_control._steering_refusal
     _held_steers = _client_turn_control._held_steers
+    held_steer_count = property(_client_turn_control.held_steer_count)
     _release_held_steers = _client_turn_control._release_held_steers
     _held_steer_writes = _client_turn_control._held_steer_writes
     _held_steer_unsent = _client_turn_control._held_steer_unsent
@@ -1606,10 +1661,45 @@ class AcpClient:
         }
         return frozenset(buffered | getattr(self, "_held_steers_unsent", set()))
 
+    # The text of each steer the adapter answered ``injected`` into the running
+    # or last turn, until that turn reports them consumed, is stopped or
+    # refused, or the next turn starts.
+    _steers_taken: set[str]
+
+    @property
+    def steers_taken_unconfirmed(self) -> frozenset[str]:
+        """Steer texts the last turn took in and then ended without confirming.
+
+        ``injected`` means the adapter pushed the text onto the running Agent
+        SDK turn's input, so the model's next request carries it. A turn that
+        then fails (an error end, or a compaction failure's synthetic end) never
+        reports it consumed, yet the text went in. The dashboard's teardown
+        reads this, once the turn has ended, so a peer's such steer is not
+        queued to run a second time. Empty after a clean end, a stop or a
+        refusal; reset when the next turn starts.
+        """
+        if getattr(self, "_cancelled", False):
+            return frozenset()
+        return frozenset(getattr(self, "_steers_taken", ()))
+
     # Monotonic stamp of the last steer handed to the backend, 0.0 when never
     # steered. Mirrors AcpSessionHandle.last_steer_monotonic — the dashboard's
     # keepalive route reads whichever of the two backs the live session.
     _last_steer_monotonic: float = 0.0
+    #: Why the last ``steer()`` that answered False refused, as an
+    #: ``kiro_crew.steer_refusal`` code, or "" when it named none. Read by the caller
+    #: right after the refusal, to tell the sender why its steer was queued.
+    steer_refusal: str = ""
+    #: Why the running turn takes no ``_session/steering`` steer, set with
+    #: ``_steering_turn_req`` at the turn's start: the turn the agent started on
+    #: its own, or a command turn.
+    _steering_closed_by: str = ""
+    #: Counts the turns the agent started on its own, so a steer folded into one
+    #: (``_steer_via_folded_prompt``) is told from one folded into an earlier one.
+    _agent_turn_serial: int = 0
+    #: Each steer folded into an agent-started turn whose ``session/prompt`` is not
+    #: answered yet: request id -> (``_agent_turn_serial`` of its turn, text).
+    _folded_prompt_map: dict[int, tuple[int, str]]
 
     @property
     def last_steer_monotonic(self) -> float:
@@ -1648,6 +1738,12 @@ class AcpClient:
         notice is about.
         """
         return self.backend in ACP_BACKENDS_STEER
+
+    @property
+    def steer_held_behind_tool(self) -> bool:
+        """True while an accepted steer waits for an open tool call of the turn to end
+        (``_steer_via_steering_request``): it is not with the model yet."""
+        return bool(getattr(self, "_steers_held", None))
 
     @property
     def steer_needs_loss_recovery(self) -> bool:

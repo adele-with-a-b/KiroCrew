@@ -36,6 +36,22 @@ export const {
   BrowserView, useBrowserView, useBrowserCoords,
   // The dashboard's project file tree, behind the app's declared tree read (level 19).
   FileTree,
+  // What this app's side-panel tab was opened with by its own link-preview card.
+  usePanelTabRequest,
+  // The way back after a status item's go sent the operator to this tab's chat.
+  useStatusGoBack,
+  // An app re-reads its own status in every owner window (level 21).
+  useAppStatusRefresh,
+  // What this app's session control was opened with by its own card or a status go (level 22).
+  useSessionControlRequest,
+  // An app opens a local file in the default app, on a click (level 23).
+  useOpenFile,
+  // A session control scrolls its own chat to one of its messages (level 24).
+  useSessionControlJump,
+  // A session control opens its own box in another chat, on a click in it (level 28).
+  useSessionControlGo,
+  // A docked session control puts text in its chat's message box (level 29).
+  useInsertIntoComposer,
   defaultMessageRenderers, mergeRenderers, resolveRenderer, ToolCallPill, GROUPED_ROLES,
   // WS event scope prediction, so a subscription that will never be delivered warns at
   // development time instead of silently receiving nothing.

@@ -73,6 +73,7 @@ from kiro_crew.metrics import work as work_metrics
 from kiro_crew.tracing import work as trace_work
 from kiro_crew.validation import WORK_LEDGER_RECORD_SCHEMA, ValidationError, validate_tool_args
 from kiro_crew.work_ledger import WorkLedgerError
+from kiro_crew.work_plan_vocab import widest_plan, widest_releases
 from kiro_crew.work_vocab import (
     WORK_CONDUCTOR_FIELDS,
     WORK_MAX_ARTIFACT_VALUE_CHARS,
@@ -89,9 +90,16 @@ logger = logging.getLogger("kiro_crew.dashboard.handlers.work_ledger")
 #: ``pr`` into the item's ``acceptance`` and is served by
 #: :func:`work_ledger.apply_acceptance_update`, which is deliberately not a
 #: seventh member of that frozenset (see its docstring). ``ask`` records what an
-#: item needs from the person (:func:`work_ledger.apply_ask_record`). ``retire``
+#: item needs from the person (:func:`work_ledger.apply_ask_record`). ``plan`` and
+#: ``release`` write the board's plan (:mod:`kiro_crew.work_ledger_plan`). ``retire``
 #: moves a crew-bound item off its crew (:func:`_record_conductor_retire`).
-RECORD_ACTIONS: frozenset[str] = work_ledger.CONDUCTOR_ACTIONS | {"accept", "ask", "retire"}
+RECORD_ACTIONS: frozenset[str] = work_ledger.CONDUCTOR_ACTIONS | {
+    "accept",
+    "ask",
+    "plan",
+    "release",
+    "retire",
+}
 
 
 def _count_recorded(action: str, item: Any, header: Any) -> None:
@@ -159,6 +167,7 @@ async def _record_conductor_write(
     attested_caller: str = "",
     code_channel: bool = False,
     caller_sk: str = "",
+    dispatch_turn: Any = None,
 ) -> web.Response:
     """Probe, commit and record one conductor-owned write on *key*'s board.
 
@@ -233,6 +242,8 @@ async def _record_conductor_write(
             if action == "ask"
             else None
         ),
+        plan=widest_plan() if "plan" in WORK_CONDUCTOR_FIELDS.get(action, ()) else None,
+        releases=widest_releases() if action == "release" else None,
     )
     if invalid is not None:
         return invalid
@@ -406,6 +417,9 @@ async def _record_conductor_write(
                     getattr(item, "pending_since", None) if action == "verdict" else None
                 ),
                 ask=getattr(item, "ask", None) if "ask" in sets else None,
+                plan=getattr(item, "plan", None) if "plan" in sets else None,
+                # The whole list after the write, so the fold replaces rather than merges.
+                releases=getattr(header, "releases", None) if action == "release" else None,
             ),
         )
         if not landed:
@@ -481,7 +495,7 @@ async def _record_conductor_write(
             # person's stop, and a refusal does not undo the bind
             # (``conductor_patrol`` module docstring).
             patrol, reason = await conductor_patrol.ensure_patrol(
-                state, key, attested_caller=attested_caller
+                state, key, attested_caller=attested_caller, turn=dispatch_turn
             )
             payload["patrol"] = patrol
             payload["patrol_reason"] = reason
@@ -529,6 +543,9 @@ async def api_work_ledger_record(request: web.Request) -> web.Response:
     if refusal is not None:
         return refusal
     assert key is not None
+    # The turn this write came in on, read before the body and the store are: a
+    # bind's owner-dispatch record is written for that turn or not at all.
+    dispatch_turn = conductor_patrol.dispatching_turn(request.app["state"], key)
 
     body, bad = await _json_object(request)
     if bad is not None:
@@ -614,6 +631,7 @@ async def api_work_ledger_record(request: web.Request) -> web.Response:
             caller_sk=request.headers.get("X-Session-Key", ""),
             dispatch=dispatch,
             attested_caller=attested,
+            dispatch_turn=dispatch_turn,
         )
     if action == "decide" and resp.status == 200:
         resp = await _forward_remote_decide(state, key, cleaned, resp)
@@ -1327,6 +1345,12 @@ def _write(key: str, action: str, cleaned: dict[str, Any]) -> dict[str, Any]:
             pick=cleaned.get("pick"),
             pick_why=cleaned.get("pick_why"),
         )
+    if action == "plan":
+        return work_ledger.apply_plan_write(
+            key, cleaned.get("item_id") or None, cleaned.get("plan")
+        )
+    if action == "release":
+        return work_ledger.apply_release_write(key, cleaned.get("release"))
     if action == "accept":
         return work_ledger.apply_acceptance_update(
             key,
@@ -1353,4 +1377,5 @@ def _write(key: str, action: str, cleaned: dict[str, Any]) -> dict[str, Any]:
         fails=cleaned.get("fails"),
         concurrency_cap=cleaned.get("concurrency_cap"),
         new_goal=cleaned.get("new_goal"),
+        plan=cleaned.get("plan"),
     )

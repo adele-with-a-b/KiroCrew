@@ -147,11 +147,23 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: Raised by 1 for ``mcp-core`` (507 to 508): the AWS access tool's declaration lives in
 #: its own ``kiro_crew.mcp_tools.catalog.aws_access``, which the core listing loads from
 #: ``mcp_tools.DOMAIN_MODULES`` like every other domain.
+#: Raised by 7 for all four, fork only (core 508 to 515, cron 373 to 380, guide 367 to
+#: 374, mate 370 to 377): the sensitive-path floor every listing loads imports
+#: ``kiro_crew.security.operator_sensitive``, which reads the operator's
+#: ``extra_sensitive_paths.txt`` when the floor is built; the config load reads
+#: ``config.picker_extra_models`` for the picker's added ids; and the app manifest reader
+#: imports its three owners ``apps.manifest_route_grammar``, ``.manifest_status_items`` and
+#: ``.manifest_session_controls``; the app grant table registers the link-preview
+#: answering family from its owner ``apps.link_preview_answering_grants``; and the
+#: ``platform_compat`` facade imports its owner ``platform_compat_cputimes`` with the
+#: rest of its owners. Each is one file whose own imports were already loaded: these
+#: seven are the whole difference from upstream v0.14.0's listings, measured server by
+#: server (the same seven names on each).
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 508,
-    "mcp-cron": 373,
-    "mcp-guide": 367,
-    "mcp-mate": 370,
+    "mcp-core": 515,
+    "mcp-cron": 380,
+    "mcp-guide": 374,
+    "mcp-mate": 377,
 }
 
 #: The modules that read the two live values in the spawn tools' descriptions. They are

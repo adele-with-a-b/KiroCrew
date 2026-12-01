@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef } from 'react'
 
-import { attachUserScrollIntent, glideOnceStep, pollRowSettled } from '../../utils/searchScroll'
+import { attachUserScrollIntent, drawnClock, glideOnceStep, pollRowSettled } from '../../utils/searchScroll'
 import { leadMessage, rowOfMessage as rowOfMessageIn } from '../../chat-core/transcript/rowKeys'
 import { useStableMessageKey } from '../../chat-core/transcript/useStableMessageKey'
 import type { DisplayItem } from './types'
@@ -131,10 +131,10 @@ export function useNavToDisplayIndex({ scrollerRef, displayItemsRef, mountIndex,
         behavior,
       ),
       raf: (cb) => (navScrollRafRef.current = requestAnimationFrame(cb)),
-      now: () =>
-        typeof performance !== 'undefined' && typeof performance.now === 'function'
-          ? performance.now()
-          : Date.now(),
+      // The backstop counts only time the page could draw in: the commit that
+      // mounts a far row can hold the thread past it, and on the wall clock the
+      // poll then gave up before the row had a frame to be scrolled to in.
+      now: drawnClock(),
       onEnd: () => { detachUserScroll(); navPollCancelRef.current = null },
     })
     return true

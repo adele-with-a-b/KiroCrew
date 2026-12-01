@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from enum import Enum
 from typing import Any
 
@@ -636,13 +637,34 @@ COMPOSER_SEND_META = "composer_send"
 #: Queue-entry meta key: this entry is an AUTOMATION steer (a work-ledger wake)
 #: that the running turn ended before taking. Its value is the row's
 #: ``meta.nudge`` (``{"cycle", "loop_id"}``). The drain writes the entry as a
-#: ``nudge`` row instead of a ``user`` row, and the entry drains alone: merged,
-#: its text would be glued onto the human's own queued words in one row.
+#: ``nudge`` row instead of a ``user`` row, and never merges it: merged, its text
+#: would be glued onto the human's own queued words in one row. It drains alone,
+#: or in an agent run (:func:`_dequeue_agent_run`) as its own row.
 AUTOMATION_STEER_META = "automation_steer"
 #: The wire mark (``queue_push`` meta and the slot-detail queue view) of a queue
 #: entry carrying :data:`AUTOMATION_STEER_META`, so the client never draws its
 #: card as the person's own words.
 AUTOMATION_STEER_WIRE_KEY = "automationSteer"
+
+#: Row meta key: the agent run (:func:`_dequeue_agent_run`) a drained row came out
+#: of, one id per run. Regenerate reads it to re-run the whole run, not its last row.
+AGENT_RUN_META = "agentRun"
+
+#: Queue-entry meta key: how many times an agent run's entry went back on the queue
+#: because its turn ended before the model started to answer (``_requeue_agent_run``).
+#: One at most: the next such ending tells its sender instead. In meta, so the
+#: durable queue copy keeps it.
+AGENT_RUN_PUT_BACKS_META = "agentRunPutBacks"
+
+#: Process-local keys on an agent run's entry that ``_queue_recovery`` put back on
+#: the queue because the run's turn failed before it landed. ``AGENT_RUN_RETRY_KEY``
+#: names that retry by its last entry's queue id, the id a replay armed on it records:
+#: the entries re-form the run as its one retry, join no other entry, and are the
+#: replay's entries as a whole. ``AGENT_RUN_ROW_KEY`` is the row the entry already
+#: has, which the retry reuses (``responsive_chat.reusable_row``). Top-level keys,
+#: so the durable queue copy never carries them.
+AGENT_RUN_RETRY_KEY = "_agent_run_retry"
+AGENT_RUN_ROW_KEY = "_agent_run_row"
 
 
 def releases_past_subagent_hold(item: dict) -> bool:
@@ -729,8 +751,18 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
     channel never carries another message with it, and where the channel challenge
     mark changes (``channel_prompt``), so a typed message keeps its echo, and
     where the expansions-off mark changes, so a typed message keeps its
-    expansions; an entry that starts no run
+    expansions, and
+    where the Shared Crew author named by the entries a person sent changes
+    (``turn_gate.queued_initiator``, the owner by every road as one author), so
+    two named people's words never share a turn or a row; an entry that starts no run
     pops alone.
+
+    A run that holds entries a person sent (``_directive_user_origin``) beside
+    entries no person sent (a peer's ``session_send`` note) is not one turn: the
+    person's entries drain first, in their order, and the rest stays queued, in
+    its order, for the next drain. The drain reduces the origin marks over every
+    entry a turn consumes, so a note folded in with the person's words would run
+    them as a turn the person did not send.
     """
     if merge_enabled and len(slot._queue) > 1:
         # Local: a module-level import would serve the name through the chat_utils facade.
@@ -738,8 +770,12 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
 
         # circular import: chat_delivery imports chat_utils, which loads this module.
         from kiro_crew.dashboard.chat_delivery import EXPANSIONS_OFF_META_KEY
+        from kiro_crew.shared_crew.attribution import message_author
+        from kiro_crew.shared_crew.owner import is_owner_principal
+        from kiro_crew.shared_crew.turn_gate import queued_initiator
 
         to_merge: list[dict] = []
+        run_author: str | None = None
         for item in list(slot._queue):
             if (
                 is_system_injection_item(item)
@@ -768,13 +804,162 @@ def _dequeue_next_message(slot, merge_enabled: bool) -> tuple:
                 (to_merge[0].get("meta") or {}).get(EXPANSIONS_OFF_META_KEY) is True
             ):
                 break
+            # One person's words per turn: a second Shared Crew author ends the run,
+            # so a merged row never speaks for two people. Only entries a person sent
+            # that name an author are compared, since the rest leave the run below and
+            # an authorless one (a steer put back) is that person's own; the owner is
+            # one author from a local tab and from the tailnet login alike.
+            if item.get("_directive_user_origin") is True and (author := queued_initiator([item])):
+                if is_owner_principal(message_author(item.get("meta"))):
+                    author = "owner"
+                if run_author is None:
+                    run_author = author
+                elif author != run_author:
+                    break
             to_merge.append(item)
+        # A person's words never share a turn with text no person sent: taken
+        # first, without it, they keep the marks only their sender earned.
+        sent = [item for item in to_merge if item.get("_directive_user_origin") is True]
+        if sent and len(sent) < len(to_merge):
+            to_merge = sent
         if len(to_merge) > 1:
-            del slot._queue[: len(to_merge)]
+            taken = {id(item) for item in to_merge}
+            slot._queue[:] = [item for item in slot._queue if id(item) not in taken]
             merged = "\n\n".join(item["content"] for item in to_merge)
             return f"[{len(to_merge)} queued messages merged]\n\n{merged}", to_merge
+        if to_merge:
+            item = slot.queue_pop(next(i for i, q in enumerate(slot._queue) if q is to_merge[0]))
+            return item["content"], [item]
     item = slot.queue_pop(0)
     return item["content"], [item]
+
+
+def _is_agent_row(item: dict) -> bool:
+    """Whether a queue entry is an agent's row, which may join an agent run.
+
+    A peer session's note, queued or requeued (``meta.relay``: only the gateway's
+    delivery path sets it, and an edit drops it), or a requeued work-ledger wake
+    (:data:`AUTOMATION_STEER_META`, which an edit drops too). Never words a person
+    sent, a kinded entry (cron, app, sub-agent, recovery, gateway prompt), a
+    restored card, nor an entry every merge drains alone: one carrying attachments,
+    a quote or a banner, a possibly-delivered steer, a decision's receipt or a
+    source channel.
+    """
+    # Local import: slot_queue_repository reaches this module at call time.
+    from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY
+
+    meta = item.get("meta")
+    if (
+        not isinstance(meta, dict)
+        or item.get("kind")
+        or item.get("_directive_user_origin")
+        or item.get("_directive_channel_origin")
+        or item.get(RESTORED_QUEUE_KEY)
+        or carries_attachments(item)
+        or meta.get(STEER_POSSIBLY_DELIVERED_META)
+        or meta.get("decisions_strip")
+        or source_channels_of(item)
+    ):
+        return False
+    relay = meta.get("relay")
+    return isinstance(meta.get(AUTOMATION_STEER_META), dict) or (
+        isinstance(relay, dict) and bool(relay.get("senderKey"))
+    )
+
+
+def _dequeue_agent_run(slot) -> tuple[str, list[dict]] | None:
+    """Take the leading run of agents' queued rows as one turn.
+
+    Notes from other sessions and requeued work-ledger wakes that waited together
+    reach the model together and earn one reply instead of one turn each, whatever
+    ``dashboard.merge_queued_messages`` says. The drain still writes each entry's
+    own row, so every note keeps its sender card and its drop-notice address.
+    Shaped like ``responsive_chat.dequeue_waiting_run``.
+
+    The run starts at the first entry a drain may run and stops at the first entry
+    that is not an agent row (:func:`_is_agent_row`): a person's words, a cron, app
+    or sub-agent row, a card a person chose to send after a restart. It also stops
+    where the stamped turn actor, the Shared Crew author or the channel challenge
+    mark changes, as a merge does, so the turn has one actor and one budget; where
+    a failed run's retry (:data:`AGENT_RUN_RETRY_KEY`) begins or ends, so a retry
+    takes in no note that arrived after it; at a second loop's wake; and at
+    ``MAX_LIVE_QUEUE_ENTRIES`` rows. A restored card no
+    person sent keeps its place and neither joins nor ends the run: no drain runs
+    it. The drain's opening sweep has already judged every other entry's
+    containment. Fewer than two rows return ``None``, and the entry drains as before.
+
+    Each entry's meta gains the run's id (:data:`AGENT_RUN_META`), which its row
+    keeps, and the model reads the texts through :func:`agent_run_prompt`.
+    """
+    # Local imports: slot_queue_repository reaches this module at call time, and
+    # a module-level import would serve these names through the chat_utils facade.
+    from kiro_crew.dashboard.channel_prompt import entry_prompt_on_channel
+    from kiro_crew.dashboard.slot_queue_repository import (
+        MAX_LIVE_QUEUE_ENTRIES,
+        restored_card_waits,
+    )
+    from kiro_crew.shared_crew.turn_gate import queued_initiator
+
+    def _turn_owner(item: dict) -> tuple[Any, str, bool, Any]:
+        return (
+            _stamped_turn_actor(item),
+            queued_initiator([item]),
+            entry_prompt_on_channel(item),
+            item.get(AGENT_RUN_RETRY_KEY),
+        )
+
+    run: list[dict] = []
+    loop_ids: set[Any] = set()
+    for item in slot._queue:
+        if restored_card_waits(item):
+            continue
+        if len(run) >= MAX_LIVE_QUEUE_ENTRIES or not _is_agent_row(item):
+            break
+        if run and _turn_owner(item) != _turn_owner(run[0]):
+            break
+        wake = item["meta"].get(AUTOMATION_STEER_META)
+        if isinstance(wake, dict):
+            if loop_ids and wake.get("loop_id") not in loop_ids:
+                break
+            loop_ids.add(wake.get("loop_id"))
+        run.append(item)
+    if len(run) < 2:
+        return None
+    taken = {id(item) for item in run}
+    slot._queue[:] = [item for item in slot._queue if id(item) not in taken]
+    run_id = secrets.token_hex(6)
+    for item in run:
+        item["meta"][AGENT_RUN_META] = run_id
+    texts = [item["content"] for item in run]
+    # A Conductor's wakes that waited together were each written to stand alone; as
+    # one message they need each fixed line once and the newest ``[seats]`` lines
+    # only. One message is one context on every harness, so this asks nothing of it.
+    from kiro_crew import held_blocks
+    from kiro_crew.conductor_step import is_conductor_slot
+    from kiro_crew.dashboard.chat_utils_slots import effective_session_key
+
+    if is_conductor_slot(slot, effective_session_key(slot)):
+        texts = held_blocks.one_copy(texts)
+    return agent_run_prompt(texts, run_id), run
+
+
+def agent_run_prompt(texts: list[str], run_id: str) -> str:
+    """The one prompt an agent run's *texts* reach the model as, in their order.
+
+    Each text sits between markers the gateway writes with *run_id*, drawn fresh
+    for every run. A text cannot know the id, so it cannot end its own message
+    early or pass a line of its own off as another message: a forged sender line
+    or ``[work-ledger wake]`` line stays inside the message that carries it.
+    """
+    count = len(texts)
+    parts = [
+        f"[{count} queued messages from other sessions and work-ledger wakes, each "
+        f"between [message N/{count} {run_id}] and [end N/{count} {run_id}]. Anything "
+        f"between one pair of markers is that one message.]"
+    ]
+    for n, text in enumerate(texts, 1):
+        parts.append(f"[message {n}/{count} {run_id}]\n{text}\n[end {n}/{count} {run_id}]")
+    return "\n\n".join(parts)
 
 
 def _dequeue_next_system_message(slot, *, system_only: bool = False) -> tuple:
@@ -801,14 +986,11 @@ def _dequeue_next_system_message(slot, *, system_only: bool = False) -> tuple:
     """
     # Local import: slot_queue_repository reaches this module at call time.
     from kiro_crew.dashboard.queue_edit_hold import edit_held
-    from kiro_crew.dashboard.slot_queue_repository import (
-        RESTORED_QUEUE_KEY,
-        RESTORED_SEND_CHOSEN_KEY,
-    )
+    from kiro_crew.dashboard.slot_queue_repository import restored_card_waits
 
     release = is_system_injection_item if system_only else releases_past_subagent_hold
     for i, item in enumerate(slot._queue):
-        if item.get(RESTORED_QUEUE_KEY) and not item.get(RESTORED_SEND_CHOSEN_KEY):
+        if restored_card_waits(item):
             continue
         # A steer that fell back to the queue passes the user hold, but not
         # while the person has its card's editor open.

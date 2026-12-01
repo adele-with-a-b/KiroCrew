@@ -480,6 +480,7 @@ def test_run_chat_keeps_its_entry_signature() -> None:
         "_synthetic_recovery_turn",
         "_replays_completion",
         "_steer_possibly_delivered",
+        "_owner_steer_again",
         "_responsive_human",
         "_responsive_protected",
         "_directive_user_origin",
@@ -494,6 +495,7 @@ def test_run_chat_keeps_its_entry_signature() -> None:
         "_directive_channel_origin",
         "_directive_source_channels",
         "_directive_owner_origin",
+        "_directive_patrol_wake",
         "_commands_off",
         "_expansions_off",
         "_recovery_echo_owed",
@@ -508,6 +510,7 @@ def test_run_chat_keeps_its_entry_signature() -> None:
         "_on_irreversibly_consumed",
         "monitor_completion",
         "_current_message",
+        "_agent_run_entries",
     ]
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in list(sig.parameters.values())[4:])
     assert inspect.iscoroutinefunction(cr._run_chat)
@@ -1211,8 +1214,10 @@ _GUARDED_CONSTRUCT_HOMES: dict[str, tuple[str, ...]] = {
     r"\b\w*redact\w*\(": (
         _RUNNER_HOME,
         "dashboard/chat_turn/acp_recovery.py",
+        "dashboard/chat_turn/base_load_notice.py",
         "dashboard/chat_turn/builtin_tools_notice.py",
         "dashboard/chat_turn/deny_chokepoints.py",
+        "dashboard/chat_turn/drained_rows.py",
         "dashboard/chat_turn/eager_spawn.py",
         "dashboard/chat_turn/elicitation_prompt.py",
         "dashboard/chat_turn/file_changes.py",

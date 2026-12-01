@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import importlib
 import inspect
 import re
 import sys
@@ -68,6 +69,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_agent_turn_held": ("data", False, "", ""),
     "_agent_turn_hold_end": ("data", False, "", ""),
     "_agent_turn_pending": ("function", False, "a6632a57e602", "client_transport"),
+    "_agent_turn_serial": ("data", False, "", ""),
     "_agent_turn_start": ("data", False, "", ""),
     "_antigravity_session_mcp_servers": ("function", False, "f5423acdeebc", "client_mcp_array"),
     "_append_member_dispatch_server": ("function", False, "e22253e379eb", "client_mcp_array"),
@@ -94,6 +96,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_client_class_by_backend": ("data", False, "", ""),
     "_close_steer_turn": ("function", False, "f604c3478f16", "client_turn_control"),
     "_codex_compaction_event": ("function", False, "e64128661dfa", "client_usage"),
+    "_compaction_holds_steers": ("function", False, "a6632a57e602", "client_class"),
     "_confirm_copilot_mcp_identity": ("function", False, "87459833bc5c", "client_copilot"),
     "_confirm_member_projection": ("function", False, "0e165137f085", "client_class"),
     "_consult_liveness_model_wait": ("function", True, "0329a680bb66", "client_turn"),
@@ -115,6 +118,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_drain_notifications": ("function", True, "cb5be0fb2dc6", "client_transport"),
     "_drain_post_compaction_metadata": ("function", True, "65fe4b4d1210", "client_usage"),
     "_drain_stderr": ("function", True, "550410b8da31", "client_lifecycle"),
+    "_drop_folded_steer": ("function", False, "ce7410240196", "client_turn_control"),
     "_drop_superseded_config_frames": ("function", False, "b60c5fea256e", "client_permissions"),
     "_emit_tool_interrupted_sel": ("function", False, "866fc4f75f7c", "client_tool_events"),
     "_ends_background_only_turns": ("data", False, "", ""),
@@ -126,6 +130,9 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_extract_tool_call_refinement": ("function", False, "e64128661dfa", "client_tool_events"),
     "_extract_tool_call_update": ("function", False, "e64128661dfa", "client_tool_events"),
     "_extract_tool_event": ("function", False, "e64128661dfa", "client_tool_events"),
+    "_folded_prompt_map": ("annotation", False, "", ""),
+    "_folded_prompts": ("function", False, "b0bcca61ff86", "client_turn_control"),
+    "_folds_prompt_into_agent_turn": ("function", False, "a6632a57e602", "client_class"),
     "_foreign_mcp_identity": ("function", False, "2dfacffa6279", "client_permissions"),
     "_forget_sent_images": ("function", False, "b60c5fea256e", "client_turn"),
     "_fork_session": ("function", True, "bca802976336", "client_class"),
@@ -140,6 +147,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_harness_read_back": ("function", False, "3097b1f67b44", "client_start"),
     "_harness_session_mcp_servers": ("function", False, "7eb96c2fda05", "client_class"),
     "_harness_session_meta": ("function", False, "ab37557cb48c", "client_class"),
+    "_harness_session_params": ("function", False, "76c7378a660c", "client_class"),
     "_held_steer_task": ("data", False, "", ""),
     "_held_steer_unsent": ("function", False, "67a56d539800", "client_turn_control"),
     "_held_steer_writes": ("function", False, "67a56d539800", "client_turn_control"),
@@ -164,6 +172,11 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_jsonl_tool_results": ("staticmethod", False, "db2ae4946f1c", "client_tool_events"),
     "_judge_activated_model": ("function", True, "b60c5fea256e", "client_model_selection"),
     "_judges_permission_requests": ("property", False, "a6632a57e602", "client_class"),
+    "_keep_session_head": ("function", True, "4ff1972ff767", "client_class"),
+    "_keeper_adopt_spent": ("data", False, "", ""),
+    "_keeper_adopted_process": ("data", False, "", ""),
+    "_keeper_adopting": ("data", False, "", ""),
+    "_keeps_session_head": ("data", False, "", ""),
     "_kill_process": ("function", True, "6134da811033", "client_lifecycle"),
     "_kill_process_ending_leftovers": ("function", True, "2f17f8f4d73a", "client_lifecycle"),
     "_last_steer_monotonic": ("data", False, "", ""),
@@ -250,6 +263,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_release_stdout": ("function", False, "b60c5fea256e", "client_transport"),
     "_refuse_harness_default_model": ("function", False, "b60c5fea256e", "client_class"),
     "_republish_pi_mcp_handoff": ("function", True, "b60c5fea256e", "client_mcp_array"),
+    "_requeue_unanswered_folds": ("function", False, "f5597f1483b0", "client_transport"),
     "_reseed_after_capture": ("function", True, "b60c5fea256e", "client_class"),
     "_reset_harness_compaction": ("function", False, "b60c5fea256e", "client_class"),
     "_reset_native_child_turn": ("function", False, "b60c5fea256e", "client_native_children"),
@@ -289,15 +303,19 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_stdout_claims": ("data", False, "", ""),
     "_steer_echo_event": ("function", False, "e64128661dfa", "client_turn_control"),
     "_steer_via_concurrent_prompt": ("function", True, "e2662ac6ac7a", "client_turn_control"),
+    "_steer_via_folded_prompt": ("function", True, "e2662ac6ac7a", "client_turn_control"),
     "_steer_via_request": ("function", True, "89e0aff1cade", "client_turn_control"),
     "_steer_via_steering_request": ("function", True, "e2662ac6ac7a", "client_turn_control"),
     "_steering_adapter_floor_met": ("function", False, "a6632a57e602", "client_class"),
     "_steering_advertised": ("data", False, "", ""),
+    "_steering_closed_by": ("data", False, "", ""),
+    "_steering_refusal": ("function", False, "20c353da86af", "client_turn_control"),
     "_steering_request_ready": ("function", False, "a6632a57e602", "client_turn_control"),
     "_steering_turn_req": ("data", False, "", ""),
     "_steering_waiters": ("function", False, "425ee0793b31", "client_turn_control"),
     "_steers_accepted": ("annotation", False, "", ""),
     "_steers_held": ("annotation", False, "", ""),
+    "_steers_taken": ("annotation", False, "", ""),
     "_stop_idle_reader": ("function", True, "b60c5fea256e", "client_transport"),
     "_store_session_config": ("function", False, "4d0ed6879afd", "client_model_selection"),
     "_sync_effort_levels": ("function", False, "b60c5fea256e", "client_model_selection"),
@@ -349,6 +367,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "has_active_turn": ("function", False, "a6632a57e602", "client_turn_control"),
     "has_pending_agent_turn": ("function", False, "a6632a57e602", "client_transport"),
     "has_unfinished_turn": ("function", False, "a6632a57e602", "client_turn_control"),
+    "held_steer_count": ("property", False, "fa6cfecd5574", "client_turn_control"),
     "held_steers_possibly_delivered": ("property", False, "602c14087aa8", "client_class"),
     "held_steers_unsent": ("property", False, "602c14087aa8", "client_class"),
     "initialize_result": ("property", False, "44dc9acb7120", "client_class"),
@@ -360,6 +379,9 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "loads_project_memory": ("property", False, "a6632a57e602", "client_class"),
     "mcp_session_report": ("function", False, "ac691973b9b4", "client_mcp_array"),
     "member_dispatch_mounted": ("property", False, "16180c63d5e6", "client_class"),
+    # Bound from ``acp/model_wait.py``, which is not a client owner (it takes the
+    # client as a plain argument and the facade does not mirror it): a class value.
+    "model_wait_secs": ("data", False, "", ""),
     "native_child_resume_refusal": ("function", False, "61b23cbd0173", "client_native_children"),
     "new_conversation": ("function", True, "b60c5fea256e", "client_class"),
     "on_agent_turn": ("data", False, "", ""),
@@ -378,6 +400,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "send_command": ("function", True, "b66667c61d53", "client_turn_control"),
     "send_message": ("function", True, "c63d2b398c21", "client_turn"),
     "send_message_stream": ("function", "agen", "dbc2a1962f65", "client_turn"),
+    "session_head_documents": ("property", False, "8cab7a4db01b", "client_class"),
     "session_identity_token": ("property", False, "bb418bb7ece8", "client_class"),
     "set_config_option": ("function", True, "d17f94a912fd", "client_model_selection"),
     "set_fork_request": ("function", False, "09f226933c39", "client_lifecycle"),
@@ -388,7 +411,10 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "shutdown": ("function", True, "b60c5fea256e", "client_lifecycle"),
     "spec_zero_tools": ("property", False, "a6632a57e602", "client_class"),
     "steer": ("function", True, "19314a5fce4a", "client_turn_control"),
+    "steer_held_behind_tool": ("property", False, "a6632a57e602", "client_class"),
     "steer_needs_loss_recovery": ("property", False, "a6632a57e602", "client_class"),
+    "steer_refusal": ("data", False, "", ""),
+    "steers_taken_unconfirmed": ("property", False, "602c14087aa8", "client_class"),
     "stream_command": ("function", "agen", "07d1ae72fdc6", "client_turn_control"),
     "stream_events": ("function", "agen", "8f253734e7ae", "client_turn"),
     "stream_unsolicited": ("function", "agen", "26ad8f8f419b", "client_turn"),
@@ -421,6 +447,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     ),
     "_claude_adapter_disk_version": ("annotation", False, "", ""),
     "_claude_compaction_event": ("function", False, "0d6b4eecc1f2", "client_claude_turn"),
+    "_claude_launch_window": ("annotation", False, "", ""),
     "_claude_local_settings_path": ("function", False, "b08d8e6a45bd", "client_seed_ownership"),
     "_claude_session_excludes_local": ("function", False, "a6632a57e602", "client_claude_session"),
     "_claude_session_mcp_servers": ("function", False, "f5423acdeebc", "client_claude_session"),
@@ -430,6 +457,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_claude_settings_is_still_ours": ("function", False, "a6632a57e602", "client_seed_ownership"),
     "_claude_shipped_restrictions": ("annotation", False, "", ""),
     "_claude_stop_session": ("function", True, "b60c5fea256e", "client_claude_session"),
+    "_compaction_holds_steers": ("function", False, "a6632a57e602", "client_claude_turn"),
     "_copy_aside_back_without_clobber": (
         "staticmethod",
         False,
@@ -442,6 +470,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_ensure_served_default": ("function", True, "b60c5fea256e", "client_claude_session"),
     "_exclude_foreign_local_settings": ("function", False, "0b50a902117a", "client_claude_session"),
     "_expected_settings_fingerprint": ("function", False, "77be1e224b87", "client_seed_ownership"),
+    "_folds_prompt_into_agent_turn": ("function", False, "a6632a57e602", "client_claude_turn"),
     "_foreign_settings_is_crew_seed": ("function", False, "a6fc7539bdf3", "client_seed_ownership"),
     "_foreign_settings_owner": ("function", False, "0d96e8ab9b17", "client_seed_ownership"),
     "_fork_session": ("function", True, "bca802976336", "client_claude_session"),
@@ -449,6 +478,9 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_harness_compaction_event": ("function", False, "0d6b4eecc1f2", "client_claude_turn"),
     "_harness_session_mcp_servers": ("function", False, "f5423acdeebc", "client_claude_session"),
     "_harness_session_meta": ("function", False, "fc8c60fdad4c", "client_claude_session"),
+    "_harness_session_params": ("function", False, "76c7378a660c", "client_claude_head"),
+    "_keep_session_head": ("function", True, "4ff1972ff767", "client_claude_head"),
+    "_keeps_session_head": ("data", False, "", ""),
     "_local_settings_exclusion": ("function", False, "9b2f6da70957", "client_claude_session"),
     "_log_claude_adapter_below_floor": ("function", False, "0453b971e505", "client_claude_session"),
     "_log_declined_share": ("function", False, "276d416344a7", "client_claude_seed"),
@@ -462,6 +494,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "_pins_starting_mode": ("data", False, "", ""),
     "_prepare_claude_held_asks": ("function", True, "b60c5fea256e", "client_claude_session"),
     "_prepare_claude_side_read_denies": ("function", True, "b60c5fea256e", "client_claude_session"),
+    "_prepare_session_head": ("function", True, "b60c5fea256e", "client_claude_head"),
     "_reassert_adapter_resolved_model": ("function", True, "b60c5fea256e", "client_claude_session"),
     "_refuse_claude_session_below_floor_before_spawn": (
         "function",
@@ -486,6 +519,10 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
         "a6632a57e602",
         "client_claude_session",
     ),
+    "_session_head_held": ("annotation", False, "", ""),
+    "_session_head_kept": ("annotation", False, "", ""),
+    "_session_head_new": ("annotation", False, "", ""),
+    "_session_head_sent": ("annotation", False, "", ""),
     "_settings_path_bytes": ("staticmethod", False, "faf5a3c79c9e", "client_seed_ownership"),
     "_settings_path_holds": ("staticmethod", False, "d9ca34c8f528", "client_claude"),
     "_settle_background_only": ("function", True, "4d400551f899", "client_claude_turn"),
@@ -515,6 +552,7 @@ _CLAUDE_MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "loads_project_memory": ("property", False, "a6632a57e602", "client_claude"),
     "new_conversation": ("function", True, "b60c5fea256e", "client_new_conversation"),
     "release_settings_seed_claim": ("function", False, "b60c5fea256e", "client_seed_ownership"),
+    "session_head_documents": ("property", False, "8cab7a4db01b", "client_claude"),
     "settings_withheld_cause": ("function", False, "bb418bb7ece8", "client_seed_ownership"),
     "settings_withheld_reason": ("function", False, "e5abe83e2f2f", "client_seed_ownership"),
 }
@@ -932,12 +970,31 @@ def test_the_owner_import_scan_can_fail() -> None:
     }
 
 
+#: ``client_*`` modules that are not owners: every function takes the client as an
+#: ordinary argument and none is bound on a class, so the facade does not serve them
+#: and any owner may import them.
+_HELPERS = frozenset({f"{_PACKAGE}.client_keeper"})
+
+
+def test_every_client_module_is_an_owner_or_a_helper() -> None:
+    """A helper binds no ``self`` function and imports no owner, so it sits below every
+    owner; any other ``client_*`` module must be listed in ``_CLIENT_OWNERS``."""
+    package_dir = Path(acp_client.__file__ or "").parent
+    modules = {f"{_PACKAGE}.{path.stem}" for path in package_dir.glob("client_*.py")}
+    assert sorted(modules - _HELPERS) == sorted(acp_client._CLIENT_OWNERS)
+    for helper in sorted(_HELPERS):
+        tree = _tree(importlib.import_module(helper))
+        assert [fn.name for fn in _self_functions(tree, helper)] == [], helper
+        assert sorted(_owner_imports(tree)) == [], helper
+
+
 def test_each_owner_imports_only_owners_listed_before_it() -> None:
     """``_CLIENT_OWNERS`` lists the owners lowest layer first: an owner imports only
-    owners earlier in the tuple, so the order is the import order."""
+    owners earlier in the tuple, so the order is the import order. A helper is below
+    every owner (``test_every_client_module_is_an_owner_or_a_helper``)."""
     owners = acp_client._CLIENT_OWNERS
     later = {
-        owner: sorted(_owner_imports(_tree(sys.modules[owner])) - set(owners[:i]))
+        owner: sorted(_owner_imports(_tree(sys.modules[owner])) - set(owners[:i]) - _HELPERS)
         for i, owner in enumerate(owners)
     }
     assert later == {owner: [] for owner in owners}

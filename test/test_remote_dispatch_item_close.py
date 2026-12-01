@@ -217,7 +217,7 @@ def test_a_restart_drains_an_owner_close_made_while_the_crew_was_down(recorded, 
         assert entry["reason"] == "owner_closed" and entry["state"] == "retired"
         assert work_ledger.boards_with_pending_close() == [CONDUCTOR]
         # The owner may still name the slot to close it.
-        assert await remote_ingest.holds_retired_slot(CONDUCTOR, CREW, PEER_SLOT) is True
+        assert await remote_ingest.retired_slot_state(CONDUCTOR, CREW, PEER_SLOT) == "retired"
         _restart()
         peer.state = "connected"
         peer.slots = [{"key": PEER_SLOT, "running": True}]

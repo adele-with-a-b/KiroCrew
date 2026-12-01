@@ -12,7 +12,9 @@ const renderItem = (it: TurnItem, i: number) => (
   <div data-testid={`item-${i}`}>{it.kind === 'single' ? it.msg.content : 'group'}</div>
 )
 
-/** An interim fan-out region: both rows fold, so one toggle is rendered. */
+/** An interim fan-out region. Drawn with steps folded (`collapseAll`, as every
+ *  render below passes it), both rows fold, so one toggle is rendered; with steps
+ *  inline the region folds its tool rows only and these two stay in view. */
 const foldedTurn = (): Extract<DisplayItem, { kind: 'turn' }> => ({
   kind: 'turn',
   complete: true,
@@ -27,14 +29,14 @@ const toggle = (c: HTMLElement) => c.querySelector('button[aria-expanded]')!
 
 describe('TurnBlock — a jump into the fold', () => {
   it('stays folded with no jump target', () => {
-    const { container } = render(<TurnBlock turn={foldedTurn()} renderItem={renderItem} />)
+    const { container } = render(<TurnBlock turn={foldedTurn()} collapseAll renderItem={renderItem} />)
     expect(toggle(container).getAttribute('aria-expanded')).toBe('false')
   })
 
   it('opens when the jump target is a folded row', () => {
     const { container } = render(
       <JumpRevealContext.Provider value={{ ts: "2", seq: 0, claimScroll: () => {}, scrollerEl: () => null }}>
-        <TurnBlock turn={foldedTurn()} renderItem={renderItem} />
+        <TurnBlock turn={foldedTurn()} collapseAll renderItem={renderItem} />
       </JumpRevealContext.Provider>,
     )
     expect(toggle(container).getAttribute('aria-expanded')).toBe('true')
@@ -43,7 +45,7 @@ describe('TurnBlock — a jump into the fold', () => {
   it('stays folded when the jump target is in another turn', () => {
     const { container } = render(
       <JumpRevealContext.Provider value={{ ts: "99", seq: 0, claimScroll: () => {}, scrollerEl: () => null }}>
-        <TurnBlock turn={foldedTurn()} renderItem={renderItem} />
+        <TurnBlock turn={foldedTurn()} collapseAll renderItem={renderItem} />
       </JumpRevealContext.Provider>,
     )
     expect(toggle(container).getAttribute('aria-expanded')).toBe('false')
@@ -65,7 +67,7 @@ describe('TurnBlock — scrolling to the revealed row', () => {
     )
     render(
       <JumpRevealContext.Provider value={{ ts: '2', seq: 0, claimScroll, scrollerEl: () => null }}>
-        <TurnBlock turn={foldedTurn()} renderItem={markedItem} />
+        <TurnBlock turn={foldedTurn()} collapseAll renderItem={markedItem} />
       </JumpRevealContext.Provider>,
     )
     expect(claimScroll).not.toHaveBeenCalled()
@@ -86,7 +88,7 @@ describe('TurnBlock — scrolling to the revealed row', () => {
       : <div data-testid="real-row" data-jump-target={it.kind === 'single' ? it.msg.ts : undefined}>{it.kind === 'single' ? it.msg.content : 'group'}</div>
     const { getByTestId } = render(
       <JumpRevealContext.Provider value={{ ts: '2', mid: null, seq: 0, claimScroll: () => {}, scrollerEl: () => null }}>
-        <TurnBlock turn={foldedTurn()} renderItem={forgingItem} />
+        <TurnBlock turn={foldedTurn()} collapseAll renderItem={forgingItem} />
       </JumpRevealContext.Provider>,
     )
     act(() => { vi.advanceTimersByTime(250) })
@@ -143,7 +145,7 @@ describe('TurnBlock — a reader who scrolls first keeps their place', () => {
     try {
       render(
         <JumpRevealContext.Provider value={{ ts: '2', seq: 0, claimScroll, scrollerEl: () => scroller }}>
-          <TurnBlock turn={foldedTurn()} renderItem={markedItem} />
+          <TurnBlock turn={foldedTurn()} collapseAll renderItem={markedItem} />
         </JumpRevealContext.Provider>,
       )
       act(() => { scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true })) })
@@ -171,7 +173,7 @@ describe('TurnBlock — a repeat jump to the same row', () => {
     const scrollerEl = () => null
     const tree = (seq: number) => (
       <JumpRevealContext.Provider value={{ ts: '2', seq, claimScroll, scrollerEl }}>
-        <TurnBlock turn={foldedTurn()} renderItem={markedItem} />
+        <TurnBlock turn={foldedTurn()} collapseAll renderItem={markedItem} />
       </JumpRevealContext.Provider>
     )
     const { rerender } = render(tree(1))
@@ -208,7 +210,7 @@ describe('TurnBlock — two panes showing the same transcript', () => {
       render(
         <div ref={el => { scroller = el }}>
           <JumpRevealContext.Provider value={{ ts: '2', seq: 0, claimScroll: () => {}, scrollerEl: () => scroller }}>
-            <TurnBlock turn={foldedTurn()} renderItem={markedItem} />
+            <TurnBlock turn={foldedTurn()} collapseAll renderItem={markedItem} />
           </JumpRevealContext.Provider>
         </div>,
       )

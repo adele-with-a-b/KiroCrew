@@ -171,6 +171,7 @@ _OWNER_MODULES = (
     "channel_upload",
     "desktop",
     "editor",
+    "html_view",
 )
 
 #: Each owner and the functions and classes it defines, read from its source: the facade
@@ -195,6 +196,9 @@ _OWNER_CONSTANTS = {"git_panel": ("_GIT_PANEL_STDOUT_CAP",)}
 #: body-scope ``source_providers`` import is the sibling-gate idiom the handlers
 #: package's modules cite by this file's name, and the two directory-picker routes,
 #: whose skip sets hold a literal the internal content scan refuses on an added line.
+#: The whole-page route's redactor choice, CSP and streamed send stay here too: the
+#: first reads the owner-view pass the guard confines to this file, the others
+#: import the server.
 _FACADE_DEFS = (
     "_subagent_parent_session_key",
     "_sel",
@@ -202,6 +206,9 @@ _FACADE_DEFS = (
     "_body_err_code",
     "_walk_monotonic",
     "_owner_view_bypasses_credential_pass",
+    "_html_page_redactor",
+    "_html_page_csp",
+    "_html_page_send",
     "api_browse_dirs",
     "api_browse_files",
 )
@@ -313,6 +320,7 @@ _SERVED_HANDLERS = (
     "api_file_diff",
     "api_file_download",
     "api_file_grep",
+    "api_file_html",
     "api_file_kinds",
     "api_file_office_preview",
     "api_file_raw",
@@ -359,6 +367,7 @@ _PACKAGE_REEXPORTS = (
     "api_file_diff",
     "api_file_download",
     "api_file_grep",
+    "api_file_html",
     "api_file_kinds",
     "api_file_office_preview",
     "api_file_raw",
@@ -411,6 +420,7 @@ def test_the_routes_and_the_package_reach_the_facade_objects() -> None:
     assert [h.__name__ for h in inner if getattr(files, h.__name__) is not h] == []
     assert sorted({h.__name__ for h in served if hasattr(h, "__wrapped__")}) == [
         "api_file_diff",
+        "api_file_html",
         "api_file_raw",
         "api_file_read",
         "api_file_stream",

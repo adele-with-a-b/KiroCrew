@@ -19,9 +19,12 @@ from kiro_crew.dashboard import (
     handlers,
     limit_continue,
     queue_edit_hold,
+    queue_send_held,
     session_export,
     session_transfer,
 )
+from kiro_crew.dashboard.attach_conversation import api_chat_slot_attach_conversation
+from kiro_crew.dashboard.handlers import slot_sids
 from kiro_crew.dashboard.handlers._shared import require_owner_dashboard_request
 from kiro_crew.dashboard.handlers.chat_steering import (
     api_chat_slot_steering,
@@ -156,6 +159,9 @@ def register(app: web.Application) -> None:
     app.router.add_get(
         "/api/chat/slots/{slot}/history/counts", chat_history_search.api_chat_slot_history_counts
     )
+    # The chat's title and every native session id it ran on, for an app that
+    # keys data on a session id (``handlers/slot_sids``).
+    app.router.add_get("/api/chat/slots/{slot}/sids", slot_sids.api_chat_slot_sids)
     # Remote dispatch (Feature Preview): a hub reads and steers the work item this
     # crew's slot was born bound to. 404 with the preview off.
     app.router.add_get("/api/chat/slots/{slot}/work-item", api_chat_slot_work_item_get)
@@ -188,6 +194,10 @@ def register(app: web.Application) -> None:
         limit_continue.api_chat_slot_limit_continue_cancel,
     )
     app.on_cleanup.append(limit_continue.cancel_all)
+    # Static segment before the {queue_id} routes below, as the order route is.
+    app.router.add_post(
+        "/api/chat/slots/{slot}/queue/send-held", queue_send_held.api_chat_slot_queue_send_held
+    )
     app.router.add_delete(
         "/api/chat/slots/{slot}/queue/{queue_id}", chat.api_chat_slot_queue_cancel
     )
@@ -231,6 +241,9 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/chat/slots/{slot}/workspace", chat.api_chat_slot_workspace)
     app.router.add_post("/api/chat/slots/{slot}/reload", chat.api_chat_slot_reload)
     app.router.add_post("/api/chat/slots/{slot}/project", chat.api_chat_slot_project)
+    app.router.add_post(
+        "/api/chat/slots/{slot}/attach-conversation", api_chat_slot_attach_conversation
+    )
     # Follow-up suggestion card (suggest_followup MCP tool -> card below composer)
     app.router.add_post("/api/chat/slots/{slot}/followup", chat.api_chat_slot_followup)
     app.router.add_post("/api/worktree/create", api_worktree_create)

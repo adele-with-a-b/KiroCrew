@@ -862,7 +862,611 @@ its expected passing count rather than trusting a zero-failure exit.
 runtime root from outside and the registry must forget it and the lease holder must
 recover.
 
+## Chats that outlive the gateway: the chat keeper
+
+**Status: behind `agent.chat_keeper` (default off), POSIX only, claude backend only.**
+The flag is honoured only while `agent.agent_started_turns` is on too
+(`client_keeper._keeps`): the rest of a kept turn reaches the next gateway as an
+agent-started turn, so without those turns a kept chat would run on unseen.
+
+Without the keeper, a gateway exit ends every chat. Every exit counts: `kirocrew restart`,
+an applied update, the dashboard Restart, a crash and the supervisor's relaunch. A chat's
+adapter is the gateway's child, its stdin closes when the gateway goes, and
+`close_all` kills it on the way out. Claude Code dies with it, and so does everything
+Claude Code was running: the turn in flight, its background subagents, its background
+shells. The keeper is a small process that owns the adapter's stdio. It outlives the
+gateway, so the next gateway can attach to it and carry on the same conversation in the
+same adapter process.
+
+### Shape
+
+```
+gateway ──unix socket (authenticated)──▶ keeper (setsid'd by the launch; recorded pid)
+                                            └─ adapter (keeper's process group) ─▶ claude ─▶ …
+```
+
+- **The keeper is the process the gateway starts.** `acp.launch.launch` builds the
+  adapter's argv, environment, sandbox wrap, scope and rlimit profile exactly as for a
+  direct spawn. Then `chat_keeper.spawn.KeeperSpawn` (its `wrap` and `finish`) starts
+  `python -I -c <boot> --kirocrew-chat-keeper --instance … --dir … --adopt-secs …` in the adapter's place, with
+  the same environment, working directory and `start_new_session=True`. The keeper
+  starts the wrapped argv as its own child, in its own process group, so the recorded
+  pid (`AcpClient._pid`) is the keeper's, and every kill path that signals that pid's
+  group (`runtime_tree_kill`, `session_pid_provider_kill`, the boot sweep) ends the
+  keeper, the adapter and its whole tree, as it ended the adapter tree before. The keeper's
+  own argv names no harness, so `session_pid_harness` does not take it for one. A
+  keeper is known by a stronger mark than argv: its live record, a pid together with
+  its start identity. The adapter beneath it is tracked as the keeper's child in
+  `kiro_pids.txt`. The adapter's argv
+  and the secret ride the keeper's stdin bootstrap, never its command line. The keeper is
+  reparented to init by design, and a command line holding the sandbox-wrapped argv (with
+  its `kirocrew_sandbox_` profile path) reads, to the orphan-MCP sweep of every gateway on
+  the host, as an escaped sandboxed MCP server. That includes a gateway of another
+  version or another data home, which knows nothing of this keeper's record; the live
+  proof lost three keepers that way to a second gateway on the same Mac. The keeper
+  starts from the gateway's interpreter with `-I`, so a module planted in the chat's
+  working directory is never imported, and the package root the gateway imported is put
+  first on its path. It loads its code once, so an update that replaces the package on
+  disk does not change a running keeper.
+- **The gateway talks to it through `chat_keeper.transport.KeeperProcess`**, which has
+  the members `AcpClient` reads on an `asyncio.subprocess.Process`: `pid`,
+  `returncode`, `stdin`, `stdout`, `stderr`, `wait()`, `kill()`, `terminate()`,
+  `send_signal()`. Above that object, the client cannot tell a keeper from a pipe.
+- **Why a relay, and not fd passing or a bare `setsid`.** A bare `setsid` leaves the
+  adapter reading a closed stdin (claude-agent-acp exits) and writing into a pipe
+  nobody reads. Passing the pipes to the next gateway over `SCM_RIGHTS` still leaves
+  nobody reading stdout during the gap, so the adapter blocks once the pipe fills,
+  mid-turn. It also leaves no record of which frames the old gateway consumed or which
+  requests are still open. A relay keeps the agent unblocked through the gap and makes
+  the gap observable. The keeper reads every line the adapter writes, and it numbers
+  and journals each one.
+- **Why the adopted turn is an agent-started turn.** The new gateway never sent the
+  prompt that is running, so from its side the adapter is running a turn with no
+  request open. That is exactly a turn the agent started on its own
+  (`ACP_BACKENDS_AGENT_STARTED_TURNS`,
+  [claude-code-provider](claude-code-provider.md) "A turn Claude Code starts on its
+  own"). The client's idle reader sees the replayed frames, the chat runs
+  `_run_chat(_agent_started=True)`, and that turn's tool rows, permission cards, hooks,
+  SEL records and persistence are a user turn's own. It ends on the response to the
+  old `session/prompt` id (`_ends_agent_started_turn`). No second turn runner exists.
+- **The cut reply reads as one reply.** The dying gateway saves the text streamed so
+  far as an assistant row marked `meta.carries_on` (`REPLY_CARRIES_ON_META_KEY`),
+  only when its client was handed to a keeper (`_handed_to_a_chat_keeper`); a turn
+  whose process died gets no mark. The transcript keeps both rows, so rewind,
+  redaction and native message ids stay per row. The dashboard draws a marked row
+  and the agent-started row that continues it (live `streaming`, then
+  `meta.origin.kind == "agent"`) as ONE bubble under the cut row's identity
+  (`website/src/pages/chat/carriedOnReply.ts`, used by `groupDisplayItems` and the
+  app-sdk `ChatMessageList`). Notices and approvals between them pass over; any other
+  row ends the join. Pinned by `test_reply_carries_on.py` and
+  `carriedOnReply.test.ts`.
+
+### Process tree and who reaps a keeper
+
+A keeper is reaped by exactly one of these:
+
+1. **The gateway that holds it.** Every teardown that ends a chat's process today
+   (close, reset, eviction, a stalled child, a failed start) ends the keeper through the
+   same calls, the same lease and the same `authorize_runtime_kill`. The adopt runs
+   inside `AcpClient._spawn`, so an adopted client takes its lease, its tracking rows
+   and its tenancy on the ordinary path.
+2. **The keeper itself.** When the adapter exits, the keeper hands the exit status
+   and the frames still journaled to an attached gateway, then exits. If no gateway is
+   attached, it keeps them until the adopt window closes. With no gateway attached
+   for `chat_keeper.ADOPT_SECS` (300 s, a fixed constant, not a setting), counted from
+   the moment the last attachment closed, it sends SIGTERM to its process group,
+   waits `KEEPER_TERM_GRACE_SECS` (5), sends SIGKILL, removes its files and exits.
+   That window is today's teardown, only later.
+3. **The adopt pass of the next gateway**, when it refuses to adopt (see version
+   skew below), or when it will not adopt a keeper at all (its key is missing, the
+   attach is refused, another keeper serves the chat, the flag is off). An attached
+   keeper is sent an authenticated `terminate`; one it could not attach to gets
+   SIGTERM on its group. `client_keeper._end_unadopted` then waits until the group
+   is empty, up to `KEEPER_TERM_GRACE_SECS` plus a second, and sends SIGKILL if it
+   is not; every signal is to the recorded pid's group, start token pinned. Only
+   then does the start go on to spawn a fresh adapter, so two adapters never hold
+   one session. Pinned by
+   `test_a_keeper_not_adopted_is_gone_before_the_end_returns`.
+
+The sweeps recognise a keeper this way. `session_pid._sweep_pid_entries`, the one
+per-entry pass behind the boot sweep, the periodic sweep and the shutdown sweep,
+skips any tracked pid that a live keeper record names. The record's keeper pid and
+start token must both match (`chat_keeper.records.live_keeper_pids`).
+`cleanup_orphaned_session_roots`, the dead-gateway pass over the same file, skips that
+pid too. So does the untracked-orphan scan, in `session_pid_orphan_scan._our_orphan_pids`,
+which feeds the orphan-MCP kill and the untracked-runtime report. A keeper is
+reparented to init by design. Its own argv carries no `kirocrew_sandbox_` marker, because
+the wrapped adapter argv rides its stdin bootstrap, so a gateway that holds no record of
+it (another data home, another version) does not take it for an escaped sandboxed MCP
+server either. The skip reads records only, never config, so a sweep stays a
+pure function of the tracking files, the process table and the keepers directory. So with the flag off the directory is still listed on every sweep and on every POSIX spawn of a client with a session key; it is empty unless a keeper was left from when the flag was on. With the flag off, the adopt pass is what ends a leftover
+keeper: it refuses every record and terminates it. The reconciler sees a keeper as a tracked
+runtime and never as a leak. On Linux, a keeper's cgroup scope is a transient unit of
+its own, separate from the gateway service's unit, so stopping the service does not
+take it down. `reap_abandoned_agent_scopes` does not consult keeper records yet, so
+whether it leaves a keeper's scope alone is unverified on Linux (see Known gaps).
+
+### Gateway exit: detach, never kill
+
+When the gateway exits (`SessionLifecycleService.close_all`, which the shutdown and
+both in-app restarts run), each provider whose client is attached to a keeper and is
+**eligible** is detached instead of shut down (`AcpProvider.detach_for_gateway_exit`,
+then `acp.client_keeper.detach`). Eligible (`client_keeper.eligible`) means all of
+these hold:
+
+- the session key starts with `dashboard:`, so it is not a channel's, a cron's, a
+  sub-agent's or the background session's;
+- the memory mode is `persistent`;
+- the session is not a Side Chat;
+- the backend is in `ACP_BACKENDS_CHAT_KEEPER`.
+
+A provider that is not eligible, has no keeper, or whose detach raises is shut down
+as before (`session_lifecycle_parts.fleet._close_one`), so a failed detach never
+leaves its process running unowned.
+
+A detach:
+
+1. stops the client's idle reader, so the frames it held go back into the buffer;
+2. sends `detach(ack)` to the keeper. Each frame the client parsed carries the
+   sequence number of its line (`_keeper_seq`), so `ack` is the line before the
+   oldest frame still in the buffer, or the last line consumed when the buffer is
+   empty;
+3. marks the process detached and closes the socket. From then on a write that any
+   unwinding task attempts (a `session/cancel`, a permission answer, a prompt) is
+   dropped locally and never reaches the adapter. `_kill_process` and `shutdown`
+   return without touching the process or the settings seed. Nothing kills the
+   process, sends `session/cancel` or deletes the native record.
+
+To this gateway the detached process then reads as exited with status 0
+(`DETACHED_RETURNCODE`). The turn that was streaming therefore unwinds as at any
+gateway exit and saves the text its user watched, while the adapter goes on writing
+the rest into the keeper's journal. The next gateway's adopted turn starts exactly
+where that saved text stops. The chat's transcript shows the reply as two assistant
+rows with one native message id: the part streamed before the restart, then the rest
+(`meta.origin.kind = "agent"`). Stop recovery
+(`chat_turn.stop_recovery`) sees that death as a retryable one, persists the partial
+reply, then ends the turn quietly when the client's keeper is detached: no "Connection
+lost — retrying" row and no recovery prompt queued for the adopted session. The
+in-app restart reaches that branch, because it runs `close_all` before the shutdown
+flag the SIGTERM path sets. The restore does not add the "interrupted when the app
+restarted" row to such a chat: `dashboard.chat_keeper_adopt.arm` reads the live
+records before the restore, and `slot_persistence.turn_marker` asks
+`kept_by_a_keeper`. The row is owed, not dropped: the restore marks the slot
+(`_restart_interruption_owed`), and when the adopt pass cannot attach the chat's
+keeper it appends the row then (`turn_marker.append_restart_interruption`).
+
+`drain_active_turns` leaves these providers alone: `turn_survives_disconnect` is True
+for an attached, eligible keeper client, the same flag a Kiro Cloud turn uses. The
+session map keeps the session id that `close_all` already writes. Every other
+keeper-backed process (the warm pool, a chat that is not eligible) is shut down as
+before, and its group dies with it.
+
+### Discovery and authentication
+
+- **Where.** `<data home>/chat-keepers/`, mode 0700, is a `HIDDEN` sandbox leaf
+  (`sandbox_leaves._CREW_HIDDEN_LEAVES`, precreated by `sandbox_precreate` so no
+  sandbox ever sees it appear unmasked, and fenced from agent file tools by
+  `security/paths_lists.py`). Nothing sandboxed reads or writes it. The keeper runs
+  outside the adapter's sandbox wrap, and it is the only writer there besides the
+  gateway. Each keeper has a 12-hex instance id and these files:
+  - `<instance>.json`: the record (session key, backend, keeper pid and start token,
+    adapter pid, socket path, wire version, creation time; nothing secret);
+  - `<instance>.key`: 32 random bytes, mode 0600;
+  - `<instance>.s`: the listener, mode 0600. The name is short because AF_UNIX caps
+    the whole path at 103 bytes;
+  - `<instance>.log`: the keeper's own log.
+
+  The keeper removes all four when it ends.
+- **The secret never rides argv or the environment.** Any same-uid process can read
+  both (`ps`, `KERN_PROCARGS2`, `/proc/<pid>/environ`). The gateway mints the secret,
+  writes the key file and hands the secret to the keeper on its stdin, which the
+  keeper then closes. The keeper holds it in memory only.
+- **The handshake proves both ends.** The gateway connects and reads the kernel peer
+  credentials (`mcp_gateway.socketsec.get_peer_pid`, `check_peer_is_self`). The
+  peer's pid must equal the record's keeper pid, the pid's start token must equal the
+  recorded one, and the peer's uid must be the gateway's own. A planted socket at the
+  path therefore fails before any byte is sent. Each side then sends a nonce, and each
+  answers with `HMAC-SHA256(secret, role ‖ instance ‖ wire version ‖ both nonces)`,
+  compared with `hmac.compare_digest`. The keeper refuses a peer whose uid is not its
+  own, and an attach that fails the HMAC. The keeper's authenticated hello names its
+  session key, and the adopting gateway refuses a keeper whose key is not the slot's.
+- **What this closes, and what it does not.** A sandboxed agent cannot read the key
+  or the record, cannot create a socket in the directory, and cannot pass the HMAC, so
+  it can neither attach to its own chat's keeper nor to another chat's, nor stand in
+  for one. Each keeper has its own secret, so a key one chat could read opens no
+  other. With the sandbox off, the agent runs as the operator with the operator's
+  reach. It can then read the key, just as it can read `token_signing.key`; the keeper
+  adds no exposure beyond that.
+- **One attachment at a time.** An authenticated attach replaces the current one,
+  because only a gateway holds the secret and a new attach means the old gateway is
+  gone or going. An unauthenticated connection never affects the current attachment.
+
+### Wire (version 1)
+
+Each frame is a 4-byte big-endian length, then 1 byte of kind, then the payload. The
+kinds are `hello`/`auth` (JSON), `stdin` (bytes for the adapter), `stdout` (8-byte
+sequence number plus one line), `stderr` (bytes), `ack`, `detach`, `resume`, `exit`
+(the adapter's status), `replayed` (sent after the backlog an attachment was owed)
+and `terminate`. The keeper parses JSON-RPC envelopes only:
+`id`, `method`, and whether the frame has a `result` or an `error`. It reads three
+ACP names besides: the `session/new` and `session/load` answers it caches, and the
+`session/update` kinds it caches (`current_mode_update`, `config_option_update`,
+`usage_update`). Its welcome also counts the open adapter requests by `method`
+(`open_agent_methods`, at most 16 names, a name past 64 characters as `?`), and the
+gateway keeps only protocol-shaped names from it, for its log. Nothing else about
+Crew or about the harness is in it. That is why
+an old keeper and a new gateway can still talk: the ACP wire is the contract, and
+`KEEPER_WIRE_VERSION` versions the relay.
+
+### Replay and ordering
+
+- The keeper numbers each adapter stdout line from 1. The journal holds every line
+  after the last ack, bounded at `KEEPER_JOURNAL_MAX_BYTES` (64 MiB). If the journal
+  overflows, the keeper drops its oldest lines; a dropped line no gateway has acked
+  sets `gap`, and an ack past it (a gateway read it live) clears it. A gateway that
+  attaches while `gap` is set refuses to adopt, because a turn with frames missing
+  cannot be shown truthfully.
+- While a gateway is attached, the keeper delivers each line as soon as it reads it.
+  The gateway acks at safe points: no turn running and nothing buffered. On an orderly
+  detach it acks exactly what it consumed, below the first frame it read but has not
+  handled, and in the same step, before any await, it drops those frames and every
+  line still unread in its reader, so the turn unwinding on this gateway does not
+  stream what the next one is replayed (`KeeperProcess.detach`,
+  `client_keeper.detach`).
+- **What an ack may name.** The gateway's reader (`SeqStreamReader.consumed_seq`)
+  acks the highest number at or below which every line was consumed, never above a
+  line still in its buffer. On a held attach lines do not arrive in number order: the
+  answers to the attachment's own requests come first and the older backlog after
+  `resume`. So until the keeper's `replayed` frame has been read past, an ack is
+  capped at the `last_ack` the keeper reported at attach, and a second exit in that
+  window loses no backlog line.
+- **Delivery is held on attach.** Until the gateway sends `resume`, the keeper
+  delivers only responses to requests that this attachment sent. This lets the adopt
+  handshake (`initialize`, `session/status`) be answered without the in-flight turn's
+  frames reaching a reader that is not ready for them. On `resume`, it delivers three
+  things in order: first, each adapter-to-client request (a permission, an fs or
+  terminal call) that is still unanswered and whose line was at or before the ack,
+  because the old gateway saw it and never answered; then every journaled line after
+  the ack, in sequence; then live lines. Each line is delivered at most once per
+  attachment.
+- **The guarantee.** Delivery is exactly-once across an orderly gateway exit, and
+  at-least-once from the last safe-point ack across a crash. So after a crash the
+  adopted turn streams the cut turn's frames again from the last idle point, and
+  the segments and tool rows the crashed gateway had already saved show twice;
+  nothing dedupes them by seq.
+- **Ids.** The keeper records the highest request id the gateway ever sent and
+  returns it in the attach reply. The adopting client starts its counter above that
+  id, so no new request can share an id with the old prompt whose answer is still to
+  come.
+
+### What the adopting gateway rebuilds
+
+The adopt pass (`dashboard.chat_keeper_adopt.adopt_kept_chats`) runs after the
+dashboard restores its open slots; it reaches `acp.client_keeper` only through
+`agent_sdk/chat_keeper.py`, the boundary gate's one surface for it. For each live keeper record whose session key
+names a restored slot, it starts that slot's session through the eager start
+(`chat_turn.eager_spawn._eager_spawn`, called directly, one chat at a time, so neither
+the `session.eager_spawn` switch nor its concurrency cap can skip it). The first try
+is a resume start. A chat whose first turn was still running at the restart maps a
+session id the session map will not resume yet (`session_map.UNLANDED_SID_FIELD`),
+and the speculative resume refuses such an id before any process starts. For that
+chat the start is made once more as a fresh one, and `_spawn` attaches to the keeper
+either way. Once attached, the pass cancels the resume-prefetch TTL, which would
+otherwise end an unclaimed session. It registers the slot's agent-started-turn watch
+(`_watch_agent_turns`) and starts the idle reader, so the adopted client reads before
+any user turn does. When the eager start stands down, its own INFO-level reason is
+kept and logged at WARNING, and the pass ends the keeper and appends the chat's
+"interrupted" row: a keeper left for the first message would hand that prompt the old
+turn's frames as its own. The exceptions are another start of the chat that holds the
+keeper, and a turn already running, both below. A keeper record that names no restored slot gets the
+refusal path. Either way its session key leaves the kept set, so a slot built later
+gets its "interrupted" row.
+
+**What the adopt logs.** The gateway log keeps WARNING and above, and the adopt's
+own lines (`client_keeper.adopt_for`'s INFO line, the old gateway's "detached from
+chat keeper ... at seq N") sit below that. So for each chat adopted with its turn
+running (`restart_receipt.turn_ran_on`, the receipt's own test), the pass writes one
+INFO line with its own logger raised to INFO for that line, the same way it lets the
+eager start's INFO reasons through (`_info_reaches_log`): the keeper's ack at the
+detach and the lines after it, the open agent requests counted by method (the
+welcome's `open_agent_methods`; a keeper too old to send it shows `-`), and whether
+the client knows a tool call open (`_tool_dispatched`, which the tool-stall watchdog
+reads). An idle chat gets no line. Then, on that first turn read after the adopt,
+`_prompt_loop` writes one WARNING when the turn has made no step for the stale
+window and no cutoff applies to it (no text streamed, so the stale cutoff is not
+armed; no tool call known open, so the tool-stall watchdog is not; no failed
+compaction), with the text chunk count and whether the agent process is alive.
+It does not consult the liveness oracle: a sample would move the baseline the
+stale cutoff reads if text streams later. Neither line changes a cutoff, a timeout
+or the turn, and both hold counts, ids, sequence numbers and method names only.
+
+**The order of the pass.** The chats that were running a turn go first, then the
+idle ones, each group in keeper creation order (`_attach_order`). A running turn is
+what a late attach holds up: its tool calls that need an answer wait, and its keeper
+ends the chat after `ADOPT_SECS` with no gateway, while a pass under load has taken
+over two minutes. "Running" here is what the restore saw
+(`restart_receipt.turn_in_flight_at_restore`: the owed "interrupted" row, or a turn
+marker not ended before the restart), because a keeper reports `turn_at_detach` only
+once attached. A keeper with no restored chat is ended after every running attach,
+not at its creation place: it sorts with the idle ones by creation (with the flag
+off there is no running group, so every keeper is ended in creation order). The
+order changes no outcome: what is kept, left, cut and ended follows from each chat
+alone. The kept set is emptied on every way out of the pass: the restore calls
+`chat_keeper_adopt.disarm` in a `finally` that spans `arm` to the end of
+`adopt_kept_chats`, so an attach that raises, or a restore that raises after
+arming, leaves no chat reading `kept`, and the exception still propagates.
+
+**What a waiting chat reads as.** From `arm` until the pass reaches it, a kept chat
+has no session in this gateway, yet its process runs on under its keeper. Its
+`process` value is `kept` (`session_status.process_state`, from `kept_by_a_keeper`
+on a slot with no live session), not `released`, and the `session_status` tool
+says it is waiting for the app to reconnect and is not to be messaged: a message
+sent then starts the chat ahead of the pass (see Known gaps). Once attached it reads
+`live`; one the pass ended, or any chat after the pass, reads as before.
+
+**One start of a kept chat at a time.** A keeper hands its attachment to the last
+authenticated attach, so two starts of one chat in this gateway would take it from
+each other: a page left open across the restart reconnects and its own eager start
+runs beside the pass's. `client_keeper` therefore keeps an in-process hold
+(`holder_of`): from the moment a client begins to attach a keeper until that client
+lets go of the process (its start failed, it detached, or the keeper ended). A start
+that finds its chat's keeper held by another client raises `KeeperHeldElsewhere`
+before it spawns: it neither attaches, nor ends the keeper, nor starts a fresh
+adapter beside it, and `ensure_ready` does not retry it. The eager start reads it as
+a stand-down. `_end_unadopted` leaves a held keeper alone. The pass first waits for
+the slot's eager start already in flight, and when its own start stood down because
+another start holds the keeper, it waits for that start to register its provider and
+for its task to end, since the page's start arms its prefetch TTL and cap after the
+registration, then adopts the chat through it: the TTL cancel, the watch and the idle
+reader. Every wait of one chat shares one 75 s bound, so a slow start holds back the
+later kept chats, whose keepers wait 300 s, by that much at most. A slot whose turn is already running is left to that turn's start,
+which adopts the keeper or ends it before it spawns.
+
+In `AcpClient._spawn`, the preparation runs as for a spawn: the spec checks, the
+settings seed and the session identity. The seed is rewritten with this gateway's
+settings, as at any start; the live adapter's Claude Code reads the file again when
+it changes. The launch and its scratch allocation are replaced by
+`acp.client_keeper.adopt_for`, which attaches held (`chat_keeper.transport.attach`).
+The handshake is then `acp.client_keeper.adopt_session` in place of
+`_initialize_session`:
+
+| Step | On a spawn | On an adopt |
+|---|---|---|
+| `initialize` | sent | sent again. claude-agent-acp's handler is stateless: it records the client's capabilities and returns its own and its version, so the floor checks judge the live adapter |
+| restore | `session/load` | `session/status` must answer `open` for the mapped session id, or, when the map holds none it will resume (an unlanded first turn), for the one session the keeper saw created. No `session/load`: on a session it already holds, the adapter replays the whole transcript into the live stream |
+| mode, model, config options | `set_mode` / `set_model` / the pin | nothing is sent. claude-agent-acp answers `session/set_mode`, `session/set_model` and `session/set_config_option` without a `session/update`, so the keeper writes each one the adapter accepted into its cache itself (a `current_mode_update`; for a model, by `set_model` or by the `model` config option claude switches with, the answer's `models.currentModelId` and the `model` select's `currentValue`, taken from the `model` select the config option answer carries when it has one, else the value written; a config option answer's `configOptions` as a `config_option_update`). Known gap: a switch the adapter answers with a policy-substitution advisory is an error answer, so the keeper notes nothing and a kept chat comes back reporting the model it ran before that switch. The keeper's cached session answer and its latest mode and config updates go through `_capture_available_models`, `_store_session_config` and `_verify_session_mode`, so the picker, the mode and the switches show what the old gateway showed, and a session whose mode reads back permissive is refused just as on a load. A session that leaves a project `.claude` settings file out is checked against the deny and ask rules it was created with, which the creating gateway wrote into the record (`client_keeper.record_session_restrictions`, restored by `restore_launch_state`); a project file that gained one since stops it, as on a spawn |
+| running turn | (none) | the replay starts an agent-started turn, which ends at the old prompt's response |
+| meter | from `usage_update` | from the keeper's cached last `usage_update`, then from the replay |
+| queue | | already durable (session.md "Queued prompt durability"); it drains behind the adopted turn as behind any agent-started turn |
+| pending approvals | | each re-delivered request opens its card on the normal path, preceded by the `tool_call` line it names when no replay would carry that line (`Keeper._flush_backlog`): the old gateway held that call's shell kind and raw params in memory, and the new one judges and shows the request with them. While no gateway is attached the adapter waits, so a tool that needs an answer cannot run during the gap: the gap fails closed |
+| Trust / Read mode | | restored by the boot restore that owns it (the signed Trust record); the adopt path reads and writes no mode of its own |
+
+### Version skew and refusal
+
+The adopting gateway refuses, and falls back to today's cold start (`session/load` in
+a new process), when any of these holds:
+
+- the keeper's wire version is not this gateway's;
+- the handshake fails (peer credentials, HMAC, session key);
+- `initialize` errors, or the adapter's reported version fails the floor checks the
+  client applies at every start;
+- `session/status` is not `open`;
+- the journal has a gap;
+- the keeper was launched under another sandbox: the record carries the launching
+  gateway's `chat_keeper.spawn.sandbox_fingerprint` (the sandbox mode as applied,
+  after the governance floor's clamp, the configured read-only layer and its
+  exceptions, the launch's extra hidden directories, and the `HIDDEN` and `READONLY`
+  leaf tables, read before the launch's wrap, so a floor raised in between leaves
+  the record naming the looser sandbox), and this
+  gateway's own launch would compute a different one, so a tightened mode or a leaf
+  an update added is never left out of a kept chat;
+- the keeper's session was started with another Conductor context window than a
+  start of the chat carries now. Claude Code reads the window
+  (`session.conductor_context_window`, claude-code-provider.md) when its session
+  starts, from the envelope of `session/new` or `session/load`, and the adopt
+  handshake sends neither, so an adopted session keeps the window of its launch for
+  as long as it is kept. The record's `launch.conductor_window` holds the tokens the
+  session was started with (`client_keeper.record_session_restrictions` writes it
+  beside the shipped rules: the number `apply_conductor_window` put in that session's
+  envelope, kept on the client as `_claude_launch_window`, so an edit of the setting
+  between the envelope and the write is not recorded; 0 for a session given none; a
+  record without the key reads as 0), and `client_keeper.adopt_for` compares it with
+  `claude_conductor_window.conductor_window_tokens` for the starting client. So a
+  Conductor chat whose keeper was launched by a version that sent no window, or
+  before a change of the setting, is started anew at the restart, with the window; a
+  turn it was running then is cut, as on any refusal. Every other chat reads 0 on
+  both sides;
+- the flag is off.
+
+An adopted client also gets what the launching gateway's `launch()` set on its own
+client: the record's `launch` state restores `_scratch_dir` (unless it was swept
+since), `_sandbox_wrapped_by_crew`, `_sandbox_hidden_dirs`, `_child_env_names` and
+`_ssh_auth_sock_forwarded` (`client_keeper.restore_launch_state`).
+
+A refusal ends the keeper (see "Process tree and who reaps a keeper") before the
+replacement spawns, so two adapters never run one session.
+
+### The restart receipt
+
+Each gateway start that restores chats records what happened to each one
+(`dashboard.restart_receipt`). The boot restore calls `begin` before the open tabs are
+rebuilt. The adopt pass then reports each keeper's outcome: kept (attached here),
+left to another start of the chat (`left`: neither kept nor cut, because that
+start's outcome is not the pass's to report), or ended, with the reason: "the flag
+is off", "its chat was not restored", "its chat was closed during the restart" (the
+slot left the table after the pass read it, so its eager start stood down and says
+"slot … is gone" at INFO), or "the eager adopt did not attach". `finish`
+runs last in the restore's `finally`, so a restore that raised at any step after
+`begin`, including after the parked-send drain, still writes what it got to, with
+`complete: false` and `cut: null` (the
+adopt pass may not have reported the chats a keeper still holds, so none is
+claimed as cut; the summary says "cut unknown"). It adds the chats whose
+running turn the restart cut and the restored queue cards waiting for a person
+(`is_held_queue_entry`: a card the boot drain already accepted sends by itself). A
+cut chat is a restored turn marker that no keeper kept and that the restore did not
+find ended before the restart (the marker's `cut`: false after the user's own Stop
+card or a refused model). Only slots built by then count: a crewmate thread the
+member-slot retry builds, or a channel conversation reconciled later, gets its
+"interrupted" row then and is not in `cut`. It appends the whole receipt as one JSON
+line to `<data home>/logs/restart-receipts.jsonl` and logs its `summary` line at
+INFO. The file lives in the existing `logs/` directory, is owner-only, and is rotated
+at 1 MiB (`rotate_jsonl_at`). One line per start carries `v`, `started_at`,
+`written_at`, `gateway_pid`, `complete`, `kept`, `left`, `cut`, `queued`, `ended`
+and `summary`, so an installer or a Conductor reads the last start with
+`tail -1 … | jq .summary`. Every step is best effort: a receipt never fails a boot
+or an adopt.
+
+**What the keeper measures.** The welcome's state carries four more fields, which an
+older keeper omits and the gateway then reads as unknown (`AttachState.from_json`
+drops a non-number, a negative or a NaN, and believes none of the others without
+`detached_secs`):
+
+- `detached_secs`: how long no gateway was attached to this chat before this attach.
+  It is absent on a first attach. It runs to this chat's own attach, so it also holds
+  the restore and the adopts of the kept chats before it, and the row calls it the
+  time "the app was disconnected from this chat", not a tool outage.
+- `turn_at_detach`: whether a `session/prompt` was still unanswered when that gap
+  began, so a turn ran on through it.
+- `permission_waits`: the `session/request_permission` requests still unanswered at
+  this attach.
+- `permission_wait_secs`: the longest time one of them waited while detached.
+
+The keeper takes both from its own monotonic clock. A request that waits is the
+fail-closed half of the gap (see "pending approvals" above). The numbers do not depend
+on the inherited-mode pin: when no permission request was open, nothing is said about
+waits.
+
+**The row.** A kept chat the adopt pass attached whose turn was running, or whose
+approval waited, gets one `notice` row. "Running" is the keeper's `turn_at_detach`
+or the restore's `_restart_interruption_owed`; the keeper's word is needed because
+the owed flag is not set when the transcript on disk already reads as cut. An older
+keeper reports no gap and no `turn_at_detach`, so for it a restored turn marker
+with `cut` not false stands in. The row is
+`GATEWAY_NOTICE_RESTART_KEPT_RUNNING` with `meta.kind` `restart_receipt`, appended
+after the attach and before `_watch_agent_turns`, so it lands above the continuing
+turn's rows. Its `notice_args` carry `running: 1` when the turn ran on, and only the
+measured numbers: `detached_secs`, and `waits` with `wait_secs` when above 0. The
+dashboard draws it as a single line with a closed "What happened" fold
+(`RestartReceiptNotice`, lines from `restartReceiptDetails`; the "turn carried on"
+line only with `running`). An idle kept chat gets no row, only its entry in the
+record. A chat left to another start gets no row: that start attaches through
+`client_keeper.adopt_for`, which reports nothing to the receipt.
+A cut chat already has its "interrupted" row and a held card already shows in its
+chat, so neither gets a second row.
+
+### Platforms and harnesses
+
+- **POSIX only.** The keeper relies on AF_UNIX peer credentials by pid, process groups
+  and `setsid`. `chat_keeper.supported()` is `platform_compat.IS_POSIX`; on Windows
+  the flag is ignored and logged once, and the client spawns as before. The keeper
+  forks once after reading its bootstrap, so that it is no gateway's child. Nothing in
+  the gateway's own lifecycle can then end it: asyncio's subprocess transport kills a
+  child it still holds when it is closed or collected. It then calls `setsid`.
+- **Membership is positive.** `ACP_BACKENDS_CHAT_KEEPER` (`agent_sdk.backends_sessions`)
+  is `{claude}`. A member must:
+  - run one process per chat on `AcpClient` (the shared `AcpRuntime` is out of scope);
+  - answer a repeated `initialize` statelessly;
+  - answer `session/status` with `open` for a session it holds;
+  - be in `ACP_BACKENDS_AGENT_STARTED_TURNS`, which is what carries the adopted turn.
+
+  Every other backend keeps today's behaviour.
+
+Pinned by `test/test_chat_keeper_wire.py` (framing, proofs, the command line and its
+absence of the orphan-MCP marker,
+records, the keeper's request and journal bookkeeping, consumed-line accounting) and
+`test/test_chat_keeper_process.py`, which runs a real keeper over
+`test/fixtures/chat_keeper/fake_adapter.py`. That file covers exactly-once replay to a
+held attach, a re-delivered open request, an old attachment's answer withheld, an exit
+while detached, the welcome's gap and approval-wait report, the orphan timer, a terminate, a group SIGTERM, the three
+attach refusals, a pinned chat read back on its pin through the start's push and a real adopt, and a gateway on another data home whose orphan-MCP sweep, holding
+no record of a reparented keeper, passes it over while it takes a marked control. `test/test_chat_keeper_adopt.py` covers the client side: which chats
+are eligible, the adopt handshake and its refusal, a keeper started with another Conductor context window (ended) or the same one, including the setting at 0 with a record naming none and a chat on the configured `agent.crew_mode_agent` read from the snapshot a dashboard boot primes before its restore (both adopted), and the window the record names (the envelope's, not a later edit of the setting), an unlanded first turn, the detach
+ack, the idle safe-point ack, the restore's interruption row, and two starts of one kept chat: the second neither attaches nor ends the keeper, and the pass waits on the start holding it. `test/test_restart_receipt.py` covers the receipt: the row and its ordering before the watch, no wait line without a wait, no running line for a row only a wait raised, an older keeper's running turn read from the restore's marker, the keeper's gap report on a frozen clock, and the record's kept, left, cut (a stopped turn excluded), queued (a boot-accepted card excluded) and ended entries and its single append. `test/test_slot_list_rebuild.py` pins that a restore that raises still writes its receipt, marked incomplete. `test/test_chat_keeper_sweeps.py`
+covers the sweep skip, with a positive control. The handshake the adopt relies on is
+captured live in `test/fixtures/acp_frames/claude/chat-keeper-adopt-live.jsonl`
+(claude-agent-acp 0.109.0).
+
 ## Known gaps
+
+- **The chat keeper is unproven on Linux.** It is written against POSIX calls only,
+  and the live proof ran on macOS. The two Linux paths it relies on are untested:
+  the transient-scope separation from the service unit, and whether
+  `reap_abandoned_agent_scopes`, which reads no keeper record, leaves a keeper's scope alone. The namespace launcher's
+  confinement record (`remember_namespace_launcher`) names the keeper's pid, while the
+  launcher is the keeper's child; that is not reconciled yet either. Crew-spawned
+  subagent runtimes (`AcpRuntime`) and the shared chat runtime get no keeper, so they
+  still end at a gateway exit. Claude Code's own Agent-tool subagents run inside the
+  chat's adapter and survive with it.
+- **A chat claimed from the warm pool may get no keeper.** Eligibility is judged at
+  spawn on the `dashboard:` session key, and a pooled process may spawn before it is
+  rekeyed to its chat (`session.pool_size`, off by default). Such a chat ends at a
+  gateway exit as it does with the flag off; it is not kept, and not harmed.
+- **A stop detaches too.** `close_all` detaches on every gateway exit, `kirocrew stop`
+  and quitting the app included, because it is not told why the gateway is going.
+  A kept turn then runs on with no gateway for up to `ADOPT_SECS` (300 s): tool calls
+  that need an answer wait, pre-approved ones run, and the keeper ends its group if
+  no gateway attaches. Detaching only on a restart or an applied update needs an
+  exit reason threaded into `close_all`.
+- **On Linux without a delegated cgroup scope, a service stop reaches the keeper.**
+  With no scope wrap the keeper stays in the gateway service's cgroup, and the
+  rendered unit sets no `KillMode`, so systemd's default signals the whole cgroup on
+  a stop or restart whatever `setsid` did. The keeper's SIGTERM handler then ends
+  the chat as without the keeper.
+- **The inherited-mode pin is skipped on an adopt.** With
+  `KIROCREW_CC_PIN_INHERITED_MODE` or `agent.claude_guards` on,
+  `_pin_claude_starting_mode` returns early
+  when `_mcp_mount_servers` is empty, and an adopted client has none, so the pin a
+  load would apply under that switch does not run on an adopt.
+- **The sessions list previews only the rest of a cut reply.** The sidebar's one-line
+  preview reads the newest assistant row (`slot_row_memo`, and the history tail walk
+  for a closed tab), so after an adopted turn it starts where the restart cut the
+  reply, until the next message. The bubble itself is whole.
+- **An eager start that stands down ends a kept chat.** The adopt pass starts each
+  kept chat through `_eager_spawn`, whose pre-warm gates (a memory hold, a Bot, app
+  or environment slot, a pending reset) can stand it down. The pass then ends the
+  keeper and appends the "interrupted" row, so on such a
+  boot the chat loses its turn as it would with the flag off. An adopt that skips
+  only those gates needs its own start path.
+- **A page start that adopts a kept chat can be cancelled.** When the reconnected
+  page's eager start holds the keeper, a tab change, blur or socket drop in the
+  seconds after the restart cancels that start, and a cancel after it attached ends
+  the provider and with it the keeper (`get_or_create`'s hard kill of a started
+  provider). The pass then starts the chat itself, cold, and the kept turn is lost.
+- **A chat left to another start gets no "interrupted" row if that start fails.**
+  When a running turn's own start, or a holder the pass gave up on at 75 s, then
+  refuses or loses the keeper, the turn the restart cut ends with no row saying so.
+- **The hold covers the keepers this gateway adopted.** A keeper this gateway
+  launched is not held, so a third start of the chat after a refused adopt fell
+  back to a fresh keeper could still attach or end it. Not seen in use: the
+  duplicate start comes from the adopt pass, which runs once.
+- **A kept turn that is quiet at adopt time looks idle.** `session/status` reports the
+  session open but not whether a prompt is still running, so a turn waiting on a long
+  tool call reads as idle until its next frame, and a message sent meanwhile is
+  prompted into the same session. A first message that reaches the slot before the
+  adopt pass starts it the same way (`AcpClient._spawn` adopts), ahead of the pass.
+- **The pass orders by what the restore saw.** A turn the agent started itself
+  leaves no turn marker, so a chat running only such a turn is attached with the
+  idle ones. The keeper record carries no running state to order by.
+- **A config option set through `session/set_config_option` is not cached.** The
+  keeper caches the session answer with the later mode and model, not other
+  options, so after an adopt the picker shows the option the session was created with
+  until it is set again.
+- **A downgrade to a build without the keeper runs a second adapter.** That build
+  neither adopts nor ends a keeper, so the next message cold-starts a fresh adapter
+  on the same session while the keeper runs on until its 300 s window closes.
+- **On macOS a same-uid process can hold the socket's accept queue.** `connect()` on
+  the keeper socket needs only the directory's 0700 owner; the peer check and HMAC
+  refuse the attach, so the residual is a slower handshake, never an attachment.
+- **Adapter stderr written while no gateway is attached is not kept.** The keeper
+  forwards stderr only to an attached gateway and journals stdout alone, so an
+  adapter that fails before the launching gateway's first attach (a sandbox refusal,
+  a signed-out account) reaches `ensure_ready` with its exit status but no stderr,
+  and the start's stderr classifiers name nothing. A keeper whose launcher reports
+  no ready line within its timeout is ended through the launcher only; the forked
+  keeper and its adapter then run until the first-attach window closes.
+- **The one-bubble join reads row order.** The dashboard joins the `carries_on` row to
+  the next agent-started reply; an unrelated agent-started reply that lands first
+  (a cron wake on the same chat) is joined in its place.
 
 - **A session token binds only where the tables can speak.** `X-Session-Token` is
   a bearer: a same-uid process that can read `/proc/<pid>/environ` can present a

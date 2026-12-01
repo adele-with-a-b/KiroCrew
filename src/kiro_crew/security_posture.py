@@ -822,6 +822,13 @@ NON_EGRESS_REDACTION_MODULES: frozenset[str] = frozenset(
         "dashboard/session_control_parts/session_create.py",
         # The create verb's model-pin refusal, moved verbatim out of session_create.py.
         "dashboard/session_control_parts/session_create_pins.py",
+        # The attachment paths a delivered message carries, moved verbatim out of
+        # dashboard/chat_delivery.py: that module's registered sink row names the
+        # persisted row and the pushed card they ride in.
+        "dashboard/chat_attachment_meta.py",
+        # The needs-you words: each function takes its caller's redactor as an
+        # argument and returns the cleaned line; it writes and sends nothing.
+        "dashboard/needs_you.py",
         # The runner's own stream loop scrubs a tool call's id before the id keys a row;
         # the rows reach the browser through the dashboard's sinks.
         "dashboard/chat_runner.py",
@@ -833,8 +840,10 @@ NON_EGRESS_REDACTION_MODULES: frozenset[str] = frozenset(
         # agent-switch name, the /compact summary and failure reason, the partial reply and stream
         # flushes, spec-hook notices, the stats footer). Their output reaches the runner's surfaces.
         "dashboard/chat_turn/acp_recovery.py",
+        "dashboard/chat_turn/base_load_notice.py",
         "dashboard/chat_turn/builtin_tools_notice.py",
         "dashboard/chat_turn/deny_chokepoints.py",
+        "dashboard/chat_turn/drained_rows.py",
         "dashboard/chat_turn/eager_spawn.py",
         "dashboard/chat_turn/elicitation_prompt.py",
         "dashboard/chat_turn/file_changes.py",
@@ -902,13 +911,14 @@ NON_EGRESS_REDACTION_MODULES: frozenset[str] = frozenset(
         # registered sink module, serves the route that returns the rows.
         "dashboard/file_api/grep.py",
         # The outbox routes, the Slack and channel uploads with their admission gate,
-        # and the file viewer's read, raw, write and diff routes, composed into
+        # and the file viewer's read, raw, write, diff and whole-page html routes, composed into
         # dashboard/handlers/files.py: they redact the file cards, upload gates and
         # viewer bodies that facade's registered sink rows already name, and open no
         # output path of their own.
         "dashboard/file_api/outbox.py",
         "dashboard/file_api/channel_upload.py",
         "dashboard/file_api/editor.py",
+        "dashboard/file_api/html_view.py",
         # Owner-driven components extracted from dashboard/state.py.  They
         # redact while staging or dispatching through the facade, but they do
         # not introduce new logical egress paths: the same DashboardState

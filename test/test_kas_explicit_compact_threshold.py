@@ -187,6 +187,29 @@ class TestExplicitThresholdCompacts:
             provider.stream_command.assert_called_once_with("/compact")
 
 
+class TestIdleTriggerCompactsIt:
+    @pytest.mark.asyncio
+    async def test_own_threshold_is_compacted_while_idle(self, cfg) -> None:
+        """The idle trigger declines only a harness that runs ``/compact`` as a prompt
+        (claude). A KAS chat with the verb and a threshold of its own is compacted
+        while idle, through the same ``/compact``."""
+        cfg.session.idle_compaction = True
+        kas = _Kas(60.0)
+        async with _managed(cfg, kas) as mgr:
+            mgr.set_idle_compaction_probe(lambda _key, _left: None)
+            provider = await _live(mgr)
+            mgr.set_autocompact_pct(KEY, 20.0)
+            callback = AsyncMock()
+            mgr.set_compact_callback(callback)
+
+            outcome = await mgr.compact_if_idle(KEY)
+
+            assert outcome != "compact_unsupported"
+            assert outcome == "ok"
+            provider.stream_command.assert_called_once_with("/compact")
+            callback.assert_awaited_once()
+
+
 class TestGlobalThresholdUnchanged:
     @pytest.mark.asyncio
     async def test_no_explicit_threshold_declines(self, cfg, caplog) -> None:

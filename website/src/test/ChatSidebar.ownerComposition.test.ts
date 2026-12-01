@@ -23,6 +23,10 @@ import { join, relative } from 'node:path'
 import * as facade from '../pages/ChatSidebar'
 import * as collision from '../pages/chat-sidebar/dnd/collision'
 import * as board from '../pages/chat-sidebar/board'
+import * as create from '../pages/chat-sidebar/create'
+import * as crewGroups from '../pages/chat-sidebar/CrewGroups'
+import * as rows from '../pages/chat-sidebar/rows'
+import * as sessionRow from '../pages/chat-sidebar/SessionRow'
 
 const PAGES = join(__dirname, '..', 'pages')
 const OWNER_DIR = join(PAGES, 'chat-sidebar')
@@ -117,7 +121,7 @@ describe('the facade composition', () => {
     'useStaleCollapse', 'useFolderSort', 'useUnfiledAboveFolders', 'useFolderRename', 'useSidebarTags',
     'useSidebarModels', 'useSidebarCreators', 'useBoardColumns', 'useSidebarResize', 'useFullTitlesOnScrollSetting', 'useNeedsMeHoverCardSetting', 'usePinnedOrderAuthority', 'useColumnPopover', 'useBoardColumnMutations',
     'useColumnMatches', 'useFolderVisibility', 'useStaleMoveWatcher', 'useNativeSessionDrag', 'useSearchMatches',
-    'useRowStatusSelect', 'useCollapsedCrews', 'useCollapsedCrewSpaces', 'useCrewEnable', 'useHoverHold', 'useLineageAvailable', 'useHoverPinLiveness', 'useStaleNarrowBridge',
+    'useRowStatusSelect', 'useCollapsedCrews', 'useCollapsedCrewSpaces', 'useCrewEnable', 'useHoverHold', 'useLineageAvailable', 'useNeedsGroup', 'useHoverPinLiveness', 'useStaleNarrowBridge',
     'useFolderFilterReveal', 'useConductorLane', 'useLaneCycle', 'useSidebarScrollPeek', 'useShortcutOrder',
     'useFolderFilterRows', 'useFolderMutations', 'useHoldPinnedHeaderOnCollapse', 'useRowAnimSettled', 'useBoardFolderCollapse',
     'useFolderDropOps',
@@ -139,6 +143,12 @@ describe('the facade composition', () => {
     expect(facade.sidebarCollision).toBe(collision.sidebarCollision)
     expect(facade.isFolderNestBand).toBe(collision.isFolderNestBand)
     expect(facade.boardSidebarWidth).toBe(board.boardSidebarWidth)
+    // The names a crew's chat list takes through the facade.
+    expect(facade.useSessionCreate).toBe(create.useSessionCreate)
+    expect(facade.CrewOfflineContext).toBe(crewGroups.CrewOfflineContext)
+    expect(facade.crewBadgeLabel).toBe(crewGroups.crewBadgeLabel)
+    expect(facade.peerRowView).toBe(rows.peerRowView)
+    expect(facade.SessionRow).toBe(sessionRow.SessionRow)
   })
 })
 

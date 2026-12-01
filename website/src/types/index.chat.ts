@@ -18,6 +18,14 @@ export interface CrewWorkItemFacts {
   /** Its worker's own loop will wake it (`ledger_wake.worker_looping`): idle
    *  between checks, waiting on CI, still running. Absent from an older gateway. */
   looping?: boolean
+  /** Epoch ms its last report has waited on its conductor since (a done, blocked or
+   *  question report nothing answered or judged); `0` for none. Absent from an older
+   *  gateway. Read for the other projects' "late" count. */
+  conductor_since_ms?: number
+  /** A remote worker's turn is running, by the record its machine last sent
+   *  (`work_ledger.remote_liveness`); sent only for a remote worker, which has no
+   *  slot key here to look up. */
+  worker_running?: boolean
 }
 
 /** A conductor mode board's settled verdict (`dashboard/conductor_mode_run.py`):
@@ -33,6 +41,34 @@ export interface ConductorModeRun {
   /** The conductor's patrol loop is on. An unsettled run without it (a new goal
    *  with no item yet) is waiting on the conductor's next step, not working. */
   patrol_on: boolean
+}
+
+/** One kind of ask a chat holds for the person (`NeedsYou.kinds`). */
+export type NeedsYouKind = 'approval' | 'question' | 'options' | 'labelled'
+
+/** What a chat waits on the person for (`needs_you` on its slot row): the open
+ *  asks, the oldest one's age and first words, and the transcript row it sits
+ *  on. Null on the row: the chat does not wait on the person. */
+export interface NeedsYou {
+  count: number
+  /** When the oldest open ask was made, in epoch seconds. */
+  oldest_ts: number
+  /** The oldest ask's first words, at most 80 characters. */
+  first_words: string
+  /** The transcript row the oldest ask sits on, or null when it has none. */
+  row_id: string | null
+  kinds: NeedsYouKind[]
+}
+
+/** The newest reply's own ask (`reply_ask` on its slot row): an options line or a
+ *  question label that asks the person. `set_aside` is the person's "Not now",
+ *  which keeps it out of `needs_you` until a newer reply asks again. Never an
+ *  approval or a question card. */
+export interface ReplyAsk {
+  /** The reply's transcript row (`meta.mid`). */
+  row_id: string
+  first_words: string
+  set_aside: boolean
 }
 
 /** A conductor's work ledger in brief (`crew_work` on its slot row). */
@@ -428,8 +464,9 @@ export interface ChatSlot extends TurnIdentityFields {
    * `session_create` and its first turn, which has no crew log to fold. */
   lineage_minted?: boolean
   /** A worker tab's process: held (`live`) or stopped by the idle sweep
-   * (`released`); the conversation resumes on the next message either way. */
-  process?: 'live' | 'released'
+   * (`released`); the conversation resumes on the next message either way.
+   * `kept` after a restart, until the app has reconnected to a chat that ran on. */
+  process?: 'live' | 'kept' | 'released'
   /** The user-owned "mute sessions it opens" rule. When true on a creating
    * session, every session it opens -- and anything those open, down the
    * `created_by` chain -- is muted for attention: no turn-done chime,
@@ -494,6 +531,12 @@ export interface ChatSlot extends TurnIdentityFields {
    * host reading this sends the person to the session instead. Absent from an
    * older gateway. */
   needs_full_chat?: boolean
+  /** The newest reply's ask the person can set aside ("Not now"), or null. */
+  reply_ask?: ReplyAsk | null
+  /** What this chat waits on the person for, or null when nothing. Absent from
+   *  a gateway that does not build it: `needsYouOf` (lib/needsYou) then reads
+   *  the flags above instead. */
+  needs_you?: NeedsYou | null
   /** The transcript shows the last turn ending without a reply (trailing error
    * row or unanswered user row) — the state behind the composer's Resume
    * button. Always false while `running`. Lets the sidebar stop rendering a
@@ -521,6 +564,11 @@ export interface ChatSlot extends TurnIdentityFields {
    * like a stall worth pressing Stop on (#14841). The composer shows it and
    * the Stop button becomes a warning while it is set. */
   compacting?: boolean
+  /** When the running turn began waiting on the model (epoch ms): silent past
+   * the slow-model-gap bar with no tool call and no ask open, as the gateway's
+   * prompt loop reads it. Null otherwise; absent from an older gateway. The
+   * chat's working indicator says so in place of "Thinking…". */
+  model_wait_since?: number | null
   /** The gateway is preparing an assistant message for this slot outside any
    * turn (a background model call whose reply will land as an ordinary row).
    * Not a turn: `running` stays false, so sends and queueing are unchanged;
@@ -1002,8 +1050,15 @@ export interface CrewWorker {
   dispatched_by?: string
   /** Set when remote dispatch placed the worker on another crew: that crew's
    *  display name (else its instance id). Its `key` names no local session, so
-   *  the row offers no open, steer or approval. Absent on a local worker. */
+   *  the row offers no steer or approval. Absent on a local worker. A row with
+   *  no `ledger_item` is a chat the root opened there with no task. */
   remote_crew?: string
+  /** A remote row's crew (instance id) and that crew's own key for the chat:
+   *  a click opens it in the crew window. Absent when either is unknown and
+   *  when the chat is known gone from its crew. A `closed` row whose task
+   *  finished keeps them while its chat is not known gone. */
+  remote_instance?: string
+  remote_slot?: string
 }
 
 /** One session's recap from records only, no model call

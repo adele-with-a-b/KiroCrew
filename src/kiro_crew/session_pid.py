@@ -361,6 +361,13 @@ def _sweep_pid_entries(
     candidates: list[int] = []
     malformed = 0
     dead_root_log = _DeadRootPruneLog()
+    # A live chat keeper's pid is left to its keeper and to the gateway that adopts
+    # it (runtime-ownership.md, "Chats that outlive the gateway"): it is ended by
+    # its holder, its own orphan timer, or the adopt pass, never by a sweep. Read
+    # once per pass; a pass over no keepers reads one empty directory.
+    from kiro_crew.chat_keeper.records import live_keeper_pids
+
+    keeper_pids = live_keeper_pids()
     for line in lines:
         stripped = line.strip()
         if not stripped:
@@ -404,6 +411,8 @@ def _sweep_pid_entries(
                     continue
                 if should_skip_bare(pid):
                     continue
+            if pid in keeper_pids:
+                continue
             if _windows_pending_pid_entry(stripped):
                 continue
             # Probe liveness, three-way (os.kill(pid, 0) would *terminate* on
@@ -891,6 +900,10 @@ def cleanup_orphaned_session_roots() -> int:
     supervisor_verdicts: dict[int, bool] = {}
     malformed = 0
     dead_root_log = _DeadRootPruneLog()
+    # A live chat keeper's row is its own to settle, as in ``_sweep_pid_entries``.
+    from kiro_crew.chat_keeper.records import live_keeper_pids
+
+    keeper_pids = live_keeper_pids()
 
     for line in lines:
         stripped = line.strip()
@@ -921,6 +934,8 @@ def cleanup_orphaned_session_roots() -> int:
         if gw_pid <= 0 or child_pid <= 0:
             entries_to_remove.add(stripped)
             malformed += 1
+            continue
+        if child_pid in keeper_pids:
             continue
 
         # Skip entries owned by the current (live) gateway
@@ -1428,6 +1443,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _parse_etime,
         _read_env_has_kirocrew_marker,
         _read_tracked_agent_pids,
+        _reparented_pids,
         _reported_untracked_agent_pids,
         _tracked_agent_pids,
         _work_orphan_session_leader_alive,

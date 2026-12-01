@@ -1012,8 +1012,8 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _lesson_scope_suffix,
     )
     from kiro_crew.cli_commands_memory import (  # noqa: F401
-        _EXPORT_EPISODIC_LIMIT,
-        _EXPORT_EVENTS_LIMIT,
+        _EXPORT_LEFT_OUT_NOTE,
+        _EXPORT_PAGE_ROWS,
         _FORGET_PREVIEW_CHARS,
         _IMPORT_EMBED_NOTE,
         _IMPORT_FACET_KEYS,
@@ -1024,6 +1024,8 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _SEARCH_KEYWORD_ONLY_STALE_SPACE,
         _SEARCH_MODEL_LOAD_TIMEOUT_SECS,
         _admitted_store_path,
+        _export_rows,
+        _export_text,
         _finding_store_suffix,
         _forget_shown_value,
         _import_skip_hint,
@@ -1041,9 +1043,12 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _memory_shadow,
         _memory_show,
         _memory_verb,
+        _open_in_place,
         _refuse_forget_outside_owner_terminal,
         _refuse_v2_import_destination,
+        _replaced_by_rename,
         _settle_created_database,
+        _write_export_file,
     )
     from kiro_crew.cli_commands_secrets import (  # noqa: F401
         _authorize_txn,

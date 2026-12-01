@@ -14,7 +14,8 @@ from contextlib import aclosing  # noqa: F401
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncContextManager
 
-from kiro_crew import _facade_mirror, model_scope  # noqa: F401
+from kiro_crew import _facade_mirror, model_scope, session_head  # noqa: F401
+from kiro_crew.acp import client_keeper as _client_keeper
 from kiro_crew.acp import relaunch_reload as _relaunch_reload
 from kiro_crew.acp.client import (  # noqa: F401
     DEFAULT_MODEL,
@@ -339,8 +340,14 @@ class AcpProvider(LLMProvider):
         # ``inherited_effort``): such a clear must land where a cold start does.
         self._inherited_effort: str = inherited_effort or ""
         self._effort_defaults = effort_defaults
-        # The spelling the factory keyed ``effort_per_model`` under.
+        # The spelling the factory keyed ``effort_per_model`` under, then the pick as
+        # given of each in-place switch (``set_model``).
         self._configured_model: str = model or ""
+        # The chat notice of a start that resolved a level and could not write it
+        # (``_apply_initial_effort``); empty when the level was applied or none is set.
+        self._effort_unapplied_notice: str = ""
+        # The text that notice's shown row is marked by, when it is not the notice's own.
+        self._effort_unapplied_mark: str = ""
         # MCP Tool Search toggle (kiro-cli backend only). None = caller did not
         # specify (e.g. claude_code factory), so leave the overlay untouched.
         # True/False = write the kiro settings overlay deterministically so the
@@ -622,6 +629,25 @@ class AcpProvider(LLMProvider):
         first move to Kiro Crew's engine failed, else ``""``. Recorded at the start."""
         notice = getattr(self._client, "kas_engine_fallback_notice", "")
         return notice if isinstance(notice, str) else ""
+
+    @property
+    def effort_unapplied_notice(self) -> str:
+        """The notice when this session started with a reasoning effort set for it
+        and Crew could not apply it, so it runs at the harness's own level, else
+        ``""``. Recorded when the start pushed the level (``_apply_initial_effort``),
+        and cleared when a later write lands one (``_set_effort_config_option``, a
+        pair pick in ``set_model``) or clears it live (``_clear_effort_live``)."""
+        notice = getattr(self, "_effort_unapplied_notice", "")
+        return notice if isinstance(notice, str) else ""
+
+    @property
+    def effort_unapplied_notice_mark(self) -> str:
+        """The text the chat marks a shown ``effort_unapplied_notice`` by, so a
+        conversation shows it once: both does-not-offer texts mark as the plain one,
+        any other notice as itself, and no notice as ``""``."""
+        notice = self.effort_unapplied_notice
+        mark = getattr(self, "_effort_unapplied_mark", "")
+        return (mark if isinstance(mark, str) and mark else notice) if notice else ""
 
     @property
     def kiro_cli_model_notice(self) -> str:
@@ -1131,12 +1157,27 @@ class AcpProvider(LLMProvider):
     def native_context_documents(self) -> dict[str, str]:
         if isinstance(self._client, AcpSessionProvider):
             return self._client.native_context_documents
-        return {}
+        # The per-session client holds only its session head, and only the claude
+        # one records any (``kiro_crew.claude_session_head``). A client without
+        # the record holds none.
+        return dict(getattr(self._client, "session_head_documents", {}))
 
     @property
     def session_head_held(self) -> bool:
-        # Only the shared runtime's session records a head (KAS, kiro_crew.session_head).
-        return isinstance(self._client, AcpSessionProvider) and self._client.session_head_held
+        # The shared runtime's session records a head on KAS, the per-session
+        # client on claude (``kiro_crew.session_head``); empty everywhere else.
+        if isinstance(self._client, AcpSessionProvider):
+            return self._client.session_head_held
+        return session_head.applied(getattr(self._client, "session_head_documents", {}))
+
+    @property
+    def session_head_in_system_prompt(self) -> bool:
+        # A per-session client records only blocks its harness holds as system
+        # text (claude). The shared runtime's record is KAS's, which rides the
+        # engine's first message.
+        if isinstance(self._client, AcpSessionProvider):
+            return False
+        return session_head.applied(getattr(self._client, "session_head_documents", {}))
 
     @property
     def loads_project_memory(self) -> bool:
@@ -1447,9 +1488,15 @@ class AcpProvider(LLMProvider):
 
     @property
     def turn_survives_disconnect(self) -> bool:
+        if isinstance(self._client, AcpClient):  # a chat keeper's (acp.client_keeper)
+            return _client_keeper.detachable(self._client)
         return (
             isinstance(self._client, AcpSessionProvider) and self._client.turn_survives_disconnect
         )
+
+    async def detach_for_gateway_exit(self) -> bool:
+        """Hand this chat's keeper back at a gateway exit; True means do not shut down."""
+        return isinstance(self._client, AcpClient) and await _client_keeper.detach(self._client)
 
     def has_unfinished_turn(self) -> bool:
         """True if the client reports a native turn that has NOT reached its
@@ -1561,6 +1608,8 @@ class AcpProvider(LLMProvider):
     change_effort = _acp_model_effort.change_effort
     reapply_live_effort = _acp_model_effort.reapply_live_effort
     set_model = _acp_model_effort.set_model
+    recorded_model_spellings = _acp_model_effort.recorded_model_spellings
+    serves_another_model = _acp_model_effort.serves_another_model
     clear_effort = _acp_model_effort.clear_effort
     forget_effort = _acp_model_effort.forget_effort
     _apply_initial_effort = _acp_model_effort._apply_initial_effort

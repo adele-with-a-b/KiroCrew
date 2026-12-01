@@ -753,6 +753,12 @@ export default [
               // a closed DOM set cannot match prose — no English phrase is
               // `AltRight` — and a new key code has to be added here on purpose.
               '^(?:Alt|Control|Meta|Shift)(?:Left|Right)$',
+              // The answering mode's key-name prefixes (`Ctrl+Alt+Shift+K`,
+              // `linkPreview/answering/answeringProtocol.ts`, `DECLARED_KEY_RE`): the
+              // grammar a card declares its keys in and is told them back in, a
+              // wire string the mode line turns into glyphs and never shows as
+              // words. Enumerated like the key codes above: a closed set of three.
+              '^(?:Ctrl|Alt|Shift)\\+$',
               // The provider-CLI LOGIN COMMANDS: the pull-request panel offers
               // one as copyable recovery text (`pullRequestErrorDetails` returns
               // it verbatim and the panel renders it in a <code> block), and Issue
@@ -901,6 +907,12 @@ export default [
               // gate. Adding a marker here is a deliberate one-line act, which is
               // the right cost for adding one to the wire protocol.
               '^\\[(Subagent|Subagent batch|Workflow) completion event\\]$',
+              // The one `linkPreviewSessionKey` grant entry (`SESSION_KEY_GRANT` in
+              // `pages/appDetailPageStagedGrants.ts`), byte-identical to
+              // `SESSION_KEY_ENTRY` in `apps/link_preview_grants.py`: a value the
+              // gateway matches, never shown. ENUMERATED and whole-value anchored
+              // for the closed-set reason above.
+              '^sessionKey:nav$',
               // The Stop-hook nudge-cap backstop marker (no em dash), enumerated
               // for the same closed-set reason as the completion-event markers
               // above. Matched with `startsWith` and sliced off before render;
@@ -912,6 +924,12 @@ export default [
               // is protocol the model reads, not copy. Its open marker already
               // matches the em-dash shape above.
               '^\\[END KNOWLEDGE CONTEXT\\]$',
+              // The standing-manager title mark (`MANAGER_TITLE_MARK` in
+              // `lib/boardMoves.ts`), enumerated for the same closed-set reason.
+              // It is matched with `startsWith` against a chat's sidebar title,
+              // which a Conductor writes, and the code never renders it. A
+              // translated mark would stop matching those titles in that locale.
+              '^Manager:$',
               // NOTE ON SHAPE: the plugin wraps every pattern as `^<pattern>$`
               // (`generateFullMatchRegExp`), so a pattern must describe the WHOLE
               // string. A prefix-only pattern like `^data:` becomes `^^data:$` and can

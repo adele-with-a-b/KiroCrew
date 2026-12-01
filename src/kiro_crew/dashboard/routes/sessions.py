@@ -16,6 +16,7 @@ from kiro_crew.dashboard.handlers import chat_elicitation
 from kiro_crew.dashboard.handlers import debug as debug_handlers
 from kiro_crew.dashboard.handlers import session_environments as session_environment_handlers
 from kiro_crew.dashboard.handlers import slot_question, yolo_ack
+from kiro_crew.dashboard.needs_you_aside import api_chat_slot_set_aside
 
 
 def register(app: web.Application) -> None:
@@ -128,6 +129,8 @@ def register(app: web.Application) -> None:
     app.router.add_patch(
         "/api/chat/slots/{slot}/source-links-off", chat.api_chat_slot_source_links_off
     )
+    # "Not now" under a reply ask, and its "Bring back" (dashboard user only).
+    app.router.add_patch("/api/chat/slots/{slot}/set-aside", api_chat_slot_set_aside)
     app.router.add_patch("/api/chat/slots/{slot}/todo", chat.api_chat_slot_todo)
     # The whole pinned-session order in one atomic write (sidebar drag and the
     # dashboard MCP's chat_session_pin_move).

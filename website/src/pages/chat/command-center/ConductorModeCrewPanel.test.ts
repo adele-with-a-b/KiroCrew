@@ -1,13 +1,14 @@
 /**
- * The conductor mode Status view's pure helpers: the Overview's goal and "Done when"
- * lines, the milestone state rule, the Recap rule (the session summary only when
- * it is about goal progress, else the milestone sentence) and the List's tree depth.
+ * The conductor mode Board's pure helpers: the goal line's "Done when", scope and
+ * latest change, the story state rule, and the Workers tree's depth.
  */
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { CrewWorker } from '../../../types'
 import type { WorkBoardItem } from '../../../api/crewBoard'
-import type { SessionSummary } from '../../../types/sessionSummary'
-import { CREW_BOARD_EXPANDED_KEY, conductorModeRecap, crewAncestors, crewRowOpen, crewTree, doneWhen, goalDoneWhen, goalScope, goalSentence, latestChange, milestoneSentence, milestoneState, personAsks, readCrewBoardExpanded, summaryRecap, visibleCrewRows, type CrewTreeNode } from './ConductorModeCrewPanel'
+import { CONDUCTOR_WAIT_LOUD_MINUTES, boardMove, standingManager } from '../../../lib/boardMoves'
+import { CREW_BOARD_EXPANDED_KEY, conductorWaitMinutes, crewAncestors, crewRowOpen, crewTree, doneWhen, goalDoneWhen, goalScope, goalSentence, latestChange, milestoneState, personAsks, readCrewBoardExpanded, visibleCrewRows, type CrewTreeNode } from './ConductorModeCrewPanel'
 
 const item = (over: Partial<WorkBoardItem>): WorkBoardItem => ({
   schema: 1, item_id: 'it_1', title: 'Menu', acceptance: { kind: 'human_approval' }, state: 'open', verdict: null,
@@ -23,12 +24,64 @@ const worker = (key: string, by: string): CrewWorker => ({
   created_by: by, dispatched_by: by,
 })
 
-const summary = (line: string): SessionSummary => ({
-  enabled: true, stale: false, constraints: [], generated_at: 1, user_turns: 3, last_activity: null,
-  intents: [{ title: 'Launch', initial_intent: '', progress: [line], next_steps: [], ranges: [[1, 3]], status: 'active', verified: null, state: 'in-progress', last_touched_turn: 3, origin_turn: 1 }],
+/** The same cases the server's `conductor_wait_since_ms` test reads, so the browser's
+ *  rule and the server's late count cannot drift apart. */
+interface WaitCase {
+  name: string
+  status: WorkBoardItem['status']
+  outstanding?: boolean
+  decided_minutes_ago?: number
+  events: { kind: 'report' | 'verdict' | 'decision' | 'steer'; minutes_ago: number }[]
+  waits: boolean
+}
+const WAIT = JSON.parse(readFileSync(resolve(__dirname, '../../../../../test/fixtures/conductor_wait_cases.json'), 'utf8')) as {
+  now: string; late_minutes: number; report_minutes_ago: number; cases: WaitCase[]
+}
+
+describe('Waits on its conductor, by the cases the server reads too', () => {
+  const now = Date.parse(WAIT.now)
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
+  it('turns a wait red at the shared rule', () => {
+    expect(CONDUCTOR_WAIT_LOUD_MINUTES).toBe(WAIT.late_minutes)
+  })
+  it.each(WAIT.cases.map(c => [c.name, c] as const))('%s', (_name, c) => {
+    const events = c.events.map((e, n) => ({ id: `e${n}`, ts: ago(e.minutes_ago), item_id: 'it_1', kind: e.kind, status: null, text: '' }))
+    const read = item({
+      status: c.status, outstanding: c.outstanding ?? false, last_report_at: ago(WAIT.report_minutes_ago),
+      decided_at: c.decided_minutes_ago == null ? null : ago(c.decided_minutes_ago), events,
+    })
+    expect(conductorWaitMinutes(read, now)).toBe(c.waits ? WAIT.report_minutes_ago : null)
+  })
 })
 
-describe('Overview', () => {
+describe('Waits on its conductor', () => {
+  const now = Date.parse('2026-11-25T12:00:00Z')
+  const at = '2026-11-25T11:10:00Z'
+  it('times a done, blocked or question report nobody decided on, from the ledger', () => {
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at }), now)).toBe(50)
+    expect(conductorWaitMinutes(item({ status: 'blocked', last_report_at: at }), now)).toBe(50)
+    expect(conductorWaitMinutes(item({ status: 'question', outstanding: true, last_report_at: at }), now)).toBe(50)
+  })
+  it('ends at a decision after the report, and never times progress, a closed item or the person\'s ask', () => {
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, decided_at: '2026-11-25T11:20:00Z' }), now)).toBeNull()
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, decided_at: '2026-11-25T11:00:00Z' }), now)).toBe(50)
+    expect(conductorWaitMinutes(item({ status: 'progress', last_report_at: at }), now)).toBeNull()
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, state: 'accepted', terminal: true }), now)).toBeNull()
+    expect(conductorWaitMinutes(item({ status: 'question', outstanding: true, awaits_person: true, last_report_at: at }), now)).toBeNull()
+  })
+  it('ends at a verdict after the report (pending or fail), and while the worker\'s turn runs again', () => {
+    const report = { id: 'e1', ts: at, item_id: 'it_1', kind: 'report' as const, status: 'done' as const, text: '' }
+    const verdict = { id: 'e2', ts: '2026-11-25T11:12:00Z', item_id: 'it_1', kind: 'verdict' as const, status: null, text: '' }
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, verdict: 'pending', events: [report, verdict] }), now)).toBeNull()
+    // A verdict from before the newest report answers nothing.
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, verdict: 'fail', events: [{ ...verdict, ts: '2026-11-25T11:00:00Z' }, report] }), now)).toBe(50)
+    // An event tail cut before the report still dates the verdict.
+    expect(conductorWaitMinutes(item({ status: 'done', last_report_at: at, events: [verdict] }), now)).toBeNull()
+    expect(conductorWaitMinutes(item({ status: 'blocked', last_report_at: at, alive: 'running' }), now)).toBeNull()
+  })
+})
+
+describe('Goal line', () => {
   it('takes the first sentence of the goal and drops parentheticals', () => {
     expect(goalSentence('Plan a small tea shop launch (UI review demo). Then more.')).toBe('Plan a small tea shop launch.')
   })
@@ -180,6 +233,112 @@ describe('milestoneState', () => {
     expect(milestoneState(item({ status: 'question', outstanding: false, ...ANSWERED }), false)).toBe('waiting')
   })
 
+  it('standing by: a standing manager idle between jobs is never quiet or stuck', () => {
+    const seat = (title: string, over: Partial<WorkBoardItem>) => {
+      const it0 = item(over)
+      const state = milestoneState(it0, false, standingManager(it0, [{ ...worker('w-1', 'root'), title, ledger_item: it0.item_id }]))
+      return { state, move: boardMove(it0, state, conductorWaitMinutes(it0, Date.parse('2026-10-30T03:00:00Z'))) }
+    }
+    // Idle and open, gone past the stale window: its normal rest, filed under Working.
+    expect(seat('Manager: Lantern builds', { status: 'progress', stale: true, ...R })).toEqual({ state: 'standing_by', move: 'working' })
+    expect(seat('Manager: Lantern builds', { status: 'progress', ...R })).toEqual({ state: 'standing_by', move: 'working' })
+    expect(seat('Manager: Lantern builds', { status: 'done', stale: true, ...ANSWERED })).toEqual({ state: 'standing_by', move: 'working' })
+    expect(seat('Manager: Lantern builds', { status: null, stale: true })).toEqual({ state: 'standing_by', move: 'working' })
+    // An ordinary worker with nothing to wake it still reads Quiet, and Stuck in Moves.
+    expect(seat('Fix the lantern', { status: 'progress', stale: true, ...R })).toEqual({ state: 'quiet', move: 'stuck' })
+    expect(seat('Lantern Manager: notes', { status: 'progress', stale: true, ...R })).toEqual({ state: 'quiet', move: 'stuck' })
+    // Its chat closed is a real fault; its turn running reads as any running task.
+    expect(seat('Manager: Lantern builds', { status: 'progress', stale: true, alive: 'closed', ...R })).toEqual({ state: 'stuck', move: 'stuck' })
+    expect(seat('Manager: Lantern builds', { status: 'progress', alive: 'running', ...R }).state).toBe('running')
+    // A report its Conductor still owes keeps the Conductor's move.
+    expect(seat('Manager: Lantern builds', { status: 'question', outstanding: true, ...R })).toEqual({ state: 'waiting', move: 'conductor' })
+    expect(seat('Manager: Lantern builds', { status: 'done', ...R })).toEqual({ state: 'done', move: 'conductor' })
+    // Not bound to this item: the mark of another task's chat does not count.
+    expect(standingManager(item({}), [{ ...worker('w-2', 'root'), title: 'Manager: other', ledger_item: 'it_2' }])).toBe(false)
+  })
+
+  it('stage done: a done report its Conductor decided on, kept open, its chat closed, waits for its next seat', () => {
+    const now = Date.parse('2026-10-30T03:00:00Z')
+    const read = (over: Partial<WorkBoardItem>, manager = false) => {
+      const it0 = item(over)
+      const state = milestoneState(it0, false, manager)
+      return { state, move: boardMove(it0, state, conductorWaitMinutes(it0, now)) }
+    }
+    // Decided after the report, the stage's chat closed by design: the Conductor's
+    // move (it seats the next stage), never Stuck, stale or not.
+    expect(read({ status: 'done', alive: 'closed', ...ANSWERED })).toEqual({ state: 'stage_done', move: 'conductor' })
+    expect(read({ status: 'done', alive: 'closed', stale: true, ...ANSWERED })).toEqual({ state: 'stage_done', move: 'conductor' })
+    // It never turns late: nothing is timed as owed.
+    expect(conductorWaitMinutes(item({ status: 'done', alive: 'closed', ...ANSWERED }), now)).toBeNull()
+    // A decision on the event tail after the report decides it as `decided_at` does.
+    const report = { id: 'e1', ts: R.last_report_at, item_id: 'it_1', kind: 'report' as const, status: 'done' as const, text: '' }
+    const decision = { id: 'e2', ts: '2026-10-30T01:04:00Z', item_id: 'it_1', kind: 'decision' as const, status: null, text: '' }
+    expect(read({ status: 'done', alive: 'closed', events: [report, decision], ...R }).state).toBe('stage_done')
+    // Not decided yet, or decided only before the report: still the Conductor's move to judge, timed.
+    expect(read({ status: 'done', alive: 'closed', ...R })).toEqual({ state: 'done', move: 'conductor' })
+    expect(read({ status: 'done', alive: 'closed', decided_at: '2026-10-30T00:55:00Z', ...R })).toEqual({ state: 'done', move: 'conductor' })
+    expect(conductorWaitMinutes(item({ status: 'done', alive: 'closed', ...R }), now)).toBe(120)
+    // Closed with no done report (progress, or nothing yet): unchanged.
+    expect(read({ status: 'progress', alive: 'closed', ...ANSWERED })).toEqual({ state: 'stuck', move: 'stuck' })
+    expect(read({ status: 'progress', alive: 'closed', stale: true, ...R })).toEqual({ state: 'stuck', move: 'stuck' })
+    expect(read({ status: null, alive: 'closed' }).state).toBe('next')
+    // Blocked and question keep theirs, answered or not.
+    expect(read({ status: 'blocked', alive: 'closed', ...ANSWERED })).toEqual({ state: 'stuck', move: 'stuck' })
+    expect(read({ status: 'question', alive: 'closed', outstanding: true, ...R })).toEqual({ state: 'stuck', move: 'stuck' })
+    expect(read({ status: 'blocked', ...R })).toEqual({ state: 'waiting', move: 'conductor' })
+    // An orphaned board has no Conductor to seat the next stage: stuck.
+    expect(read({ status: 'done', alive: 'closed', orphaned: true, ...ANSWERED })).toEqual({ state: 'stuck', move: 'stuck' })
+    // Its chat still open or running: as before.
+    expect(read({ status: 'done', ...ANSWERED })).toEqual({ state: 'done', move: 'working' })
+    expect(read({ status: 'done', alive: 'running', ...ANSWERED }).state).toBe('running')
+    // A standing manager keeps its own reading while its chat is open.
+    expect(read({ status: 'done', stale: true, ...ANSWERED }, true)).toEqual({ state: 'standing_by', move: 'working' })
+  })
+
+  describe('stage done only when nothing after the done report gave its chat new work', () => {
+    const now = Date.parse('2026-10-30T03:00:00Z')
+    const STUCK = { state: 'stuck', move: 'stuck' }
+    const MANAGERS = [{ ...worker('w-1', 'root'), title: 'Manager: kettle', ledger_item: 'it_1' }]
+    const read = (over: Partial<WorkBoardItem>, workers: CrewWorker[] = []) => {
+      const it0 = item(over)
+      const state = milestoneState(it0, false, standingManager(it0, workers))
+      return { state, move: boardMove(it0, state, conductorWaitMinutes(it0, now)) }
+    }
+    const ev = (id: string, kind: 'report' | 'decision' | 'steer', ts: string) =>
+      ({ id, ts, item_id: 'it_1', kind, status: kind === 'report' ? 'done' as const : null, text: '' })
+    const report = ev('e1', 'report', R.last_report_at)
+    const decision = ev('e2', 'decision', '2026-10-30T01:04:00Z')
+    const steer = ev('e3', 'steer', '2026-10-30T01:02:00Z')
+
+    it('a standing manager whose chat closed on a decided done is stuck: nobody wakes it', () => {
+      expect(read({ status: 'done', alive: 'closed', ...ANSWERED }, MANAGERS)).toEqual(STUCK)
+      expect(read({ status: 'done', alive: 'closed', stale: true, events: [report, decision], ...R }, MANAGERS)).toEqual(STUCK)
+    })
+
+    it('a steer after the done report, then its chat closed, is stuck: the work typed to it is unseen', () => {
+      expect(read({ status: 'done', alive: 'closed', events: [report, steer], ...R })).toEqual(STUCK)
+      // A Conductor's decide too, before or after the steer, does not take the steer back.
+      expect(read({ status: 'done', alive: 'closed', events: [report, steer], ...ANSWERED })).toEqual(STUCK)
+      expect(read({ status: 'done', alive: 'closed', events: [report, decision, { ...steer, ts: '2026-10-30T01:06:00Z' }], ...R })).toEqual(STUCK)
+      // The report off the tail: a steer not provably older than the report counts.
+      expect(read({ status: 'done', alive: 'closed', events: [steer], ...ANSWERED })).toEqual(STUCK)
+      expect(read({ status: 'done', alive: 'closed', events: [{ ...steer, ts: 'not a time' }], ...ANSWERED })).toEqual(STUCK)
+    })
+
+    it('the plain case still reads stage done: decided after, no steer, no manager, chat closed', () => {
+      expect(read({ status: 'done', alive: 'closed', ...ANSWERED })).toEqual({ state: 'stage_done', move: 'conductor' })
+      expect(read({ status: 'done', alive: 'closed', events: [report, decision], ...R })).toEqual({ state: 'stage_done', move: 'conductor' })
+      // A steer the newest report already answered is no new work.
+      expect(read({ status: 'done', alive: 'closed', events: [steer, report, decision], ...R })).toEqual({ state: 'stage_done', move: 'conductor' })
+      expect(read({ status: 'done', alive: 'closed', events: [{ ...steer, ts: '2026-10-30T00:50:00Z' }], ...ANSWERED })).toEqual({ state: 'stage_done', move: 'conductor' })
+    })
+
+    it('an open idle manager on a decided done still stands by', () => {
+      expect(read({ status: 'done', alive: 'idle', ...ANSWERED }, MANAGERS)).toEqual({ state: 'standing_by', move: 'working' })
+      expect(read({ status: 'done', alive: 'idle', stale: true, events: [report, decision], ...R }, MANAGERS)).toEqual({ state: 'standing_by', move: 'working' })
+    })
+  })
+
   it('stuck: a closed session on an open report, or an orphaned board', () => {
     expect(milestoneState(item({ status: 'progress', alive: 'closed' }), false)).toBe('stuck')
     expect(milestoneState(item({ status: 'blocked', alive: 'closed', ...R }), false)).toBe('stuck')
@@ -250,35 +409,6 @@ describe('personAsks', () => {
 
   it('keeps report asks out of the actual tool approval card stack', () => {
     expect(personAsks([ask], new Set([ask.item_id]))).toEqual([])
-  })
-})
-
-describe('Recap', () => {
-  const titles = ['Supplies list', 'Drinks menu']
-
-  it('uses the summary line when it is about a milestone', () => {
-    expect(summaryRecap(summary('The drinks menu is ready and the supplies list waits for a save.'), titles)).toBe('The drinks menu is ready and the supplies list waits for a save.')
-  })
-
-  it('rejects bookkeeping and lines that name no milestone', () => {
-    expect(summaryRecap(summary('Tasks used: 8 of 20. The open-task limit was raised.'), titles)).toBe('')
-    expect(summaryRecap(summary('Waiting for the person.'), titles)).toBe('')
-    // A stale summary may name a state the milestones have moved past.
-    expect(summaryRecap({ ...summary('The drinks menu is ready and the supplies list waits for a save.'), stale: true }, titles)).toBe('')
-    expect(summaryRecap({ ...summary('The drinks menu is ready.'), enabled: false }, titles)).toBe('')
-  })
-
-  it('keeps real asks in the fallback Recap even before any workers exist', () => {
-    const counts = { total: 0, done: 0, running: 0, approvals: 0, questions: 0 }
-    expect(conductorModeRecap(counts, [], false)).toBe('The crew has not reported yet.')
-    expect(conductorModeRecap(counts, ['Main'], false)).toContain('Main is waiting on you')
-    expect(conductorModeRecap(counts, [], true)).toContain('a question for you is waiting on you')
-  })
-
-  it('builds the milestone sentence, counting the running ones instead of naming them', () => {
-    expect(milestoneSentence(4, 8, ['Disk check', 'Decor team'], ['Launch-day checklist'])).toBe('4 of 8 done; Disk check and Decor team wait on you; 1 running.')
-    expect(milestoneSentence(5, 6, [], [], ['Supplies list'])).toBe('5 of 6 done; Supplies list is stuck.')
-    expect(milestoneSentence(4, 6, [], ['Poem', 'Menu'], ['Supplies list'], ['Drinks menu'])).toBe('4 of 6 done; Supplies list is stuck; Drinks menu has gone quiet; 2 running.')
   })
 })
 

@@ -81,6 +81,7 @@ class _ChatTurn:
     _synthetic_recovery_turn: "bool"
     _replays_completion: "bool"
     _steer_possibly_delivered: "bool"
+    _owner_steer_again: "bool"
     _responsive_human: "bool"
     _responsive_protected: "bool"
     _directive_user_origin: "bool"
@@ -97,6 +98,7 @@ class _ChatTurn:
     _directive_channel_origin: "bool"
     _directive_source_channels: "tuple[str, ...]"
     _directive_owner_origin: "bool"
+    _directive_patrol_wake: "bool"
     _commands_off: "bool"
     _expansions_off: "bool"
     _recovery_echo_owed: "bool"
@@ -110,6 +112,8 @@ class _ChatTurn:
     _on_irreversibly_consumed: "Callable[[], Awaitable[None] | None] | None"
     monitor_completion: "MonitorCompletionHook | None"
     _current_message: "dict | None"
+    # The agent run's drained entries, each with the row it wrote (``_run_chat``).
+    _agent_run_entries: "list[dict] | None"
     # The agent started this turn on its own between prompts: it reads the
     # session's pending turn with ``stream_unsolicited`` and sends no prompt.
     _agent_started: "bool"
@@ -147,6 +151,8 @@ class _ChatTurn:
     # The last mid-turn context reading broadcast, as (used, window), and when.
     _live_context_reading: "tuple[int, int] | None"
     _live_context_at: "float"
+    # Whether this turn already judged its conversation's first reading (``base_load_notice``).
+    _base_load_judged: "bool"
     _crew_log_actor: "str"
     _crew_log_error: "str"
     _crew_log_sid: "str"
@@ -158,6 +164,9 @@ class _ChatTurn:
     _current_replay_message: "dict[Any, Any] | None"
     _declined_grant_notices: "dict[str, str]"
     _deferred_cut_text: "str"
+    # A reply ended on the open text (``_on_reply_end``): the next text chunk
+    # decides, once, whether it starts a row of its own.
+    _reply_end_cut_owed: "bool"
     died_notice: "_TurnDiedNote | None"
     _deferred_options_expiry: "bool"
     _deny_override: "DenyOverrideOffer | None"
@@ -182,6 +191,7 @@ class _ChatTurn:
     _had_empty_response_verdict: "bool"
     _held_after_terminal: "list[Any]"
     _echo_held: "list[tuple[Any, bool]]"
+    _held_for_steer: "bool"
     _held_runs: "list[tuple[dict[str, Any], str, int | None, int]]"
     # Harness notice rows ``(content, meta)`` held while a text segment is open,
     # appended by ``_finish_harness_notices``. Set in __init__ so every exit can read it.
@@ -313,6 +323,7 @@ class _ChatTurn:
     _terminal_directive_kind: "str"
     _terminal_directive_text: "str"
     _terminal_directive_tcids: "set[str]"
+    _terminal_reported_usage: "bool"
     _terminal_synthetic: "bool"
     _thinkred: "StreamRedactor"
     _slash_withholds_mirror: "bool"
@@ -417,6 +428,7 @@ class _ChatTurn:
         _synthetic_recovery_turn: "bool",
         _replays_completion: "bool",
         _steer_possibly_delivered: "bool",
+        _owner_steer_again: "bool",
         _responsive_human: "bool",
         _responsive_protected: "bool",
         _directive_user_origin: "bool",
@@ -429,6 +441,7 @@ class _ChatTurn:
         _skill_trigger_text: "str | None",
         _directive_channel_origin: "bool",
         _directive_owner_origin: "bool",
+        _directive_patrol_wake: "bool" = False,
         _directive_source_channels: "tuple[str, ...]" = (),
         _commands_off: "bool",
         _expansions_off: "bool",
@@ -444,6 +457,7 @@ class _ChatTurn:
         monitor_completion: "MonitorCompletionHook | None",
         _current_message: "dict | None",
         _agent_started: "bool" = False,
+        _agent_run_entries: "list[dict] | None" = None,
     ) -> None:
         self.state = state
         self.slot = slot
@@ -457,6 +471,7 @@ class _ChatTurn:
         self._synthetic_recovery_turn = _synthetic_recovery_turn
         self._replays_completion = _replays_completion
         self._steer_possibly_delivered = _steer_possibly_delivered
+        self._owner_steer_again = _owner_steer_again
         self._responsive_human = _responsive_human
         self._responsive_protected = _responsive_protected
         self._directive_user_origin = _directive_user_origin
@@ -472,6 +487,7 @@ class _ChatTurn:
         self._directive_channel_origin = _directive_channel_origin
         self._directive_source_channels = tuple(_directive_source_channels)
         self._directive_owner_origin = _directive_owner_origin
+        self._directive_patrol_wake = _directive_patrol_wake
         self._commands_off = _commands_off
         self._expansions_off = _expansions_off
         self._recovery_echo_owed = _recovery_echo_owed
@@ -485,6 +501,10 @@ class _ChatTurn:
         self._on_irreversibly_consumed = _on_irreversibly_consumed
         self.monitor_completion = monitor_completion
         self._current_message = _current_message
+        self._agent_run_entries = _agent_run_entries
+        if _agent_run_entries:
+            # The turn its exit guard's unread mark settles against (``_settle_unread_run``).
+            turn_exit.run_turn = self
         self._agent_started = _agent_started
         self._agent_turn_stream = None
         self._agent_cancel_owed = False
@@ -495,6 +515,7 @@ class _ChatTurn:
         # No mid-turn context reading sent yet (``turn_stats._broadcast_live_context``).
         self._live_context_reading = None
         self._live_context_at = float("-inf")
+        self._base_load_judged = False
         self._drained_subagent_notices = []
         self._held_harness_notices = []
         self._held_harness_notices_dropped = 0
@@ -505,6 +526,9 @@ class _ChatTurn:
         # replayed by ``stream_chunks._settle_echo_hold`` at the segment's end.
         self._echo_held = []
         self._refused_segment = None
+        # Text held after a quiet end; the turn's exit keeps what is left of it.
+        self._held_after_terminal = []
+        self._held_for_steer = False
 
     @property
     def assistant_text(self) -> str:

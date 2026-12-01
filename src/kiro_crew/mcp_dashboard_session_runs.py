@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
+from kiro_crew import mcp_model_wait, session_process, steer_refusal
 from kiro_crew.conductor_patrol import reply_line
 from kiro_crew.mcp_dashboard_caller_scope import (
     CREW_MODE_FOLDER_NOTE,
@@ -881,15 +882,20 @@ def _run_session_send(args: dict[str, Any], ctx: ToolContext) -> str:
         from kiro_crew.mcp_session_crew import run_crew_send
 
         return run_crew_send(args, ctx)
-    steer = bool(args.get("steer"))
+    # ``None`` when the call names no delivery: sent absent, so the gateway picks
+    # it from who this caller is to the target.
+    steer = args.get("steer")
+    # ``receipt``: this call's row draws the outgoing card from what the gateway
+    # delivered (``dashboard.session_send_receipts``).
+    payload: dict[str, Any] = {
+        "target": args["target"],
+        "message": args["message"],
+        "receipt": True,
+    }
+    if isinstance(steer, bool):
+        payload["steer"] = steer
     try:
-        sent = _post_once(
-            ctx,
-            "/api/session-control/send",
-            # ``receipt``: this call's row draws the outgoing card from what the
-            # gateway delivered (``dashboard.session_send_receipts``).
-            {"target": args["target"], "message": args["message"], "steer": steer, "receipt": True},
-        )
+        sent = _post_once(ctx, "/api/session-control/send", payload)
     except DashboardError as refused:
         if refused.body.get("transport_error"):
             return lost_reply_error(
@@ -904,11 +910,41 @@ def _run_session_send(args: dict[str, Any], ctx: ToolContext) -> str:
     caps = redact(_worker_capabilities_line(resp))
     if sent.resent_unprotected:
         caps += f"\nWarning: {possible_double('the message may have been delivered twice')}. Check the target with session_read_message."
+    if resp.get("toCreator"):
+        # The session that created the caller takes this message and nothing
+        # else, so pointing at session_read_message would send it to a refusal.
+        if resp.get("steered"):
+            how = "it is still in the turn that messaged you, so it reads this at its next step"
+        elif resp.get("started"):
+            how = "it started a turn on your message"
+        else:
+            how = "it is mid-turn, so your message runs when the current turn ends"
+        return (
+            f"\U0001f4e8 Sent to `{target}`, the session that created you: {how}. "
+            "You cannot read or check it from here." + caps
+        )
+    # The gateway chose the steer because the call named no delivery: say why,
+    # and the word that queues instead.
+    own = {
+        "manager": " It is your own session, so a message to it cuts in unless you pass steer=false.",
+        "reply": (
+            " It is still in the turn that messaged you, so a reply cuts in unless "
+            "you pass steer=false."
+        ),
+    }.get(str(resp.get("steerDefault") or ""), "")
     if resp.get("steered"):
+        when = (
+            f"is running. {steer_refusal.held_note()}"
+            if resp.get("held") is True
+            else "is running, so it reads it at its next step."
+        )
         return (
             f"\U0001f4e8 Steered `{target}` — your message went into the turn it "
-            "is running, so it reads it mid-work. Watch what it does with it "
-            "with session_read_message." + caps
+            + when
+            + steer_refusal.carried_note(resp.get("carried"))
+            + own
+            + " Watch what it does with it with session_read_message."
+            + caps
         )
     if resp.get("pending_steer"):
         return (
@@ -930,21 +966,26 @@ def _run_session_send(args: dict[str, Any], ctx: ToolContext) -> str:
             f"\U0001f4e8 Delivered to `{target}` — it started a turn on your message. "
             "Watch the result with session_read_message." + caps
         )
-    # A plain send that waits for the turn to end lands here, and so does a steer
-    # the gateway queued without holding it (no pending_steer): say so, or the
-    # caller reads "queued" as "the target was busy" and never learns its steer
-    # did not cut anything.
-    queued_note = (
-        " Your steer could not go into the running turn, so it was queued instead." if steer else ""
-    )
+    # A steer the gateway queued without holding it (no pending_steer) lands here:
+    # say why and what it now waits for, or the caller reads "queued" as "the
+    # target was busy" and never learns its steer did not cut anything.
+    if steer or resp.get("steerDefault"):
+        return (
+            f"\U0001f4e8 Queued for `{target}`. {steer_refusal.describe(resp.get('steerRefusal'))}"
+            f"{steer_refusal.carried_note(resp.get('carried'))} "
+            "Poll with session_read_message." + caps
+        )
     return (
         f"\U0001f4e8 Queued for `{target}` — it is mid-turn, so your message runs "
-        f"when the current turn ends.{queued_note} Poll with session_read_message." + caps
+        "when the current turn ends. Poll with session_read_message." + caps
     )
 
 
 def _run_session_broadcast(args: dict[str, Any], ctx: ToolContext) -> str:
-    payload = {"message": args["message"], "mode": args["mode"]}
+    payload = {"message": args["message"]}
+    # Omitted, the gateway picks per target (session_send's default).
+    if args.get("mode") is not None:
+        payload["mode"] = args["mode"]
     # A call that names no audience is refused HERE, before any request. Kiro CLI
     # drops an empty `targets: []` from the call, so "no audience" reaches this
     # function as a missing key, and a bare body is the one thing that must never be
@@ -994,7 +1035,7 @@ def _run_session_broadcast(args: dict[str, Any], ctx: ToolContext) -> str:
     rows = resp.get("results") or []
     requested = int(resp.get("requested", len(rows)) or 0)
     delivered = int(resp.get("delivered", 0) or 0)
-    mode = str(resp.get("mode", args["mode"]))
+    mode = str(resp.get("mode") or args.get("mode") or "default")
     if resp.get("audience_empty"):
         # Not an error, and said plainly: a conductor before its first dispatch
         # is in this state, and "delivered to 0 of 0" reads like a failure.
@@ -1003,7 +1044,7 @@ def _run_session_broadcast(args: dict[str, Any], ctx: ToolContext) -> str:
             "session that is still open. Name `targets` to reach a session you "
             "did not create, or open one with session_create."
         )
-    verb = "Steered" if mode == "steer" else "Queued for"
+    verb = {"steer": "Steered", "queue": "Queued for"}.get(mode, "Sent to")
     lines = [f"\U0001f4e3 {verb} {delivered}/{requested} session(s):"]
     for row in rows:
         target = str(row.get("target", ""))
@@ -1029,13 +1070,27 @@ def _run_session_broadcast(args: dict[str, Any], ctx: ToolContext) -> str:
             )
         else:
             # A steer the gateway queued without holding it lands here, for the
-            # reason session_send spells out: reporting a plain queue would leave
-            # the caller believing that target was interrupted.
-            fell_back = (
-                " (steer fell back to the queue)"
-                if mode == "steer" and not row.get("steer_state")
-                else ""
-            )
+            # reason session_send spells out: reporting a plain queue would leave the
+            # caller believing that target was interrupted. The cause says how
+            # long it may wait. Under the default, the row says why it queued; a
+            # steer the default chose that names no cause (the turn ended under it
+            # and it was requeued, or no turn could take it) says only that it fell
+            # back, as session_send's reply does.
+            if (
+                (mode == "steer" and not row.get("steer_state"))
+                or row.get("steerRefusal")
+                or row.get("steerDefault")
+            ):
+                fell_back = f" ({steer_refusal.describe_short(row.get('steerRefusal'))})"
+            elif row.get("heldForPerson"):
+                fell_back = " (a person is driving that turn)"
+            elif mode != "queue":
+                fell_back = " (not a session you manage)"
+            else:
+                fell_back = ""
+            replaced = int(row.get("replaced") or 0)
+            if replaced:
+                fell_back += f"; it replaced {replaced} older unread note(s) of yours there"
             lines.append(
                 f"  \u2705 `{target}` — queued until its turn ends{fell_back}"  # emoji-ok: tool text, the glyph of its sibling rows
             )
@@ -1114,11 +1169,17 @@ def _run_session_status(args: dict[str, Any], ctx: ToolContext) -> str:
                 "Sessions you created may be missing: this reply reported a "
                 "roster overflow without a readable count."
             )
+    # The sessions this caller opened on other crews (remote dispatch preview).
+    from kiro_crew.mcp_session_crew import crew_status_lines
+
+    crew_lines = crew_status_lines(resp)
     if not rows:
         empty = "\U0001f4cb You have no sessions open or on record."
+        if crew_lines:
+            empty = "\U0001f4cb You have no sessions open or on record on this machine."
         if quality_notes:
             empty += " " + " ".join(quality_notes)
-        return empty
+        return redact("\n".join([empty, *crew_lines])) if crew_lines else empty
     status_lines = [f"\U0001f4cb {len(rows)} session(s) you stood up:"]
     for row in rows:
         target = str(row.get("target", ""))
@@ -1141,7 +1202,7 @@ def _run_session_status(args: dict[str, Any], ctx: ToolContext) -> str:
             continue
         title = str(row.get("title", ""))
         depth = int(row.get("queue_depth", 0) or 0)
-        queued = f", {depth} queued" if depth else ""
+        queued = f", {depth} queued{_oldest_wait(row)}" if depth else ""
         if status == "unknown":
             # Its OWN mark, not the glyph map's default. Falling through to that
             # default draws idle's sleep glyph -- "open and doing nothing", the
@@ -1154,20 +1215,21 @@ def _run_session_status(args: dict[str, Any], ctx: ToolContext) -> str:
             )
             continue
         mark = {"working": "\U0001f503", "queued": "\u23f8\ufe0f"}.get(status, "\U0001f4a4")
-        extra = _status_activity_suffix(row)
+        extra = mcp_model_wait.words(row) + _status_activity_suffix(row)
         if row.get("pending_approval"):
             status_lines.append(
                 f"  \u270b `{target}` ({title}) — {status}, "
                 f"{_pending_approval_phrase(row)}{queued}{extra}"
             )
             continue
-        # A turn admitted to a released worker reads `working` before its
-        # process exists, so only a resting row may say released.
-        released = (
-            ", released (no process running; the next message starts or resumes it)"
-            if row.get("process") == "released" and status != "working"
-            else ""
-        )
+        # A turn admitted to a released worker reads `working` before its process
+        # exists, so only a resting row may say released, or kept and waiting.
+        resting = row.get("process") if status != "working" else None
+        if resting == session_process.KEPT:
+            kept = session_process.KEPT_WORDS
+            status_lines.append(f"  \u23f3 `{target}` ({title}) — {kept}{queued}{extra}")
+            continue
+        released = session_process.RELEASED_WORDS if resting == session_process.RELEASED else ""
         # Idle between checks of its own loop (waiting on CI): wait, nothing to decide.
         looping = (
             ", its own loop will wake it (waiting on a check: wait)"
@@ -1178,6 +1240,7 @@ def _run_session_status(args: dict[str, Any], ctx: ToolContext) -> str:
             f"  {mark} `{target}` ({title}) — {status}{queued}{looping}{released}{extra}"
         )
     status_lines.extend(quality_notes)
+    status_lines.extend(crew_lines)
     return redact("\n".join(status_lines))
 
 
@@ -1297,10 +1360,40 @@ def _status_activity_suffix(row: dict[str, Any]) -> str:
     return parts
 
 
+def _oldest_wait(resp: dict[str, Any]) -> str:
+    """``, the oldest waiting 2h 5m`` from a read's ``queue_oldest_secs``, else ``""``.
+
+    A queued message is read only when the target's running turn ends, so the
+    age is what tells a sender whether its note is about to land or has sat for
+    hours. Absent (entries restored after a restart carry no stamp) adds nothing.
+    """
+    secs = resp.get("queue_oldest_secs")
+    if not isinstance(secs, int) or isinstance(secs, bool) or secs < 0:
+        return ""
+    hours, rest = divmod(secs, 3600)
+    minutes, seconds = divmod(rest, 60)
+    if hours:
+        age = f"{hours}h {minutes}m"
+    elif minutes:
+        age = f"{minutes}m"
+    else:
+        age = f"{seconds}s"
+    return f", the oldest waiting {age}"
+
+
 def _pending_approval_phrase(resp: dict[str, Any]) -> str:
     """The state words for a session parked on a tool approval."""
     tool = str(resp.get("pending_approval_tool") or "")
     return "waiting on a tool approval" + (f": {redact(tool)}" if tool else "")
+
+
+#: Where a ``model_pick_dropped`` record says its pick was dropped, as the read
+#: tool words it.
+_DROP_STAGE_WORDS = {
+    "turn_start": " at its turn start",
+    "set_model": " by a newer session_set_model call",
+    "harness_change": " when its harness changed",
+}
 
 
 def _run_session_read_message(args: dict[str, Any], ctx: ToolContext) -> str:
@@ -1316,17 +1409,27 @@ def _run_session_read_message(args: dict[str, Any], ctx: ToolContext) -> str:
     except DashboardError as refused:
         return f"Error: could not read that session: {refused.error}"
     msg_rows = resp.get("messages") or []
-    state_line = "still working" if resp.get("running") else "idle"
+    state_line = "still working" + mcp_model_wait.words(resp) if resp.get("running") else "idle"
     if resp.get("pending_approval"):
         state_line = _pending_approval_phrase(resp)
     state_line += _activity_suffix(resp)
     queued = resp.get("queue_depth", 0)
     if queued:
-        state_line += f", {queued} message(s) queued"
+        state_line += f", {queued} message(s) queued{_oldest_wait(resp)}"
     if resp.get("model"):
         state_line += f", model {redact(str(resp['model']))}"
     if resp.get("pending_model"):
         state_line += f", pending model {redact(str(resp['pending_model']))} for its next turn"
+    dropped = resp.get("model_pick_dropped")
+    for half, record in (dropped.items() if isinstance(dropped, dict) else ()):
+        if not isinstance(record, dict) or not record.get("code"):
+            continue
+        what = "effort pick" if half == "reasoning_effort" else "model pick"
+        where = _DROP_STAGE_WORDS.get(str(record.get("stage", "")), "")
+        state_line += (
+            f", its last {what} {redact(str(record.get('value', '')))} was dropped{where} "
+            f"({redact(str(record['code']))})"
+        )
     if resp.get("reasoning_effort"):
         state_line += f", reasoning effort {redact(str(resp['reasoning_effort']))}"
     if resp.get("pending_reasoning_effort"):
@@ -1521,7 +1624,8 @@ def _run_work_dispatch(args: dict[str, Any], ctx: ToolContext) -> str:
         return _dispatch_failed("bind", outcome, code, refused.error, (item_id, target), tail)
 
     # Step 4: seed. Only reached once the bind succeeded.
-    seed = {"target": target, "message": args["seed"], "steer": False}
+    # ``dispatch_seed``: the seed records no ask (``handlers.session_control.SEED_FIELD``).
+    seed = {"target": target, "message": args["seed"], "steer": False, "dispatch_seed": True}
     try:
         seeded = _post_once(ctx, "/api/session-control/send", seed)
     except DashboardError as refused:

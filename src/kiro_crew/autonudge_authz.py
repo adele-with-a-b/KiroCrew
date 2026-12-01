@@ -37,11 +37,17 @@ from kiro_crew.autonudge import (
     is_channel_key,
     scrub_loop_text,
 )
-from kiro_crew.autonudge_selfarm import WAKE_RESET_AGENTS, forget_self_arm, record_self_arm
+from kiro_crew.autonudge_selfarm import (
+    WAKE_RESET_AGENTS,
+    carry_owner_patrol,
+    forget_self_arm,
+    record_self_arm,
+)
 from kiro_crew.autonudge_service.model import (
     SERVICE_SHUTTING_DOWN_MESSAGE,
     MonitorCredentialFollowUpFailed,
     MonitorCredentialRollbackFailed,
+    is_active_default_patrol,
 )
 from kiro_crew.autonudge_service.monitor_records import (
     _monitor_update_post_commit,
@@ -1095,6 +1101,17 @@ async def authorize_and_add_nudge(
     #: it admits nothing but the fixed default patrol on that caller's own member
     #: thread (``admits_member_default_patrol``).
     attested_caller_slot_key: str = "",
+    #: A wake's check of the slot's row, handed to the service's add unchanged and run
+    #: there under its lock (``mutations.add``). It admits nothing: every rule here
+    #: runs as before, and a refusal is the service's 409 conflict. ``None`` for every
+    #: caller but a wake's arm, and then the add's kwargs are what they were.
+    precondition: Callable[[Any], bool] | None = None,
+    #: The id of the system-stopped fixed default patrol this arm replaces with the
+    #: same patrol, or "". Set by ``conductor_patrol`` alone, for a dispatch route's
+    #: re-arm. The new loop then takes over the owner-dispatch grant the trust record
+    #: holds for that id on this slot (``autonudge_selfarm.carry_owner_patrol``), and
+    #: the add is held to replacing exactly that row. It admits no arm.
+    carry_owner_patrol_from: str = "",
 ) -> tuple[Any | None, str | None, int]:
     """Validate + authorize + arm a nudge loop; return ``(loop, error, status)``.
 
@@ -1377,11 +1394,7 @@ async def authorize_and_add_nudge(
         # The service lets a non-default arm replace an ACTIVE default patrol even
         # mid-wake (``mutations._add_unserialized``); refusing here first would
         # turn that replacement back into a 409.
-        displaces_default = bool(
-            getattr(existing, "default_patrol", False) is True
-            and getattr(existing, "active", False)
-            and not default_patrol
-        )
+        displaces_default = is_active_default_patrol(existing) and not default_patrol
         if (
             isinstance(existing_monitor, MonitorState)
             and existing_monitor.wake_in_flight
@@ -1557,10 +1570,44 @@ async def authorize_and_add_nudge(
             logger.error("monitor credential provenance unavailable; loop not armed", exc_info=True)
             return _deny("monitor credential authorization unavailable — loop not armed", 503)
 
+    # The owner-dispatch grant of the stopped default patrol this arm replaces, given
+    # to the id reserved for the new loop while the old row is still in the store, so
+    # the grant is read from the trust record before the replacement revokes it. The
+    # add below must then replace exactly that row: one a person deleted or swapped
+    # while this arm awaited refuses, and the new entry is forgotten with the arm.
+    carried = False
+    if carry_owner_patrol_from and default_patrol and monitor is None:
+        get_by_id = getattr(svc, "get_by_id", None)
+        if reserved_loop_id is None and callable(get_by_id):
+            for _attempt in range(8):
+                candidate = uuid.uuid4().hex[:8]
+                if get_by_id(candidate) is None:
+                    reserved_loop_id = candidate
+                    break
+        if reserved_loop_id is not None:
+            try:
+                carried = await asyncio.to_thread(
+                    carry_owner_patrol, carry_owner_patrol_from, reserved_loop_id, slot_key
+                )
+            except OSError:
+                # No grant is the refusing answer; the patrol is armed without one.
+                logger.warning("owner-dispatch grant not carried to the new patrol", exc_info=True)
+    if carried:
+        replaced_id, wake_check = carry_owner_patrol_from, precondition
+
+        def _replaces_that_row(row: Any) -> bool:
+            return (
+                row is not None
+                and getattr(row, "id", None) == replaced_id
+                and (wake_check is None or wake_check(row))
+            )
+
+        precondition = _replaces_that_row
+
     def _forget_orphaned_trust() -> None:
         if reserved_loop_id is None:
             return
-        if self_recorded:
+        if self_recorded or carried:
             forget_self_arm(reserved_loop_id)  # never raises
         if owner_credentials_grant:
             autonudge_provider_trust.forget_monitor_owner_credentials(reserved_loop_id)
@@ -1606,6 +1653,8 @@ async def authorize_and_add_nudge(
                 # Conditional, like ``self_armed``: the contract tests compare this
                 # dict by equality, so every other caller's kwargs stay as they were.
                 add_kwargs["default_patrol"] = True
+            if precondition is not None:
+                add_kwargs["precondition"] = precondition
             loop = await svc.add(
                 **add_kwargs,
             )
@@ -1639,6 +1688,8 @@ async def authorize_and_add_nudge(
                 add_monitor_kwargs["expected_existing_config_generation"] = (
                     expected_existing_config_generation
                 )
+            if precondition is not None:
+                add_monitor_kwargs["precondition"] = precondition
             loop = await svc.add_monitor(
                 **add_monitor_kwargs,
             )

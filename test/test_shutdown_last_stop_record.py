@@ -61,6 +61,11 @@ async def test_the_boot_after_a_stop_resumes_nothing_on_its_own(tmp_path, monkey
     orch = _make_orchestrator()
     orch.dashboard_state = _mock_dashboard_state()
     orch.dashboard_state._slots = {"runaway": SimpleNamespace(_turn_in_flight_generation=3)}
+    # The operator's own stop (kirocrew stop, Quit, Ctrl+C) leaves its mark; a stop
+    # from outside has none and its chats do resume.
+    from kiro_crew import kept_grants
+
+    assert kept_grants.mark_user_stop("kirocrew stop")
 
     await orch._shutdown()
     await restart_resume.resume_after_restart(orch.dashboard_state)

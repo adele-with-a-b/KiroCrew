@@ -106,6 +106,7 @@ from kiro_crew.dashboard.chat_api import resume_identity as _owner_resume_identi
 from kiro_crew.dashboard.chat_api import resume_live as _owner_resume_live
 from kiro_crew.dashboard.chat_api import resume_window as _owner_resume_window
 from kiro_crew.dashboard.chat_api import send_decision as _owner_send_decision
+from kiro_crew.dashboard.chat_api import send_lease as _owner_send_lease
 from kiro_crew.dashboard.chat_api import session_relaunch as _owner_session_relaunch
 from kiro_crew.dashboard.chat_api import slot_approval as _owner_slot_approval
 from kiro_crew.dashboard.chat_api import slot_create as _owner_slot_create
@@ -153,11 +154,8 @@ from kiro_crew.dashboard.chat_api.app_admission import (  # noqa: F401
 )
 from kiro_crew.dashboard.chat_api.chat_send import (  # noqa: F401
     _api_chat_send,
-    _committed_if_accepted,
-    _composer_locked_answer,
     _send_binds_agent,
     _send_harness_command,
-    _send_id_of,
     _settle_send_race,
     _sweep_stale_permissions,
     api_chat,
@@ -269,6 +267,11 @@ from kiro_crew.dashboard.chat_api.send_decision import (  # noqa: F401
     decided_message_handling,
     steer_is_auto,
 )
+from kiro_crew.dashboard.chat_api.send_lease import (  # noqa: F401
+    _committed_if_accepted,
+    _composer_locked_answer,
+    _send_id_of,
+)
 from kiro_crew.dashboard.chat_api.session_relaunch import (  # noqa: F401
     _report_reload_respawn,
     api_chat_slot_project,
@@ -370,6 +373,7 @@ from kiro_crew.dashboard.chat_api.slot_lifecycle import (  # noqa: F401
     _await_guarded_history_write,
     _close_slot,
     _drain_file_changes_flush,
+    _drain_held_queue,
     _emit_archived_rows,
     _hand_off_cards_when_the_turn_ends,
     _NudgeRetireFailed,
@@ -399,6 +403,8 @@ from kiro_crew.dashboard.chat_api.slot_model import (  # noqa: F401
     _with_warning,
     api_chat_slot_model,
     api_chat_slots_model,
+    live_session_runs_another_model,
+    live_session_serves,
     switch_slot_model,
 )
 from kiro_crew.dashboard.chat_api.slot_note import (  # noqa: F401
@@ -425,6 +431,7 @@ from kiro_crew.dashboard.chat_api.slot_settings import (  # noqa: F401
     _slot_agent_autocompact_fields,
     _slot_harness_managed_backend,
     _slot_next_agent_autocompact_default,
+    _slot_threshold_compacts,
     _turn_timeout_body_value,
     _turn_timeout_payload,
     api_chat_slot_autocompact,
@@ -450,6 +457,7 @@ from kiro_crew.dashboard.chat_api.turn_stop import (  # noqa: F401
     _cancel_preparing_runner,
     _cancel_target,
     _compaction_in_flight,
+    _contained_card_refusal,
     _decline_compacting_interrupt,
     _dispatch_run_now_idle,
     _end_runner_past_its_provider_turn,
@@ -467,6 +475,7 @@ from kiro_crew.dashboard.chat_api.turn_stop import (  # noqa: F401
     _unchoose_restored_card,
     api_chat_slot_interrupt,
     api_chat_slot_stop,
+    start_queued_card,
     stop_slot_turn,
 )
 from kiro_crew.dashboard.chat_auto_tag import maybe_auto_tag  # noqa: F401
@@ -527,6 +536,8 @@ from kiro_crew.dashboard.chat_persistence import (  # noqa: F401
     save_slot_off_loop,
 )
 from kiro_crew.dashboard.chat_runner import (  # noqa: F401
+    CONTAINED_CODE,
+    CONTAINED_ERROR,
     _arm_pending_reset_retry,
     _context_usage_payload,
     _forwards_harness_command,
@@ -535,6 +546,7 @@ from kiro_crew.dashboard.chat_runner import (  # noqa: F401
     _sync_served_model,
     _wake_pending_reset_retry,
     context_entry_expired,
+    drain_would_drop,
     schedule_eager_spawn,
     subagents_hold_user_messages,
 )
@@ -1549,6 +1561,7 @@ _facade_compose(
         _owner_resume_identity,
         _owner_resume_live,
         _owner_resume_window,
+        _owner_send_lease,
         _owner_session_relaunch,
         _owner_slot_approval,
         _owner_slot_create,

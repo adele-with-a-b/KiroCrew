@@ -128,6 +128,88 @@ harness, and the `~/.kiro/crew/...` paths the prompt names are the real data hom
 (`KIROCREW_HOME`), which no `~/.claude/...` path stands in for. Pinned by
 `test/test_cc_prompt_branding.py`.
 
+### The session head
+
+A new dashboard chat of the default agent sends `[AGENT SYSTEM PROMPT]` and the
+dashboard `[CRITICAL RULES]` as ACP's `systemPrompt` on `session/new`, in `append`
+mode (after Claude Code's own preset, never `override`), instead of inside its first
+user message (`kiro_crew/claude_session_head.py`, the claude side of
+`session_head.py`). The adapter holds that text as the session's system prompt for
+the life of the session, so a compaction cannot summarize it away and a restored
+transcript does not have to carry it. Every other block stays in the message:
+learned corrections, response preferences and the reply-format rules are written
+from chat content or change within a session, and get no system authority.
+
+**What it holds.** The two blocks, folded as `build_message` folds the message and
+followed by the gateway note `session_head.head_prompt` adds. They are rendered by
+the functions that render them for the message (`agent_spec._render_contract` over
+`claude_default_prompt`, `_critical_rules_for`), with `session_head`'s own bot-name
+fill, so the head's bytes are the message's bytes. A claude chat carries no
+`[TOOL NAMES]` block, so its head holds none: a head never adds text the chat would
+not have had.
+
+**Who gets one.** A chat of the default agent under a dashboard key whose agent
+takes Crew's context (`claude_session_head.applies`), on an adapter whose
+`initialize` answer advertises `sessionCapabilities.systemPrompt`
+(`claude_session_head.advertised`; claude-agent-acp 0.109.0 does), with a trust
+root to sign the record with. Any other adapter is sent no field and records
+nothing, so its requests and messages are the ones it had before, byte for byte.
+A custom agent, a Conductor agent, a cron, channel or sub-agent start, a chat taken
+from the warm pool (`session.pool_size`) and the shared-runtime preview path send
+none.
+
+**The record.** `AcpClient.start` and `new_conversation` call the client's
+`_keep_session_head` once the session exists (the claude client's members are
+bound from `acp/client_claude_head.py`). The claude client writes, under
+`<data home>/claude-session-heads/`, `heads/<sha256 of the head>.json` (the two
+blocks, stored once per wording) and `sids/<session id>` (`<digest>:<signature>`).
+The data home is writable by an agent's shell and the text becomes system text, so
+the signature is an HMAC over the session id and the digest under a subkey derived
+from the gateway's trust root with its own domain label, as the session-token
+mapping is signed (`session_token_sig.py`). An entry that does not verify, an entry
+copied to another session's name, a head file that does not digest to its name, a
+symlink or a pipe at either name: each reads as no record. The newest 2,000 session
+entries are kept. In memory the client holds the same two blocks under
+`crew-head://agent-prompt` and `crew-head://critical-rules`
+(`AcpProvider.native_context_documents`), and only once the entry was written: a
+message never leaves out a block a later restore could not bring back.
+
+**A restore sends the recorded head, never a new render.** The adapter compares
+the `systemPrompt` of a `session/load` with the one a live session started under
+and replaces the session's Claude Code process when a byte differs, which restarts
+the query mid-chat. Shown on claude-agent-acp 0.109.0: the replaced process, and a
+session loaded on a new adapter process, still answer from the head the session was
+created with, whether the load carries a changed head or none (Claude Code's
+transcript records the session's system prompt). So a new render on a restore could
+cost a restart and change nothing, and `session/load` carries the head read back
+from the record, whatever the prompt file says now: a chat keeps the head it
+started with, and an updated prompt reaches new chats. A session with no record is
+sent none, its resumed turn carries the blocks as text, and its entry is removed, so the
+record always says what the session's last start or restore carried. A fork is
+restored under its source's head. A chat adopted from its keeper sends no request,
+and reads its entry.
+
+**What a message leaves out.** A block leaves a message only while the session's
+record equals it byte for byte (`session_head.holds`, the check the KAS head uses):
+
+| Turn | With a head | Without one, or with one that differs by a byte |
+|---|---|---|
+| first turn | neither block in the message | both in the message |
+| the turn after a compaction | no `[AGENT SYSTEM PROMPT]` re-send (`post_compaction_parts`) | the re-send |
+| a resumed turn | the refreshed date, identity and runtime alone: no `[SESSION RESUMED …]` header, whose body is the critical rules (the form a Conductor's held record already gives it) | the header with the rules; `[AGENT SYSTEM PROMPT]` too when the chat started under a head and the resumed session holds none (`session_head.resend_on_resume`) |
+
+The last two rows also need the provider to say its record is system text
+(`LLMProvider.session_head_in_system_prompt`, False on the base class and for the
+shared runtime): KAS's head rides the engine's first message, which a compaction
+does summarize, so a KAS chat keeps its re-sends. A Conductor chat's record of held
+blocks (`held_blocks.py`) and the head never leave a block out twice or send one
+twice: the resumed turn asks both, and either holding the rules is enough.
+
+`test/test_claude_session_head.py` pins the wire and the builder. The three
+behaviours (the model follows a rule found only in the head, still does after
+`/compact`, a load with the same bytes keeps the Claude Code process and one
+changed byte replaces it) were shown against claude-agent-acp 0.109.0.
+
 ### Stale cloud credentials
 
 When the adapter answers a prompt with `data.errorKind: cloud_credential_error`
@@ -249,8 +331,10 @@ session reaches a terminal status without a `session/request_permission`,
 no opt-in no `defaultMode` is written at all. Such a session starts in the mode the
 user's own settings name (a resumed one in the mode its transcript was left in), and
 by default keeps it unless it takes the exclusion path or is a Side Chat.
-`KIROCREW_CC_PIN_INHERITED_MODE` (`resolve_cc_pin_inherited_mode`, off by default)
-turns on the broader pin: `_pin_claude_starting_mode` then moves a session that
+`KIROCREW_CC_PIN_INHERITED_MODE` (`resolve_cc_pin_inherited_mode`) or the
+`agent.claude_guards` setting (Settings → Agent Harness → Claude Code, "Guard Claude
+Code Chats"; `acp/claude_guards.claude_guards_setting_on`), both off by default and
+either one enough, turns on the broader pin: `_pin_claude_starting_mode` then moves a session that
 carries Crew's tools out of an `auto` or `bypassPermissions` start to `default` before
 the first prompt, on an adapter at or above `CLAUDE_ACP_SETTING_SOURCES_MIN_VERSION`
 ("A project-owned settings file" below). Crew never seeds `bypassPermissions`:
@@ -680,6 +764,33 @@ shared with runs with the whole `mcpServers` array withheld
 (`test_seed_claim_released_on_teardown.py`, which also pins the kept claim under a
 live tenancy: the successor cannot re-write the file).
 
+Every hand-back above acts on what the client holds at that moment, so the write
+must have settled before one runs. The write (`_write_claude_local_settings`) runs
+on a worker thread, and a cancellation delivered to a plain `asyncio.to_thread`
+await returns at once while the thread keeps going: the cut start's teardown then
+finds no claim and no authorship to hand back, and the thread goes on to create
+the file and publish an owner holder for a client nobody tears down again. That
+holder reads live until the gateway exits. So every await of the write is drained
+(`client_claude_seed.settled_seed_write` at the start's seed, the post-capture
+re-seed and the shared runtime's re-seed after a model substitution; the
+`drained_to_thread` it wraps at the per-chat substitution re-seed, whose owner
+sits below the seed's, and at `set_model`'s re-seed, which every backend's
+client runs): the
+cancellation is kept until the write has finished and raised then, and the
+teardown that follows hands back what the write took. This covers a per-chat
+client and a session of the shared runtime alike (`ClaudeHarness.prepare_session`
+ends the session it was preparing). `test_seed_write_cut_mid_start.py` holds the
+write, cuts the start and checks that no holder is left on either path.
+
+A session whose array is withheld says why in its transcript
+(`settings_withheld_cause`, one `notice` row on a new session): `session` when
+another open Crew session's seed holds the path, `project` when the project's own
+file does. A seed file that is missing while another session still holds the path
+is the `session` case as well: this session was refused the vacant name (a seed is
+never recreated under a sibling's claim), and without the row only the gateway log
+said its tools were off. With no file and no holder the seed has not run or its
+write failed, and no row is shown.
+
 **One relaxation: a sibling seed that governs this session is SHARED, not refused.**
 Two sessions of the same agent in the same `work_dir` render the same permissions,
 and refusing the second one bought nothing — it ran with the whole `mcpServers` array
@@ -864,6 +975,31 @@ file that sets either therefore refuses the exclusion
 withheld, as before this path existed. The startup re-read treats a file that gained
 either key the same way, and stops the harness.
 
+The user's own `settings.json` is not a project file, even where it sits at one's path.
+A session whose work folder is the home directory has the user's Claude config
+directory as its `.claude`, so its project `settings.json` is the very file the `user`
+source loads. Leaving the project tiers out drops nothing from it: it still loads,
+whole, as the user tier, as it does for a session in any other folder. So
+`_project_settings_restrictions` reads it as carrying nothing, and a home-folder
+session takes the exclusion and keeps its servers. The home folder's
+`settings.local.json` is still the project's own file and is examined like any other.
+
+Which file that is comes from `_claude_user_settings_file`: `settings.json` in
+`CLAUDE_CONFIG_DIR`, else in `~/.claude`, as the gateway resolves them. That answer
+holds for the child only while the child resolves it the same way, so no file is
+taken for the user's when anything Crew puts on the session's environment names
+`HOME`, `USERPROFILE` or a variable the harness tables declare as moving a config
+directory (`CLAUDE_CONFIG_DIR`, `CLAUDE_HOME`; `_claude_user_tier_env_names`) (`agent.env`, the session's `extra_env`,
+the `env` of a spec's or Bot's `claudeCode` block). A pod does not remap a claude
+child's home (`ACP_BACKENDS_POD_HOME_REMAP` names kiro alone). The path is matched as written
+(`_is_user_settings_file`), never through the filesystem, and a path spelled with `..` never matches: a link or hard link in a
+repository that resolves to the user's file is still a project file, and no `stat`
+follows a link a repository controls. The cost is the refusing direction: a home
+folder reached through another spelling (a linked home, a different case on a
+case-insensitive volume, an unexpanded `~` in `CLAUDE_CONFIG_DIR`) is examined as a
+project file, and a session there runs without its servers when that file sets
+hooks, as before.
+
 Two smaller residuals. The adapter's own `SettingsManager` still reads
 `availableModels` from every tier for its model picker, so a project file can shape
 the picker even though the CLI loads Crew's inline allowlist; this is cosmetic for
@@ -907,8 +1043,8 @@ inherited"), which this path does not widen. The exclusion is never taken below
 pin moves the session to `default` like any other approving starting mode, and the
 session keeps Crew's tools in the asking mode instead of losing them all.
 
-With `KIROCREW_CC_PIN_INHERITED_MODE` on (`resolve_cc_pin_inherited_mode`; off by
-default, because it moves sessions out of a mode the user chose), the pin also runs on
+With `KIROCREW_CC_PIN_INHERITED_MODE` or `agent.claude_guards` on (off by default,
+because it moves sessions out of a mode the user chose), the pin also runs on
 every other claude session that carries Crew's MCP array, after `session/new` and after
 `session/load`; a session without that array is left as it started. Which session
 carries it is read from the array its start sent (`_mcp_mount_servers`), not projected
@@ -923,6 +1059,29 @@ re-read runs only on this path. A session the setting brings in keeps the mode i
 started in on an adapter below `CLAUDE_ACP_SETTING_SOURCES_MIN_VERSION`, or on one that
 reports no version, rather than being stopped, because the pin has not been checked on
 an adapter older than 0.84.0.
+
+The env var is read first. Only when it is off, and only once the pin would act (the
+session carries Crew's array, the adapter is at the floor, and it started in an
+approving mode it did not request), does the pin read `agent.claude_guards`: the
+config watcher's snapshot when the process has one (the gateway), else a
+`KiroCrewConfig.load()` in a worker thread, never on the loop. A start the pin would
+leave alone reads no config. So a change reaches each session's next `session/new` or
+`session/load`; a session already running keeps its mode, and so does a chat its keeper
+carries across a restart, because an adopt is not a start (runtime-ownership.md, "The
+inherited-mode pin is skipped on an adopt"). A pre-warmed pool session
+(`session.pool_size`, 0 by default) made its `session/new` when the pool filled, so one
+filled before the change keeps the mode it started in. The read fails toward the pin,
+as every security read of a degraded config does: when the loader could not read the
+whole file (`DEGRADED_WHOLE_CONFIG`) or discarded the `agent` section, the setting is
+unknown, reads as on, and logs a warning naming `agent.claude_guards`. The loader
+remembers a degradation for the life of the process (`config/resolution.py`,
+`_OBSERVED_DEGRADED_SECTIONS`, the loader record the `tool_approval` and `deny_override`
+reads also test, seen here through the watcher's snapshot in a gateway; this read adds
+no record of its own), so that holds until the gateway restarts,
+even after the file is fixed and with the switch off: each such start logs that the
+setting "is acting as on until restart". A value of the wrong type (a quoted `"true"`) is the loader's
+ordinary type mismatch: it warns and uses the default, off. Pinned by
+`test_acp_claude_mode_pin_seam.py::TestClaudeGuardsSetting`.
 
 The adapter behaviour the pin rests on is captured, not assumed:
 `test/fixtures/claude_mode_pin/` holds live claude-agent-acp 0.84.0 frames driven with
@@ -1016,7 +1175,15 @@ failed with `cancelled`, or failed with its error. A
 child's text becomes `EVENT_SUBAGENT_ACTIVITY` on its card and never the parent's
 answer. A child's tool call yields its activity prefix and then renders as an
 ordinary tool row, as a kiro-cli child's does on `AcpClient`, so its approval, hooks
-and SEL record are unchanged. The child's other frames are dropped. A child call the
+and SEL record are unchanged. It is not the parent's step, though
+(`native_cards._native_child_step`: the request names a child's session, carries the
+transport's `native_child_call` mark, or its call is in `_native_child_tc`): the dashboard's `_on_tool_call` (`chat_turn/tool_rows.py`)
+neither cuts the parent's open text for it nor opens a tool group, and
+`_on_permission_request` (`chat_turn/tool_approval.py`) owes no cut for a child's
+request. A background child acts while the parent writes its reply, and a cut would
+leave the turn's final segment empty, so the empty-response guard would read an
+answered turn as one that ended without a closing reply and queue a continuation
+(`test/test_dashboard_child_call_keeps_reply.py`). The child's other frames are dropped. A child call the
 adapter left on the parent session is still attributed through the Agent call it
 serves.
 
@@ -1378,6 +1545,11 @@ an image to a file and names it in its reply, as the default prompt teaches.
 
 ### A turn Claude Code starts on its own
 
+The same path carries a turn that was running when the gateway restarted, once a
+chat keeper is adopted (`agent.chat_keeper`, off by default; claude is the only
+member of `ACP_BACKENDS_CHAT_KEEPER`). See
+[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
+
 Claude Code can start a turn after the dashboard's turn has ended: a
 `run_in_background` command exits and the model answers its task notification, a
 background subagent hands back, or a background or Workflow agent asks for a
@@ -1591,6 +1763,173 @@ turn). Not covered: a live chat tightened to incognito or temporary while its cl
 session runs, which keeps the envelope it started with until its next `session/new`.
 Contract tests: `test_claude_auto_memory_envelope.py`.
 
+### The session's agent in the child's env
+
+Every claude `session/new` and `session/load` envelope names the session's agent as
+`KIROCREW_SESSION_AGENT` (`session_agent_env.KIROCREW_SESSION_AGENT_ENV`), so a hook or tool
+that runs under the session's `claude` child can tell which agent the chat runs
+(Claude Code passes no `--agent` and gives hooks `agent_type: ""`).
+`client_claude_session._name_the_session_agent`, called from `_harness_session_meta`,
+writes it, so the process-per-session client and a session on the shared runtime
+(`ClaudeHarness.session_meta`) carry the same value; `KIROCREW_RUNTIME_AGENT`, the
+runtime process's own agent (`runtime_spawn_launch`), is unchanged. The value is the
+client's `_agent`, set by Crew from the session's own record when the client is
+built; nothing a turn sends writes it. It goes in `options.env`, which the adapter
+spreads over its process env for this session's child only (`{...process.env,
+...options.env}`), and in the flag tier's `settings.env`, which Claude Code copies
+after the user, project and local tiers' `env`, so no settings file a chat can write
+renames it; the agent spec's own `claudeCode.env` is applied before it. It is always
+set, to the agent the session runs as: a session with no agent on its record runs as
+`kirocrew` on the process-per-session client and as the runtime's own agent on a shared
+runtime (`agent or self._agent`), and names that; a client whose `_agent` is empty
+writes an empty value. A deprecated alias (`DEPRECATED_AGENT_SPECS`, so
+`kirocrew-ledger-conductor`) is named by the agent whose spec it emits
+(`kirocrew-conductor`). `options.env` can overwrite a key but not remove one,
+and a process env inherited from a parent (a gateway started from a chat's shell)
+names another session's agent. No ACP backend process names one: both ACP spawn
+builders drop an inherited value (`client_spawn_env._apply_session_identity_env` for a
+process-per-session child, `_env_after_marker` in `runtime_spawn_launch` for a shared
+runtime), so an agent child of any backend starts without it and only claude's envelope
+sets it. Other children of such a gateway (a script or command cron, a pooled MCP
+server) still inherit the gateway's own value; an app backend's allowlisted env
+(`minimal_env`) does not carry it. A resumed session
+on a shared runtime names the agent its stored skill-view name was built from, as a new
+one does (`_load_session_with_harness_state` maps it through `_source_agent`).
+
+It is a label from Crew's own session record, not a credential: it names the agent
+template the session runs, not who started it. Any chat able to create a session
+(`session_create`, a sub-agent spawn) can create one that runs `kirocrew-conductor`, and
+that session carries the name. A gate that reads it stops a worker from acting as a
+Conductor by mistake, not a chat that sets out to; a signal of who created the session,
+from the same record, is the known next step. Every process the child starts (a Bash
+command, a nested `claude`, a hook) inherits it, and a command can set it for what it
+starts, so a reader that acts on it must take it from the chat's own `claude` and tell a
+subagent's hook call apart (`agent_id`) itself. A chat the chat keeper adopts keeps
+the envelope its child started with, so a child started before this variable existed
+carries none until its session restarts.
+Contract tests: `test_claude_session_agent_env.py`.
+
+### A Conductor chat's context window
+
+Claude Code compacts a session on its own against its auto-compact window, and
+the context meter reads a percent of that window ("The window a Claude chat's
+meter divides by", below). It compacts some way under the window: in
+`acp_frames/claude/auto-compaction-live.jsonl`, with the window at 100000, it
+compacted at readings of 39880 and 45306. The window comes from Claude Code's own settings
+(`autoCompactWindow`), which every session on the host shares.
+`session.conductor_context_window` (600000 by default, 0 to 2000000, 0 off) gives a
+Conductor chat its own: `acp.claude_conductor_window.apply_conductor_window`, called
+from `_claude_session_meta`, writes `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to
+`options.env` and to the flag tier's `settings.env`, on `session/new` and
+`session/load` alike. The envelope belongs to one session; the
+`settings.local.json` seed belongs to a folder, which a worker in the same folder
+reads, so the window is not in the seed. No other session's envelope carries the
+variable, so a worker chat, a Bot and Claude Code in a terminal keep the window
+their settings name.
+
+A chat kept running across a restart of Kiro Crew is adopted with no `session/new`
+or `session/load`, so no envelope reaches it. Its keeper record holds the window the
+session was started with, and a keeper whose record names another window than a
+start of the chat carries now is not adopted: the chat is started anew at that
+restart, with the window (runtime-ownership.md, "Version skew and refusal").
+
+A Conductor chat is named positively (`is_conductor_session`): the session's agent
+is in `crew_mode.conductor_agents()` (the shipped conductors, the configured
+`agent.crew_mode_agent` and its aliases), and its key is neither a Bot's thread
+(`members.is_member_session_key`) nor a Bot's worker
+(`members.is_crewmate_worker_session`): a Bot carrying a conductor's name is that
+Bot, as `crew_mode.runs_crew_mode` rules. A chat that turned Crew Mode on with a
+custom conductor `agent.crew_mode_agent` no longer names is known only by its
+slot's stamp, which the session client does not hold, so it gets no window.
+
+The order, measured on Claude Code 2.1.331 through claude-agent-acp 0.109.0
+against a user `autoCompactWindow` of 300000, by the `size` the running session
+reported: nothing sent, 300000; the variable in `options.env`, 600000;
+`options.settings.autoCompactWindow` alone, 600000; the variable at 450000 beside
+that setting, 450000; the variable in `options.env` at 600000 against the user
+tier's `env` naming 350000, 350000; the same with the flag tier's `settings.env`
+at 600000, 600000. So the variable outranks the setting key, a settings tier's
+`env` outranks the process env, and the flag tier's `env` is read last, which is
+why both tiers carry it. The setting is the one number for these chats: it
+replaces a value the agent spec's own `claudeCode.env` names, and at 0 that value
+stands.
+
+The number is read when the envelope is built (the live config snapshot, else a
+load), so a change needs no restart of Crew. A session keeps the window it
+started with: Claude Code reads the variable once, at the `claude` child's start.
+A chat already running when the setting changes, or when a build with this
+setting is installed, takes the new window at its next `session/new` or
+`session/load` (a gateway restart resumes it through `session/load`; a reset, a
+compaction restart and the idle timeout start a new session). The conductor
+context cap reads no window: its one rule is the cold-cache rule
+([context-management](../../architecture/context-management.md), "The conductor
+context cap"). Contract tests: `test_claude_conductor_window.py`,
+`test_conductor_context_cap.py`.
+
+### The window a Claude chat's meter divides by
+
+Every other backend's `usage_update.size` is taken as the session's window.
+claude-agent-acp sends three numbers as `size` inside one session (read in 0.109.0
+over Claude Code 2.1.331): a placeholder of 1000000 until Claude Code answers; then
+Claude Code's own answer (`getContextUsage().rawMaxTokens`), the window it compacts
+the session against, which is the one the process runs with; and, from the end of a
+turn on, the model's own window (`contextWindow` of the turn's `modelUsage` entry
+whose id begins like the answering model's id), which ignores the compaction
+window. The third replaces the second only in a session whose saved usage totals
+hold such an id, and then for the rest of that session's life, restarts included.
+A chat that compacts at 300000 then reports 1000000: its meter and the logged warning
+show under a third of the real fill.
+
+So on the claude backend the window is the smallest `size` the session reported
+for its model (`acp.claude_usage_window.usage_window`, called by
+`AcpClient._track_usage_update` and by the shared-runtime twin in
+`session_handle_updates`), kept on `AcpPromptStats.context_window_reported_min`:
+carried from turn to turn and across a compaction, dropped with the session
+(`reset_context_state`) and at a model switch (`rebase_to_window`). A Conductor chat
+is also held to the window Crew started it with: `_claude_session_meta` keeps what
+`apply_conductor_window` sent on `_claude_launch_window`, and an adopted chat gets
+it from its keeper record (`client_keeper.restore_launch_state`), since an adapter
+already on the third number never sends the second again. The percent, the token
+text, the saved snapshot and the usage rows all read the one stats object, so they
+move together; the conductor context cap works in tokens and is unchanged.
+
+The auto-compact threshold in the meter's popover does not move the point Claude
+Code compacts at, but a threshold of the chat's own makes Crew compact it sooner.
+claude is in `ACP_BACKENDS_HARNESS_MANAGED_COMPACTION`, so the turn-end gate leaves
+a chat that follows the global threshold to Claude Code. claude is also in
+`ACP_BACKENDS_HARNESS_COMPACT_PROMPT`, so an override (the slider) or an agent
+default makes the gate send its own `/compact` at that number, as a prompt Claude
+Code runs as its own compaction
+(`session_compaction.explicit_threshold_compacts`; session.md, "Context
+compaction"). Only the end of a turn does this: the idle trigger
+(`session.idle_compaction`) never compacts a claude chat, with or without a
+threshold of its own. A turn Claude Code started on its own that waits unread, or a
+turn that keeps the session past the compaction budget before `/compact` is sent,
+defers that compaction to the next turn's end, with no cooldown and no failure
+notice. The number is a percent of the window the meter divides by,
+above: for a Conductor chat on a direct client, the window Crew started it with; on
+the shared runtime, which gives the meter no launch window, the window Claude Code
+reports, not `session.conductor_context_window`. That compaction keeps the
+session and its process, so the window the chat was started with and the meter's
+held window stay as they were. Set below Claude Code's own point, the next turn
+that ends at or past the number compacts; set above it, Claude Code compacts first
+and its `compaction_update` resets the meter, so Crew does not compact the same
+fill again. The popover's GET answers `threshold_compacts: true` for such a chat,
+live or idle, so its note says a threshold set there compacts sooner, and
+`harness_may_compact_first: true`, so that note stays beside a set threshold's
+number (session.md, "Compaction threshold precedence").
+
+Known limit: a chat that is not a Conductor, adopted from a keeper whose adapter
+is already on the third number, reads that number until its next session, because
+Crew holds no window for it. After a model switch the adapter seeds the window
+from its process-wide cache of the model's own window, so a chat that is not a
+Conductor can read that window again for the rest of that session. The adapter
+picks the `modelUsage` entry whose id shares the longest beginning with the
+answering model's id, so a session whose saved totals hold a bare id of a
+smaller-window model and none of the answering model's reports that model's
+window, and `acp.claude_usage_window` then keeps it for the session's life.
+Contract tests: `test_claude_usage_window.py`.
+
 ### `/clear` is answered by the dashboard
 
 A dashboard `/clear` on a claude session never reaches the adapter: claude is in
@@ -1610,7 +1949,8 @@ user's real `~/.claude`. Project-scope `settings.local.json` outranks it for
 `defaultMode`, but Crew's seed names one only when the session requested a mode, so
 with no request a `defaultMode` there that approves on its own (`auto`,
 `bypassPermissions`) is the mode the session starts in and, by default, keeps.
-`KIROCREW_CC_PIN_INHERITED_MODE` closes that mode half of the gap: with it on, a
+`KIROCREW_CC_PIN_INHERITED_MODE`, or its Settings switch `agent.claude_guards`, closes
+that mode half of the gap: with either on, a
 session that carries Crew's tools and requested no mode is moved to `default` before
 its first prompt, on an adapter at or above `CLAUDE_ACP_SETTING_SOURCES_MIN_VERSION`
 (the pin above); below it, with no version reported, or on a session without Crew's

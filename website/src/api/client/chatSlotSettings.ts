@@ -138,10 +138,17 @@ export function createChatSlotSettingsEndpoints({ get, post, put, j, jfetch: fet
     /** This slot's auto-compact threshold override (null = follows a default:
      *  `agent_pct` when the session's agent declares one, else `global_pct`).
      *  `harness_managed` names the backend when the session compacts on its
-     *  own (KAS); there the global threshold is left to the backend, and an
-     *  override or agent default compacts sooner. */
+     *  own (KAS, claude); there the global threshold is left to the backend.
+     *  `threshold_compacts` is true where an override or agent default makes
+     *  Crew compact sooner (a KAS engine that serves the verb, claude), false
+     *  where it never does, and null with no live session on a backend whose
+     *  engine may serve the verb: unknown until the engine answers. It is
+     *  meaningful only when `harness_managed` is set: a backend Crew compacts
+     *  itself reads false, though a threshold there always acts.
+     *  `harness_may_compact_first` is present, true, where the harness still
+     *  compacts first when its own point comes before a threshold set here. */
     chatSlotAutocompact: (slot: string) =>
-      fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact').then(j) as Promise<{ pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; min: number; max: number }>,
+      fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact').then(j) as Promise<{ pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; threshold_compacts?: boolean | null; harness_may_compact_first?: boolean; min: number; max: number }>,
     /** Set (number) or clear (null) this slot's auto-compact threshold override. */
     setChatSlotAutocompact: (slot: string, pct: number | null) =>
       post('/api/chat/slots/' + encodeURIComponent(slot) + '/autocompact', { pct }).then(j) as Promise<{ ok?: boolean; pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null }>,

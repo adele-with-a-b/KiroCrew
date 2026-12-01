@@ -17,6 +17,7 @@ such as guarded reset and queue retirement.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from kiro_crew import session_compaction_mark
 from kiro_crew.agent_sdk import stale_compaction
+from kiro_crew.agent_sdk.backends import ACP_BACKENDS_HARNESS_COMPACT_PROMPT
 from kiro_crew.agent_sdk.capabilities import UNKNOWN_BACKEND_CAPABILITIES, capabilities_of
 from kiro_crew.messaging.commands import compact_unsupported_backend as _compact_unsupported_backend
 from kiro_crew.messaging.queue_drain import entry_channel, wake_other_drains
@@ -275,11 +277,54 @@ def _harness_managed_backend(provider: LLMProvider) -> str | None:
     explicit threshold (a per-session override or the agent's declared
     ``autocompact_pct``) asks for that point to move earlier, so there Crew
     compacts a harness that serves ``/compact``
-    (:meth:`CompactionCoordinator.crew_compacts_harness_managed`). Same
-    ``str`` contract as its siblings.
+    (:func:`explicit_threshold_compacts`). Same ``str`` contract as its siblings.
     """
     backend = getattr(provider, "harness_managed_compaction_backend", None)
     return backend if isinstance(backend, str) and backend else None
+
+
+def explicit_threshold_compacts(provider: LLMProvider) -> bool:
+    """Whether Crew compacts this harness-managed backend at an explicit threshold.
+
+    At the global threshold Crew leaves such a backend (KAS, claude) to summarize on
+    its own. An explicit threshold asks for an earlier compaction, which Crew sends
+    only when the backend also serves ``/compact`` and can be handed it: either its
+    engine advertised the verb that carries it (``harness_compact_verb_advertised``,
+    KAS), or the harness runs a ``/compact`` prompt as its own command
+    (``ACP_BACKENDS_HARNESS_COMPACT_PROMPT``, claude). A KAS engine without the verb
+    would fail every such ``/compact`` at once, each failure repeating an
+    "Auto-compact failed" notice after every cooldown, so its threshold is declined.
+    Only a literal ``True`` counts, so a mocked provider's attribute never reads as
+    advertised. The context popover reads this too, to say whether a threshold set
+    there acts (``threshold_compacts``).
+    """
+    backend = _harness_managed_backend(provider)
+    return (
+        backend is not None
+        and _compact_unsupported_backend(provider) is None
+        and (
+            getattr(provider, "harness_compact_verb_advertised", False) is True
+            or backend in ACP_BACKENDS_HARNESS_COMPACT_PROMPT
+        )
+    )
+
+
+def _agent_turn_pending(provider: LLMProvider) -> bool:
+    """Whether the harness started a turn of its own that no reader has taken yet.
+
+    Such a turn (``ACP_BACKENDS_AGENT_STARTED_TURNS``) holds no turn permit until the
+    dashboard's run of it claims the session, so a ``/compact`` sent in that gap
+    would be folded into it and read its frames as its own. Only a literal ``True``
+    counts, and a probe that is not a plain function answers False, so a mocked
+    provider never reads as busy.
+    """
+    probe = getattr(provider, "agent_turn_pending", None)
+    if not callable(probe) or inspect.iscoroutinefunction(probe):
+        return False
+    try:
+        return probe() is True
+    except Exception:
+        return False
 
 
 def _compaction_harness_managed(provider: LLMProvider) -> bool:
@@ -733,24 +778,11 @@ class CompactionCoordinator:
     def crew_compacts_harness_managed(self, key: str, provider: LLMProvider) -> bool:
         """Whether Crew compacts a harness-managed backend itself at *key*'s threshold.
 
-        A harness-managed backend (KAS) summarizes on its own, and at the global
-        threshold Crew leaves it to do so. An explicit threshold is a request for
-        an earlier compaction than the harness would choose, so when the backend
-        also serves ``/compact`` and its engine advertised the verb that carries
-        it (``harness_compact_verb_advertised``), Crew sends it at that threshold
-        through the ordinary in-place path. A backend that cannot be handed
-        ``/compact`` has no such path and stays declined. So does an engine that
-        did not advertise the verb: the session handle would fail every such
-        ``/compact`` at once, and each failure would repeat an "Auto-compact
-        failed" notice after every cooldown. Only a literal ``True`` counts, so a
-        mocked provider's attribute never reads as advertised.
+        Only an explicit threshold, and only where :func:`explicit_threshold_compacts`
+        says the backend can be handed ``/compact``; Crew then sends it at that
+        threshold through the ordinary in-place path.
         """
-        return (
-            _harness_managed_backend(provider) is not None
-            and _compact_unsupported_backend(provider) is None
-            and self.autocompact_pct_is_explicit(key)
-            and getattr(provider, "harness_compact_verb_advertised", False) is True
-        )
+        return explicit_threshold_compacts(provider) and self.autocompact_pct_is_explicit(key)
 
     def _compaction_gate_decision(self, key: str, provider: LLMProvider, pct: float) -> str | None:
         """Return the first compaction gate decline, in lifecycle order.
@@ -808,14 +840,21 @@ class CompactionCoordinator:
 
         *skip_threshold* drops only the ``below_threshold`` rung, for the idle
         trigger (``session_idle_compaction``), whose own minimum context replaces
-        it. Every other rung answers the same.
+        it. Every other rung answers the same, except that the idle trigger keeps a
+        member of ``ACP_BACKENDS_HARNESS_COMPACT_PROMPT`` declined whatever its own
+        threshold: a turn that harness starts on its own may go unread then, and an
+        idle ``/compact`` would take it in.
         """
         if self._deps.is_cc_managed(provider):
             return "cc_managed"
         if not skip_threshold and pct < self.effective_autocompact_pct(key):
             return "below_threshold"
         harness_managed = _harness_managed_backend(provider)
-        if harness_managed is not None and self.crew_compacts_harness_managed(key, provider):
+        if (
+            harness_managed is not None
+            and not (skip_threshold and harness_managed in ACP_BACKENDS_HARNESS_COMPACT_PROMPT)
+            and self.crew_compacts_harness_managed(key, provider)
+        ):
             # An explicit threshold on a harness-managed backend that serves
             # ``/compact``: Crew compacts it here, so this is not a decline and
             # the reading goes on to ``unconfirmed`` / ``in_progress`` /
@@ -1018,9 +1057,14 @@ class CompactionCoordinator:
                 # so a Stop that ended THAT turn is not this compaction's cancel.
                 stop_gen = self._stop_generation(key)
                 dispatched = False
+                agent_turn = False
 
                 async def _run_compact() -> None:
-                    nonlocal stop_gen, dispatched
+                    nonlocal stop_gen, dispatched, agent_turn
+                    # Looked up here, not at import: the ACP package loaded eagerly
+                    # recreates the providers/session cycle this boundary avoids.
+                    agent_turn_pending = stale_compaction.agent_turn_pending()
+
                     # Manual acquire/release, not ``async with``: a hard Stop
                     # that lands on this compaction pops the session and hands
                     # the permit to a woken claimant, and a context manager
@@ -1030,9 +1074,23 @@ class CompactionCoordinator:
                     await claude_session.semaphore.acquire()
                     claude_session.turn_owner = asyncio.current_task()
                     try:
+                        if _agent_turn_pending(claude_session.provider):
+                            # Read with the permit held, right before the send: a
+                            # turn the agent started that has not claimed the
+                            # permit yet would take this ``/compact`` into itself.
+                            # ``compact()`` reads it again after its readiness wait.
+                            # shortcut: a turn whose first frame is written but not
+                            # yet parsed when the prompt goes out is not seen;
+                            # closing that needs the client to drain stdout first.
+                            agent_turn = True
+                            return
                         stop_gen = self._stop_generation(key)
                         dispatched = True
-                        await claude_session.provider.compact()
+                        try:
+                            await claude_session.provider.compact(stand_down_for_agent_turn=True)
+                        except agent_turn_pending:
+                            dispatched = False
+                            agent_turn = True
                     finally:
                         if not owner.absorb_orphaned_release(key):
                             claude_session.semaphore.release()
@@ -1046,15 +1104,24 @@ class CompactionCoordinator:
                 except (Exception, asyncio.TimeoutError) as exc:
                     if self._stop_generation(key) > stop_gen:
                         return await self._settle_cancelled(key, pct)
+                    if isinstance(exc, asyncio.TimeoutError) and not dispatched:
+                        # The permit stayed held past the budget and nothing was
+                        # sent: a deferral, as for a held turn on the other arms.
+                        # No cooldown and no callback; the next turn end retries.
+                        self._deps.logger.warning(
+                            "Session %s compaction deferred — turn still active after %.0fs",
+                            key,
+                            timeout,
+                        )
+                        return "busy"
                     if isinstance(exc, asyncio.TimeoutError):
                         self._deps.logger.error(
                             "Compact timed out after %.0fs for %s", timeout, key
                         )
-                        if dispatched:
-                            # Its /compact may be on the wire and still finish,
-                            # and the next turn's pre-turn drain drops the late
-                            # frames only after that turn's prompt was built.
-                            claude_session.needs_context_reinjection = True
+                        # Its /compact may be on the wire and still finish, and
+                        # the next turn's pre-turn drain drops the late frames
+                        # only after that turn's prompt was built.
+                        claude_session.needs_context_reinjection = True
                     else:
                         self._deps.logger.exception("Compact failed for %s", key)
                     self.state.cooldown_until[key] = (
@@ -1062,6 +1129,14 @@ class CompactionCoordinator:
                     )
                     await owner._fire_compact_callback(key, pct, success=False)
                     return "failed"
+                if agent_turn:
+                    # A deferral, as for a held turn: no cooldown and no callback.
+                    # That turn's own end runs the turn-end check again.
+                    self._deps.logger.info(
+                        "Session %s compaction deferred: the agent started a turn of its own",
+                        key,
+                    )
+                    return "busy"
 
                 # The guarded reset must happen before the callback, whose
                 # arbitrary surface I/O could otherwise let a queued turn

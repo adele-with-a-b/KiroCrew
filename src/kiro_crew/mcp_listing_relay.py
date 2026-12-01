@@ -108,6 +108,7 @@ _LISTING_IMPORTS = (
     "autonudge.py",
     "autonudge_judge.py",
     "autonudge_judge_phrases.py",
+    "autonudge_service/model.py",
     "browser_harness/__init__.py",
     "browser_harness/ops.py",
     "browser_harness/quick_ask.py",

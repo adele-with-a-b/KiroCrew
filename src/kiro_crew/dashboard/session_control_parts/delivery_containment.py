@@ -276,6 +276,8 @@ SEND_DISCARD_HARD_STOP = "hard_stop"
 SEND_DISCARD_HARD_STOP_STEER = "hard_stop_steer"
 
 
+# A peer's steer the harness took into the running turn, which then ended before
+# confirming it: it is not queued to run a second time.
 SEND_DISCARD_UNCONFIRMED_STEER = "unconfirmed_steer"
 
 
@@ -284,12 +286,31 @@ SEND_DISCARD_UNCONFIRMED_STEER = "unconfirmed_steer"
 SEND_DISCARD_REFUSED_STEER = "refused_steer"
 
 
+# A note an agent run took into that session's turn, which then ended before the
+# model started to answer it, and which is not queued again: it was put back once
+# already, the turn was refused (by the model or at admission), or it failed on its
+# own, which a retry would repeat.
+SEND_DISCARD_UNREAD_RUN = "unread_run"
+
+
+# A note an agent run took into that session's turn, cut off before the model
+# answered it and continued on a reset session: the model may have read it or not
+# (the continuation's interrupted-turn preamble can carry the run's last row), and
+# it is not queued again.
+SEND_DISCARD_CUT_OFF_RUN = "cut_off_run"
+
+
 # Sender-notice phrasing per discard cause, after "Message you sent to <target> ".
 # No discard changes a constraint, so the drain's containment wording would
 # describe nothing here.
 _SEND_DISCARD_REASONS = {
-    SEND_DISCARD_QUEUE_CANCEL: "was discarded before it ran: it was cancelled from that "
-    "session's queue. It was not delivered and will not run.",
+    # The card's cancel puts the text back in that chat's message box, where it may
+    # still be sent on by hand, so this one does not say it will never run. A person
+    # or the app that owns the chat can cancel, so it names neither. Nothing matches
+    # a later send to this message, so the notice says no further word comes.
+    SEND_DISCARD_QUEUE_CANCEL: "was taken back from that session's queue at that chat, "
+    "and its text was put in the message box there. It has not run. It may still be "
+    "sent on by hand from that chat; you get no further word about it.",
     SEND_DISCARD_HARD_STOP: "was discarded before it ran: a hard stop of that session "
     "discarded its queue. It was not delivered and will not run.",
     # The turn may already have read a steer, so these two do not say it never ran.
@@ -301,13 +322,18 @@ _SEND_DISCARD_REASONS = {
     "later.",
     SEND_DISCARD_REFUSED_STEER: "was discarded before it ran: a re-check refused it while "
     "it waited as a pending steer for that session. It was not delivered and will not run.",
+    SEND_DISCARD_UNREAD_RUN: "was not delivered: the turn of that session it was taken "
+    "into ended before the model started to answer it. It will not be "
+    "queued to run later.",
+    SEND_DISCARD_CUT_OFF_RUN: "was taken into a turn of that session that was cut off "
+    "before the model answered it, so the model may or may not have read it. It is not "
+    "queued again: send it again if it still matters.",
 }
 
 # The bare cause for the rows the frontend words through the localized
 # ``send_discarded`` frame ("was discarded before it ran: {reason}. It was not
 # delivered and will not run."). A cause absent here keeps its English content.
 _SEND_DISCARD_FRAMED_REASONS = {
-    SEND_DISCARD_QUEUE_CANCEL: "it was cancelled from that session's queue",
     SEND_DISCARD_HARD_STOP: "a hard stop of that session discarded its queue",
     SEND_DISCARD_REFUSED_STEER: "a re-check refused it while it waited as a pending steer "
     "for that session",
@@ -806,9 +832,10 @@ def notify_send_origin_discarded(
     would run later. Every other sign of the discard lands on the target, which
     the sender does not read.
 
-    *cause* is :data:`SEND_DISCARD_QUEUE_CANCEL`, :data:`SEND_DISCARD_HARD_STOP` or,
-    for a pending steer the hard stop drops with its turn,
-    :data:`SEND_DISCARD_HARD_STOP_STEER`, and selects the wording: a deliberate
+    *cause* is :data:`SEND_DISCARD_QUEUE_CANCEL`, :data:`SEND_DISCARD_HARD_STOP`,
+    for a pending steer the hard stop drops with its turn
+    :data:`SEND_DISCARD_HARD_STOP_STEER`, or for a steer a failed turn took in
+    without confirming it :data:`SEND_DISCARD_UNCONFIRMED_STEER`, and selects the wording: a deliberate
     discard changes no authorization, so the notice names what discarded the entry
     rather than a constraint. For a steer, *entry_meta* is the admission it was
     registered with.
@@ -1014,6 +1041,16 @@ def audit_queued_drop(
     _audit_queue_drain(
         slot, outcome="denied", queue_ids=[queue_id], newly_held=constraints, origin=origin
     )
+
+
+def audit_queued_keep(slot: "_ChatSlot", queue_ids: list[str], constraints: list[str]) -> None:
+    """Record that restored cards a drain-time check stopped were held again, not run.
+
+    The kept side of :func:`audit_queued_drop`: the owner's restored cards are
+    not deleted (``steer_queue._keep_restored_held``). One row covers the cards
+    one pass keeps.
+    """
+    _audit_queue_drain(slot, outcome="held", queue_ids=queue_ids, newly_held=constraints)
 
 
 def audit_queued_allow(slot: "_ChatSlot", queue_ids: list[str]) -> None:

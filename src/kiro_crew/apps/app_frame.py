@@ -942,6 +942,41 @@ def _resolve_link_preview(name: str, provider_id: str) -> FrameEntry | None:
 # point's own (`website/src/linkPreview/linkPreviewProtocol.ts`), not the shared
 # invocation contract.
 _LINK_PREVIEW_POINT = r"""
+// An open's answer (`opened`) or a step's (`stepped`), by the number it was sent
+// with. A host that never answers (an older one, a message dropped past the size
+// or burst limit) resolves `no_answer`: after 5 s for an open, 30 s for a step,
+// which may page in older history first. An id that is not a string of 1 to 128
+// characters (no declaration has one), a payload that is not JSON, or a session
+// control's over 4 KB (`MAX_OPEN_PAYLOAD_BYTES`), is refused here unsent, so it
+// never spends the click that showed the card.
+const opens = new Map();
+let openSeq = 0;
+function openTarget(type, invocation, key, id, payload, maxBytes) {
+  if (typeof id !== 'string' || !id || id.length > 128) return Promise.resolve({ ok: false, reason: 'not_declared' });
+  let copy, json;
+  try { json = JSON.stringify(payload === undefined ? null : payload); copy = JSON.parse(json); } catch (_) { return Promise.resolve({ ok: false, reason: 'not_json' }); }
+  if (maxBytes && new TextEncoder().encode(json).length > maxBytes) return Promise.resolve({ ok: false, reason: 'too_large' });
+  return answered(type, { invocation, [key]: id, payload: copy }, 5000);
+}
+function answered(type, fields, ms) {
+  openSeq += 1;
+  const request = openSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { opens.delete(request); resolve({ ok: false, reason: 'no_answer' }); }, ms);
+    opens.set(request, (r) => { clearTimeout(timer); resolve(r); });
+    send(type, { ...fields, request });
+  });
+}
+// The answering mode's calls. `answeringRev` is the number of the answer line's
+// latest text Crew told the card about (`answering` events carry it); a `hand`
+// names it, so Crew sends only a message built from the line as it stands.
+let answeringRev = 0;
+function answeringCall(op, invocation, fields) {
+  let copy;
+  try { copy = JSON.parse(JSON.stringify(fields === undefined ? {} : fields)); } catch (_) { return Promise.resolve({ ok: false, reason: 'not_json' }); }
+  if (!copy || typeof copy !== 'object' || Array.isArray(copy)) return Promise.resolve({ ok: false, reason: 'not_json' });
+  return answered('answering', { ...copy, op, invocation }, 5000);
+}
 function cardControls(invocation) {
   return Object.freeze({
     open: () => send('open', { invocation }),
@@ -950,6 +985,48 @@ function cardControls(invocation) {
     pin: (pinned) => send('pin', { invocation, pinned: pinned === true }),
     dragBy: (dx, dy) => send('drag', { invocation, dx: clampNum(dx), dy: clampNum(dy) }),
     dock: (edge) => send('dock', { invocation, edge: edge === 'left' || edge === 'right' ? edge : null }),
+    // This app's own side-panel tab, or its own session control (the chip's
+    // popover under the message box), in the chat this show sat in; `payload`
+    // must be JSON. Each resolves `{ ok: true }` or `{ ok: false, reason }`.
+    openPanelTab: (tab, payload) => openTarget('openPanelTab', invocation, 'tab', tab, payload),
+    openSessionControl: (control, payload) => openTarget('openSessionControl', invocation, 'control', control, payload, 4096),
+    // Scroll this show's chat to one of its messages (`link.message`'s shape).
+    jumpTo: (message) => {
+      if (!message || typeof message.ts !== 'string') return;
+      send('jump', { invocation, ts: message.ts, id: typeof message.id === 'string' ? message.id : undefined });
+    },
+    // Move this PINNED card to another of its provider's labels in this show's
+    // chat: the label whose whole text is `text` in `message` (`link.message`'s
+    // shape). The chat brings it into view, paging in older history when it is
+    // far up, and the card is shown again beside it (`trigger: 'step'`); `line`,
+    // the app's own words, is said by the chat's live region. Resolves `{ ok: true }`
+    // once it landed, or `{ ok: false, reason }`.
+    step: (to) => {
+      const m = to && to.message;
+      if (!m || typeof m.ts !== 'string' || typeof to.text !== 'string' || !to.text || to.text.length > 128) {
+        return Promise.resolve({ ok: false, reason: 'not_found' });
+      }
+      return answered('step', {
+        invocation, ts: m.ts, id: typeof m.id === 'string' ? m.id : undefined,
+        text: to.text, line: typeof to.line === 'string' ? to.line : undefined,
+      }, 30000);
+    },
+    // The answering mode, for a provider the owner approved for `answering`.
+    // `enter` (on a click or key in this PINNED card) puts the chat in the mode:
+    // Crew draws the answer line under the card and holds the keys. The card never
+    // sends: `hand` gives Crew the message text and answer count after each
+    // change, and the person's Shift+Enter, which only Crew's page receives, sends
+    // that text as their message and ends the mode. Events reach the provider's
+    // `answering(event)`. Each resolves `{ ok: true }` or `{ ok: false, reason }`.
+    answering: Object.freeze({
+      enter: (setup) => answeringCall('enter', invocation, setup),
+      update: (setup) => answeringCall('update', invocation, setup),
+      hand: (h) => answeringCall('hand', invocation, {
+        text: h && h.text, count: h && h.count,
+        rev: h && Number.isSafeInteger(h.rev) ? h.rev : answeringRev,
+      }),
+      leave: () => { send('answering', { op: 'leave', invocation }); },
+    }),
   });
 }
 const ctx = {
@@ -975,6 +1052,13 @@ const POINT = {
         const link = { rect: m.rect, theme: m.theme === 'dark' ? 'dark' : 'light', card: cardControls(m.invocation) };
         if (typeof m.url === 'string') link.url = m.url;
         if (typeof m.text === 'string') link.text = m.text;
+        if (typeof m.sessionKey === 'string') link.sessionKey = m.sessionKey;
+        if (m.message && typeof m.message.ts === 'string') {
+          link.message = { ts: m.message.ts };
+          if (typeof m.message.id === 'string') link.message.id = m.message.id;
+        }
+        if (m.trigger === 'hover' || m.trigger === 'click' || m.trigger === 'tap' || m.trigger === 'step') link.trigger = m.trigger;
+        if (m.placement === 'above' || m.placement === 'below') link.placement = m.placement;
         if (m.modifiers && typeof m.modifiers === 'object') {
           const k = m.modifiers;
           link.modifiers = { alt: k.alt === true, shift: k.shift === true, ctrl: k.ctrl === true, meta: k.meta === true };
@@ -985,6 +1069,25 @@ const POINT = {
       }
       case 'leave': call('leave'); return;
       case 'hide': call('hide', String(m.reason || 'other')); return;
+      case 'answering': {
+        const e = m.event;
+        if (!e || typeof e !== 'object' || typeof e.kind !== 'string') return;
+        if (Number.isSafeInteger(e.rev)) answeringRev = e.rev;
+        call('answering', Object.freeze({ ...e }));
+        return;
+      }
+      case 'opened':
+      case 'answered':
+      case 'stepped': {
+        const done = opens.get(m.request);
+        if (!done) return;
+        opens.delete(m.request);
+        done(m.ok === true ? { ok: true } : { ok: false, reason: typeof m.reason === 'string' ? m.reason : 'refused' });
+        return;
+      }
+      case 'placement':
+        if (m.placement === 'above' || m.placement === 'below') call('placement', m.placement);
+        return;
       case 'key': {
         if (typeof m.key !== 'string' || m.key.length !== 1) return;
         const init = { key: m.key, code: typeof m.code === 'string' ? m.code : '', shiftKey: m.shift === true, bubbles: true, composed: true, cancelable: true };

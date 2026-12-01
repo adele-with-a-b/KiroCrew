@@ -457,6 +457,14 @@ class AutoNudgeService:
         worker_running: Callable[[str], bool] | None = None,
         worker_closed: Callable[[str], bool] | None = None,
         pull_remote_reports: Callable[[str], Awaitable[Any]] | None = None,
+        worker_unread: (
+            Callable[
+                [str, str],
+                tuple[int, float | None, str, int, tuple[int, float | None, str] | None] | None,
+            ]
+            | None
+        ) = None,
+        worker_idle_since: Callable[[str], float | None] | None = None,
     ) -> None:
         self._base_dir = base_dir or config_dir()
         # The durable store's state and file protocol (see autonudge_service.store).
@@ -494,6 +502,15 @@ class AutoNudgeService:
         #: tick. Injected because the pull needs ``DashboardState``. ``None`` pulls
         #: nothing, which leaves local-only ledgers exactly as they are.
         self._remote_report_puller = pull_remote_reports
+        #: ``(reader key, sender key) -> (count, oldest_secs, oldest_id, unconfirmed,
+        #: queued) | None`` (``probes.work_ledger.UnreadResolver``): the sender's
+        #: messages that asked for the running turn and are still unread. Read by the
+        #: same probe, for its unread-message wakes.
+        self._worker_unread_resolver = worker_unread
+        #: ``session_key -> when its chat went idle with nothing of its own to wake it,
+        #: or None`` (``slot_retention.worker_idle_since``). Read by the same probe, for
+        #: its ``reason=worker_idle`` wakes; absent means unknown, which keeps the window.
+        self._worker_idle_since_resolver = worker_idle_since
         self._loops: dict[str, NudgeLoop] = {}
         self._timers: dict[str, asyncio.Task] = {}
         # Loop ids whose re-arm was requested while their fire window was open.
@@ -1326,6 +1343,39 @@ class AutoNudgeService:
         from kiro_crew import ledger_wake
 
         return ledger_wake.worker_loop_held(self, session_key)
+
+    def _worker_unread(
+        self, worker_key: str, sender_key: str
+    ) -> tuple[int, float | None, str, int, tuple[int, float | None, str] | None] | None:
+        """What *sender_key* wanted read now that *worker_key* still has queued.
+
+        ``None`` with no resolver or a resolver that raises: this answer only ADDS a
+        wake about a worker that is still working, so an unreadable queue costs that
+        wake and nothing else.
+        """
+        resolver = self._worker_unread_resolver
+        if resolver is None or not worker_key or not sender_key:
+            return None
+        try:
+            return resolver(worker_key, sender_key)
+        except Exception:  # pragma: no cover - a queue read must not fail a tick
+            logger.debug("AutoNudge: unread read failed for %s", worker_key)
+            return None
+
+    def _worker_idle_since(self, session_key: str) -> float | None:
+        """When *session_key*'s chat went idle with nothing to wake it; ``None`` if unknown.
+
+        ``None`` with no resolver or one that raises: an unknown idle keeps the stall
+        window, so it can delay an idle wake and never invent one.
+        """
+        resolver = self._worker_idle_since_resolver
+        if resolver is None or not session_key:
+            return None
+        try:
+            return resolver(session_key)
+        except Exception:  # pragma: no cover - a slot read must not fail a tick
+            logger.debug("AutoNudge: idle read failed for %s", session_key)
+            return None
 
     def _observes_work_ledger(self, loop: NudgeLoop) -> bool:
         """Whether *loop*'s monitor is a work-ledger watch THIS gateway may arm.

@@ -17,6 +17,7 @@ import { ArrowLeft, RefreshCw, PowerOff, AlertTriangle, Package, Bot } from 'luc
 import { AppApiProvider, type AppUpdate } from '../app-sdk'
 import { KeepAliveContext, type KeepAliveControl } from '../app-sdk/keepAlive'
 import { useReloadHeldFor } from './keptAppReloadHold'
+import { AppFileOpenRoot } from './appFileOpen'
 import { Btn, PageHeader } from './ui'
 import AppLoadingFallback from './AppLoadingFallback'
 import { importAppBundle } from './appBundleImport'
@@ -40,6 +41,8 @@ export interface AppHostProps {
     frameSourcesGrant?: { approved: string[]; staged: string[] }
     /** `permissions.browser` verbs the owner approved; published to the page as `info.permissions.browser`. */
     browserGrant?: { approved: string[] }
+    /** Whether the owner approved `permissions.openFiles`; absent when undeclared. */
+    openFilesGrant?: { approved: boolean; staged?: boolean }
     name: string
     version?: string
     displayName?: string
@@ -477,8 +480,12 @@ function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onC
           {/* A replaced bundle is never imported again. The notice shows while the
               window reloads, and stays with a way to retry when a page's
               unsaved-changes prompt cancels that reload. */}
+          {/* `useOpenFile` for the app, approved by the owner, on a click in its
+              own UI: the root holds the app's module only, never the host's notice. */}
           {bundleReplaced || replacedWhileHeld ? <ReplacedBundleNotice /> : (
-            <KeepAliveContext.Provider value={keepAlive ?? null}><LazyApp /></KeepAliveContext.Provider>
+            <KeepAliveContext.Provider value={keepAlive ?? null}>
+              <AppFileOpenRoot granted={app.openFilesGrant?.approved === true}><LazyApp /></AppFileOpenRoot>
+            </KeepAliveContext.Provider>
           )}
         </Suspense>
       </AppApiProvider>

@@ -334,7 +334,7 @@ gesture:
 | cell | who renders it | what is in it |
 |---|---|---|
 | leading (`auto`) | `shell/topbar/shellHeader.tsx` | the crew switcher (when a remote crew exists) and downstream widgets (while they exist); usually empty. Not the update pill: beside a remote crew's chip + dropdown it was a third action, so on this page a pending update is the first item of the overflow menu (`UpdatePill variant="menu-item"`, same lifecycle label) |
-| centre (`minmax(0,1fr)`) | `pages/chat/page/SessionsSidebarChrome.tsx` through `pages/chat/page/MobileTopBar.tsx`, by `createPortal` into `#mobile-topbar-slot` | sessions toggle, then ONE control that is the menu chevron with the session title after it, the same order as the desktop header (`ChatHeaderMenu` `triggerLabel`); Rename and Regenerate title are items of that menu (`SessionActionsMenu` `onRename` / `onAutoTitle`), and it leads with "New chat in {folder}" (`ChatHeaderMenu` `newSessionHere`), which opens a sibling session in the on-screen session's folder with that folder's agent and project, and Rename swaps in the shared title editor. Its Reveal in sidebar is offered only for a session that is a row of the Sessions list (`personSlots`): a Bot's session that list leaves out, or a crew member under its listed conductor, has no row to land on, and the wide header gives those a breadcrumb and no session menu. That menu leaves out its pop-out / focus-popped-out rows here (`omitPopout`): the trailing ⋯ menu is the phone's window menu and carries them, and the same row in two adjacent menus read as two different actions. Nothing else: the inline row's `InboundLinkChip` would be a third control, so a two-way link's actions are read from the session menu's Linked surfaces section |
+| centre (`minmax(0,1fr)`) | `pages/chat/page/SessionsSidebarChrome.tsx` through `pages/chat/page/MobileTopBar.tsx`, by `createPortal` into `#mobile-topbar-slot` | sessions toggle, then ONE control that is the menu chevron with the session title after it, the same order as the desktop header (`ChatHeaderMenu` `triggerLabel`); Rename and Regenerate title are items of that menu (`SessionActionsMenu` `onRename` / `onAutoTitle`), and it leads with "New chat in {folder}" (`ChatHeaderMenu` `newSessionHere`), which opens a sibling session in the on-screen session's folder with that folder's agent and project, and Rename swaps in the shared title editor. Its Reveal in sidebar is offered only for a session that is a row of the Sessions list (`personSlots`): a Bot's session that list leaves out, or a crew member under its listed conductor, has no row to land on, and the wide header gives those a breadcrumb and no session menu. That menu leaves out its pop-out / focus-popped-out rows here (`omitPopout`): the trailing ⋯ menu is the phone's window menu and carries them, and the same row in two adjacent menus read as two different actions. Nothing else: the inline row's `InboundLinkChip` would be a third control, so a two-way link's actions are read from the session menu's Linked surfaces section. Beside the slot, outside it, `shell/topbar/shellHeader.tsx` draws the app status items (`AppStatusItems size="sm"`, one button per app, at most 65% of the cell, values truncating), so the slot keeps its two controls |
 | trailing (`auto`, `.tb-trail`) | `shell/topbar/shellHeader.tsx`, plus the same `MobileTopBar`'s portal into `#mobile-topbar-trail-slot` | exactly two: the bell, then the page's overflow menu (update when pending, pop out or focus the popped-out window, activity panel, split view). The update row reads `<status> — Open update settings`: a menu row is read as an action, and the row only navigates to Settings › About, so it names that outcome instead of implying a download or restart. The update row is a lazy chunk inside its own `ErrorBoundary`, so a chunk that fails to load costs the row, not the page (a rejection would otherwise reach the route boundary); the fallback is an inline `ErrorNotice` plus its `ErrorNoticeMenuItem` hand-off (`errors-use-error-notice`), never `null`, because this menu is the update's only phone home and a silent gap would hide the failure |
 
 That is the `topbar-single` header variant (`src/styles/shell-chrome.css`), applied only while
@@ -775,6 +775,25 @@ commit that lands the panel and publishes the held width, so no frame paints the
 rewrapped transcript unpinned. The pinned prompt at the top (`usePinnedPrompt`) holds
 its card until that place has settled (`slideSettling`): read mid-reflow, its prompt
 measured taller for one frame, failed the tall-prompt gate and the card blinked out.
+
+## A link-preview span opens on a tap
+
+A finger has no hover, and a tap's own `pointerout` (sent when the finger lifts)
+would end a hover before its delay ran out, so on touch `LinkPreviewLayer` ignores
+`pointerover` / `pointerout` / `pointermove` and listens for a touch `pointerup`
+instead. A tap on a plain-text span (`data-link-preview-text`) opens its card with
+no delay. The next tap closes it, on the span or anywhere else in this document
+(not in the card's own frame, which never reaches it). A tap on a link keeps its
+native meaning and follows it. A drag that scrolls ends in `pointercancel`, so it
+never opens or closes a card. It is `pointerup` and not `click` because iOS does
+not send a click to a non-clickable element through a document listener.
+
+A mouse click on the same span opens its card at once too (`trigger: 'click'`), but
+`LinkPreviewLayer` skips the click a touch tap synthesises (it remembers the
+`pointerType` of the last `pointerdown`), so a tap still opens and closes through
+`pointerup` alone. After a card's "jump to it", the Back pill above the composer
+(`BackToSpotPill`) names only the time on a phone ("Back to where you were · 15:40"),
+since the full "the 15:40 reply" wording does not fit beside the dock.
 
 ## A panel that gains a gesture must be bound LIVE to its offset
 

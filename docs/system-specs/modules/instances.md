@@ -322,10 +322,48 @@ fixed in DIP, so a static 138 CSS px would reach over Minimize below 100% zoom; 
    (`src/kiro_crew/dashboard/server.py`), including the deliberate `[::1]`
    omission. On any other origin (a reverse proxy or tunnel hostname, `[::1]`,
    https `*.localhost`) the browser's CSP would refuse the frame, so the pane
-   mounts **no iframe and arms no load watchdog**; it renders an explanatory card
-   up front (keeping the `InstanceTabBar` strip as the escape hatch back to
-   Local) instead of the misleading 15s "tunnel looks connected" timeout. The
-   same-origin pane carrier that would lift this restriction is out of scope.
+   mounts **no iframe and arms no load watchdog**. Instead of the misleading 15s
+   "tunnel looks connected" timeout the tab lists that crew's open chats
+   (`RemoteCrewChatList`), keeping the `InstanceTabBar` strip as the escape
+   hatch back to Local: a heading with the crew's name over its chat count (its
+   status word while it is not connected, "Checking…" while the first read is
+   out, no count over a failed read with no rows), one **New chat** row, the
+   crew's live sessions as Sessions-list rows (`SessionRow` through
+   `peerRowView`, newest activity first), and one notice
+   line saying only chats show here and the rest of that crew opens on this
+   dashboard's local address. The rows come from `useInstanceSessions` for that
+   one crew, the same `['instance-slots', id]` read the sidebar's crew group
+   makes (owner-only `GET /api/instances/{id}/chat-slots`, whose field allowlist
+   carries no message preview, so a row has no latest line). The list makes no
+   folder read: it draws no folders, so it passes the hook `{ folders: false }`
+   and the crew's `api/chat/folders` tree is never fetched for it. A failed list
+   read shows an `ErrorNotice` naming the crew, with the read's error text and
+   the agent hand-off. A busy row reads
+   **Working…** (`pages.chatSidebar.crew_row_working`), as every peer row in the
+   Sessions list does: a peer row has no live status detail to name, so its
+   running line never guesses "Thinking…". A tap navigates to
+   the crew's dashboard address (`crewAddressPath`, §7 "Crew deep link", "On
+   the dashboard address"), which brings the local chat page forward and opens that session
+   in the crew window, and Back from it shows this list again with the window
+   closed; **New chat** runs `createRemoteChatMutation` (the version
+   check, then a create on the peer) and opens the new session the same way,
+   and is disabled while the crew is not connected. A failed create shows its
+   error in an `ErrorNotice` with the agent hand-off under the button, and
+   opens nothing. Both leave the local page
+   under the tab, which is hidden, not unmounted, so both ask that page's leave
+   guard first (`NavigationLeaveGuard`): a tap asks as it navigates
+   (`useAskingNavigate`), and **New chat** asks before it creates, so a refusal
+   creates nothing on the crew. A refusal opens nothing and brings Local
+   forward, where the draft and its page's own prompt are. A yes at the **New
+   chat** press with work at stake covers the open after the create; with
+   nothing at stake then, that open asks the live guard, and a refusal there
+   leaves the new session listed in the tab, unopened. None of it checks the "Chat
+   on a crew" preview: the preview gates the sidebar's way in, and without the
+   list this tab is a dead end. On such an origin the crew window's button to
+   the crew's tab names that list (`pages.chat.crewWindow.crew_chats`) rather
+   than the crew's dashboard, and still switches to the tab, reconnecting it.
+   Closed and older sessions of the crew are not listed. The same-origin pane
+   carrier that would show the crew's full dashboard here is out of scope.
 2. **Warm set.** The `warm_set_cap` most recently opened remote Crews, SSH
    and relay together, stay warm: an SSH crew's iframe mounted (hide-not-unmount,
    so switching never reloads or re-runs the token handshake) with a live tunnel
@@ -1085,6 +1123,25 @@ what its own edit invalidated, and never reopens anything on the user's behalf.
     goes live once the tunnel is up; known limit: a crew outside the warm set
     stays not connected until the user connects it from its tab. The address
     takes no `sid`: a `sid` beside it is read as a local session, as always.
+    A link that arrives while a crew's tab is forward (a tap in that crew's
+    chat list) marks the entry it opened the window on with that crew and the
+    window: a `crewTab` field merged beside react-router's own `usr`, `key`
+    and `idx`, so the leave guard and the arrows' position store, which read
+    only `usr` and `idx`, never see it, and put back when the chat page's URL
+    writer replaces the entry while it is still the chat page. A pop one step
+    below that entry (Back from the chat) closes the window and brings that
+    crew's tab forward, while the crew is still a switcher tab
+    (`visibleInstanceTabs`); a jump of several steps changes nothing. A pop
+    onto it (Forward after that Back) brings Local forward and reopens the
+    window, except a pop off the leave guard's trap, which is the guard's
+    question and leaves the window as it was. A push from below the entry
+    drops the mark with the entries it truncates. Closing the window, by its
+    Close button, by Back or by a sidebar pick, folds a held refused rewind
+    and the changed text of an open Edit & Resend into the saved draft
+    (`recoverIntoDraft`), so the message box shows them when the chat opens
+    again. A reload applies no mark: the remembered pane and
+    the stored window show what they showed, and the next pop reads the mark.
+    A link with Local forward marks nothing, so Back behaves as before.
 - **A bot on another crew.** A click on a bot in the Bots page's other-crews
   section (`pages/members/OtherCrewsBots.tsx`) selects that crew the way its tab
   does, then holds the bot's roster name in the same single pending slot a crew
@@ -1827,7 +1884,7 @@ whose current variable parts are all charset-bound literals.
 | Settings → Remote Crew shows the opt-in card | `instances.enabled` is false. Set it and restart. |
 | Enabled but the panel says "not active" | The flag was set after the gateway started; the SSH manager is created at startup only. Restart. |
 | "Pop out to window" in a crew's pane, in the desktop app | Opens a desktop window that frames the crew's own pop-out page. The pane runs on the crew's tunnel port, and the desktop window-open handler (`website/electron/external-scheme.js`) opens in-app only a page on the window's own origin, so the pane (it knows its hub is the desktop app from the host model's `electron` field, `isDesktopAppPane` in `website/src/lib/hostRelay.ts`) opens the HUB's `/popout/crew?port=<pane port>&path=<pop-out path>` instead (`website/src/lib/crewPopout.ts`). That page (`website/src/pages/CrewPopoutFrame.tsx`) frames the path only when `port` is a connected crew's tunnel port and the path stays on that crew's origin under `/popout/`, with the credential the viewport's warm path gets (`onlyIfConnected`, `paneCredentialFor`) and the pane's own `allow` list; otherwise it says so and frames nothing. It answers the framed page's handshake with a host model naming the desktop app, so a pop-out opened inside it takes the same path, and closes its window when the framed page's Return asks (`mc-close-popout`). The framed pop-out does not get the pane's clipboard-image or native-notification relays. The pane takes this path only when its hub's host model advertises the framing page (`crewPopout`), so under an older desktop hub, or before any host model, it still says the desktop app can't open it. A pane whose hub is a browser opens its own window, and crews opened through the relay deny pop-ups as before. Decision: [2026-11-22](../../decisions/2026-11-22-a-remote-crew-pane-pops-out-into-a-framed-desktop-window.md). |
-| Iframe is blank or black | On a loopback dashboard origin, the pane's embedded SPA never announced readiness within 15s, so the error panel with **Retry** appears (Retry force-reloads even an identical src). An iframe reports no load error to its parent, so this watchdog is the only signal. On a non-loopback origin the CSP `frame-src` refuses the frame outright, so no iframe is mounted and no watchdog runs: the pane shows the "needs a local dashboard" card (see §4 step 1), and Retry would not help — open the dashboard on a loopback origin instead. |
+| Iframe is blank or black | On a loopback dashboard origin, the pane's embedded SPA never announced readiness within 15s, so the error panel with **Retry** appears (Retry force-reloads even an identical src). An iframe reports no load error to its parent, so this watchdog is the only signal. On a non-loopback origin the CSP `frame-src` refuses the frame outright, so no iframe is mounted and no watchdog runs: the tab lists the crew's open chats instead (see §4 step 1), each opening in the crew window, and Retry would not help — for the crew's full dashboard, open this dashboard on a loopback origin. |
 | A widget's "Open in new tab" in a crew's pane, in the desktop app | Opens the widget's own artifact in the artifact pop-out, which takes the framed path of "Pop out to window" in a crew's pane, because the desktop app refuses the `blob:` window the pane would make. "Own" means the artifact saved for this widget, found by the slug derived from its message and body, never a slug the agent named; when the cached probe says there is none, the click probes once more (`website/src/components/WidgetFrame.tsx`). A welcome widget, a widget the agent gave a slug, and a widget with no artifact (an Incognito or Temporary chat) keep the `blob:` window, which the desktop app refuses, and the widget says so; under an older desktop hub the artifact pop-out's own "can't open" message shows. Decision: [2026-11-28](../../decisions/2026-11-28-a-widget-in-a-remote-crew-pane-pops-out-as-its-artifact.md). |
 | Connect fails with `ssh tunnel transport drop (… check this instance's ssh_host)` | The ssh child died before the forward ever came up, which is how a proxy answers for a host that no longer exists under that name (rebuilt, renamed, decommissioned). Fix `ssh_host` in the instance's settings. A drop on a tunnel that was up does not carry this hint — that host was reachable. |
 | Token mint fails with `exited 127` / `kirocrew binary not found` | The remote's `kirocrew` is in none of the candidate paths (§12). The stderr names the override: set the instance's `remote_bin` to its path in `~/` form. |
@@ -4487,7 +4544,15 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   reason: the transcript line is agent-writable). The drain reduces it with **`all`**
   over every entry a successor turn consumes, so a merged batch that folds another
   dashboard user's words in with the owner's runs without the mark, and passes the
-  result on the successor's own `_run_chat` call;
+  result on the successor's own `_run_chat` call. The merge itself
+  (`_dequeue_next_message`, with `dashboard.merge_queued_messages` on) never folds
+  an entry a person sent (`_directive_user_origin`) in with an entry no person
+  sent: a peer's `session_send` note would take the mark off the person's own
+  message by that same `all`. The person's entries drain first, in their own
+  order, as one turn that keeps their marks; the rest stays queued in its order
+  and drains next as its own turn, without the mark. Nothing outside the run
+  moves, so a typed message never passes a system injection. The split only ever
+  separates: a note gains nothing by waiting beside the person's message;
 - **adopted at every turn's outermost entry** (`turn_entry`): the call's value is
   read into `_turn_owner_sent` only when the opener is also user-sent, so a dispatch
   that declares nothing (`openai_compat`, the spec-builder runtime, a loop wake, a
@@ -4504,6 +4569,131 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   channel steer, a nudge) says nothing and narrows. A steer the turn ended before
   consuming requeues with the mark its own sender earned, from a `_steer_owner_origin`
   map kept in lockstep with the user and channel maps;
+- **left alone by an automation wake**: a work-ledger wake is steered into a
+  running turn, and as text that is not the owner's it would clear the mark of the
+  owner's own turn mid-request. `session_deliver._deliver_running` therefore
+  delivers no automation wake into a turn that holds the mark: the wake stays owed
+  and its sender's turn-end retry runs it as its own turn
+  ([monitor-architecture](monitor-architecture.md)). Nothing is granted: the turn
+  keeps only the mark it already held, and a peer's or a channel's steer still
+  clears it;
+- **never granted by a steer, and the owner's typed message goes in anyway**: a
+  note from another session (`session_send`), a loop wake, a cron or an app opened
+  the running turn, or text of theirs joined the owner's turn and narrowed it. The
+  owner decided their message is read at the turn's next step, not after every step
+  it still takes, at the cost of their rights inside that turn, and it never has to
+  be typed again (`chat_delivery_owner_steer`). So `steer_into_running_turn` steers
+  it in, its words between markers naming them as the owner's
+  (`chat_delivery_owner_steer.steer_wire`, [session](session.md), agents' rows), so
+  they never read as the last lines of another sender's note. The turn keeps no
+  mark, and a crew-scoped read or a `crew=`
+  dispatch it asks for is refused as `not_owner_turn` (a guide, card or
+  `update_self` call as `not_user_turn`). A patrol wake's `_turn_patrol_wake`
+  stays: the owner's words take nothing from the wake, so its remote work goes on.
+  The row and its `steer_push` carry `meta.steerWithoutOwnerRights` (owner's own
+  dashboard request, not through a channel, running turn without `_turn_owner_sent`,
+  slot not opened for another caller, turn not the owner's own: in the owner's own turn that
+  another sender's text joined, `owners_own_turn`, the owner's row says nothing, but the
+  steer is still recorded, so a refusal there adds `OWN_TURN_REFUSAL_NOTICE`, never
+  "end this turn", and the owner's message runs again once at that turn's own end), and
+  the transcript says under the bubble that it runs there without their rights and
+  runs again as their own turn if a step
+  needs them (it does not name `crew=`: a patrol wake the operator let use `crew=`
+  is admitted to it). Every gate arm that refuses for want of the owner's or the
+  person's mark completes its refusal through ONE helper,
+  `chat_delivery_owner_steer.refused_for_owner_rights`, which, while such a steer is
+  in the turn, adds `REFUSAL_NOTICE` (end this turn now, the owner's message comes
+  again as their own turn; in the owner's own turn `OWN_TURN_REFUSAL_NOTICE`, finish
+  this turn, it comes again when it ends), records the turn as refused and starts the durable
+  queue write. The arms are listed in `OWNER_RIGHTS_REFUSAL_SITES`:
+  `_resolve_agent_caller`'s `not_user_turn` (guides, cards, `update_self`,
+  `propose_self`, `request_server`, the crew reads), `member_self`'s own-thread
+  `not_user_turn`, `request_server`'s own wording of it, the crew read's
+  `not_owner_turn`, `crew=` rule 8, and a denied shell command whose override card
+  only the owner's turn is offered (`deny_override.override_withheld_for_owner_rights`;
+  the turn reads it only while such a steer is held). A test walks every module that
+  reads `_turn_owner_sent` or `_turn_user_sent` against that list and
+  `OTHER_MARK_READERS` (each with what it reads the mark for), so a new gate cannot
+  read a mark unnamed. At that turn's end (`_hand_off_queue`) `deliver_again` queues
+  each such steer the turn read, once, at the front with the owner's mark, BEFORE
+  the teardown requeue, so a read steer stays ahead of one the turn never read, as
+  the owner typed them. Its model input (not its row) is led by `AGAIN_NOTE`, and its row
+  carries `meta.ownerSteerAgain` naming the first row's `mid`; the transcript labels
+  it as the owner's message again, now as the owner's own turn. Nothing comes again when nothing was
+  refused, and a hard Stop drops it with the queue. A steer the turn ends before
+  reading requeues with their mark and runs as their own turn
+  (`_requeue_unconsumed_steers`), and the turn's end adds no second copy. claude
+  (`steer_needs_loss_recovery`) reports a steer read only at a clean turn end, so
+  after a Stop or a failure the steer is still unread and comes back by that requeue
+  alone, once; one the failed turn took in (`steers_taken_unconfirmed`) is led by
+  `AGAIN_NOTE` too. Until it runs as their own turn, an owner's steer is part of the
+  durable queue (`durable_queue`, read by `_ChatSlot.durable_queue_entries`): unread,
+  or read and owed again after a refusal (labelled as that message again). The
+  refusal and the read each start the write at once (`start_queue_persist`), so a
+  gateway restart hands back an owed or unread one as their queued message, behind
+  their waiting entries and ahead of the rest, once and without the mark like every
+  restored entry, and never one the turn read with nothing owed. Two places keep
+  the queue instead, because going in is worse for the owner
+  there: a Bot conversation (the responsive path), where `NOT_OWNERS_TURN` takes
+  that path's queue arm, which stops the running turn and runs their message at once
+  with the mark; and a manual `/compact` (`COMPACTING`, checked first). The steer is
+  also queued, as any steer is, where it cannot go in: a backend in none of the steer
+  sets (`NO_STEER`: strands, deepseek, copilot and mimocode, and a steering-request
+  member whose adapter did not advertise `_session/steering`; `supports_steer`), the
+  steer cap (`TOO_MANY`: `MAX_PENDING_STEERS` unwritten steers, or the retained
+  count and size bounds of `steer_carry.has_steer_room`; on claude also the
+  adapter's own written-steer bounds), and on claude an approval card the turn is parked
+  on (`PERMISSION_WAIT`, `client_turn_control._steering_refusal`). On kiro-cli that
+  card does not queue it: the steer goes in and the card stays open
+  (`reject_approvals_superseded_by_steer` runs only for their own turn), because it
+  is another sender's request; the steer is read after it is answered.
+  The composer's queue path (`queue_for_next_turn`) puts an owner's entry at the
+  FRONT of the queue, as it does every owner entry it queues, whatever the cause
+  (their own Queue pick, a Bot conversation's `NOT_OWNERS_TURN`, a steer refused for
+  any other reason, a take-back to the
+  queue), and so does the send route's hold on an idle slot (an open card
+  editor, a pending conversation discard, messages parked behind a stalled
+  child): `slot_queue_repository.owner_front_order` on both. One rule: the
+  owner's messages run in the order the owner sent them, ahead of every entry no
+  person of the owner's sent. The owner's earlier waiting entries, whatever those wait for, come
+  to the front with it in their order; it runs next after them, alone, as the
+  owner's own turn with the mark, and an entry queued before it (a peer's note,
+  a wake, another person's message in a shared crew) runs after it, without the
+  mark. Only entries carrying the owner's own marks move
+  (`slot_queue_repository.is_owner_queue_entry`: owner and user marks, no
+  channel mark, no stamped app, cron or crew actor), whatever code a caller
+  names, and a move is sent to open tabs as a `queue_reorder` frame after the
+  `queue_push` (`broadcast_queue_order`). Two things still run before the owner: the
+  runner's own retry of the turn that already ran (a `synthetic_recovery` or
+  false-tool-blocker replay at the head stays there), and a sub-agent completion
+  queued before the owner's first entry: a child's result and a person's message drain
+  in arrival order, so that completion moves up with the owner, the one hop over
+  another row. Nor does the owner pass a card whose editor is open (`queue_edit_hold`):
+  one queued before the owner's last entry moves up with the owner's entries, in its place among
+  them, so a send typed while a card is edited runs after that card. Every other
+  entry keeps its order. A restored card the owner chose with
+  "run this next" carries no owner mark (a proven peer note carries the same
+  chosen mark), so it does not count as the owner's here.
+  A cut-in the ending turn did not read (a note, a wake) is put back after all
+  the owner's entries at the front, never ahead of them
+  (`_requeue_unconsumed_steers`, `after_owner_front`); the owner's own unread steer goes
+  back behind the owner's entries already waiting, and one `queue_reorder` frame gives
+  open tabs the order. A card being edited with one of the owner's entries behind it is
+  inside that front, so nothing put back lands between it and the owner's entries; one
+  behind the owner's last entry ends the front. The card stays inside it once
+  its hold ends while the turn still runs (a save, a close, the deadline): the
+  owner's front order marks a card it keeps (`OWNER_FRONT_KEPT_KEY`), nothing
+  moves on screen, and a later sort that puts the card behind the owner's
+  entries drops the mark. The mark is process-local; the restart copy
+  (`durable_queue`) already wrote the queue in that order, and a restored entry
+  is no one's front. The card,
+  the row and the send's reply carry the code (`meta.steerRefusal`,
+  `steerRefusal`). The responsive path takes its own queue arm for a steer that
+  did not go in: the message waits as a priority entry, the running turn is asked
+  to stop, and the drain takes that entry first and alone. A slot opened on
+  another caller's behalf (`_lineage_minted`, `_created_by`: a worker's chat)
+  takes their steer with its row as it always was: the crew gate refuses the slot
+  whoever sent the turn, so the steer loses no crew right there;
 - **carried by a recovery requeue as the dying turn held it**: `_queue_recovery`
   (`turn_ledgers`), the one requeue every runtime-loss arm uses (the dead process,
   the retryable ACP error, a Stop's recovery), stamps `_directive_owner_origin` from

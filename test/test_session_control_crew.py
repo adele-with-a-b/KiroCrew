@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -40,7 +39,7 @@ from session_control_helpers import (  # noqa: F401 -- the autouse fixtures regi
 )
 
 import kiro_crew
-from kiro_crew import crew_mode, mcp_dashboard
+from kiro_crew import crew_mode, mcp_dashboard, platform_compat, work_ledger
 from kiro_crew.config.section_builders import _build_work_ledger_config
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard.handlers import remote_dispatch_routes as crew
@@ -145,7 +144,38 @@ def env(tmp_path, monkeypatch):
     # The verb tests stand in an admitting owner check so the rest of the path
     # can be driven; the real one is pinned by the ``*_owner_*`` tests below.
     monkeypatch.setattr(crew, "owner_unverifiable_reason", lambda state: "")
-    return SimpleNamespace(state=state, peer=peer, caller=caller)
+    return SimpleNamespace(state=state, peer=peer, caller=caller, tmp_path=tmp_path)
+
+
+def _restart(env) -> None:
+    """A hub restart: a fresh gateway state over the same data home and crews.
+
+    Nothing held in memory crosses; the caller's tab comes back under its key,
+    as a resumed chat does.
+    """
+    key = _key(env.caller)
+    state = _make_state(env.tmp_path)
+    state.instances_manager = env.peer
+    state.instances_registry = env.state.instances_registry
+    env.caller = _conductor_mode(_busy(_slot(state, "chat-1")))
+    assert _key(env.caller) == key
+    env.state = state
+
+
+def _no_item_names_it(monkeypatch) -> None:
+    """No work item admits the slot, so only the dispatch record can."""
+    from kiro_crew.dashboard.handlers import remote_ingest
+
+    async def never(board, inst, slot):
+        return False
+
+    monkeypatch.setattr(remote_ingest, "holds_peer_slot", never)
+    monkeypatch.setattr(remote_ingest, "holds_finished_slot", never)
+
+
+def _drop_the_record(env) -> None:
+    """Remove the caller's stored dispatch record, as for a slot opened before it was kept."""
+    work_ledger.crew_sessions_path(_key(env.caller)).unlink(missing_ok=True)
 
 
 def _request(state, key: str, *, body: dict | None = None, query: dict | None = None, path=""):
@@ -220,7 +250,11 @@ def test_switch_on_adds_crew_to_the_five_tools_only(monkeypatch):
     for name, tool in listed.items():
         has = "crew" in tool["inputSchema"].get("properties", {})
         assert has is (name in CREW_TOOLS), name
-        if name not in CREW_TOOLS:
+        if name == "session_status":
+            # Takes no ``crew``; its description gains the note on its crew rows.
+            assert tool == {**base[name], "description": tool["description"]}
+            assert tool["description"].startswith(base[name]["description"])
+        elif name not in CREW_TOOLS:
             assert tool == base[name]
     # The table's own descriptors are not mutated by the overlay.
     assert all(
@@ -441,19 +475,22 @@ def test_a_create_with_work_item_is_born_bound_on_the_callers_ledger(env, monkey
 
 
 def test_a_bound_create_reply_carries_the_binds_patrol_outcome(env, monkeypatch):
-    """M4: the patrol fields the hub bind answered reach the create reply."""
+    """M4: the create reply carries the patrol outcome. The hub arms the caller's
+    patrol for every create on another crew, after the bind, so the reply names
+    that arm's outcome, which is the state the caller is left in."""
+    from kiro_crew import conductor_patrol
     from kiro_crew.dashboard.handlers import remote_ingest
 
     async def _bound(state, mgr, board, instance_id, item_id, create):
-        payload = {
-            "key": "chat-77",
-            "patrol": "refused",
-            "patrol_reason": "user-stopped",
-            "patrol_note": "arm one",
-        }
+        payload = {"key": "chat-77", "patrol": "armed", "patrol_reason": "no-loop"}
         return "chat-77", payload, SimpleNamespace(item_id=item_id, title="item one")
 
+    async def _arm(state, board, **_kwargs):
+        return "refused", "user-stopped"
+
     monkeypatch.setattr(remote_ingest, "create_bound", _bound)
+    monkeypatch.setattr(conductor_patrol, "ensure_patrol", _arm)
+    monkeypatch.setattr(conductor_patrol, "patrol_note", lambda *_a, **_k: "arm one")
     status, body = _call(env, "create", crew="lab", work_item="it_0000abcd")
     assert status == 200, body
     assert (body["patrol"], body["patrol_reason"], body["patrol_note"]) == (
@@ -464,12 +501,14 @@ def test_a_bound_create_reply_carries_the_binds_patrol_outcome(env, monkeypatch)
 
 
 def test_after_a_restart_the_item_pair_still_fences_the_slot(env, monkeypatch):
-    """The in-memory record is gone after a hub restart; an open item bound to the
-    slot on that crew still admits the verbs, and nothing else does."""
+    """A slot the dispatch record does not hold after a restart (one opened before
+    the record was kept on disk) is admitted by an open item bound to it on that
+    crew, and by nothing else."""
     from kiro_crew.dashboard.handlers import remote_ingest
 
     target = _create(env)
-    crew._DISPATCHED.clear()
+    _restart(env)
+    _drop_the_record(env)
 
     async def never(board, inst, slot):
         return False
@@ -477,14 +516,191 @@ def test_after_a_restart_the_item_pair_still_fences_the_slot(env, monkeypatch):
     monkeypatch.setattr(remote_ingest, "holds_peer_slot", never)
     status, body = _call(env, "send", crew="lab", target=target, message="again")
     assert (status, body["code"]) == (403, "crew_target_not_dispatched")
-    # The refusal names the restart and the path that survives one.
-    assert "restarts" in body["error"] and "work_item=" in body["error"]
+    # The dispatch record is kept on disk here, so the refusal blames no restart
+    # and names the path that holds whatever happens to the record.
+    assert "restarts" not in body["error"] and "work_item=" in body["error"]
 
     async def only_target(board, inst, slot):
         return (inst, slot) == (INSTANCE, target)
 
     monkeypatch.setattr(remote_ingest, "holds_peer_slot", only_target)
     assert _call(env, "send", crew="lab", target=target, message="again")[0] == 200
+
+
+def test_after_a_restart_a_finished_items_worker_can_only_be_closed(env, monkeypatch):
+    """A worker is closed after its item is finished. With no dispatch record for it
+    no open item names its slot, so the finished item is what admits the close, and
+    it admits nothing else."""
+    from kiro_crew.dashboard.handlers import remote_ingest
+
+    target = _create(env)
+    _restart(env)
+    _drop_the_record(env)
+
+    async def never(board, inst, slot):
+        return False
+
+    async def only_target(board, inst, slot):
+        return (inst, slot) == (INSTANCE, target)
+
+    monkeypatch.setattr(remote_ingest, "holds_peer_slot", never)
+    monkeypatch.setattr(remote_ingest, "holds_finished_slot", never)
+    status, body = _call(env, "close", crew="lab", target=target)
+    assert (status, body["code"]) == (403, "crew_target_not_dispatched")
+
+    monkeypatch.setattr(remote_ingest, "holds_finished_slot", only_target)
+    env.peer.calls.clear()
+    for verb, fields in (("send", {"message": "again"}), ("read", {"limit": 5}), ("stop", {})):
+        status, body = _call(env, verb, crew="lab", target=target, **fields)
+        assert (status, body["code"]) == (403, "crew_target_not_dispatched"), verb
+    assert env.peer.calls == []
+    status, body = _call(env, "close", crew="lab", target="chat-not-mine")
+    assert (status, body["code"]) == (403, "crew_target_not_dispatched")
+    assert _call(env, "close", crew="lab", target=target)[0] == 200
+    assert [(c["method"], c["path"]) for c in env.peer.calls] == [
+        ("DELETE", f"api/chat/slots/{target}")
+    ]
+
+
+def test_a_hub_restart_keeps_the_openers_right_to_its_crew_session(env, monkeypatch):
+    """The dispatch record is on disk: after a restart the chat that opened a crew
+    session with plain ``crew=`` still reads, sends to, stops and closes it, and a
+    close it made is not undone by the next restart."""
+    target = _create(env)
+    _restart(env)
+    _no_item_names_it(monkeypatch)
+    env.peer.calls.clear()
+    env.peer.reply("GET", f"api/chat/slots/{target}", 200, {"title": "w", "messages": []})
+    assert _call(env, "read", crew="lab", target=target, limit=5)[0] == 200
+    assert _call(env, "send", crew="lab", target=target, message="go on")[0] == 200
+    assert _call(env, "stop", crew="lab", target=target)[0] == 200
+    assert _call(env, "close", crew="lab", target=target)[0] == 200
+    assert [(c["method"], c["path"]) for c in env.peer.calls] == [
+        ("GET", f"api/chat/slots/{target}"),
+        ("POST", "api/chat"),
+        ("POST", f"api/chat/slots/{target}/stop"),
+        ("DELETE", f"api/chat/slots/{target}"),
+    ]
+    _restart(env)
+    status, body = _call(env, "send", crew="lab", target=target, message="again")
+    assert (status, body["code"]) == (403, "crew_target_not_dispatched")
+
+
+def test_after_a_hub_restart_another_session_is_still_refused(env, monkeypatch):
+    """The record keeps the opener's key: no other chat, and not the same slot key
+    on another crew, reaches the session after a restart."""
+    target = _create(env)
+    _restart(env)
+    _no_item_names_it(monkeypatch)
+    other = _conductor_mode(_busy(_slot(env.state, "chat-2")))
+    env.peer.calls.clear()
+    for verb, fields in (
+        ("read", {"limit": 5}),
+        ("send", {"message": "x"}),
+        ("stop", {}),
+        ("close", {}),
+    ):
+        status, body = _call(env, verb, key=_key(other), crew="lab", target=target, **fields)
+        assert (status, body["code"]) == (403, "crew_target_not_dispatched"), verb
+        status, body = _call(env, verb, crew="other", target=target, **fields)
+        assert (status, body["code"]) == (403, "crew_target_not_dispatched"), verb
+    assert env.peer.calls == []
+
+
+def test_after_a_hub_restart_the_cap_still_counts_the_openers_sessions(env, monkeypatch):
+    monkeypatch.setattr(crew, "MAX_CREW_SLOTS_PER_CALLER", 1)
+    _create(env)
+    _restart(env)
+    env.peer.calls.clear()
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (409, "crew_dispatch_limit")
+    assert env.peer.calls == []
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda caller: "{torn",
+        lambda caller: json.dumps({"callers": {caller: [[INSTANCE, "../etc"]]}}),
+        lambda caller: json.dumps({"callers": {caller: f"{INSTANCE}/chat-77"}}),
+        lambda caller: json.dumps({"callers": {caller: [[INSTANCE, "chat-77", "x"]]}}),
+        lambda caller: json.dumps({"callers": {"chat-9": [[INSTANCE, "chat-77"]]}}),
+    ],
+    ids=["torn", "hostile-key", "wrong-shape", "wrong-arity", "another-callers-entry"],
+)
+def test_a_damaged_or_foreign_record_admits_nothing(env, monkeypatch, damage):
+    """What the store holds is checked again on load: a torn file, a key that is not
+    one plain segment, a wrong shape and another caller's entry all admit nothing."""
+    target = _create(env)
+    path = work_ledger.crew_sessions_path(_key(env.caller))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    callers = json.loads(path.read_text(encoding="utf-8"))["callers"] if path.exists() else {}
+    (caller,) = callers or ["chat-1"]
+    path.write_text(damage(caller), encoding="utf-8")
+    _restart(env)
+    _no_item_names_it(monkeypatch)
+    for slot in (target, "../etc"):
+        status, body = _call(env, "send", crew="lab", target=slot, message="x")
+        assert (status, body["code"]) == (403, "crew_target_not_dispatched"), slot
+    assert crew._record(env.state) == {}
+    # Content that cannot be trusted reads as no record, so the hub goes on.
+    assert env.state in crew._LOADED
+
+
+@pytest.mark.parametrize("fault", ["io-error", "oversized"])
+def test_an_unreadable_record_is_never_read_as_empty(env, monkeypatch, fault):
+    """A record that is there but cannot be read is not "no record". The restarted
+    hub refuses a create before any peer call, stores nothing over the file, answers
+    the fence from memory alone, and loads every slot once the file reads again."""
+    from kiro_crew.work_ledger_records import MAX_RECORD_BYTES
+
+    first = _create(env)
+    env.peer.reply("POST", "api/chat/slots", 200, {"key": "chat-78"})
+    assert _call(env, "create", crew="lab")[0] == 200
+    path = work_ledger.crew_sessions_path(_key(env.caller))
+    good = path.read_text(encoding="utf-8")
+    broken = {"on": True}
+    if fault == "oversized":
+        padded = {**json.loads(good), "pad": "x" * (MAX_RECORD_BYTES + 1)}
+        path.write_text(json.dumps(padded), encoding="utf-8")
+    else:
+        real = work_ledger.read_bytes_with_retry
+
+        def failing(p, **kw):
+            if broken["on"] and str(p).endswith(work_ledger.CREW_SESSIONS_FILE):
+                raise OSError(5, "Input/output error")
+            return real(p, **kw)
+
+        monkeypatch.setattr(work_ledger, "read_bytes_with_retry", failing)
+    kept = path.read_bytes()
+    _restart(env)
+    _no_item_names_it(monkeypatch)
+    env.peer.calls.clear()
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (503, crew.DISPATCH_RECORD_UNREADABLE)
+    status, body = _call(env, "send", crew="lab", target=first, message="x")
+    assert (status, body["code"]) == (403, "crew_target_not_dispatched")
+    assert env.peer.calls == [] and path.read_bytes() == kept
+    assert env.state not in crew._LOADED
+    # The store reads again: the next call loads it, and nothing was lost.
+    broken["on"] = False
+    path.write_text(good, encoding="utf-8")
+    assert _call(env, "send", crew="lab", target=first, message="x")[0] == 200
+    env.peer.reply("POST", "api/chat/slots", 200, {"key": "chat-79"})
+    assert _call(env, "create", crew="lab")[0] == 200
+    (held,) = json.loads(path.read_text(encoding="utf-8"))["callers"].values()
+    assert sorted(slot for _crew, slot in held) == ["chat-77", "chat-78", "chat-79"]
+
+
+def test_the_record_is_an_owner_only_file_under_the_work_ledger(env):
+    _create(env)
+    path = work_ledger.crew_sessions_path(_key(env.caller))
+    assert path.is_relative_to(work_ledger.remote_dir().resolve())
+    if platform_compat.IS_POSIX:
+        # Mode bits mean owner-only on POSIX only; Windows keeps it in the ACL.
+        assert path.stat().st_mode & 0o777 == 0o600
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert list(stored["callers"].values()) == [[[INSTANCE, "chat-77"]]]
 
 
 def test_a_crew_create_refuses_local_only_fields(env):
@@ -721,50 +937,64 @@ def test_a_disconnected_crew_is_refused_typed(env):
     assert (status, body["code"]) == (503, "proxy_peer_not_connected")
 
 
-@pytest.mark.parametrize("version", ["99.0.0", "0"])
-def test_a_version_skewed_crew_still_dispatches(env, version):
+#: Another patch of this hub's own major.minor: the one skew the version read lets through.
+_SAME_MINOR = ".".join([*kiro_crew.__version__.split(".")[:2], "99"])
+
+
+@pytest.mark.parametrize("version", ["0.0.1", "99.0.0"])
+def test_a_version_skewed_crew_is_refused_before_any_create(env, version):
     env.peer.version = version
-    target = _create(env)
-    assert env.peer.calls[0]["path"] == "api/chat/slots"
-    assert _call(env, "send", crew="lab", target=target, message="go")[0] == 200
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert f"runs {version}" in body["error"] and kiro_crew.__version__ in body["error"]
+    assert env.peer.calls == []
 
 
-@pytest.mark.parametrize(
-    "version, refused", [("0.11.9", True), ("0.12.0", False), ("0", False), ("build-x", False)]
-)
-def test_a_send_to_a_crew_known_to_drop_turn_origin_is_refused(env, version, refused):
+def test_a_placeholder_zero_version_is_refused_as_unknown(env):
+    env.peer.version = "0"
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert "runs an unknown version" in body["error"]
+    assert env.peer.calls == []
+
+
+@pytest.mark.parametrize("version", ["0.11.9", "0.12.0", "0", "build-x"])
+def test_a_send_to_a_crew_on_another_major_minor_is_refused(env, version):
     target = _create(env)
     env.peer.version = version
     env.peer.calls.clear()
     status, body = _call(env, "send", crew="lab", target=target, message="go")
-    if refused:
-        assert (status, body["code"]) == (502, "crew_peer_incompatible")
-        assert "runs 0.11.9" in body["error"]
-        assert env.peer.calls == []  # nothing reached the crew
-    else:
-        assert status == 200, body
-        assert env.peer.calls[0]["body"]["turn_origin"] == "agent"
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert env.peer.calls == []  # nothing reached the crew
 
 
-def test_a_version_skew_warns_once_per_crew_and_version(env, caplog):
+def test_a_send_to_a_crew_on_another_patch_goes_ahead(env):
+    target = _create(env)
+    env.peer.version = _SAME_MINOR
+    env.peer.calls.clear()
+    status, body = _call(env, "send", crew="lab", target=target, message="go")
+    assert status == 200, body
+    assert env.peer.calls[0]["body"]["turn_origin"] == "agent"
+
+
+def test_a_version_skew_is_refused_on_every_call(env):
+    target = _create(env)
     env.peer.version = "0.0.1"
-    with caplog.at_level(logging.WARNING, logger=crew.logger.name):
-        target = _create(env)
-        _call(env, "send", crew="lab", target=target, message="go")
-        _call(env, "stop", crew="lab", target=target)
-    warned = [r for r in caplog.records if "crew_peer_incompatible" in r.getMessage()]
-    assert len(warned) == 1
-    assert "0.0.1" in warned[0].getMessage()
+    env.peer.calls.clear()
+    for verb, extra in (("send", {"message": "go"}), ("stop", {}), ("send", {"message": "again"})):
+        status, body = _call(env, verb, crew="lab", target=target, **extra)
+        assert (status, body["code"]) == (409, "crew_version_mismatch"), verb
+    assert env.peer.calls == []
 
 
 def test_a_route_the_crew_lacks_names_both_versions(env):
-    env.peer.version = "0.0.1"
+    env.peer.version = _SAME_MINOR
     target = _create(env)
     env.peer.content_type = "text/plain"  # aiohttp's own 404: no such route
     env.peer.reply("POST", f"api/chat/slots/{target}/stop", 404, None)
     status, body = _call(env, "stop", crew="lab", target=target)
     assert (status, body["code"]) == (502, "crew_peer_incompatible")
-    assert "runs 0.0.1" in body["error"] and kiro_crew.__version__ in body["error"]
+    assert f"runs {_SAME_MINOR}" in body["error"] and kiro_crew.__version__ in body["error"]
 
 
 @pytest.mark.parametrize(
@@ -812,13 +1042,58 @@ def test_a_failed_rename_keeps_the_created_key(env):
 
 
 @pytest.mark.parametrize(
-    "reply, steered", [({"ok": True, "steered": True}, True), ({"ok": True, "queued": True}, False)]
+    "status, reply, expected",
+    [
+        (200, {"ok": True, "steered": True}, {"steered": True, "started": False}),
+        (
+            200,
+            {"ok": True, "steered": True, "held": True},
+            {"steered": True, "started": False, "held": True},
+        ),
+        (200, {"ok": True, "queued": True}, {"steered": False, "started": False}),
+        # The turn a steer waited on ended and the crew's drain began the entry.
+        (
+            200,
+            {"ok": True, "queued": True, "started": True, "steerRefusal": "between_steps"},
+            {"steered": False, "started": True},
+        ),
+        (
+            200,
+            {"ok": True, "queued": True, "steerRefusal": "permission_wait"},
+            {"steered": False, "started": False, "steerRefusal": "permission_wait"},
+        ),
+        (
+            200,
+            {"ok": True, "queued": True, "heldForPerson": True},
+            {"steered": False, "started": False, "heldForPerson": True},
+        ),
+        # A code this build does not know is not passed on as a reason.
+        (
+            200,
+            {"ok": True, "queued": True, "steerRefusal": "<b>made up</b>"},
+            {"steered": False, "started": False},
+        ),
+        # The crew's fair-admission queue answers 202 with no ``queued`` key.
+        (202, {"ok": True}, {"steered": False, "started": False}),
+        # An idle session: the crew names the slot it started the turn on.
+        (200, {"ok": True, "slot": "chat-77", "mid": "m-1"}, {"steered": False, "started": True}),
+        (200, {"ok": True, "held": True}, {"steered": False, "started": True}),
+        # A Stop that landed before the turn began.
+        (
+            200,
+            {"ok": True, "slot": "chat-77", "stopped": True},
+            {"steered": False, "started": False},
+        ),
+    ],
 )
-def test_the_steer_receipt_reports_what_the_crew_did(env, reply, steered):
+def test_the_send_receipt_reports_what_the_crew_did(env, status, reply, expected):
     target = _create(env)
-    env.peer.reply("POST", "api/chat", 200, reply)
-    status, body = _call(env, "send", crew="lab", target=target, message="now", steer=True)
-    assert status == 200 and body["steered"] is steered
+    env.peer.reply("POST", "api/chat", status, reply)
+    code, body = _call(env, "send", crew="lab", target=target, message="now", steer=True)
+    assert code == 200
+    keys = ("steered", "started", "held", "steerRefusal", "heldForPerson")
+    told = {k: body[k] for k in keys if k in body}
+    assert told == expected
     assert env.peer.calls[-1]["body"]["steer"] is True
 
 

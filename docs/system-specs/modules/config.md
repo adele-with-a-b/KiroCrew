@@ -63,7 +63,7 @@ the loader therefore reaches `config set`, an undo restores it, and a patch of
 | `config/integration_sections.py` | `mcp`, `mcp_gateway` (with the MCP stub roster readers the gateway seed shares), `instances`, `tunnel`, `publish`, `computer_use`, `aws` and the external app `registries`. |
 | `config/service_sections.py` | `taskrunner`, `messaging`, `cron_history`, `monitoring`, `heartbeat`, `watchdog`, `work_ledger` and `power`. |
 | `config/section_builders.py` | The `_build_*` helper of 29 sections (plus `_build_code_channel_defaults` and `_build_shared_access`, which `_build_slack_config` calls), grouped by the module that owns each section's DTO. Each reads its section through `sections.SectionReader`, so an omitted key builds the DTO field's default and a `read()` coercer falls back to it; the values a builder keeps of its own and the deliberate departures are listed under "Defaults come from the DTO fields". Four `_build_*` helpers stay in the loader (agent, session, telemetry, dashboard). Sections with no helper are built inline in the loader's `build_config` (`heartbeat`, the external app `registries`, the added Kiro Space store ids `market_registries` (`loader_builders._market_registry_ids`), `memory_stores`, the `agents` crew roster, `workspaces`) or by their DTO (`DecisionsConfig.from_raw`, `ResourceLimitsConfig.from_raw`, `ChannelConfig.from_dict` for `slack_channels`). |
-| `config/migration.py` | The write-back migration ids, the document transform `apply_document_migrations`, the one-shot `connections_ui` marker name, the legacy `skills.lazy_load` cohort test, superseded-default reporting, and the in-memory half of an adoption. |
+| `config/migration.py` | The write-back migration ids, the document transform `apply_document_migrations`, the one-shot `connections_ui` and Bot listing marker names, the legacy `skills.lazy_load` cohort test, superseded-default reporting, and the in-memory half of an adoption. |
 | `config/resolution.py` | Raw overlay merging, top-level section classification, and degraded-input tracking. |
 | `config/validation.py`, `config/schema.py` | Schema validation with the validated-data cache, and the JSON schema and restart registry built from the DTOs. |
 | `config/paths.py`, `config/live.py`, `config/superseded_defaults.py` | Pure path primitives, the one live-config watcher and applier registry, and the superseded-default registry with its acknowledgment ledger. |
@@ -1190,6 +1190,25 @@ value for good; a degraded or deferred load writes neither and the next clean lo
 decides again.
 `test_config_lazy_load_legacy_migration.py` pins the truth table.
 
+### The Bot listing clear (`show_sessions_in_list`)
+
+A Bot's own `show_sessions_in_list` was off by default before it turned on, and
+every save writes every field of every `agents` row (`to_dict` -> `asdict`), so a
+Bot saved then stores `false` though nobody turned it off. That `false` would keep
+its sessions out of the person's Sessions list for good. It rides the
+`connections_ui` road, with its own marker, `bot_sessions_listed_migrated.json`
+beside `config.json`: while the marker is absent, each row whose stored value is
+exactly `false` is turned on in memory at once (`list_unlisted_bots_in_memory`)
+and cleared on disk by the `MIGRATE_BOT_SESSIONS_LISTED` delta, re-checked inside
+the write lock; the marker is written after that write lands, on the
+`connections_ui` marker's own gate (`record_bot_listing_cleared`). A deferred or
+degraded load writes neither, and the next clean load decides again. Once the
+marker exists, a `false` is the person's own and is never cleared again. A row
+whose value `config.local.json` supplies is left alone in memory. What stays: a
+`false` set after the default turned on but before this clear first ran is cleared
+too, because nothing tells it apart. `test_crew_show_sessions_setting.py` pins the
+clear, the kept later `false` and the one run.
+
 ## Acknowledging a superseded default
 
 Value equality alone cannot falsify a report, so without an acknowledgment an
@@ -2106,7 +2125,7 @@ runs three stages in `config/loader_pipeline.py`, each callable on its own:
 |---|---|---|
 | `read_config_document() -> ConfigDocument` | Draws the load-order ticket, takes one fingerprint stat pass of both files, and serves the cache entry that fingerprint names or reads, merges, repairs, validates, clamps and caches the document (a security clamp that fires records a SEL event; a repair that drops the `agents` value or an agents entry sets `agents_repaired`, which marks `agents` degraded for that load only and rides the cache entry, so a crewmate it drops does not read as deleted and a fixed file stops deferring the live appliers). Reports superseded defaults, and on a disk read decides which ones are adoptable and whether the legacy `skills.lazy_load` rewrite is due. | Raise for a missing, unreadable or malformed file, or write a config file. |
 | `build_config(doc, config_cls=KiroCrewConfig) -> KiroCrewConfig` | Reads `doc` and the process-wide sticky set of degraded-section observations, and extends that set. Extracts and degrades every section, runs the section builders, assembles the config and captures unknown sections and keys from the base view. Applies the fail-closed overrides for what it finds degraded itself or the sticky set records: Temporary memory mode for a degraded dashboard section or file, and publish denial for a malformed narrowing. An unloaded document (neither file read) gives the field defaults plus the seeded default crew, with the project-skills off-switch an unreadable file leaves. | Any filesystem I/O, a read-stage repair (the agent off-switch coercion, validation, the security clamp), or the write-back. |
-| `persist_write_back(cfg, doc)` | Returns at once for an unloaded document. Otherwise decides the pending migrations, seeds the default crew and `default_agent` into `cfg`, writes the delta under the lock, moves `cfg` to each confirmed adoption, records the `connections_ui` marker, and drops the cache when an adoption did not land. | Write after a load that degraded a section, or raise. |
+| `persist_write_back(cfg, doc)` | Returns at once for an unloaded document. Otherwise decides the pending migrations, seeds the default crew and `default_agent` into `cfg`, writes the delta under the lock, moves `cfg` to each confirmed adoption, records the `connections_ui` and Bot listing markers, and drops the cache when an adoption did not land. | Write after a load that degraded a section, or raise. |
 
 A `ConfigDocument` carries what the read tells the later stages: the ticket, the
 path, `data`, whether a file `loaded`, the content digest, `base_unreadable`, the
@@ -3863,6 +3882,8 @@ class AgentConfig:
     dangerously_skip_permissions: bool = False  # persistent all-tool approval; restart required
     yolo_duration: str = "6h"      # duration for ad-hoc auto-approval; 30m|1h|6h|12h|24h|until_shutdown
     agent_started_turns: bool = True  # a turn the agent starts on its own between a dashboard chat's prompts (claude only) shows as its own reply with its permission cards; read by each turn when it registers its session's watch (chat_turn/agent_started._watch_agent_turns), so a change applies from the next turn with no restart mark and no applier. false = no watch, the client's idle reader never starts, and such a reply shows under the next message as before. See claude-code-provider.md "A turn Claude Code starts on its own"
+    chat_keeper: bool = False      # a persistent dashboard claude chat's adapter runs under a chat keeper that outlives the gateway, so a restart (update, kirocrew restart, crash) leaves its turn, background agents and shells running and the next gateway adopts it; read at each chat process's spawn and by the boot adopt pass, no restart mark. POSIX only; off = no keeper is started and the adopt pass ends any keeper left over. See runtime-ownership.md "Chats that outlive the gateway"
+    claude_guards: bool = False    # the Settings switch for the broader claude starting-mode pin, the same pin KIROCREW_CC_PIN_INHERITED_MODE turns on (either is enough): a claude session that carries Crew's tools and starts in auto, bypassPermissions or no reported mode it did not request is moved to default before its first prompt. A point-of-use read at a session/new or session/load the pin would act on (acp/claude_guards.claude_guards_setting_on: the watcher snapshot, else a disk load off the loop), so no restart mark and no applier; an adopt is not a start, so a kept chat keeps its mode. A whole-file tear or a discarded agent section reads as on, with a warning, until the gateway restarts (degradations are sticky). See claude-code-provider.md "Known gap: the user's global `~/.claude` is inherited"
     max_subagents: int = 0         # 0 = auto: the subagent_auto_max ceiling (3 when host memory cannot be read); memory bounds starts beneath it (spawn_min_memory_gb). With spawn_min_memory_gb <= 0 the floor is off and auto is sized from memory (compute_memory_sized_parallel_cap). Fixed pins load in [3, 64]
     subagent_auto_max: int = 32    # the count ceiling when max_subagents=0 (provider concurrency / fd / PID stand-in; not sized from memory while the spawn floor is on, and capping the memory-sized figure when spawn_min_memory_gb <= 0 disables it); also caps the TaskRunner's memory-sized auto value. Load-time clamped to [3, 64]
     subagent_max_turns: int = 1000  # default per-subagent tool-call budget. Load-time clamped to [1, 1000]
@@ -3912,6 +3933,7 @@ class SessionConfig:
     empty_response_auto_continue: bool = True  # after TWO consecutive empty model responses, auto-send synthetic "continue" nudges on the same live session (transcript-visible notice; count bounded by empty_response_max_continues; the config gate fails OPEN to the default so a config-load hiccup cannot disable self-healing). See session.md "Empty-response recovery ladder".
     empty_response_max_continues: int = 1  # how many continue nudges may run back to back before the give-up card (EMPTY_RESPONSE_MAX_CONTINUES_MIN/MAX; load-time clamped to [1, 10] so a hand-edited 0 cannot disable recovery and a large value cannot arm an unbounded ladder). Default 1 keeps the pre-knob behavior byte-identical; above 1 the notice numbers each recovery ("recovery 2 of 3").
     autocompact_pct: float = 70.0  # context usage % at which auto-compaction triggers (DEFAULT_AUTOCOMPACT_PCT). Load-time clamped to [5.0, 90.0] (one constant pair shared with the dashboard write gate)
+    conductor_context_window: int = 600000  # Claude Code's auto-compact window, in tokens, for a Conductor chat on the claude backend (CONDUCTOR_CONTEXT_WINDOW_DEFAULT). Load-time clamped to [0, CONDUCTOR_CONTEXT_WINDOW_MAX]; 0 sends nothing. Read by acp.claude_conductor_window when a session's envelope is built (the live snapshot, else a load) and by the conductor context cap at each turn start (claude-code-provider.md, "A Conductor chat's context window"). No UI control
     idle_compaction: bool = False  # compact an idle dashboard chat once, shortly before its backend's prompt cache expires (session.md, "Idle compaction before cache expiry"). Read off the manager's live _cfg at each turn end and each fire; turning it off cancels every pending idle timer (config_apply._on_config_change). No UI control yet
     idle_compaction_min_context_pct: float = 50.0  # context usage % below which an idle chat is left alone; below about 40% on kiro a compaction costs more than the cold resend it saves (rfc-idle-compaction-before-cache-expiry.md, section 2.3). Load-time clamped to its own [40.0, 90.0] pair, IDLE_COMPACTION_MIN_CONTEXT_PCT_MIN and IDLE_COMPACTION_MIN_CONTEXT_PCT_MAX in config/sections_limits.py, so a value below 40 loads as 40
     pool_size: int = 0             # pre-warmed kiro-cli processes kept ready for instant session start; 0 (the default) disables. Single source of truth: DEFAULT_POOL_SIZE, read by both the field default and load()'s file-parse fallback. Load-time clamped to [0, 10]

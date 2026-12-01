@@ -658,6 +658,22 @@ async def _init_autonudge(self: GatewayOrchestrator) -> None:
 
         await remote_puller.on_patrol_tick(state, conductor_key)
 
+    def _worker_unread(worker_key: str, sender_key: str) -> Any:
+        """Bind the unread-message wake to the slot table.
+
+        The logic is ``queue_age.sender_unread``, for the reason the bindings above
+        give. Imported here for theirs too: it is read only once a watch ticks.
+        """
+        from kiro_crew.dashboard import queue_age
+
+        return queue_age.sender_unread(self.dashboard_state, worker_key, sender_key)
+
+    def _worker_idle_since(session_key: str) -> float | None:
+        """Bind the idle-worker wake to the slot table: ``slot_retention.worker_idle_since``."""
+        from kiro_crew.dashboard import slot_retention
+
+        return slot_retention.worker_idle_since(self.dashboard_state, session_key)
+
     self.autonudge_svc = AutoNudgeService(
         base_dir=data_home(),
         on_fire=_fire,
@@ -667,6 +683,8 @@ async def _init_autonudge(self: GatewayOrchestrator) -> None:
         worker_running=_worker_slot_running,
         worker_closed=_worker_slot_closed,
         pull_remote_reports=_pull_remote_reports,
+        worker_unread=_worker_unread,
+        worker_idle_since=_worker_idle_since,
     )
 
     def _monitor_owner_session_id(loop: NudgeLoop) -> str:
@@ -694,6 +712,11 @@ async def _init_autonudge(self: GatewayOrchestrator) -> None:
     # terminal replay.
     self.autonudge_svc.subscribe(_observer)
     await self.autonudge_svc.start()
+    # A dispatch answered ``autonudge-starting`` before the publication above is owed
+    # the default patrol it would have armed; every rule of a bind still decides.
+    from kiro_crew import conductor_patrol
+
+    await conductor_patrol.arm_owed_patrols(self.dashboard_state)
     # A persisted terminal transition and its notification are separate
     # durable steps. Replay any notice not proven delivered; marking only
     # after delivery gives this boundary at-least-once crash semantics.

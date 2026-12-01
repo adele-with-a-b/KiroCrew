@@ -51,7 +51,7 @@ def _line(row: dict[str, Any]) -> str:
         head += (
             f"; mem {_number(room.get('mem_free_gb'), ' GB')} free, "
             f"disk {_number(room.get('disk_free_gb'), ' GB')} free, "
-            f"load/cpu {_number(room.get('load_per_cpu'), '')}, "
+            f"cpu busy {_number(room.get('cpu_busy'), '')}, "
             f"posture {room.get('posture') or 'unknown'}"
         )
     head += (

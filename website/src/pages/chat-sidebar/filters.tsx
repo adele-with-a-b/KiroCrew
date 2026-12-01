@@ -1,12 +1,12 @@
 /** The session filter chips: the `SESSION_FILTERS` table, the persisted chip, folder
  *  and tag filter state, the Recent window, the status sets the chips count, and the
  *  unread auto-drain. */
-import { Circle, Zap, Pin, Clock } from 'lucide-react'
+import { Circle, Zap, Pin, Clock, Hand } from 'lucide-react'
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { shallowEqual } from 'react-redux'
 import type { SessionFilterKey, Slot } from './types'
 import { safeGetItem, safeSetItem } from '../../utils/safeStorage'
-import { readStoredHiddenFolders, HIDDEN_FOLDERS_LS_KEY, readStoredTagFilter, TAG_FILTER_LS_KEY, FOLDERS_SHELVED_LS_KEY, FOLDERS_UNREAD_FIRST_LS_KEY, GROUP_BY_KIND_LS_KEY, readStoredRecentWindow, RECENT_WINDOW_LS_KEY, UNREAD_HIDDEN_LS_KEY, RUNNING_HIDDEN_LS_KEY, PINNED_HIDDEN_LS_KEY, readStoredModelFilter, writeStoredModelFilter, type StoredModelFilter } from './persistence'
+import { readStoredHiddenFolders, HIDDEN_FOLDERS_LS_KEY, readStoredTagFilter, TAG_FILTER_LS_KEY, FOLDERS_SHELVED_LS_KEY, FOLDERS_UNREAD_FIRST_LS_KEY, GROUP_BY_KIND_LS_KEY, readStoredRecentWindow, RECENT_WINDOW_LS_KEY, UNREAD_HIDDEN_LS_KEY, RUNNING_HIDDEN_LS_KEY, PINNED_HIDDEN_LS_KEY, NEEDS_YOU_ONLY_LS_KEY, readStoredModelFilter, writeStoredModelFilter, type StoredModelFilter } from './persistence'
 import { useAppSelector } from '../../store'
 import { useCrewMode } from '../../hooks/usePreviewFlag'
 import { previewFlagsLocked } from '../../utils/previewFlags'
@@ -31,9 +31,15 @@ interface SessionFilterDef {
 
 export const SESSION_FILTERS: SessionFilterDef[] = [
   {
+    // First: the chats that wait on the person (`needsYouOf`), drawn in the one
+    // colour only those rows wear. No hide: a waiting chat is never put away by a chip.
+    key: 'needs_you', storageKey: NEEDS_YOU_ONLY_LS_KEY,
+    color: 'var(--needs)',
+    icon: (active) => <Hand size={12} className={active ? 'text-needs' : 'text-muted'} aria-hidden="true" />,
+  },
+  {
     key: 'unread', storageKey: 'mc-session-unread-only', hideStorageKey: UNREAD_HIDDEN_LS_KEY,
-    // Status token, not brand accent: this chip is the legend/toggle for the
-    // same unread state whose row dot reads `var(--ok)` in SessionRow (#10479).
+    // Status token, not brand accent: the unread state is a status (#10479).
     color: 'var(--ok)',
     icon: (active) => <Circle size={12} className={active ? 'text-[var(--ok)]' : 'text-muted'} {...(active ? { strokeWidth: 0, fill: 'var(--ok)' } : {})} />,
   },

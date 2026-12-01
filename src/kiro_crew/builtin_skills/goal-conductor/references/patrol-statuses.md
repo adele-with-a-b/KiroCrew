@@ -22,6 +22,37 @@ Moved verbatim from the goal-conductor `SKILL.md` core; the core says when to re
    a `done` item's bar. What each flag means and what you do about it, and
    what each read returns: `<this skill's dir>/references/ledger-fields.md`.
 
+   An item whose
+   `messages_unread` is set has messages you sent still sitting in its worker's
+   queue, unread; one that has waited long wakes you with `reason=message_unread`.
+   Its turn could not take the message, so read the worker's `session_status`
+   before you send again. A wake with `reason=message_unconfirmed` means the
+   worker's turn took your message in and no read is confirmed, and its `turn=`
+   says which of two cases it is. `turn=failed`: that turn ended with an error,
+   so the message may not have run and nothing will run it again. Read its
+   `session_status`, then send again what still matters. `turn=running`: the turn
+   still runs on a harness that confirms a read only at turn end, so the worker
+   has most likely read the message at its next step. Do not send it again on the
+   wake alone, because a second copy lands in the same turn: read its
+   `session_status`, and send again only if that shows it missed the message. A wake with
+   `reason=report_unread` and `from=<worker>` is the other way round: that worker's note
+   has waited that long in YOUR queue, and it runs only when your turn ends, so end
+   the turn to read it unless the work in hand must finish first.
+
+   `patrol=unsupported
+   (autonudge-starting)` says the gateway is still restoring its loops after a
+   restart: arm nothing now. Your stored loop comes back on its own, or, with none
+   stored, the gateway arms your default patrol once it is up, though its wakes
+   name no other computer's crew until you dispatch again once the service is up; check with
+   `monitor_inspect` later, and arm `monitor_start` only if it shows no loop. A
+   stop there is not applied either: stop again once `monitor_inspect` answers.
+
+   A patrol cycle that ends with `[seats]`
+   lines is the gateway's own count of seats with no worker, free seats with the
+   backlog's next pick, room and finished workers still open: fill those seats
+   and close those workers in that cycle, as your prompt's rule on reading by
+   status says.
+
 ## Step 2: steers and `needs_human`
 
    **A person's steer outranks your decision.** When the person types into a

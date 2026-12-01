@@ -317,7 +317,7 @@ peer's own check, because only the peer can measure the peer.
 | Connected | its `TunnelState` is `CONNECTED` (`instances/ssh_tunnel_manager_child.py`) |
 | Compatible | `versions_compatible` holds (`version_match`) |
 | Memory | last snapshot's memory free ≥ one estimate |
-| CPU | last snapshot's `load_per_cpu` is below the CPU threshold (below) |
+| CPU | last snapshot's `cpu_busy` is below the CPU threshold (below); a snapshot without it does not skip the crew |
 | Disk | last snapshot's disk free ≥ one estimate |
 | Requires | when the create carries `requires`, the snapshot lists every `requires.tags` word in `tags` and reports `valid` for every `requires.logins` tool in `logins` |
 
@@ -341,7 +341,7 @@ subagents where that exists:
 | Resource | Short when | Source |
 |---|---|---|
 | Memory | `check_memory_available((open_workers + 1) × estimate)` fails, or `posture` is critical | `subagent_parts/host_memory.py`, `resource_status.probe()` |
-| CPU | `load_per_cpu` ≥ a new threshold (proposed 1.0), or the agents running already fill `adaptive_exec_cap()` | `resource_status.probe()`, `AdaptiveController` |
+| CPU | `cpu_busy` ≥ 0.9 (`CPU_BUSY_THRESHOLD`), or the agents running already fill `adaptive_exec_cap()` | `platform_compat.system_cpu_times()` over a 0.5 s sample, `AdaptiveController` |
 | Disk | free bytes under `agent_scratch.scratch_root()` < `(open_workers + 1) × estimate` | new: `shutil.disk_usage` |
 
 Each open `hub:` worker on the peer (`open_workers`, below) reserves one
@@ -349,10 +349,20 @@ estimate of memory and disk, so a worker admitted but not yet using either still
 counts. The gate runs twice: once before the slot is minted, and again at the
 bind, where the measure and the binding write take one lock, so a create bound
 meanwhile is counted and two hubs cannot both fill the last room. A count that
-cannot be read reserves nothing.
+cannot be read reserves nothing. The CPU is sampled once per work-item create,
+before the first gate, and the bind reuses that `cpu_busy`: no create in flight
+changes it, and the 0.5 s sample is never taken under the lock, so one create
+never waits on another's sample.
 
 `posture` is the memory posture; nothing on main turns CPU into a posture, which
-is why CPU needs its own threshold. A short resource is refused with a typed
+is why CPU needs its own threshold. `cpu_busy` is the share of all CPU time spent
+busy (not idle, and on Linux not iowait) between two readings of the machine's
+CPU counters 0.5 s apart, 0 to 1, rounded to 3 places before the gate compares
+it. It is not the load average: on macOS the load average counts far more than
+threads running on a CPU, and an 18-core macOS machine was measured at load per
+core 1.56 with about 60% of its CPU idle, which a load threshold of 1.0 refused.
+A reading that cannot be taken (no counters, a counter that wrapped) is `null`
+and never refuses. A short resource is refused with a typed
 `crew_busy` that names it:
 
 ```json
@@ -360,7 +370,8 @@ is why CPU needs its own threshold. A short resource is refused with a typed
 ```
 
 A create without `work_item` (the window view, a person's own chat) is not
-gated. The gate binds only conductor dispatch.
+gated, and takes no CPU sample, so its snapshot's `cpu_busy` is `null`. The gate
+binds only conductor dispatch.
 
 **Headroom on every reply.** Every create reply, `ok` or `crew_busy`, carries the
 peer's current snapshot:
@@ -368,7 +379,8 @@ peer's current snapshot:
 | Field | Source |
 |---|---|
 | `mem_free_gb` | `ResourceStatus.available_gb` |
-| `cpu_count`, `load_per_cpu` | `ResourceStatus` |
+| `cpu_count` | `ResourceStatus` |
+| `cpu_busy` | the number the CPU gate compared (above); `null` on a create without `work_item` |
 | `posture` | `ResourceStatus.posture` |
 | `disk_free_gb` | free space under `scratch_root()` |
 | `open_workers` | peer slots bound to a `hub:` mailbox item and not closed |
@@ -574,13 +586,13 @@ ones.
 
 | Event | What happens |
 |---|---|
-| Tunnel down, short | The peer keeps running; it owns the session. Calls with a crew return the proxy's typed code (`proxy_peer_not_connected`) after one retry. Ledger reads keep the last ingested state and show `crew_state` and `crew_down_since`. On reconnect the next read ingests every report the peer copy holds. |
+| Tunnel down, short | The peer keeps running; it owns the session. Calls with a crew return the proxy's typed code (`proxy_peer_not_connected`) after one retry; a `session_close` is kept instead (HTTP 202 with that code as `why_code`, stored in `crew-closes.json` beside the record) and the puller makes it again once the crew answers. Ledger reads keep the last ingested state and show `crew_state` and `crew_down_since`. On reconnect the next read ingests every report the peer copy holds. |
 | Crew down 30 minutes | The conductor retires the binding and redispatches the item (§5b). The timeout is configurable. |
 | Peer restart | The peer slot and its ledger are on the peer's disk and rehydrate. A turn in flight dies, so the slot is not `running` and `stale` follows the window. The conductor nudges with `session_send(crew=)`. The worker resumes from its pushed branch. The next `api/chat/headroom` read replaces the stored snapshot. A create cut off between the bind and the birth line leaves an item bound to a slot no restart brings back, and the next create for that item that this crew admits (`crew_busy` below), once the startup restore has run, closes it as a slot close would, so an unreported copy is discarded and this crew takes the item again. Until then the copy still counts as an open hub worker in this crew's own headroom check. |
 | `crew_busy` | The hub stores the reply's snapshot and tries the next eligible crew. With none left, the item stays unbound and the next patrol retries. Nothing is created on a refusing crew. |
 | Worker stuck on a login | `blocked`, `needs_human`. The conductor redispatches to another crew: on a turn the owner sent, `work_ledger_record action=retire reason=login_blocked`, then `session_create(work_item=)` (§5b). On a wake turn it tells the owner. |
 | Wrong crew (a tool or account the item needs is missing) | The same move, with `reason=wrong_crew`. |
-| Hub restart | Nothing in flight lives on the hub. The item, with its binding history, is on disk; the next read resumes. Snapshots are refetched from `api/chat/headroom`. |
+| Hub restart | Nothing in flight lives on the hub. The item, with its binding history, is on disk; the next read resumes. The record of which crew sessions a chat opened with a plain `session_create(crew=)` is on disk too (`work-ledger/remote/<board>/crew-sessions.json`), so that chat still reaches them, and so are the closes kept for them. Snapshots are refetched from `api/chat/headroom`. |
 | Version skew | A `major.minor` that differs from the hub's never refuses a call (owner decision 2026-11-25): the hub reads the crew's version, logs one warning per crew and version, and calls. A call the crew does not know (a plain non-JSON 404 on the route) is refused `crew_peer_incompatible`, naming both versions. A JSON 404 (no such session), a 5xx and a network fault keep their own errors. A create whose reply lacks `work_item_id` (a peer that ignored the field) is closed at once and refused as `crew_peer_lacks_work_items`, naming both versions, so a worker never runs unbound. A parameter an old crew could silently ignore needs its own proof in the reply (the `confirm_header` pattern), not a version compare. The one exception is `turn_origin: agent` on `send`: a crew whose known version is below 0.12.0 drops it, so that send is refused `crew_peer_incompatible`; an unknown version is not refused. |
 
 ### 5b. Retire and redispatch

@@ -886,8 +886,10 @@ describe('AppDetailPage — uncovered surfaces', () => {
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
     await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, {
-      api: ['/api/memory'], events: ['log'], linkPreviewHosts: [], linkPreviewTextPatterns: [], linkPreviewFullUrl: [], messageActions: [], linkOpenHosts: [], linkOpenFullUrl: [],
-      api: ['/api/memory'], events: ['log'], bots: [], linkPreviewHosts: [], linkPreviewTextPatterns: [], linkPreviewFullUrl: [], messageActions: [], composerActions: [], selectionActions: [], workerAutoApprove: [], reachableByUserSessions: [], desktopCapabilities: [], frameSources: [], browserSites: [], kiroOperations: [], browserRecipes: [], browser: [],
+      api: ['/api/memory'], events: ['log'], linkPreviewHosts: [], linkPreviewTextPatterns: [], linkPreviewFullUrl: [], linkPreviewSessionKey: [], messageActions: [], linkOpenHosts: [], linkOpenFullUrl: [],
+      api: ['/api/memory'], events: ['log'], bots: [], linkPreviewHosts: [], linkPreviewTextPatterns: [], linkPreviewFullUrl: [], linkPreviewSessionKey: [], messageActions: [], composerActions: [], sessionControlInserts: [], selectionActions: [], workerAutoApprove: [], reachableByUserSessions: [], desktopCapabilities: [], frameSources: [], browserSites: [], kiroOperations: [], browserRecipes: [], browser: [], openFiles: [],
+      // The grant for a pinned card's answering mode travels with the rest, empty here.
+      linkPreviewAnswering: [],
     }))
     expect(await screen.findByText('Approved: /api/memory, log. The app can use them now.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve new permissions' })).not.toBeInTheDocument()
@@ -905,6 +907,33 @@ describe('AppDetailPage — uncovered surfaces', () => {
     expect(screen.getByText('summarize')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
     await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, expect.objectContaining({ composerActions: ['summarize:insert'] })))
+  })
+
+  it("lists a docked box's held-back message box insert and approves its grant entry", async () => {
+    getApp.mockResolvedValue(installedApp({
+      manifest: { displayName: 'Ledger Lens', permissions: { api: [], events: [] } },
+      approvedGrants: { api: [], events: [] },
+      sessionControlInsertGrant: { approved: [], staged: ['inbox'] },
+    }))
+    renderDetail()
+    await loaded()
+    expect(screen.getByText(/Message box text: lets these docked boxes put text/)).toBeInTheDocument()
+    expect(screen.getByTestId('staged-session-control-inserts')).toHaveTextContent('inbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
+    await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, expect.objectContaining({ sessionControlInserts: ['inbox:insert'] })))
+  })
+
+  it('lists a held-back link-preview session key and approves its one entry', async () => {
+    getApp.mockResolvedValue(installedApp({
+      manifest: { displayName: 'Ledger Lens', permissions: { api: [], events: [] } },
+      approvedGrants: { api: [], events: [] },
+      linkPreviewGrant: { hosts: ['tickets.example.com'], textPatterns: [], sessionKey: false, stagedSessionKey: true },
+    }))
+    renderDetail()
+    await loaded()
+    expect(screen.getByText(/Which chat: the app's hover cards are told which conversation/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
+    await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, expect.objectContaining({ linkPreviewSessionKey: ['sessionKey:nav'], linkPreviewFullUrl: [] })))
   })
 
   it('lists a held-back worker auto-approve grant and approves its one entry', async () => {
@@ -939,6 +968,36 @@ describe('AppDetailPage — uncovered surfaces', () => {
     expect(screen.getByTestId('desktop-capabilities')).toHaveTextContent('desktopCapabilities')
     fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
     await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, expect.objectContaining({ desktopCapabilities: ['gatewayChoice'] })))
+  })
+
+  it('shows an approved permissions.openFiles with no tag and asks nothing', async () => {
+    getApp.mockResolvedValue(installedApp({
+      manifest: { displayName: 'Ledger Lens', permissions: { api: [], events: [], openFiles: true } },
+      approvedGrants: { api: [], events: [] },
+      openFilesGrant: { approved: true, staged: false },
+    }))
+    renderDetail()
+    await loaded()
+    const box = screen.getByTestId('open-files')
+    expect(box).toHaveTextContent('After you click in it, it can open a file it picks')
+    expect(box).toHaveTextContent('A script or an app runs when it opens.')
+    expect(box).toHaveTextContent('openFiles')
+    expect(box).not.toHaveTextContent('not approved')
+    expect(screen.queryByRole('button', { name: 'Approve new permissions' })).toBeNull()
+  })
+
+  it('lists a held-back permissions.openFiles and approves its one entry', async () => {
+    getApp.mockResolvedValue(installedApp({
+      manifest: { displayName: 'Ledger Lens', permissions: { api: [], events: [], openFiles: true } },
+      approvedGrants: { api: [], events: [] },
+      openFilesGrant: { approved: false, staged: true },
+    }))
+    renderDetail()
+    await loaded()
+    expect(screen.getByTestId('staged-open-files')).toHaveTextContent('Opening a file it picks in its default app after you click in it. A script or an app runs when it opens.')
+    expect(screen.getByTestId('open-files')).toHaveTextContent('not approved')
+    fireEvent.click(screen.getByRole('button', { name: 'Approve new permissions' }))
+    await waitFor(() => expect(enableApp).toHaveBeenCalledWith(NAME, false, expect.objectContaining({ openFiles: ['open'] })))
   })
 
   it('lists a held-back framed site and approves only that one', async () => {

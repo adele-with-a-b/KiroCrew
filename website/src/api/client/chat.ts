@@ -462,6 +462,10 @@ export function createChatEndpoints({ post, put, del, patch, j, jAccepted, jfetc
      *  release it unsaved (`false`), so the drain never sends the words being edited.
      *  `holder` names the editor: the entry stays held while any holder's editor is open. */
     holdQueuedMessageEdit: (slot: string, queueId: string, editing: boolean, holder: string) => post('/api/chat/slots/' + encodeURIComponent(slot) + '/queue/' + encodeURIComponent(queueId) + '/editing', { editing, holder }).then(j),
+    /** Send the held queued messages named (the stack's "Send all held…"). They go
+     *  in queue order, one turn each, after any running turn ends. `sent` names the
+     *  ones that will go, `refused` each one that stays held and why. */
+    sendHeldQueuedMessages: (slot: string, queueIds: readonly string[]) => post('/api/chat/slots/' + encodeURIComponent(slot) + '/queue/send-held', { queue_ids: queueIds }).then(j) as Promise<{ sent?: string[]; refused?: { queue_id: string; code?: string; error?: string }[]; started?: boolean }>,
     reorderQueuedMessages: (slot: string, order: string[]) => put('/api/chat/slots/' + encodeURIComponent(slot) + '/queue/order', { order }).then(j),
     /** Take back a steer the running turn has not read yet (the row's `meta.mid`).
      *  Resolves once the take-back is armed; what became of the steer lands on its

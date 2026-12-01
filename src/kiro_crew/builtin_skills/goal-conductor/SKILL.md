@@ -169,6 +169,11 @@ work apply as written there. For code work, read
 **Add a tracker when one patrol read no longer fits**: read
 `references/round-0.md` first. A tracker reports and never decides.
 
+### Plan the board: backlog, sprint, releases
+
+Read `<this skill's dir>/references/work-items.md` before you store backlog
+work, set an item's step or release, or pull the next pick.
+
 ### Dispatch a round
 
 For each item in the round, call `work_dispatch` with the item's `title`, its
@@ -386,7 +391,8 @@ before the reset.
 
 When the user changes the goal, record it with `work_ledger_record`
 `action=goal` FIRST and apply it at the round boundary. Read
-`references/round-close.md` before you act on the change.
+`references/round-close.md` before you act on the change. A `session_send` with
+no `steer` to a busy worker you created cuts into its running turn.
 
 ## When a conductor dispatched you
 

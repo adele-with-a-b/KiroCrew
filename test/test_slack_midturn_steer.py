@@ -1476,7 +1476,9 @@ class TestLinkedThread:
         slot._queue = _QueueSeenOnEntry()
         routed = await _route_linked_real(ds, slack, user_meta=dict(_SENDER_META))
         assert routed is LinkedRoute.ROUTED
-        assert slot._queue.seen == [("C1",)]
+        # The requeue seats the entry and then moves it behind the owner's waiting
+        # ones: two joins, and it carries the channel on each.
+        assert slot._queue.seen == [("C1",), ("C1",)]
         assert [q["content"] for q in slot._queue] == ["hello"]
         entry = slot._queue[0]
         _assert_stamped_like_slack(entry)

@@ -28,11 +28,21 @@ Four rules hold for every call, in this order:
 
 **Target fence (wave 1).** ``send``/``read``/``stop``/``close`` with a crew reach
 only a peer slot that THIS caller created with ``session_create(crew=)`` on THAT
-crew, as recorded in gateway memory by :func:`_record_dispatch`. The record is not
-persisted: after a hub restart the conductor cannot drive the slot, and the person
-still can from the crew window. Wave 4 adds the work item's
-``worker_session_key`` + ``worker_instance_id`` pair as a second admission, which
-survives a restart.
+crew, as recorded by :func:`_record_dispatch`. The record is held in gateway memory
+and stored in the hub's data home (``work_ledger.write_crew_sessions``) on every
+change, and loaded back once per gateway state (:func:`load_record`) before a fence
+check, create or retire reads it, so a hub restart keeps it. The stored copy lives
+under the work-ledger root, which is ``HIDDEN`` in every sandbox mode
+(``sandbox_leaves._CREW_HIDDEN_LEAVES``); the fence rests on that, since a process
+that could write the file could name any slot for any caller. The work item's
+``worker_session_key`` + ``worker_instance_id`` pair also survives a restart (wave
+4): an open item admits every verb for its slot, a finished one admits ``close`` only.
+
+**A close.** The record forgets a slot only when its crew closed it or says it
+holds no such slot. A close no crew settled (not connected, version unread or
+different, a broken reply, the crew's own failure) is kept and made again
+(``remote_kept_closes``); until it lands the slot stays on the record and takes
+no ``send``.
 """
 
 from __future__ import annotations
@@ -94,7 +104,8 @@ _CREATE_FIELDS = frozenset(
 _PEER_SLOT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
 
 #: Most peer slots one caller may hold through ``crew=`` at once. Bounds the
-#: in-memory record; a conductor at the cap closes a worker before opening one.
+#: record and its stored copy; a conductor at the cap closes a worker before
+#: opening one.
 MAX_CREW_SLOTS_PER_CALLER = 64
 
 #: Peer read page bound, the same ceiling the local ``session_read_message`` has.
@@ -104,6 +115,12 @@ _READ_LIMIT_MAX = 100
 _DISPATCHED: "weakref.WeakKeyDictionary[Any, dict[str, set[tuple[str, str]]]]" = (
     weakref.WeakKeyDictionary()
 )
+
+#: The gateway states whose record already holds what the data home stored.
+_LOADED: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+#: The refusal for a create while the stored record is there but cannot be read.
+DISPATCH_RECORD_UNREADABLE = "crew_dispatch_record_unreadable"
 
 
 #: One lock per gateway state over the dispatch record: every change to it (a
@@ -128,6 +145,32 @@ class CrewCallError(Exception):
         self.status = status
         self.code = code
         self.message = message
+
+
+class CrewNoAnswerError(CrewCallError):
+    """``crew_version_unknown`` because nothing answered behind a connected tunnel.
+
+    The one unreadable version that means the crew is down (stopped, or being
+    installed, on a machine that is still reachable). A crew that answered with a
+    refusal, an old build or a bad reply raises :class:`CrewAnsweredError`.
+    """
+
+
+class CrewAnsweredError(CrewCallError):
+    """The version read failed on a reply the crew itself sent: the crew is up."""
+
+
+#: ``peer_capability`` failures that are an HTTP reply from the crew. The rest
+#: (no credential to send, a read that raised) say nothing either way.
+_ANSWERED_CAPABILITY_CODES = frozenset(
+    {
+        "capability_unauthorized",
+        "capability_peer_too_old",
+        "capability_peer_revalidating",
+        "capability_peer_refused",
+        "capability_malformed_reply",
+    }
+)
 
 
 #: A peer's typed refusal of a work-item create that it has no room for (wave 3).
@@ -232,7 +275,12 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
        (:func:`caller_is_bound_worker`, ``crew_caller_is_worker``); an unreadable
        binding refuses too.
     8. The running turn is one the owner sent (:func:`owner_unverifiable_reason`,
-       ``crew_owner_unverifiable``).
+       ``crew_owner_unverifiable``), or, with
+       ``work_ledger.remote_dispatch_patrol_wake`` on, a wake of the shipped
+       work-ledger patrol (:func:`_patrol_wake_admitted`), or, with
+       ``work_ledger.remote_dispatch_granted_turns`` on, any turn of a conductor
+       whose active patrol the owner dispatched under
+       (:func:`_granted_turn_admitted`).
 
     Arms 1-7 refuse first, with their own codes, so a refusal still says which
     rule a caller fails.
@@ -311,12 +359,22 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
             "to a crew; only the conductor that owns the ledger can",
         )
     reason = owner_unverifiable_reason(slot)
+    if reason and await _patrol_wake_admitted(slot):
+        _audit_patrol_wake(caller_key, verb)
+        reason = ""
+    if reason and await _granted_turn_admitted(state, slot, slot_key):
+        _audit_granted_turn(caller_key, verb)
+        reason = ""
     if reason:
         _audit(caller_key, verb, "denied", error=OWNER_UNVERIFIABLE)
+        from kiro_crew.dashboard.chat_delivery_owner_steer import refused_for_owner_rights
+
         raise CrewCallError(
             403,
             OWNER_UNVERIFIABLE,
-            f"crew= is open only to a turn the owner sent: {reason}",
+            refused_for_owner_rights(
+                state, slot, f"crew= is open only to a turn the owner sent: {reason}"
+            ),
         )
     return slot_key
 
@@ -364,6 +422,120 @@ def owner_unverifiable_reason(slot: object) -> str:
 
     refusal = _slot_refusal(slot)
     return refusal[1] if refusal is not None else ""
+
+
+def _audit_patrol_wake(caller: str, verb: str) -> None:
+    """Record that rule 8 admitted *verb* on a patrol wake, not an owner turn."""
+    try:
+        sel().log_tool_invocation(
+            session_key=caller or "unknown",
+            tool_name=f"session_control_crew_{verb}",
+            outcome="allowed",
+            source="dashboard",
+            resources="patrol_wake",
+        )
+    except Exception:  # audit must never break the request path
+        logger.debug("SEL audit failed for the patrol wake admission", exc_info=True)
+
+
+async def _patrol_wake_admitted(slot: object) -> bool:
+    """Whether *slot*'s running turn is a patrol wake the operator let use ``crew=``.
+
+    The one turn rule 8 admits besides the owner's own, and only with
+    ``work_ledger.remote_dispatch_patrol_wake`` on (default off): the gateway's
+    record that the running turn is a wake of the shipped work-ledger patrol
+    (``_turn_patrol_wake``; ``slot_ladder`` documents who sets and clears it).
+    Rules 1-7 have already held, so the slot is the owner's own persistent
+    conductor mode chat and no worker's. A cron, a ``session_send`` turn, a
+    sub-agent completion and a loop carrying any other text never hold the mark.
+    """
+    if getattr(slot, "_turn_patrol_wake", False) is not True:
+        return False
+    from kiro_crew.dashboard.remote_dispatch_headroom import remote_dispatch_settings
+
+    settings = await asyncio.to_thread(remote_dispatch_settings)
+    return settings.enabled and settings.patrol_wake
+
+
+def _audit_granted_turn(caller: str, verb: str) -> None:
+    """Record that rule 8 admitted *verb* on the conductor's standing grant."""
+    try:
+        sel().log_tool_invocation(
+            session_key=caller or "unknown",
+            tool_name=f"session_control_crew_{verb}",
+            outcome="allowed",
+            source="dashboard",
+            resources="granted_turn",
+        )
+    except Exception:  # audit must never break the request path
+        logger.debug("SEL audit failed for the granted turn admission", exc_info=True)
+
+
+async def _granted_turn_admitted(state: "DashboardState", slot: object, slot_key: str) -> bool:
+    """Whether *slot* is a conductor the owner let use ``crew=`` in any of its turns.
+
+    Only with ``work_ledger.remote_dispatch_granted_turns`` on (default off), and
+    only while the slot holds an ACTIVE loop that still carries exactly the
+    shipped work-ledger patrol and the keystone-gated trust record says the owner
+    dispatched from this chat under it: the same two facts a patrol wake's mark
+    is built from, read here because no turn-scoped mark exists for a turn a
+    message from another session opened. Rules 1-7 have already held, so the
+    slot is the owner's own persistent conductor mode chat and no worker's. A
+    turn a messaging channel opened is never admitted, and neither is a turn a
+    person opened: the owner's own turn never reaches this arm, so a person's
+    turn here is a dashboard login that is not the owner's, which rule 8 exists
+    to refuse. Total: an unreadable loop or record is no grant.
+    """
+    if getattr(slot, "_turn_channel_origin", False) is True:
+        return False
+    if getattr(slot, "_turn_user_sent", False) is not False:
+        return False
+    from kiro_crew.dashboard.remote_dispatch_headroom import remote_dispatch_settings
+
+    settings = await asyncio.to_thread(remote_dispatch_settings)
+    if not (settings.enabled and settings.granted_turns):
+        return False
+    from kiro_crew import autonudge_selfarm, conductor_patrol
+
+    try:
+        _svc, loop, _nudge_slot = conductor_patrol._loop_on(state, slot_key)
+        if loop is None or getattr(loop, "active", False) is not True:
+            return False
+        if not conductor_patrol.is_fixed_patrol_payload(loop):
+            return False
+        return bool(
+            await asyncio.to_thread(
+                autonudge_selfarm.is_recorded_owner_patrol, loop.id, loop.slot_key
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable grant is no grant
+        logger.debug("granted turn check failed for %s", slot_key, exc_info=True)
+        return False
+
+
+async def _dispatch_patrol(state: "DashboardState", board: str, turn: Any) -> dict[str, Any]:
+    """The ``patrol`` fields of a create's reply, after the arm a local create runs.
+
+    A create on another crew is a dispatch like a local one, so it goes through the
+    same ``conductor_patrol.ensure_patrol``: the caller is left with the default
+    patrol, and an owner-sent turn writes the owner-dispatch record under it. *turn*
+    is the turn rule 8 admitted (``conductor_patrol.dispatching_turn``), so a peer
+    call that outlives it writes nothing. Never raises, and the create already
+    committed.
+    """
+    from kiro_crew import conductor_patrol
+    from kiro_crew.dashboard.handlers.work_ledger import holds_ledger
+
+    ledger = await holds_ledger(board)
+    # No attested caller: rule 3 refused a crewmate's own thread before this.
+    patrol, reason = await conductor_patrol.ensure_patrol(
+        state, board, has_ledger=ledger, source="session-create", turn=turn
+    )
+    fields: dict[str, Any] = {"patrol": patrol, "patrol_reason": reason}
+    note = conductor_patrol.patrol_note(state, board, reason, has_ledger=ledger)
+    if note:
+        fields["patrol_note"] = note
+    return fields
 
 
 def _instances(state: "DashboardState") -> list[Any]:
@@ -416,12 +588,14 @@ _SKEW_WARNED: set[tuple[str, str]] = set()
 
 
 async def check_version(mgr: Any, instance_id: str) -> str:
-    """Read the crew's version: it is ``""`` when unknown. A skew never refuses (RFC §5).
+    """Read the crew's version, and refuse a crew on another ``major.minor``.
 
-    A ``major.minor`` that differs from this hub's logs one warning per crew and
-    version, and the call goes ahead: whether a route works is decided by calling
-    it, and a reply that shows the crew lacks it is :func:`incompatible_error`.
-    A crew that is down, or whose version cannot be read, is still refused.
+    A ``major.minor`` that differs from this hub's, or a version that reads as
+    unknown, is refused ``crew_version_mismatch`` before anything reaches the crew.
+    On the same ``major.minor`` the call goes ahead: whether a route works is decided
+    by calling it, and a reply that shows the crew lacks it is
+    :func:`incompatible_error`. A crew that is down, or whose version cannot be
+    read, is refused too.
     """
     try:
         ok, payload = await mgr.peer_capability(instance_id, "/api/version")
@@ -433,21 +607,24 @@ async def check_version(mgr: Any, instance_id: str) -> str:
         # ``peer_capability`` spells the down tunnel ``capability_peer_not_connected``.
         if code == "capability_peer_not_connected":
             raise CrewCallError(503, "proxy_peer_not_connected", "that crew is not connected")
-        raise CrewCallError(502, "crew_version_unknown", "could not read that crew's version")
+        kind: type[CrewCallError] = CrewCallError
+        if code == "capability_unreachable":
+            kind = CrewNoAnswerError
+        elif code in _ANSWERED_CAPABILITY_CODES:
+            kind = CrewAnsweredError
+        raise kind(502, "crew_version_unknown", "could not read that crew's version")
     peer = payload.get("version") if isinstance(payload, dict) else ""
     peer = known_version(redact_peer_text(peer)[:64]) if isinstance(peer, str) else ""
     _PEER_VERSIONS[instance_id] = peer
-    if not versions_compatible(kiro_crew.__version__, peer) and (
-        (instance_id, peer) not in _SKEW_WARNED
-    ):
-        _SKEW_WARNED.add((instance_id, peer))
-        logger.warning(
-            "crew %s runs %s; this hub runs %s; calls go ahead, and a call that crew "
-            "does not know is refused as %s",
-            instance_id,
-            peer or "an unknown version",
-            kiro_crew.__version__,
-            CREW_PEER_INCOMPATIBLE,
+    if not versions_compatible(kiro_crew.__version__, peer):
+        # The tighter of the two rules is kept: this fork refuses a crew on another
+        # major.minor outright, where upstream v0.14.0 logs the skew and lets the
+        # call go ahead to be refused per call (``CREW_PEER_INCOMPATIBLE``).
+        raise CrewAnsweredError(
+            409,
+            "crew_version_mismatch",
+            f"that crew runs {peer or 'an unknown version'}; this hub runs "
+            f"{kiro_crew.__version__} (major.minor must match)",
         )
     return peer
 
@@ -474,8 +651,8 @@ def _ignores_turn_origin(peer: str) -> bool:
 
     The one parameter an older crew silently ignores that crosses a safety line:
     an agent turn read as person-sent gets the person's approval rights. This is
-    not a version gate: an unknown or unparseable version is not refused (it
-    only warns, in :func:`check_version`).
+    not the version gate: :func:`check_version` has already refused an unknown
+    or unparseable version, and a crew on another ``major.minor``.
     """
     if not peer:
         return False
@@ -605,6 +782,71 @@ def _record(state: "DashboardState") -> dict[str, set[tuple[str, str]]]:
     return rec
 
 
+async def load_record(state: "DashboardState") -> bool:
+    """Fold what the data home stored into *state*'s record, once per gateway state.
+
+    Answers whether the record now holds it. Run before anything reads or changes
+    the record (a fence check, a create, a retire), so a write never stores a
+    record that misses what an earlier process kept. A stored pair is held to the
+    create's own rules again: a slot key of one plain segment, and no more than the
+    cap per caller. Torn content reads as no record. A store that is there but
+    cannot be read (an I/O error, a file over the size ceiling) is NOT read as
+    empty: the state stays unloaded, nothing is stored over it, and the next call
+    tries again. Until then a create is refused, a retire does not land, and the
+    fence answers from what this process recorded and from the item pair, which
+    admits no slot the stored copy would not.
+    """
+    if state in _LOADED:
+        return True
+    from kiro_crew import work_ledger
+
+    try:
+        stored = await asyncio.to_thread(work_ledger.read_crew_sessions)
+    except (work_ledger.WorkLedgerError, OSError):
+        logger.warning("dispatch record unreadable; not loaded", exc_info=True)
+        return False
+    if state in _LOADED:
+        # Another call loaded meanwhile and may have changed the record since.
+        return True
+    rec = _record(state)
+    for caller, pairs in stored.items():
+        held = rec.setdefault(caller, set())
+        for instance_id, slot in pairs:
+            if len(held) >= MAX_CREW_SLOTS_PER_CALLER:
+                break
+            if _slot_ok(slot):
+                held.add((instance_id, slot))
+        if not held:
+            rec.pop(caller, None)
+    _LOADED.add(state)
+    return True
+
+
+async def _persist(state: "DashboardState", *callers: str) -> bool:
+    """Store each caller's record as it now stands; whether every write landed.
+
+    Run under :func:`cap_lock`. A record that was never loaded is not written, so
+    it cannot overwrite what an earlier process kept, and that answers ``False``. A
+    failed write is logged and answers ``False``; the record in memory still
+    answers until a restart reads the older copy. A retire treats ``False`` as a
+    retire that did not land; a create or a close only logs it.
+    """
+    if state not in _LOADED:
+        logger.warning("dispatch record not loaded; not stored")
+        return False
+    from kiro_crew import work_ledger
+
+    stored = True
+    for caller in dict.fromkeys(callers):
+        pairs = sorted(_record(state).get(caller, ()))
+        try:
+            await asyncio.to_thread(work_ledger.write_crew_sessions, caller, pairs)
+        except (work_ledger.WorkLedgerError, OSError):
+            logger.warning("dispatch record write failed for %s", caller, exc_info=True)
+            stored = False
+    return stored
+
+
 def _record_dispatch(state: "DashboardState", caller: str, instance_id: str, slot: str) -> None:
     _record(state).setdefault(caller, set()).add((instance_id, slot))
 
@@ -641,8 +883,7 @@ def _fenced_target(state: "DashboardState", caller: str, instance_id: str, targe
             "crew_target_not_dispatched",
             "this session holds no record of opening that crew session with "
             "session_create(crew=) on that crew, and your work ledger shows no open item "
-            "bound to it there; a session_create(crew=) record lasts only until this "
-            "gateway restarts, so open a crew session you will keep driving with work_item=",
+            "bound to it there; open a crew session you will keep driving with work_item=",
         )
     return slot
 
@@ -654,20 +895,26 @@ async def _fenced_target_or_item(
     instance_id: str,
     target: object,
     verb: str = "",
-) -> str:
+) -> tuple[str, bool]:
     """:func:`_fenced_target`, or a slot an open item on *board* is bound to on that crew.
 
-    The item pair (``worker_session_key`` + ``worker_instance_id``) survives a hub
-    restart, which the in-memory record does not (wave 4). A retired binding's slot
-    (wave 8) is dropped from the in-memory record when it is retired, so ``send``,
+    The item pair (``worker_session_key`` + ``worker_instance_id``) admits a slot the
+    record does not hold, such as one opened before the record was stored (wave 4).
+    A retired binding's slot (wave 8) is dropped from the record when it is retired, so ``send``,
     ``read`` and ``stop`` reach only the current binding and need no read of the
     history; only ``close`` may name a retired slot, and only when the history can
-    be read and holds it.
+    be read and holds it. ``close`` may also name the slot a finished item is still
+    bound to: a worker is closed after its item, and by then no open item names it.
+
+    The second value is ``True`` only for a ``close`` of a slot the history holds as
+    ``destroyed``: this hub already closed it on its crew, so the close is answered
+    from that entry and nothing is sent to the crew.
     """
     from kiro_crew.dashboard.handlers import remote_ingest
 
+    await load_record(state)
     try:
-        return _fenced_target(state, caller, instance_id, target)
+        return _fenced_target(state, caller, instance_id, target), False
     except CrewCallError as exc:
         if exc.code != "crew_target_not_dispatched" or not isinstance(target, str):
             raise
@@ -677,16 +924,24 @@ async def _fenced_target_or_item(
         if not _slot_ok(slot):
             raise
         if await remote_ingest.holds_peer_slot(board, instance_id, slot):
-            return slot
-        retired = await remote_ingest.holds_retired_slot(board, instance_id, slot)
-        if retired is True and verb == "close":
-            return slot
-        if retired is True:
-            # Refused either way; the code only says why.
+            return slot, False
+        if verb == "close" and await remote_ingest.holds_finished_slot(board, instance_id, slot):
+            return slot, False
+        retired = await remote_ingest.retired_slot_state(board, instance_id, slot)
+        if retired and verb == "close":
+            return slot, retired == "destroyed"
+        # Refused either way; the code only says why.
+        if retired == "retired":
             raise CrewCallError(
                 403,
                 remote_ingest.CODE_TARGET_RETIRED,
                 "that crew session's binding was retired; it can only be closed",
+            ) from None
+        if retired == "destroyed":
+            raise CrewCallError(
+                403,
+                remote_ingest.CODE_TARGET_DESTROYED,
+                "that crew session's binding was retired and this hub closed it",
             ) from None
         raise
 
@@ -735,6 +990,15 @@ async def _create(
     # The cap check and the record each take the cap lock, which a retire holds
     # from evict to restore: the cap never reads a record a retire is settling.
     # The peer call between them is not held, so creates still run side by side.
+    if not await load_record(state):
+        # The cap cannot be counted and the new slot could not be stored over a
+        # record this hub cannot read, so nothing is created.
+        raise CrewCallError(
+            503,
+            DISPATCH_RECORD_UNREADABLE,
+            "this hub cannot read its record of the crew sessions it opened, so it "
+            "created nothing; try again",
+        )
     async with cap_lock(state):
         if len(_record(state).get(caller, set())) >= MAX_CREW_SLOTS_PER_CALLER:
             raise CrewCallError(
@@ -789,6 +1053,7 @@ async def _create(
     # caller's to close.
     async with cap_lock(state):
         _record_dispatch(state, caller, instance_id, slot)
+        await _persist(state, caller)
     result: dict[str, Any] = {
         "target": slot,
         "crew": instance_id,
@@ -856,9 +1121,44 @@ async def _send(mgr: Any, instance_id: str, slot: str, body: dict[str, Any]) -> 
     )
     if not 200 <= status < 300:
         raise _peer_error(status, payload, "could not send to the crew session", crew=instance_id)
-    # What the crew did, not what was asked: a steer it could not land is queued.
-    steered = isinstance(payload, dict) and payload.get("steered") is True
-    return {"target": slot, "crew": instance_id, "delivered": True, "steered": steered}
+    # What the crew did, not what was asked: a steer it could not land is queued,
+    # and the crew's own reason for that rides back to the sender. A steer its
+    # agent holds behind a tool call is accepted, and not read yet.
+    reply = payload if isinstance(payload, dict) else {}
+    steered = reply.get("steered") is True
+    # An idle session starts a turn on the message at once; a busy one queues it.
+    # 202 is a turn held for fair admission, and ``stopped`` one a Stop ended
+    # before it began: neither has started.
+    # A queued entry the crew's drain started before it answered (the turn a steer
+    # waited on had ended, or the sub-agent hold it waited behind lifted) carries
+    # ``started`` beside ``queued``: it is running. One the drain dropped has none.
+    began = reply.get("started") is True
+    queued = (
+        (reply.get("queued") is True and not began) or status == 202 or reply.get("stopped") is True
+    )
+    result = {
+        "target": slot,
+        "crew": instance_id,
+        "delivered": True,
+        "steered": steered,
+        "started": not steered and not queued,
+    }
+    if steered and reply.get("held") is True:
+        result["held"] = True
+    carried = reply.get("carried")
+    if isinstance(carried, int) and not isinstance(carried, bool) and carried > 0:
+        # Earlier queued sends of this conductor went into the running turn, whether
+        # or not this one followed them in.
+        result["carried"] = carried
+    from kiro_crew import steer_refusal
+
+    refusal = "" if steered or began else steer_refusal.known(reply.get("steerRefusal"))
+    if refusal:
+        result["steerRefusal"] = refusal
+    if not steered and reply.get("heldForPerson") is True:
+        # No steer was tried: a person is driving that turn on the crew.
+        result["heldForPerson"] = True
+    return result
 
 
 def _int_field(payload: dict[str, Any], name: str) -> int | None:
@@ -999,33 +1299,72 @@ async def _stop(mgr: Any, instance_id: str, slot: str) -> dict[str, Any]:
 
 async def _forget_locked(state: "DashboardState", caller: str, instance_id: str, slot: str) -> None:
     """:func:`_forget_dispatch` under the cap lock, so no retire restore undoes it."""
+    from kiro_crew.dashboard.handlers import remote_kept_closes
+
     async with cap_lock(state):
         _forget_dispatch(state, caller, instance_id, slot)
+        await _persist(state, caller)
+        await remote_kept_closes.forget(state, caller, instance_id, slot)
 
 
 async def _close(
     state: "DashboardState", mgr: Any, caller: str, instance_id: str, slot: str, board: str = ""
 ) -> dict[str, Any]:
-    status, payload = await peer_call(
-        mgr, instance_id, "DELETE", f"api/chat/slots/{quote(slot, safe='')}"
-    )
-    from kiro_crew.dashboard.handlers import remote_ingest
+    """Close *slot* on its crew: closed, an error the caller reads, or a kept close.
 
-    if (
-        board
-        and (200 <= status < 300 or remote_ingest.slot_gone(status, payload))
-        and await remote_ingest.holds_retired_slot(board, instance_id, slot) is True
-    ):
+    The record forgets the chat only on an answer that settles it: the crew closed
+    it, or says it holds no such chat (``slot_not_found``). An answer that settles
+    nothing because no close ran (the crew is not connected, its version cannot be
+    read or differs, the reply broke off, or the crew failed on its own side) is
+    kept and made again by the background puller (``remote_kept_closes``); its
+    receipt says ``kept``, never ``closed``. A refusal the crew chose is raised
+    and the chat stays on the record.
+    """
+    from kiro_crew.dashboard.handlers import remote_ingest, remote_kept_closes
+
+    what = "could not close the crew session"
+    try:
+        await check_version(mgr, instance_id)
+        status, payload = await peer_call(
+            mgr, instance_id, "DELETE", f"api/chat/slots/{quote(slot, safe='')}"
+        )
+    except CrewCallError as exc:
+        if exc.status < 500 and exc.code != "crew_version_mismatch":
+            raise
+        return await remote_kept_closes.kept_or_raise(state, caller, instance_id, slot, exc)
+    gone = remote_ingest.slot_gone(status, payload)
+    closed = bool(board) and (200 <= status < 300 or gone)
+    if closed:
+        # No pull reads a finished item again, so this write is what records the close.
+        await remote_ingest.mark_slot_closed(board, instance_id, slot)
+    if closed and await remote_ingest.retired_slot_state(board, instance_id, slot) == "retired":
         # A retired binding's slot is closed on its crew: its entry reads destroyed.
         await _forget_locked(state, caller, instance_id, slot)
         destroyed = await remote_ingest.mark_destroyed(state, board, instance_id, slot)
         return {"target": slot, "crew": instance_id, "closed": True, "destroyed": destroyed}
-    if status == 404:
+    if gone:
         # Already gone on the crew: nothing left to drive, so the record goes too.
         await _forget_locked(state, caller, instance_id, slot)
-        raise _peer_error(status, payload, "could not close the crew session", crew=instance_id)
+        raise _peer_error(status, payload, what, crew=instance_id)
+    if status == 404:
+        # A 404 that names no session is a route the answering side does not
+        # serve. It says nothing about the chat, which may still be open.
+        raise CrewCallError(
+            502,
+            "crew_peer_refused",
+            f"{what}: the crew answered 404 without naming the session, so it is "
+            "still listed as open",
+        )
+    if status >= 500:
+        return await remote_kept_closes.kept_or_raise(
+            state,
+            caller,
+            instance_id,
+            slot,
+            _peer_error(status, payload, what, crew=instance_id),
+        )
     if not 200 <= status < 300:
-        raise _peer_error(status, payload, "could not close the crew session", crew=instance_id)
+        raise _peer_error(status, payload, what, crew=instance_id)
     await _forget_locked(state, caller, instance_id, slot)
     return {"target": slot, "crew": instance_id, "closed": True}
 
@@ -1080,9 +1419,16 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
         )
     state: DashboardState = request.app["state"]
     crew_ref = clean_crew_ref(body.get("crew"))
-    slot, limit, since, name = "", 20, None, ""
+    slot, limit, since, name, destroyed = "", 20, None, "", False
     try:
         caller = await authorize_remote_dispatch(request, verb)
+        # The turn rule 8 just admitted, read before any peer call: the record a
+        # call may leave is written for that turn or not at all.
+        from kiro_crew import conductor_patrol
+
+        dispatch_turn = conductor_patrol.dispatching_turn(
+            state, session_ledger.ledger_key(declared)
+        )
         if verb == "create" and not has_crew(body):
             # Wave 5: a work item with no crew is placed by the hub (RFC §2b).
             from kiro_crew.dashboard.handlers import remote_placement
@@ -1092,6 +1438,7 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
                 state, _manager(state), caller, body, board=board
             )
             _audit(declared, verb, "success", crew=result["crew"])
+            result = {**result, **await _dispatch_patrol(state, board, dispatch_turn)}
             return web.json_response({**result, "crew_name": name, "placed": True})
         instance_id, name = await resolve_crew(state, body.get("crew"))
         mgr = _manager(state)
@@ -1100,10 +1447,16 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
             since = _read_since(body.get("since"))
         board = session_ledger.ledger_key(declared)
         if verb != "create":
-            slot = await _fenced_target_or_item(
+            slot, destroyed = await _fenced_target_or_item(
                 state, caller, board, instance_id, body.get("target"), verb
             )
-        await check_version(mgr, instance_id)
+        if verb == "send":
+            from kiro_crew.dashboard.handlers import remote_kept_closes
+
+            await remote_kept_closes.refuse_send_while_closing(state, caller, instance_id, slot)
+        if verb != "close":
+            # A close reads the version itself: one it cannot read is a kept close.
+            await check_version(mgr, instance_id)
         if verb == "create" and body.get("requires") is not None:
             from kiro_crew.dashboard.handlers import remote_placement
 
@@ -1122,6 +1475,9 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
             result = await _read(mgr, instance_id, slot, limit, since)
         elif verb == "stop":
             result = await _stop(mgr, instance_id, slot)
+        elif verb == "close" and destroyed:
+            # This hub closed that chat on its crew and recorded it: nothing to send.
+            result = {"target": slot, "crew": instance_id, "closed": True, "destroyed": True}
         elif verb == "close":
             result = await _close(state, mgr, caller, instance_id, slot, board)
         else:  # pragma: no cover - the routes pass a literal from CREW_VERBS
@@ -1135,5 +1491,15 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
             error=exc.code,
         )
         return _response(exc)
+    if result.get("kept") is True:
+        # Not closed: the hub holds the close and makes it again (202, no ``code``).
+        _audit(declared, verb, "failure", crew=instance_id, error=str(result.get("why_code")))
+        return web.json_response({**result, "crew_name": name}, status=202)
     _audit(declared, verb, "success", crew=instance_id)
+    if verb == "create":
+        result = {**result, **await _dispatch_patrol(state, board, dispatch_turn)}
+    else:
+        # No dispatch, so no patrol is armed: the record only, under the fixed
+        # patrol the chat already runs, and only on a turn the owner sent.
+        await conductor_patrol.record_crew_call(state, board, dispatch_turn)
     return web.json_response({**result, "crew_name": name})

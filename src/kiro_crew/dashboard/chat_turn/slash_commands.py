@@ -494,6 +494,8 @@ async def _turn_slash_gate(turn: _ChatTurn) -> _Flow | None:
     """Answer the local slash commands before a session is claimed."""
     _commands_off = turn._commands_off
     _directive_channel_origin = turn._directive_channel_origin
+    _directive_loop_gen = turn._directive_loop_gen
+    _directive_loop_id = turn._directive_loop_id
     _directive_self_wake = turn._directive_self_wake
     _directive_user_origin = turn._directive_user_origin
     _prompt_depth = turn._prompt_depth
@@ -668,7 +670,8 @@ async def _turn_slash_gate(turn: _ChatTurn) -> _Flow | None:
                 # expansion). The actor travels with it: the nested turn has the same
                 # author as the one that carried the mention, and the resolver's
                 # fallback is ``user``, so dropping it here would record a person
-                # who never typed anything.
+                # who never typed anything. A wake's loop id and generation ride with
+                # its self-wake mark, since every wake fence keys on them.
                 # The nested call is a whole turn with its own exit guard, so the
                 # tail is its to run, however it ends.
                 turn_exit.handed_off = True
@@ -686,6 +689,8 @@ async def _turn_slash_gate(turn: _ChatTurn) -> _Flow | None:
                     _responsive_protected=_responsive_protected,
                     _directive_user_origin=_directive_user_origin,
                     _directive_self_wake=_directive_self_wake,
+                    _directive_loop_id=_directive_loop_id,
+                    _directive_loop_gen=_directive_loop_gen,
                     _directive_channel_origin=_directive_channel_origin,
                     _directive_source_channels=getattr(turn, "_directive_source_channels", ()),
                     _card_origin=turn._card_origin,

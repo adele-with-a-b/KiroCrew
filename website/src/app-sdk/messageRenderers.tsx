@@ -52,7 +52,7 @@ import { toolRailColor } from '../utils/toolRailColor'
 import SkillLoadCard, { isSkillLoadRow } from '../pages/chat/SkillLoadCard'
 import { ErrorCard } from '../pages/chat/ErrorCard'
 import { decisionStripFieldOf } from '../pages/chat/decisionRecord'
-import { agentNoToolsAgent, resolveGatewayNotice } from '../pages/chat/gatewayNotice'
+import { agentNoToolsAgent, resolveGatewayNotice, restartReceiptDetails } from '../pages/chat/gatewayNotice'
 import AgentNoToolsNotice from '../pages/chat/AgentNoToolsNotice'
 import StopEventCard from '../pages/chat/StopEventCard'
 import RecoveryCard, { resolveInjectCard } from '../pages/chat/RecoveryCard'
@@ -74,10 +74,13 @@ import { useLanguageGeneration } from '../i18n/useLanguageGeneration'
 import { isRejectedDecision } from '../utils/approvalDecision'
 import { useReportRowActive } from '../pages/chat/rowActivity'
 import { isToolCallRow, stripToolCallLead } from '../lib/toolRowContract'
+import { TEXT_AFTER_QUIET_END_NOTICE } from '../hooks/unreadOnAttention'
 
 // Lazy: only a KAS session with a folder agent's hooks ever draws this row, so it
 // stays out of the App chunk (Bundle Size Gate).
 const ProjectHooksNotice = lazy(() => import('../pages/chat/ProjectHooksNotice'))
+// Lazy for the same reason: only a chat kept running across a restart draws it.
+const RestartReceiptNotice = lazy(() => import('../pages/chat/RestartReceiptNotice'))
 
 /** Everything a renderer may read. Passed per row so entries stay pure functions. */
 /** What a host that offers reply threads hands the rows: the footer data per
@@ -949,6 +952,43 @@ export const defaultMessageRenderers: readonly MessageRenderer[] = [
         <AgentNoToolsNotice content={notice?.text ?? m.content} agent={agentNoToolsAgent(m) ?? ''} />,
       )
     },
+  },
+  {
+    // A chat kept running across a restart: its one line and a fold with what the
+    // keeper measured. Matched on its token, like the rows above.
+    id: 'restart_receipt',
+    roles: ['notice'],
+    match: m => restartReceiptDetails(m) !== null,
+    render: (m, ctx) => {
+      const notice = resolveGatewayNotice(m, ctx.messages, ctx.index)
+      return ctx.row(
+        <Suspense fallback={<NoticeCard content={notice?.text ?? m.content} />}>
+          <RestartReceiptNotice content={notice?.text ?? m.content} details={restartReceiptDetails(m) ?? []} />
+        </Suspense>,
+      )
+    },
+  },
+  {
+    // Text a turn wrote after it ended quietly (`nothing_to_do`): one line, and the
+    // text in a closed fold, so it is kept without reading as the turn's reply.
+    // Plain text, never rendered markdown: nothing in it runs or loads.
+    id: 'text_after_quiet_end',
+    roles: ['notice'],
+    match: m => m.meta?.notice === TEXT_AFTER_QUIET_END_NOTICE,
+    render: (m, ctx) => ctx.row(
+      <NoticeCard
+        content=""
+        tone="info"
+        body={
+          <details data-testid="text-after-quiet-end">
+            <summary className="cursor-pointer underline underline-offset-2 hover:text-text">
+              {i18nT('pages.chat.noticeCard.text_after_quiet_end')}
+            </summary>
+            <div className="mt-1 text-text">{m.content}</div>
+          </details>
+        }
+      />,
+    ),
   },
   {
     id: 'notice',

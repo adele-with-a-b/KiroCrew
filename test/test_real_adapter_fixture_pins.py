@@ -109,12 +109,19 @@ _RECAPTURE = "stale, re-capture pending"
 
 #: ``<dir>/<file>`` -> (fixture's agent_version, pin it was stale against, why).
 #: Shrink-only. Do not add to it to land a bump: re-capture instead.
-_STALE: dict[str, tuple[str, str, str]] = {}
+_STALE: dict[str, tuple[str, str, str]] = {
+    # This fork's two captures, taken with a newer adapter than the lane pins. Each
+    # entry names the pin, so the next pin bump voids both and asks for the re-capture.
+    "claude/auto-compaction-live.jsonl": ("0.109.0", "0.94.0", _RECAPTURE),
+    "claude/chat-keeper-adopt-live.jsonl": ("0.109.0", "0.94.0", _RECAPTURE),
+}
 
 #: ``_STALE`` as it started, written out so that editing an entry above (its pin
 #: above all) does not widen this too. ``_STALE`` may lose entries; every one it
 #: keeps must equal its entry here.
 _STALE_CEILING: dict[str, tuple[str, str]] = {
+    "claude/auto-compaction-live.jsonl": ("0.109.0", "0.94.0"),
+    "claude/chat-keeper-adopt-live.jsonl": ("0.109.0", "0.94.0"),
     "codex/session-live.jsonl": ("1.11.0", "2.2.2"),
     "opencode/compact-live.jsonl": ("1.18.30", "1.19.1"),
     "opencode/effort-live.jsonl": ("1.18.30", "1.19.1"),

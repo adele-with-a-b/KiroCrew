@@ -23,8 +23,13 @@ import weakref
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew import steer_refusal
 from kiro_crew.agent_sdk.steer_origin import STEER_ORIGIN_AUTOMATION
 from kiro_crew.config import live
+from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
+from kiro_crew.dashboard import queue_age, steer_carry
+from kiro_crew.dashboard.chat_attachment_meta import attachment_meta
+from kiro_crew.dashboard.chat_delivery_owner_steer import STEER_WITHOUT_OWNER_RIGHTS_META
 from kiro_crew.dashboard.chat_paste_meta import PASTES_META_KEY
 from kiro_crew.dashboard.chat_utils import (
     COMPOSER_SEND_META,
@@ -37,9 +42,10 @@ from kiro_crew.dashboard.chat_utils_injected_rows import (
     AUTOMATION_STEER_WIRE_KEY,
 )
 from kiro_crew.dashboard.slot_queue_repository import (
-    ATTACHMENT_META_KEYS,
     RESTORED_QUEUE_KEY,
+    broadcast_queue_order,
     is_held_queue_entry,
+    owner_front_order,
     refused_durable_ids,
     warn_if_not_durable,
 )
@@ -66,6 +72,28 @@ logger = logging.getLogger(__name__)
 STEER_STEERED = "steered"
 STEER_REQUEUED = "requeued"
 STEER_UNAVAILABLE = "unavailable"
+
+
+class SteerUnavailable(str):
+    """:data:`STEER_UNAVAILABLE` that also says why, as an ``kiro_crew.steer_refusal`` code.
+
+    Compares equal to :data:`STEER_UNAVAILABLE`, so every caller that tests the
+    outcome reads it unchanged; a caller that tells the sender why reads
+    :func:`steer_refusal_of`.
+    """
+
+    reason: str
+
+    def __new__(cls, reason: str) -> "SteerUnavailable":
+        outcome = super().__new__(cls, STEER_UNAVAILABLE)
+        outcome.reason = steer_refusal.known(reason) or steer_refusal.REFUSED
+        return outcome
+
+
+def steer_refusal_of(outcome: object) -> str:
+    """The ``kiro_crew.steer_refusal`` code an unavailable steer outcome carries, else ""."""
+    return getattr(outcome, "reason", "") if isinstance(outcome, SteerUnavailable) else ""
+
 
 # Lifecycle of a mid-turn steer as recorded on the persisted transcript row, in
 # `meta["steerState"]`. These are three DIFFERENT facts and the row must not
@@ -101,6 +129,11 @@ STEER_RETRACTABLE_META = "steerRetract"
 # A requeued row whose own turn has since written a fresh row with the same text:
 # the transcript keeps it, the client does not draw it again.
 STEER_STATE_SUPERSEDED = "superseded"
+# Reached only from `written`, for a peer's steer: the harness took the text into
+# the running turn (claude's `injected`: it was on the turn's input), and the turn
+# then failed before it confirmed the steer. The text is not queued to run again,
+# and its sender is told it may not have run (`steer_queue._requeue_unconsumed_steers`).
+STEER_STATE_UNCONFIRMED = "unconfirmed"
 
 # Upper bound on a client-minted ``meta.sendId`` accepted into the steer path.
 # Client mints are ~17 chars; the bound exists because the value is raw client
@@ -108,6 +141,7 @@ STEER_STATE_SUPERSEDED = "superseded"
 SEND_ID_MAX_LEN = 128
 
 # Slots rarely have more than a handful pending; 32 leaves generous burst headroom.
+# Counts the steers not yet written (``steer_carry.has_steer_room``).
 MAX_PENDING_STEERS = 32
 
 # The accepted send-id alphabet. Client mints are ``s-<base36>-<base36>``; the
@@ -453,6 +487,7 @@ async def steer_into_running_turn(
     delivery_id: str | None = None,
     responsive: bool = False,
     nudge_meta: dict | None = None,
+    patrol_news: bool = False,
     banner: str = "",
     relay_meta: dict | None = None,
     author: dict | None = None,
@@ -517,8 +552,10 @@ async def steer_into_running_turn(
     admission for a steer that is not the owner's, since the model can act on the
     injected text before the RPC returns and a crew-scoped session read it then
     makes would carry the owner's authority. The requeue reads it for
-    ``directive_owner_origin`` on the queue entry. Defaults to FALSE: the owner's
-    mark is the one thing a caller cannot acquire by saying nothing.
+    ``directive_owner_origin`` on the queue entry. And the owner's own steer into a
+    turn without their mark is told apart by it (:mod:`chat_delivery_owner_steer`).
+    Defaults to FALSE: the owner's mark is the one thing a caller cannot acquire by
+    saying nothing.
 
     ``admission`` is the containment that held when the caller's gate cleared this
     send (``session_control.containment_meta``). It is recorded for the REQUEUE,
@@ -561,6 +598,13 @@ async def steer_into_running_turn(
     (``AUTOMATION_STEER_META``), so the drained row is a ``nudge`` row too and
     never merges into a person's queued text. Absent for every other caller,
     which keeps their rows unchanged.
+
+    ``patrol_news`` says the text is the work-ledger news of the gateway's own
+    fixed patrol on this slot, which the loop fire alone can say
+    (``nudge_dashboard_fire._steer_work_ledger_wake``). It leaves the running
+    turn's ``_turn_patrol_wake`` as it is and grants nothing: a turn without
+    the mark stays without it. The owner's own steer leaves it too: their words
+    take nothing from a wake. Defaults to FALSE, so every other steer ends it.
 
     ``app_label`` stamps ``meta.appLabel`` on the persisted row (and on a requeued
     steer's drained row), the attribution pill an app inject row uses. The
@@ -609,10 +653,15 @@ async def steer_into_running_turn(
     aimed_turn = _steer_target(slot)
     await steer_retract.wait_for_clear(slot)
     if _steer_target(slot) != aimed_turn:
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.TURN_ENDED)
     client = getattr(slot, "_acp_client", None)
-    if client is None or not getattr(client, "supports_steer", False):
-        return STEER_UNAVAILABLE
+    if client is None:
+        # The turn publishes its agent once the session is up and lets it go at its
+        # end, so no agent here means the turn is starting or finishing. It says
+        # nothing about what the agent takes (``session_deliver`` waits this out).
+        return SteerUnavailable(steer_refusal.BETWEEN_STEPS)
+    if not getattr(client, "supports_steer", False):
+        return SteerUnavailable(steer_refusal.NO_STEER)
     loss_prone = getattr(client, "steer_needs_loss_recovery", False) is True
     if not user_origin and not held_peer and loss_prone:
         # The requeue keeps a steer this harness drops but may run it twice; peers opt in.
@@ -622,7 +671,7 @@ async def steer_into_running_turn(
         # A snapshot, not a load: no file read on the loop, no await before registering.
         live_config = live.snapshot()
         if live_config is None or not live_config.agent.peer_steer_loss_recovery:
-            return STEER_UNAVAILABLE
+            return SteerUnavailable(steer_refusal.PEER_STEER_OFF)
     if _engine_has_no_prompt(client):
         # The slot reads running from the moment its turn task exists, which is
         # before the prompt reaches the engine (context build) and after it
@@ -630,11 +679,32 @@ async def steer_into_running_turn(
         # prompt and nothing consumes it; the queue path delivers it as
         # the next turn instead.
         logger.info("no prompt in flight for slot %s; queueing instead of steering", slot.key)
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.BETWEEN_STEPS)
     if getattr(slot, "_compact_command_turn", False) is True:
         # The turn IS a manual /compact: no prompt runs that a steer could join.
         logger.info("slot %s is compacting; queueing instead of steering", slot.key)
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.COMPACTING)
+    # The owner's own words, typed while a turn the owner did not send runs. They go
+    # in and are read at the next step, without the owner's rights inside that turn
+    # (:mod:`chat_delivery_owner_steer` keeps them from having to be typed again).
+    without_owner_rights = owner_steer.without_owner_rights(
+        slot, owner_origin=owner_origin, user_origin=user_origin, channel_origin=channel_origin
+    )
+    if without_owner_rights and responsive:
+        # A Bot conversation's queue arm stops the running turn and runs the message at
+        # once, as the owner's own turn with their rights (``responsive_chat.accept``).
+        logger.info("slot %s runs a turn its owner did not send; queueing first", slot.key)
+        return SteerUnavailable(steer_refusal.NOT_OWNERS_TURN)
+    # His own turn, a note joined: his row says nothing unusual, but the steer is still
+    # recorded (`note_taken`), so a step refused there runs it once more at the turn's end.
+    labelled = without_owner_rights and not owner_steer.owners_own_turn(slot)
+    if owner_steer.unannounced(
+        slot, owner_origin=owner_origin, user_origin=user_origin, channel_origin=channel_origin
+    ):
+        # The owner's words in this turn are trusted by the mark its opening announced;
+        # a turn that announced none runs them next, as the owner's own turn.
+        logger.info("slot %s runs a turn that announced no owner mark; queueing", slot.key)
+        return SteerUnavailable(steer_refusal.NOT_OWNERS_TURN)
 
     # Register as pending BEFORE the await: ``steer()`` suspends on
     # ``stdin.drain()``, and if the turn's finally runs during that suspension
@@ -674,29 +744,15 @@ async def steer_into_running_turn(
     # guard has to read it or the uniqueness it promises is not enforced.
     if slot._pending_steers.count(message) or message in slot._steer_delivery_ids:
         logger.info("identical steer already pending for slot %s; queueing instead", slot.key)
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.SAME_PENDING)
 
-    retained_steer_count = len(
-        set(slot._pending_steers).union(
-            slot._steer_delivery_ids,
-            slot._steer_send_ids,
-            slot._steer_user_origin,
-            slot._steer_channel_origin,
-            slot._steer_owner_origin,
-            slot._steer_admissions,
-            slot._steer_attachment_meta,
-            slot._steer_act_now,
-            slot._steer_decision_strips,
-            slot._steer_automation,
-        )
-    )
-    if retained_steer_count >= MAX_PENDING_STEERS:
+    if not steer_carry.has_steer_room(slot, chars=len(message)):
         logger.warning(
-            "pending steer limit reached for slot %s (%d); queueing instead",
+            "pending steer limit reached for slot %s (%d retained); queueing instead",
             slot.key,
-            MAX_PENDING_STEERS,
+            steer_carry.retained_steers(slot),
         )
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.TOO_MANY)
 
     # A real identity, not a content match: text cannot survive the transitions,
     # because consumed, requeued, drained, or merged into a larger row all look
@@ -775,6 +831,10 @@ async def steer_into_running_turn(
         # can ask the model for a crew-scoped session read, which only the
         # owner's own turn may make. Same timing, same reset.
         slot._turn_owner_sent = False
+    # A patrol wake is admitted to `crew=` because its opener is gateway text. A steer adds
+    # text that is not; the mark stays for that patrol's own news and the owner's words.
+    if patrol_news is not True and not without_owner_rights:
+        slot._turn_patrol_wake = False
     if admission is not None:
         slot._steer_admissions[message] = admission
     if (
@@ -839,12 +899,26 @@ async def steer_into_running_turn(
         # Held for the REQUEUE like the maps above: a steer the turn ends before
         # taking drains as its own row, and that row must still be the nudge.
         slot._steer_automation[message] = dict(nudge_meta)
+    if without_owner_rights:
+        shown = {**attachments, **quote, **knowledge}
+        owner_steer.note_taken(slot, message, delivery_id, admission, shown)
     slot._pending_steers.append(message)
+    if owner_origin and user_origin and not channel_origin:
+        start_queue_persist(state, slot)  # unread, it is on disk as a queued send is
+    # How long it sits unread is what wakes its sender (``queue_age.waits``). A
+    # harness that reports a steer read only at turn end gives no unread to count.
+    queue_age.note_steered(slot, message, read_reported=not loss_prone)
     possibly_delivered = False
     wire_message = message
     slot._steer_rpc_in_flight.add(message)
     try:
-        wire_message = responsive_chat.steer_message(slot, message) if responsive else message
+        wire_message = (
+            owner_steer.without_turn_mark(
+                slot, message, responsive_chat.steer_message(slot, message)
+            )
+            if responsive
+            else owner_steer.steer_wire(slot, message)
+        )
         steered = await client.steer(wire_message, **steer_origin_kwargs(slot, message))
     except Exception as exc:  # best-effort — the caller falls back to the queue
         logger.warning("steer failed for slot %s: %s", slot.key, exc)
@@ -962,6 +1036,7 @@ async def steer_into_running_turn(
             slot._pending_steers.remove(message)
             slot._steer_possibly_delivered.discard(message)
             responsive_chat.forget_steer(slot, message)
+            owner_steer.forget(slot, message)
             slot._steer_delivery_ids.pop(message, None)
             slot._steer_send_ids.pop(message, None)
             slot._steer_user_origin.pop(message, None)
@@ -972,7 +1047,7 @@ async def steer_into_running_turn(
             slot._steer_act_now.discard(message)
             slot._steer_decision_strips.pop(message, None)
             slot._steer_automation.pop(message, None)
-            return STEER_UNAVAILABLE
+            return SteerUnavailable(getattr(client, "steer_refusal", ""))
         if stopped:
             # Still registered means the teardown has not run yet and will
             # requeue it, so the text still runs — the caller must NOT resend.
@@ -1022,7 +1097,7 @@ async def steer_into_running_turn(
         # path ran it.
         if stopped:
             _log_stop_race(slot, stop_gen, preserved=False)
-        return STEER_UNAVAILABLE
+        return SteerUnavailable(steer_refusal.TURN_ENDED)
     if stopped:
         # Consumed, then stopped: the text is already delivered and its side
         # effects may be complete, so this must never tell the caller to resend.
@@ -1223,6 +1298,8 @@ async def steer_into_running_turn(
     )
     if _retractable:
         meta[STEER_RETRACTABLE_META] = True
+    if labelled:
+        meta[STEER_WITHOUT_OWNER_RIGHTS_META] = True
     # The row survives a page reload via the dirty-flush cycle. The session's own
     # human's steer is stored as typed, like an ordinary send's row; a peer's is
     # stored sanitized, because its text has no human author to be its reader. A
@@ -1286,6 +1363,8 @@ async def steer_into_running_turn(
         push_payload.setdefault("meta", {}).update(quote)
     if banner:
         push_payload.setdefault("meta", {})[CHAT_BANNER_META_KEY] = banner
+    if labelled:
+        push_payload.setdefault("meta", {})[STEER_WITHOUT_OWNER_RIGHTS_META] = True
     if relay_meta:
         # A peer's steer: an open tab draws the row from this frame, so without
         # the sender it would show the raw provenance prefix until a reload.
@@ -1293,9 +1372,13 @@ async def steer_into_running_turn(
     if author:
         push_payload.setdefault("meta", {})[MESSAGE_AUTHOR_META_KEY] = dict(author)
     state.broadcast_ws("steer_push", push_payload)
-    if _state == STEER_STATE_WRITTEN and _shown_as_typed and owner_origin:
-        # Still held, so a card open now is the one it was typed over. Without
-        # this the steer waits behind the card until someone clicks it.
+    if (
+        _state == STEER_STATE_WRITTEN
+        and _shown_as_typed
+        and owner_origin
+        and not without_owner_rights
+    ):
+        # Still held in the owner's own turn, so a card open now is the one it was typed over.
         reject_approvals_superseded_by_steer(state, slot)
     return STEER_STEERED
 
@@ -1375,11 +1458,14 @@ def queue_for_next_turn(
     knowledge: dict[str, Any] | None = None,
     pastes: list[dict[str, Any]] | None = None,
     source_channels: tuple[str, ...] = (),
+    steer_refused: str = "",
 ) -> str:
     """Append *message* to the slot's queue and announce it; return the queue id.
 
     *source_channels* are the channels admission judges the entry by. The entry
     carries them from the moment it joins the queue.
+    *steer_refused* is the ``kiro_crew.steer_refusal`` code of a steer that fell
+    back to this entry; a known one rides its meta as ``steerRefusal``.
 
     *queued_work* is the fair-admission result for a parked send; its work id is
     stamped on the entry before the durable verdict, because the write weighs it.
@@ -1494,6 +1580,9 @@ def queue_for_next_turn(
         meta[COMMANDS_OFF_META_KEY] = True
     if composer_send:
         meta[COMPOSER_SEND_META] = True
+    if refusal := steer_refusal.known(steer_refused):
+        # The cause of the steer this entry fell back from, for the row's chip.
+        meta[steer_refusal.QUEUE_META_KEY] = refusal
     if author:
         # *author* is the server-derived Shared Crew author of a person's send
         # (``attribution.author_meta``). The drain unions it onto the row and
@@ -1515,6 +1604,10 @@ def queue_for_next_turn(
         directive_owner_origin=directive_owner_origin,
         **channels,
     )
+    # The owner's queued message runs next, whatever queued it (a refused
+    # steer, his own Queue pick, a turn starting or ending): ahead of every
+    # waiting entry no person of his sent, in the order he sent his own.
+    moved_order = owner_front_order(slot._queue, qid)
     if queued_work is not None:
         from kiro_crew.shared_crew import admission_entry as _sc_entry
 
@@ -1564,6 +1657,9 @@ def queue_for_next_turn(
         # Another open tab draws this send from the frame: without its author a
         # teammate's waiting message reads as the reader's own until it drains.
         push.setdefault("meta", {}).update(queue_author_meta(meta))
+    if refusal:
+        # The live card's reason chip, as a reload draws it from the entry.
+        push.setdefault("meta", {})[steer_refusal.QUEUE_META_KEY] = refusal
     # Accepted, and possibly not persisted: the write ceilings refuse an entry
     # past the count cap or the byte budget and the send is still accepted, so
     # that case is logged at WARNING and drawn on the card this frame makes.
@@ -1573,6 +1669,9 @@ def queue_for_next_turn(
 
     _rc.mark_written_on_push(slot, qid, push)
     state.broadcast_ws("queue_push", push)
+    if moved_order is not None:
+        # `queue_push` draws the card last; tell open tabs where it really is.
+        broadcast_queue_order(state, slot, moved_order)
     start_queue_persist(state, slot)
     return qid
 
@@ -1749,64 +1848,6 @@ def knowledge_meta(meta: object) -> dict[str, dict[str, Any]]:
     return {KNOWLEDGE_ENVELOPE_META_KEY: {"len": length, "hash": digest}}
 
 
-def attachment_meta(user_meta: dict | None) -> dict[str, list[str]]:
-    """The attachment lists of a send's ``meta``, reduced to lists of strings.
-
-    Anything that is not a non-empty list of non-empty strings is dropped
-    rather than carried: these lists are indexed by marker number on the
-    render side, so a malformed entry would shift every later marker onto the
-    wrong path. An empty result means "carry nothing", keeping the entry meta
-    in its prior shape for a send without attachments. An entry that does
-    carry them drains alone (``chat_utils.carries_attachments``), so the row
-    the drain writes has exactly one text for the lists to index.
-
-    The paths pass through ``_redact_meta``, the same redaction every persisted
-    row meta gets: a path is user-supplied text and can embed a credential
-    just as a message can, and this list reaches every client of the slot
-    (queue entry, drained row, ``queue_pop`` frame) -- the same places the
-    message text reaches only after ``redact_credentials``.
-
-    Bounded here, at the point of retention: a list over
-    ``ATTACHMENT_LIST_MAX_ITEMS`` entries, or one carrying a path over
-    ``ATTACHMENT_PATH_MAX_LEN`` chars, is refused WHOLE rather than sliced. A
-    list cut at N leaves the markers past N resolving through the renderer's
-    whitespace-bounded fallback (a spaced path truncated at its first space),
-    and a path cut in place is a different path -- so the refusal takes the
-    same shape a malformed list already gets, and says so once in the log.
-    """
-    out: dict[str, list[str]] = {}
-    if not isinstance(user_meta, dict):
-        return out
-    for key in ATTACHMENT_META_KEYS:
-        raw = user_meta.get(key)
-        if not isinstance(raw, list) or not raw:
-            continue
-        if not all(isinstance(p, str) and p for p in raw):
-            continue
-        if len(raw) > ATTACHMENT_LIST_MAX_ITEMS:
-            logger.warning(
-                "attachment meta %r refused: %d entries over the %d-entry bound",
-                key,
-                len(raw),
-                ATTACHMENT_LIST_MAX_ITEMS,
-            )
-            continue
-        longest = max(len(p) for p in raw)
-        if longest > ATTACHMENT_PATH_MAX_LEN:
-            logger.warning(
-                "attachment meta %r refused: a %d-char path over the %d-char bound",
-                key,
-                longest,
-                ATTACHMENT_PATH_MAX_LEN,
-            )
-            continue
-        out[key] = list(raw)
-    if not out:
-        return out
-    redacted = _redact_meta(out)
-    return {k: v for k, v in redacted.items() if isinstance(v, list)}
-
-
 def queue_author_meta(meta: Any) -> dict[str, Any]:
     """A queue entry's server-derived author (``attribution.author_meta``), for its
     ``queue_push`` frame and its slot-detail listing; ``{}`` when it carries none.
@@ -1884,6 +1925,10 @@ def queue_entry_view(item: dict[str, Any]) -> dict[str, Any]:
         view.setdefault("meta", {})["appLabel"] = label
     if isinstance((item.get("meta") or {}).get(AUTOMATION_STEER_META), dict):
         view.setdefault("meta", {})[AUTOMATION_STEER_WIRE_KEY] = True
+    # Why a steer this entry fell back from could not go in, so the card says what
+    # it waits for. Known codes only: the card draws its words from the code.
+    if refusal := steer_refusal.known((item.get("meta") or {}).get(steer_refusal.QUEUE_META_KEY)):
+        view.setdefault("meta", {})[steer_refusal.QUEUE_META_KEY] = refusal
     # Entries loaded from disk on restart carry RESTORED_QUEUE_KEY=True.
     # Projecting this as a boolean lets the client skip a restored queued row
     # when deciding whether to offer Resume — matching the backend gate in

@@ -61,6 +61,7 @@ from kiro_crew.acp.types import (
     EVENT_MCP_SERVER_INIT_FAILURE,
     EVENT_MCP_SERVER_INITIALIZED,
     EVENT_MODEL_FALLBACK,
+    EVENT_REPLY_END,
     EVENT_STEER_CONSUMED,
     EVENT_STEER_DROPPED,
     STOP_CLASS_FAILED,
@@ -118,6 +119,7 @@ from kiro_crew.context import (
     prefetch_session_memory,
 )
 from kiro_crew.crew_log import emit as crew_log_emit
+from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import chat_turn as _chat_turn
 from kiro_crew.dashboard import deferred_steer as _deferred_steer
 from kiro_crew.dashboard import directive_queue
@@ -158,6 +160,7 @@ from kiro_crew.dashboard.chat_turn.app_agent_binding import (
     _on_app_agent_not_loaded,
     _recover_app_agent_binding,
 )
+from kiro_crew.dashboard.chat_turn.base_load_notice import _notice_base_load
 from kiro_crew.dashboard.chat_turn.crew_log_attribution import (
     PENDING_CHANNEL_ATTR,
     _crew_log_class,
@@ -274,20 +277,29 @@ from kiro_crew.dashboard.chat_turn.slash_commands import (  # noqa: F401
     _turn_slash_gate,
 )
 from kiro_crew.dashboard.chat_turn.steer_queue import (  # noqa: F401
+    CONTAINED_CODE,
+    CONTAINED_ERROR,
     _has_user_queued_followup,
     _on_steer_consumed,
     _on_steer_dropped,
     _requeue_unconsumed_steers,
+    drain_would_drop,
 )
 from kiro_crew.dashboard.chat_turn.stop_recovery import (
     _turn_persist_and_settle,
     _turn_stop_recovery,
 )
 from kiro_crew.dashboard.chat_turn.stream_chunks import (
+    _keep_text_after_quiet_end,
+    _on_reply_end,
     _on_text_chunk,
     _on_thinking_chunk,
     _release_held_text,
     _settle_echo_hold,
+)
+from kiro_crew.dashboard.chat_turn.superseded_steer import (  # noqa: F401
+    _requeued_steer_row,
+    _retire_superseded_steer_row,
 )
 from kiro_crew.dashboard.chat_turn.tool_approval import (  # noqa: F401
     _auto_approve_reason,
@@ -331,7 +343,10 @@ from kiro_crew.dashboard.chat_turn.turn_failures import (  # noqa: F401
     _on_prompt_busy,
     _on_session_closing,
 )
-from kiro_crew.dashboard.chat_turn.turn_ledgers import _replay_owes_delivery
+from kiro_crew.dashboard.chat_turn.turn_ledgers import (  # noqa: F401
+    _end_agent_run,
+    _replay_owes_delivery,
+)
 from kiro_crew.dashboard.chat_turn.turn_locals import _ChatTurn, _Flow
 from kiro_crew.dashboard.chat_turn.turn_marker import (  # noqa: F401
     _clear_local_turn_marker,
@@ -351,9 +366,11 @@ from kiro_crew.dashboard.chat_turn.turn_stats import (  # noqa: F401
     _turn_context_usage,
     turn_stats_meta,
 )
+from kiro_crew.dashboard.chat_turn.worker_wait import _note_worker_question
 from kiro_crew.dashboard.chat_utils import (  # noqa: F401
     _BLOCKED_SLASH_COMMANDS,
     _MAX_TOOL_PURPOSE,
+    _dequeue_agent_run,
     _dequeue_next_message,
     _dequeue_next_system_message,
     _maybe_consolidate,
@@ -784,6 +801,10 @@ def _hands_off_queue_on_exit(
         turn_exit.runner = asyncio.current_task()
         if kwargs.get("_agent_started") is not True:
             slot._preparing_turn = turn_exit
+        # An agent run is unread until the model starts to answer it. Marked before
+        # admission, so a refused or expired one still settles it (``_settle_unread_run``).
+        _run_entries = kwargs.get("_agent_run_entries")
+        turn_exit.unread_run = _run_entries if isinstance(_run_entries, list) else None
         try:
             # Shared Crew fair admission for a turn no admitted work started
             # (shared_crew.turn_gate); a pass-through when admission is off.
@@ -912,6 +933,10 @@ async def _run_chat(
     # (``STEER_POSSIBLY_DELIVERED_META``): the model input, and only it, is led
     # by ``STEER_POSSIBLY_DELIVERED_NOTE``.
     _steer_possibly_delivered: bool = False,
+    # The drained entry is the owner's steer coming again as their own turn
+    # (``chat_delivery_owner_steer.DELIVERED_AGAIN_KEY``): the model input, and only
+    # it, is led by ``chat_delivery_owner_steer.AGAIN_NOTE``.
+    _owner_steer_again: bool = False,
     _responsive_human: bool = False,
     _responsive_protected: bool = False,
     _directive_user_origin: bool = False,
@@ -978,6 +1003,12 @@ async def _run_chat(
     # starts takes it with it, and one that does not declare starts from False.
     # Adopted into `_turn_owner_sent` only for a turn the person sent.
     _directive_owner_origin: bool = False,
+    # Whether this turn is a wake of the gateway's own fixed work-ledger patrol
+    # (`conductor_patrol.is_fixed_patrol_payload`), declared by the loop fire
+    # alone. It rides this call for the reason the owner mark does. Adopted into
+    # `_turn_patrol_wake`, which admits `crew=` only with
+    # `work_ledger.remote_dispatch_patrol_wake` on.
+    _directive_patrol_wake: bool = False,
     # The message is turn CONTENT and its first word is never read as a dashboard
     # command: set by the drain for an entry the channel hand-off stamped
     # (``COMMANDS_OFF_META_KEY``). A channel's own queue already replays every
@@ -1027,6 +1058,11 @@ async def _run_chat(
     _on_irreversibly_consumed: "Callable[[], Awaitable[None] | None] | None" = None,
     monitor_completion: MonitorCompletionHook | None = None,
     _current_message: dict | None = None,
+    # The agent run's entries this turn drained (``_dequeue_agent_run``), each with
+    # its own meta and the row it wrote. A turn that fails before it lands puts them
+    # back on the queue instead of one retry of every text (``_queue_recovery``).
+    # Only the queue drain sets it.
+    _agent_run_entries: "list[dict] | None" = None,
 ) -> None:
     """Stream LLM response into *slot*.  Survives browser disconnect."""
     turn = _ChatTurn(
@@ -1042,6 +1078,7 @@ async def _run_chat(
         _synthetic_recovery_turn=_synthetic_recovery_turn,
         _replays_completion=_replays_completion,
         _steer_possibly_delivered=_steer_possibly_delivered,
+        _owner_steer_again=_owner_steer_again,
         _responsive_human=_responsive_human,
         _responsive_protected=_responsive_protected,
         _directive_user_origin=_directive_user_origin,
@@ -1055,6 +1092,7 @@ async def _run_chat(
         _directive_channel_origin=_directive_channel_origin,
         _directive_source_channels=_directive_source_channels,
         _directive_owner_origin=_directive_owner_origin,
+        _directive_patrol_wake=_directive_patrol_wake,
         _commands_off=_commands_off,
         _expansions_off=_expansions_off,
         _recovery_echo_owed=_recovery_echo_owed,
@@ -1069,6 +1107,7 @@ async def _run_chat(
         monitor_completion=monitor_completion,
         _current_message=_current_message,
         _agent_started=_agent_started,
+        _agent_run_entries=_agent_run_entries,
     )
     # Bench timing (KIROCREW_TURN_TIMING): top-level user prompts only, the
     # same population as the TTFT histogram.
@@ -1193,6 +1232,11 @@ async def _run_chat(
                 _begin_compact_command(turn)
             event_stream = client.stream_command(message)
         else:
+            # Every route's prompt passes here, so the gateway's opening for a turn the
+            # owner did not start leads it, ahead of every body and prefix: the mark the
+            # owner's steers into this turn carry (`chat_delivery_owner_steer.announce`).
+            full_message = owner_steer.announce(slot, nested=turn._prompt_depth > 0) + full_message
+            turn.full_message = full_message
             prompt = _segment_user_span(turn, full_message)
             # The Context tab's "Prompt as sent". Only a turn it can show (the crew
             # log draws its rows) and never a restricted session's: the slot's own
@@ -1224,10 +1268,15 @@ async def _run_chat(
             # A usage_update moves the counts without an event of its own, so
             # each event is the chance to show it while the turn runs.
             _broadcast_live_context(turn)
+            await _notice_base_load(turn)
             if turn._agent_cancel_owed:
                 await _send_owed_agent_cancel(turn, client, event)
             if _ask_the_owed_cancel_answered(turn, event):
                 continue
+            if event.kind in (EVENT_TEXT_CHUNK, EVENT_TOOL_CALL, EVENT_PERMISSION_REQUEST):
+                # The model is answering: an agent run's notes are delivered. A
+                # thought alone is not: a session lost after it never answered them.
+                turn_exit.unread_run = None
             if (_todo_sync_rendered or _todo_recovery_carried) and (
                 event.kind in _TODO_BLOCK_READ_EVENT_KINDS
             ):
@@ -1380,6 +1429,8 @@ async def _run_chat(
             elif event.kind == EVENT_SUBAGENT_ACTIVITY:
                 await _on_subagent_activity(turn, event)
                 await _on_child_tool_finished(turn, event)
+            elif event.kind == EVENT_REPLY_END:
+                _on_reply_end(turn)
             elif event.kind == EVENT_COMPLETE:
                 await _settle_echo_hold(turn)
                 _flow = await _on_complete(turn, event)
@@ -1397,9 +1448,11 @@ async def _run_chat(
         _restore_refused_text(turn)
         await _turn_settle_answer(turn)
         # After the reply's last segment and before the turn is saved.
+        await _notice_base_load(turn)
         _finish_harness_notices(turn)
 
         await _turn_ending_chain(turn)
+        _note_worker_question(turn)
         await _turn_persist_and_settle(turn)
         await _turn_context_usage(turn)
         await _turn_stop_hook(turn)
@@ -1561,7 +1614,10 @@ async def _run_chat(
         slot._git_repo_touch_overflow = False
         await _turn_record_outcome(turn)
         # A notice still held here is one an early exit left behind.
+        await _notice_base_load(turn)
         _finish_harness_notices(turn)
+        # So is text held after a quiet end: an early exit keeps it too.
+        _keep_text_after_quiet_end(turn)
         # The engine's fallback walk, said once whatever path ended the turn.
         _engine_fallback.finish_engine_fallback(
             slot,

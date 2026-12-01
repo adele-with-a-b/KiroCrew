@@ -6956,12 +6956,15 @@ keeps the recovery ladder, which is what makes the directive the only sanctioned
 silent exit. After the call the model writes only the end token its result names
 (`session_directive.QUIET_END_TOKEN`), which the ACP layer drops before any
 consumer reads the turn ([acp-client](../system-specs/modules/acp-client.md),
-"Quiet-end token drop"). Its ONE gate is who opened the turn: it applies on a monitor wake
+"Quiet-end token drop"). Its first gate is who opened the turn: it applies on a monitor wake
 (`producer_is_self_wake`) or a headless producer (cron, crew runtime, app or
 task-runner injection), and is REFUSED (`QUIET_END_REFUSED_USER_TURN`,
 `ends_turn` False) on a turn a person opened — a user-facing dashboard turn or
 any channel turn, since the channel driver cannot yet tell a human's message
-from a loop's wake. The refusal is what keeps a model misfire a visible failure:
+from a loop's wake. Its second gate is a person still waiting on a turn nobody
+opened: a Bot's wake on the report of a worker it sent from a person's turn is
+REFUSED (`QUIET_END_REFUSED_ANSWER_OWED`) until the thread writes reply text
+(`mate_thread_wakes.answer_owed`). The refusal is what keeps a model misfire a visible failure:
 the ladder, the Resume control and the channel notice run exactly as before. No
 slot or surface gate otherwise (it mutates nothing a wrong identity could
 misdirect); isolation from a sub-agent is the same structural isolation every

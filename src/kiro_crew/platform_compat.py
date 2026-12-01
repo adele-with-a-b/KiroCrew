@@ -135,6 +135,7 @@ _CARVED_OWNERS: tuple[str, ...] = (
     "kiro_crew.platform_compat_wintree",
     "kiro_crew.platform_compat_kill",
     "kiro_crew.platform_compat_metrics",
+    "kiro_crew.platform_compat_cputimes",
 )
 
 
@@ -241,6 +242,14 @@ __all__ = sorted(
 )
 
 if TYPE_CHECKING:  # the forwarded names, visible to type checkers and IDEs
+    from kiro_crew.platform_compat_cputimes import (  # noqa: F401
+        _HOST_CPU_LOAD_INFO,
+        _HostCpuLoadInfo,
+        _linux_cpu_times,
+        _macos_cpu_times,
+        _windows_cpu_times,
+        system_cpu_times,
+    )
     from kiro_crew.platform_compat_descendants import (  # noqa: F401
         _WINDOWS_CLEANUP_IDENTITY_LIMIT,
         _WINDOWS_CLEANUP_ROOT_LIMIT,
@@ -298,6 +307,7 @@ if TYPE_CHECKING:  # the forwarded names, visible to type checkers and IDEs
         dup_fd_at_or_above,
         ensure_owner_rwx_dirs,
         fchmod_safe,
+        fd_opens_for_append,
         is_executable_file,
         is_readonly_filesystem,
         mount_identity,
@@ -370,6 +380,7 @@ if TYPE_CHECKING:  # the forwarded names, visible to type checkers and IDEs
         kill_process_tree_pinned,
         pgroup_exists,
         run_killing_tree_on_timeout,
+        signal_own_process_group,
         stdlib_run_killing_tree_on_timeout,
         terminate_and_reap,
         terminate_and_reap_sync,

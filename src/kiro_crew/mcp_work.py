@@ -164,6 +164,8 @@ _RECORD_FIELDS: tuple[str, ...] = (
     "concurrency_cap",
     "new_goal",
     "reason",
+    "plan",
+    "release",
 )
 
 #: Fields ``work_ledger_read`` forwards as a query string. Same defence as
@@ -525,7 +527,7 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                 "whole board, each item with its last 20 events; every argument NARROWS "
                 "it. compact=true is the cheap patrol read: per item only item_id, title, "
                 "state, created_at, status, reason, summary, decision, verdict, pr, worker_session_key, "
-                "last_report_at and the six flags — no events, acceptance or "
+                "last_report_at, messages_unread and the six flags — no events, acceptance or "
                 "accept_batch. item_id=<id> reads one item in full; state= and since= "
                 "select rows (accept_batch is always the whole board); events=<n> "
                 "shortens the tails. A reply over the tool-result budget is trimmed to "
@@ -558,7 +560,9 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                 "(the harness could not deliver it) and no work tool call has got through since: the "
                 "worker tried to report, so check its session_status and pull request "
                 "and tell the person it couldn't send its report, rather than calling it "
-                "stalled. Answers 'no_ledger' when this session owns "
+                "stalled. messages_unread {count, oldest_secs}: what you sent the worker "
+                "that it has not read yet. "
+                "Answers 'no_ledger' when this session owns "
                 "none yet."
             ),
             "inputSchema": {
@@ -591,7 +595,7 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                         "description": (
                             "Status columns and the orphaned / stale / "
                             "acceptance_concrete / unpatrolled / pending_overdue / "
-                            "report_undelivered flags "
+                            "report_undelivered flags and messages_unread "
                             "only — no events, acceptance or accept_batch."
                         ),
                     },
@@ -665,7 +669,10 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                 "your session has no active loop (none, or one the system stopped), a "
                 "bind also arms a default work-ledger patrol on it; a loop a person "
                 "stopped is kept. The reply always ends 'patrol=<armed|existing|"
-                "refused|unsupported> (<reason>)', plus what to do when none runs; your "
+                "refused|unsupported> (<reason>)', plus what to do when none runs "
+                "('unsupported (autonudge-starting)': the gateway is still restoring "
+                "loops after a restart, so start nothing; with none stored it arms the "
+                "default patrol once it is up); your "
                 "own monitor_start replaces that default; "
                 "'decide' records what you decided and why (the one field a worker reads "
                 "as an instruction); 'verdict' records accept_eval's verdict and the "
@@ -697,6 +704,8 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                             "goal",
                             "accept",
                             "retire",
+                            "plan",
+                            "release",
                         ],
                         "description": "Which write to perform.",
                     },
@@ -776,6 +785,13 @@ def _ledger_tool_definitions() -> list[dict[str, Any]]:
                         ),
                     },
                     "reason": {"type": "string", "enum": list(WORK_CONDUCTOR_RETIRE_REASONS)},
+                    # Names only: the goal-conductor skill teaches the plan, and the
+                    # store names the key it refuses. Every row pays for this text.
+                    "plan": {
+                        "type": "object",
+                        "description": "create/plan: level parent rank backlog step release tags",
+                    },
+                    "release": {"type": "object", "description": "{name, state, note}"},
                 },
                 "required": ["action"],
             },
@@ -1064,10 +1080,17 @@ def _call_tool_inner(name: str, args: dict[str, Any]) -> str:
         # channel, restricted-session and unknown-session refusals every ledger
         # route applies. A caller with no ledger has no batch to evaluate.
         #
-        # With no document the same read is taken whole: it is also where the bars
+        # With no document the same read is taken in full: it is also where the bars
         # come from, so the caller's own ledger gate admits the call and feeds it.
+        # For one named item it is that item's row alone: ``accept_batch`` rides on
+        # every full read built from the whole board, and nothing else of the other
+        # items is read (``work_verify.select_done``), so a large board's rows and
+        # event tails are not fetched to check one item.
         from_ledger = name == "accept_eval" and args.get("items") is None
-        if from_ledger:
+        if from_ledger and args.get("item_id") is not None:
+            one = urlencode({"item_id": args["item_id"]})
+            resp = _get(f"{_READ_PATH}?{one}", session_key=caller_key)
+        elif from_ledger:
             resp = _get(_READ_PATH, session_key=caller_key)
         else:
             resp = _get(f"{_READ_PATH}?compact=true", session_key=caller_key)

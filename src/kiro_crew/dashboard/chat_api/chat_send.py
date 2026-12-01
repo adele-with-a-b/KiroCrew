@@ -1,5 +1,6 @@
-"""The send path: ``POST /api/chat`` and the steer-or-queue decision a busy slot's
-human send asks for.
+"""The send path: ``POST /api/chat`` and the send claim it settles first. The
+steer-or-queue decision lives in ``send_decision``, the typing lease and the
+claim's commit in ``send_lease``.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
         _build_stream_chunk,
         _channel_pin_refusal,
         _ChatSlot,
+        _committed_if_accepted,
+        _composer_locked_answer,
         _deny_app_session_settings,
         _emit_agent_assignment,
         _forwards_harness_command,
@@ -47,6 +50,7 @@ if TYPE_CHECKING:
         _record_explicit_agent_selection,
         _redact_meta,
         _run_chat,
+        _send_id_of,
         _send_writes_persona,
         _start_next_queued_turn,
         _wake_pending_reset_retry,
@@ -164,50 +168,6 @@ async def _send_harness_command(message: str, state: DashboardState, slot: _Chat
     key = effective_session_key(slot)
     forwarded = await _forwards_harness_command(state, key, first_word, cc_provider=cc_provider)
     return first_word if forwarded else ""
-
-
-def _send_id_of(user_meta: dict | None) -> str:
-    return (normalize_send_id(user_meta.get("sendId")) or "") if user_meta else ""
-
-
-def _committed_if_accepted(request: web.Request, resp: Any, user_meta: dict | None) -> Any:
-    """Record the claimed send when *resp* accepted it; a refusal gives the claim back."""
-    from kiro_crew.shared_crew import send_race
-
-    if getattr(resp, "status", 500) < 400:
-        send_race.commit_request(request, message_id=_send_id_of(user_meta))
-    return resp
-
-
-def _composer_locked_answer(
-    request: web.Request, state: Any, slot: Any, steer: object
-) -> web.StreamResponse | None:
-    """409 ``composer_locked`` when someone else holds the session's typing lease.
-
-    Only a dashboard user's send is held: an app or automation send has no
-    composer and no lease. A steer into a running turn passes, so a locked
-    collaborator can still steer or stop the turn that is running.
-    """
-    if not request.get("is_dashboard_user", False):
-        return None
-    if steer and getattr(slot, "turn_running", False):
-        return None
-    from kiro_crew.shared_crew import typing_lease
-    from kiro_crew.shared_crew.identity import actor_of
-
-    body = typing_lease.refuse_if_locked(state, slot.key, actor_of(request).principal)
-    if body is None:
-        return None
-    return web.json_response(
-        {
-            "error": body["error"],
-            "code": body["code"],
-            "session_key": body["session_key"],
-            "holder": body["holder"],
-            "lease": body["lease"],
-        },
-        status=409,
-    )
 
 
 async def _settle_send_race(
@@ -395,6 +355,10 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             for k, v in user_meta.items()
             if k not in RESERVED_ROW_META_KEYS and k != MESSAGE_AUTHOR_META_KEY
         }
+        # The answering mode's "N answers sent" fold: a person's own send only.
+        from kiro_crew.dashboard.answers_meta import fold_answers_meta
+
+        fold_answers_meta(user_meta, person_send=_person_send)
         # The whole-message quote is bounded HERE, once, for every path below:
         # the immediate row persists `user_meta` verbatim, so a bound applied
         # only where the queue paths read it would leave that row unbounded.
@@ -610,6 +574,11 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         if denied is not None:
             return denied
     created_in_send = slot_name is None or _normalize_slot_key(slot_name) not in state._slots
+    if created_in_send and _agent_origin:
+        # A hub conductor's send reaches a chat that is open here and never mints
+        # one: a chat this crew closed would come back on the conductor's next
+        # message, with nobody left who would close it again.
+        return slot_not_found()
     if created_in_send and not message:
         # Refused before the mint, so an empty send leaves no new chat behind.
         return message_required_error()
@@ -1032,6 +1001,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
     # Shared Crew: a retry under a key already accepted answers its recorded work
     # and writes nothing (no row, no queue entry, no turn), whichever way the
     # first send went, so a retry can never run a prompt twice.
+    from kiro_crew.dashboard import agent_steer
     from kiro_crew.dashboard.chat_runner import _drain_parked_queues
     from kiro_crew.shared_crew import admission_entry as _sc_entry
 
@@ -1105,15 +1075,36 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             if slot.task is not _turn_before:
                 _auto_queues = False
                 _auto_strip = None
-        # Only a person's send steers. A steer narrows the slot's
-        # `_turn_user_sent` but not the running turn's own `_directive_user_origin`,
-        # which its directives read, so an app's or an agent-origin send queues
-        # as a turn of its own instead.
+        # Only a person's send takes the composer's steer below. A steer narrows the
+        # slot's `_turn_user_sent` but not the running turn's own
+        # `_directive_user_origin`, which its directives read, so an app's send
+        # queues as a turn of its own instead. A hub conductor's agent-origin send
+        # that asks for a steer gets a peer's steer (`agent_steer`), which carries
+        # none of the composer's rights and stays out of a turn a person is driving.
         # A turn still waiting for fair admission has not started: steering it would
         # deliver this text outside admission, so the send queues instead.
         from kiro_crew.shared_crew.admission_entry import admission_pending
 
         _admission_pending = admission_pending(slot.key)
+        # Why a steer asked for here fell back to the queue, when it did.
+        _steer_refused = ""
+        _held_for_person = False
+        if (
+            steer is True
+            and _agent_origin
+            and not request_app
+            and slot.turn_running
+            and not _auto_queues
+            and not _admission_pending
+        ):
+            _agent_reply, _steer_refused, _held_for_person = await agent_steer.steer(
+                state, slot, message
+            )
+            if _steer_refused == agent_steer.TARGET_MOVED:
+                return agent_steer.target_moved_answer()
+            if _agent_reply is not None:
+                _send_race.commit_request(request, message_id=_send_id_of(user_meta))
+                return web.json_response(_agent_reply)
         if (
             steer
             and _person_send
@@ -1189,7 +1180,11 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                     ),
                     user_meta,
                 )
-            # steer requested but unavailable -> fall through to queue below.
+            # steer requested but unavailable -> fall through to queue below,
+            # with its cause for the reply and the queued row.
+            from kiro_crew.dashboard.chat_delivery import steer_refusal_of
+
+            _steer_refused = steer_refusal_of(outcome)
         # Queue the message - return JSON immediately (no SSE needed).
         # The existing SSE reader will pick up queued messages as _run_chat
         # processes the queue in its finally block. The message is non-empty
@@ -1263,15 +1258,24 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             composer_send=_from_composer,
             author=_author_meta(_queued_actor_of(request)) if _person_send else None,
             queued_work=_queued_admission,
+            steer_refused=_steer_refused,
         )
         channel_prompt.stamp_queued(slot, qid, body)
         _send_race.commit_request(request, message_id=qid)
         # The admission await (a config refresh included, even when admission
         # turns out off) may have outlived the running turn's handoff: the
         # guarded drain starts the entry if the slot went idle meanwhile.
-        await _drain_parked_queues(state, [slot.key])
+        _began: set[str] = set()
+        await _drain_parked_queues(state, [slot.key], started_ids=_began)
         return web.json_response(
-            {"ok": True, "queued": True, "queue_id": qid},
+            {
+                "ok": True,
+                "queued": True,
+                "queue_id": qid,
+                **(agent_steer.queued_marks(_steer_refused, qid, _began) if _agent_origin else {}),
+                **({"steerRefusal": _steer_refused} if _steer_refused else {}),
+                **({"heldForPerson": True} if _held_for_person else {}),
+            },
             headers=_sc_entry.admission_headers(_queued_admission),
         )
 
@@ -1298,7 +1302,8 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
     _held = not _from_composer and _children_hold
     # Messages parked while a child was live stay parked once it is flagged
     # stalled (nothing starts a drain then). A send behind them joins the queue
-    # and drains it, so it is answered after them rather than ahead of them.
+    # and drains it: after them when they are the sender's own or a child's
+    # result, and the owner's send ahead of the rest (``owner_front_order``).
     _behind_parked = bool(
         not _children_hold
         and slot._queue
@@ -1389,6 +1394,13 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             directive_user_origin=_person_send,
             directive_owner_origin=_owner_sent,
         )
+        from kiro_crew.dashboard.slot_queue_repository import (
+            broadcast_queue_order,
+            owner_front_order,
+        )
+
+        # The owner's held send runs next too, as on the busy-slot queue.
+        _hold_order = owner_front_order(slot._queue, qid)
         _sc_entry.stamp_queued_work(slot, qid, _held_admission)
         _send_race.commit_request(request, message_id=qid)
         _redacted = queued_text_for_display(message, user_origin=_person_send)
@@ -1430,22 +1442,34 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
 
         _rc.mark_written_on_push(slot, qid, _hold_push)
         state.broadcast_ws("queue_push", _hold_push)
+        if _hold_order is not None:
+            broadcast_queue_order(state, slot, _hold_order)
         if _teardown_hold:
             # Deduped, so this only matters when no decline armed one: the retry
             # is what lands the discard and drains the queue this send joined.
             _arm_pending_reset_retry(state, slot)
             _wake_pending_reset_retry(state, slot)
+        _hold_began: set[str] = set()
         if _behind_parked:
-            await _start_next_queued_turn(state, slot)
+            await _start_next_queued_turn(state, slot, started_ids=_hold_began)
         elif not subagents_hold_user_messages(state, _sub_key):
             # The admission await (a config refresh included, even when admission
             # turns out off) outlived the sub-agent hold: nothing else will drain
             # the entry, so start it now. A hold still in force keeps it parked.
-            await _drain_parked_queues(state, [slot.key])
+            await _drain_parked_queues(state, [slot.key], started_ids=_hold_began)
         # Same receipt contract as the busy-slot queue branch: `queue_id` binds
-        # the sender's pre-send composer state to this exact entry. An entry the
-        # durable bounds refuse is reported in the log and on the frame above.
-        return web.json_response({"ok": True, "queued": True, "queue_id": qid})
+        # the sender's pre-send composer state to this exact entry, and an entry
+        # a turn the drain above began consumed says so; one it dropped does not.
+        # An entry the durable bounds refuse is reported in the log and on the
+        # frame above.
+        return web.json_response(
+            {
+                "ok": True,
+                "queued": True,
+                "queue_id": qid,
+                **(agent_steer.started_mark(qid, _hold_began) if _agent_origin else {}),
+            }
+        )
 
     # WS mode: return JSON immediately, chunks delivered via WebSocket
     ws_mode = request.query.get("ws") == "1"

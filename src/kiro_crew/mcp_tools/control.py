@@ -236,7 +236,14 @@ class _WaitStep(DeferredTool):
             # read from a reply that named this wait, so it cannot describe
             # someone else's sleep.
             return self._finish(
-                ended_early=True, ended_by=str(reply.get("end_wait_by") or "")[:128]
+                ended_early=True,
+                ended_by=str(reply.get("end_wait_by") or "")[:128],
+                by_message=reply.get("end_wait_reason") == "steer",
+                queued=(
+                    _queued_data(reply.get("end_wait_queue"))
+                    if reply.get("end_wait_reason") == "queued"
+                    else None
+                ),
             )
         self.next_ping = now + self.ping_secs
         return None
@@ -277,7 +284,14 @@ class _WaitStep(DeferredTool):
             outcome="success",
         )
 
-    def _finish(self, *, ended_early: bool, ended_by: str) -> str:
+    def _finish(
+        self,
+        *,
+        ended_early: bool,
+        ended_by: str,
+        by_message: bool = False,
+        queued: dict[str, Any] | None = None,
+    ) -> str:
         seconds = self.seconds
         waited = max(0, int(seconds - max(0.0, self.deadline - mcp_core.time.monotonic())))
         self._retire_card()
@@ -289,6 +303,18 @@ class _WaitStep(DeferredTool):
             return (
                 f"Wait ended early by session `{ended_by}` (session_end_wait) after "
                 f"{waited}s of {seconds}s. Resuming: {self.reason_safe}"
+            )
+        if ended_early and by_message:
+            return (
+                f"Wait ended early after {waited}s of {seconds}s: a message came into "
+                f"this turn, and you read it next. Resuming: {self.reason_safe}"
+            )
+        if ended_early and queued is not None:
+            return (
+                f"Wait ended early after {waited}s of {seconds}s: messages are queued "
+                f"for this chat. queued={json.dumps(queued, sort_keys=True)}. They run "
+                f"only after this turn ends, so end your turn to read them unless the "
+                f"work in hand must finish first. Resuming: {self.reason_safe}"
             )
         if ended_early:
             return (
@@ -302,6 +328,34 @@ class _WaitStep(DeferredTool):
 #: answers in milliseconds; the bound only matters when the gateway is stalled,
 #: where the step pool must not be held for the helper's 30s default.
 _WAIT_PING_TIMEOUT_SECS = 5.0
+
+#: The keys of a queued early end's sender counts (``queue_age.Senders.as_data``).
+_QUEUED_COUNT_KEYS = ("total", "owner", "people", "automation", "chats_more")
+#: Bounds on the chat keys a queued early end names, as the gateway caps them.
+_QUEUED_CHATS_MAX = 8
+_QUEUED_CHAT_KEY_MAX_CHARS = 128
+
+
+def _queued_data(raw: Any) -> dict[str, Any]:
+    """The sender counts a queued early end carries, rebuilt from counts and keys only.
+
+    The reply is the gateway's, but this text goes to the model, so only whole
+    numbers and bounded chat keys pass: whatever else the field holds is dropped.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    data: dict[str, Any] = {}
+    for key in _QUEUED_COUNT_KEYS:
+        value = raw.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            data[key] = value
+    chats = raw.get("chats")
+    if isinstance(chats, dict):
+        data["chats"] = {
+            str(chat)[:_QUEUED_CHAT_KEY_MAX_CHARS]: count
+            for chat, count in list(chats.items())[:_QUEUED_CHATS_MAX]
+            if isinstance(count, int) and not isinstance(count, bool) and count >= 0
+        }
+    return data
 
 
 def route_crew(name: str, args: dict[str, Any]) -> str:
@@ -708,9 +762,12 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _arming_preflight_refusal,
         _compact_monitor_inspection,
         _finished_watch,
+        _hand_back_default_patrol,
         _monitor_context_refusal,
+        _own_patrol_note,
         _parsed_also_wake_on,
         _parsed_pull_request_target,
+        _retained_loop_refusal,
     )
     from kiro_crew.mcp_tools.control_parts.schemas import (  # noqa: F401
         _ARMING_STEER_STRUCTURED_BY_DEFAULT,

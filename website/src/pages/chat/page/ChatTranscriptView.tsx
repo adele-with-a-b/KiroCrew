@@ -1,4 +1,4 @@
-import { useState, type RefObject, type Dispatch, type SetStateAction, type ReactNode } from 'react'
+import { useCallback, useState, type RefObject, type Dispatch, type SetStateAction, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import type { ChatNavigationData } from '../../../hooks/useChatNavigation'
 import type { UseVirtualChatReturn, VirtualItem } from '../../../hooks/virtualizer/types'
@@ -67,6 +67,10 @@ interface ChatTranscriptViewProps {
   cursorIsForActiveSlot: boolean
   kiroCrewVersion: string
   loadingOlder: boolean
+  /** A jump is still looking for its message (paging older history in, or
+   *  waiting for a landed page to draw): the loading sign shows wherever the
+   *  reader is, since they asked for it. */
+  jumpLooking?: boolean
   olderFailed: boolean
   setTurnDisclosureFor: (key: string, expanded: boolean) => void
   slotHasMore: boolean
@@ -130,7 +134,7 @@ interface ChatTranscriptViewProps {
  * The transcript column: the welcome hero, or the turn minimap and the scroll shell with its rows, the earlier-messages bar, the measurement farm, the footer, the pulse survey and the tail spacer; and the restore skeleton.
  */
 export default function ChatTranscriptView({
-  embedded, popout, steerOnly = false, activeSlot, appToolCallIds, titleInTopbar, workerBreadcrumb = false, activityOpen, completedTurnCount, cursorIsForActiveSlot, kiroCrewVersion, loadingOlder, olderFailed, setTurnDisclosureFor, slotHasMore,
+  embedded, popout, steerOnly = false, activeSlot, appToolCallIds, titleInTopbar, workerBreadcrumb = false, activityOpen, completedTurnCount, cursorIsForActiveSlot, kiroCrewVersion, loadingOlder, jumpLooking = false, olderFailed, setTurnDisclosureFor, slotHasMore,
   slotLoading, slotRunning, slotState, environmentStart, slotStopping, slotSwitchTarget, turnDisclosure, turnRowMayBeLive, setInput, isWelcomeState, crewModeOn, openTaskBoard, chatConfig, scrollerRef, bindScroller, handleSurveyLayoutChange,
   onScrollPin, pinned, decideRow, currentSlot, projectDir = null, regenerating, sendUnconfirmed, dockH, lastRole, streamTick, footerActivityKey, footerSentHere = false, footerToolsReturned = false, liveFoot, toggleAct, renderedDisplayItems, stableMsgKey, virtualKey, handleLoadEarlier,
   spinnerNearTop, virt, visibleDisplayItems, chatNav, navigateToTurn, turnStepAnnouncement, announcement, renderFarmItem, renderMessage, renderTurnItem,
@@ -156,6 +160,9 @@ export default function ChatTranscriptView({
       onChange={setThinkingTipRow}
     />
   )
+  // The pinned prompt band of this pane: it is in the title overlay, beside the
+  // scroller in the chat column (`ChatTitleOverlay`, `data-pinned-prompt-band`).
+  const pinnedPromptBand = useCallback(() => scrollerRef.current?.parentElement?.querySelector('[data-pinned-prompt-band]') ?? null, [scrollerRef])
   return (
     <RunInTerminalOriginSlot.Provider value={activeSlot}>
     <ChatProjectDirCtx.Provider value={projectDir}>
@@ -221,8 +228,11 @@ export default function ChatTranscriptView({
         onScrollerElement={bindScroller}
         onScroll={onScrollPin}
         virt={virt}
-        loadingOlder={loadingOlder}
-        spinnerNearTop={spinnerNearTop}
+        loadingOlder={loadingOlder || jumpLooking}
+        spinnerNearTop={spinnerNearTop || jumpLooking}
+        // A jump shows the sign to a reader anywhere in the chat, where the
+        // pinned prompt band is up and paints over the sign's place.
+        spinnerBelow={jumpLooking ? pinnedPromptBand : undefined}
         announcement={announcement}
         // The strip of the scroller the floating dock covers, plus
         // DOCK_CLEARANCE_PX, alongside TRANSCRIPT_TAIL_SPACER_PX. Unlike
@@ -271,7 +281,7 @@ export default function ChatTranscriptView({
         {liveFoot}
         {/* Footer */}
         {thinkingTipController}
-        <ChatFooter statusLabel={environmentStart} running={slotRunning} stopping={slotStopping} state={slotState} lastRole={lastRole} streamTick={streamTick} regenerating={regenerating} stopState={currentSlot?.stop_state} sendUnconfirmed={sendUnconfirmed} browserSessionKey={activeSlot} activityKey={footerActivityKey} sentHere={footerSentHere} toolsReturned={footerToolsReturned} waitingOnUser={!!currentSlot?.pending_approval || !!currentSlot?.needs_input} thinkingTipRow={thinkingTipRow} />
+        <ChatFooter statusLabel={environmentStart} running={slotRunning} stopping={slotStopping} state={slotState} lastRole={lastRole} streamTick={streamTick} regenerating={regenerating} stopState={currentSlot?.stop_state} sendUnconfirmed={sendUnconfirmed} browserSessionKey={activeSlot} activityKey={footerActivityKey} sentHere={footerSentHere} toolsReturned={footerToolsReturned} waitingOnUser={!!currentSlot?.pending_approval || !!currentSlot?.needs_input} thinkingTipRow={thinkingTipRow} modelWaitSince={currentSlot?.model_wait_since ?? null} />
         {/* The warm catch-up being prepared outside a turn: the gateway's
             caption inside a reply bubble, where the welcome then lands. */}
         <PreparingReplyBubble caption={preparingCaption(currentSlot)} shown={!!currentSlot?.preparing && !slotRunning} testId="chat-preparing-catch-up" />

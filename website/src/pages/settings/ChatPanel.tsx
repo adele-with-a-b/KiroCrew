@@ -1098,6 +1098,7 @@ export function ChatPanel({ basePath }: { basePath?: string } = {}) {
           {crewModeOffered && (
             <SettingsToggle label={i18nT('pages.settings.chatPanel.auto_open_conductor_board')} hint={i18nT('pages.settings.chatPanel.auto_open_conductor_board_hint')} configKey="dashboard.auto_open_conductor_board" checked={dashCfg.auto_open_conductor_board ?? true} onChange={v => setDash({ auto_open_conductor_board: v })} disabled={dashDisabled} />
           )}
+          <SettingsToggle label={i18nT('pages.settings.chatPanel.file_links_open_default_app')} hint={i18nT('pages.settings.chatPanel.file_links_open_default_app_hint')} configKey="dashboard.file_links_open_default_app" checked={dashCfg.file_links_open_default_app ?? true} onChange={v => setDash({ file_links_open_default_app: v })} disabled={dashDisabled} />
         </SettingsCard>
           )
 

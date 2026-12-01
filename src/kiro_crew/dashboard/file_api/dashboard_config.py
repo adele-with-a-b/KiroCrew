@@ -100,6 +100,7 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
             "auto_open_git_panel",
             "side_panel_always_open",
             "side_panel_pin_summary",
+            "file_links_open_default_app",
             "show_bot_sessions_in_list",
             "auto_open_conductor_board",
             "folder_suggestions_enabled",
@@ -538,6 +539,20 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
                     status=400,
                 )
             updates["side_panel_pin_summary"] = val
+        if "file_links_open_default_app" in body:
+            val = body["file_links_open_default_app"]
+            if not isinstance(val, bool):
+                _sel().log_tool_invocation(
+                    session_key="dashboard", tool_name="dashboard_config_write", outcome="failure"
+                )
+                return web.json_response(
+                    {
+                        "error": "file_links_open_default_app must be a boolean",
+                        "code": "invalid_file_links_open_default_app",
+                    },
+                    status=400,
+                )
+            updates["file_links_open_default_app"] = val
         if "show_bot_sessions_in_list" in body:
             val = body["show_bot_sessions_in_list"]
             if not isinstance(val, bool):
@@ -850,6 +865,7 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
             "auto_open_git_panel": cfg.dashboard.auto_open_git_panel,
             "side_panel_always_open": cfg.dashboard.side_panel_always_open,
             "side_panel_pin_summary": cfg.dashboard.side_panel_pin_summary,
+            "file_links_open_default_app": cfg.dashboard.file_links_open_default_app,
             "show_bot_sessions_in_list": cfg.dashboard.show_bot_sessions_in_list,
             "auto_open_conductor_board": cfg.dashboard.auto_open_conductor_board,
             "session_card_source_links": cfg.dashboard.session_card_source_links,

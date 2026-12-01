@@ -202,13 +202,15 @@ export function MessageActionPopover({ req, reasonRef, onClose }: {
   // never reaches this document; the frame reports Escape itself. A press on a
   // menu, or on the trigger that opens one, is not "outside": that is how the user
   // reaches this action's row again, and the second click on it is what closes
-  // the popover (the layer's toggle), not a reload of the app.
+  // the popover (the layer's toggle), not a reload of the app. Nor is a press on
+  // an "Open <host>" button (`FrameLinkChip`): this popover's own is drawn outside
+  // its box, and closing here would remove it before its click arrives.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCloseRef.current('closed') }
     const onDown = (e: PointerEvent) => {
       const t = e.target
       if (t instanceof Node && (popRef.current?.contains(t) || anchor.contains(t))) return
-      if (t instanceof Element && t.closest('[role="menu"], [aria-haspopup="menu"]')) return
+      if (t instanceof Element && t.closest('[role="menu"], [aria-haspopup="menu"], [data-frame-link-chip]')) return
       onCloseRef.current('closed')
     }
     document.addEventListener('keydown', onKey)
@@ -337,8 +339,9 @@ export function MessageActionPopover({ req, reasonRef, onClose }: {
       // the host's Copy and Open buttons always stay on screen.
       style={{ left: pos.left, top: pos.top, width: Math.min(action.width, window.innerWidth - 2 * MARGIN), maxHeight: `calc(100vh - ${2 * MARGIN}px)` }}
     >
-      {/* Host chrome: which app this is, always outside the frame. */}
-      <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border text-[12px] text-muted">
+      {/* Host chrome: which app this is, always outside the frame. With no room
+          above the box, an "Open <host>" button goes below this row, off the X. */}
+      <div data-frame-link-chip-below="" className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border text-[12px] text-muted">
         <AppWindow size={13} className="shrink-0" />
         <span className="truncate min-w-0 flex-1" data-testid="message-action-attribution">
           <span className="text-text font-medium">{displaySafe(action.appLabel)}</span>

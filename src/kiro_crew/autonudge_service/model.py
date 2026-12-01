@@ -114,6 +114,16 @@ CONSECUTIVE_FAILURE_REASON = "consecutive_failures"
 _CONSECUTIVE_FAILURE_STANDDOWN_AFTER = 5
 
 
+#: The stand-downs a completed turn on the slot ends. Both say one thing, that turns
+#: there kept failing, so a turn that completed there is the evidence the cause is
+#: gone: the same evidence that clears the two streaks restarts the loop
+#: (``timers.notify_cycle_landed``). Without it an outage that fails every model call
+#: stops every loop and nothing starts them once the calls work again. No other stop
+#: is in here: a person's pause, a finished subject, the stop file and a spent bound
+#: each say something a completed turn does not answer.
+FAILURE_STANDDOWN_REASONS = frozenset({SESSION_START_FAILURE_REASON, CONSECUTIVE_FAILURE_REASON})
+
+
 # Persisted reason for a loop stopped because its LAST delivered cycle ended on
 # a STRUCTURAL terminal error -- the backend rejected the prompt's shape as
 # malformed, deterministically, so re-firing the identical context every
@@ -170,6 +180,38 @@ class AutoNudgeStaleBaseline(RuntimeError):
 SERVICE_SHUTTING_DOWN_MESSAGE = (
     "The gateway is restarting, so this was not applied. Try again once it is back."
 )
+
+#: What a caller is told while auto-nudge is switched on but the gateway has not yet
+#: published its service: the dashboard routes answer from the socket bind, and
+#: ``AutoNudgeService.start`` publishes only after it has restored the stored loops,
+#: late in the gateway's start. Answered by the bind and session_create patrol line,
+#: ``monitor_inspect`` and the arming tools, so none of them reads that window as
+#: "switched off" or "nothing is armed". The route spells it with
+#: :data:`SERVICE_STARTING_CODE`.
+SERVICE_STARTING_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so no loop can be "
+    "read or armed yet. Loops it stored come back on their own once it is up: start "
+    "nothing now (no monitor_start), and read monitor_inspect again later to see yours."
+)
+SERVICE_STARTING_CODE = "autonudge_starting"
+#: The same window's answer to a stop (``monitor_stop``, ``autonudge_stop``): nothing
+#: is written, so the stored loop comes back as it was stored and the stop must be
+#: asked again.
+SERVICE_STARTING_STOP_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so no loop can be "
+    "stopped yet. A loop it stored comes back as it was stored once it is up: stop it "
+    "again once monitor_inspect answers."
+)
+#: The same window's answer to a person's Stop, Pause, Delete, Play or save on the dashboard:
+#: nothing is written, so the press is lost unless it is made again.
+SERVICE_STARTING_PRESS_MESSAGE = (
+    "The loop service is still starting after a gateway restart, so this was not "
+    "applied and the loop comes back as it was stored. Press it again in a moment."
+)
+
+#: The conflict an add raises when its caller's ``precondition`` refuses the slot's row
+#: under the lock. The caller's own check knows why, and says it in its own words.
+ARM_PRECONDITION_REFUSED = "the session's automation changed before this arm was written"
 
 
 class NudgeAdmissionReason(str, Enum):
@@ -291,7 +333,10 @@ _REPLACEABLE_LOOP_STOP_REASONS = (
 #: reaching a row one of these already stopped keeps the earlier reason: the record
 #: keeps why the loop ended, which the popover words its state by -- and for a
 #: finished loop the reason is also what refuses the revival, so ``manual`` stamped
-#: over it would hand Play back on a loop with nothing to resume.
+#: over it would hand Play back on a loop with nothing to resume. One exception, for
+#: the reasonless pause only: on a ``FAILURE_STANDDOWN_REASONS`` stop it records
+#: ``manual``, because a completed turn restarts those and must not restart a loop a
+#: person paused.
 _KEPT_STOP_REASONS = _TERMINAL_BOUND_REASONS | FINISHED_LOOP_REASONS
 
 
@@ -573,6 +618,18 @@ class NudgeLoop:
     # gateway's fallback. Persisted so the rule survives a restart. Only an
     # explicit boolean True counts; anything else decodes to False.
     default_patrol: bool = False
+
+
+def is_active_default_patrol(loop: Any) -> bool:
+    """Whether *loop* is the gateway's default patrol, running: the tag and ``active``.
+
+    The one answer to "does an arm displace the default patrol here" (the prompt and
+    structured add paths and the authorizer's wake-in-flight check) and "does this arm
+    take the default patrol's place" (the ``monitor_start`` reply's note). It reads the
+    tag, not the text: whether the row still carries the shipped patrol is
+    ``conductor_patrol.is_fixed_patrol_payload``. ``None`` reads False.
+    """
+    return getattr(loop, "default_patrol", False) is True and bool(getattr(loop, "active", False))
 
 
 def is_structured_monitor_loop(loop: NudgeLoop) -> bool:

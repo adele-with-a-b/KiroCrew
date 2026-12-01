@@ -732,6 +732,15 @@ def assert_rejected_without_backtracking(
 
 
 @per_test_guard
+def _no_wait_for_a_starting_turn(_floor_monkeypatch):
+    """No real wait for a turn with no prompt yet; a test that means the wait sets its length."""
+    from kiro_crew import steer_refusal
+
+    _floor_monkeypatch.setattr(steer_refusal, "START_WAIT_SECS", 0.0)
+    _floor_monkeypatch.setattr(steer_refusal, "START_WAIT_PATIENT_SECS", 0.0)
+
+
+@per_test_guard
 def _fresh_update_ownership(_floor_monkeypatch):
     """Give every test its own update-ownership registry, and fail one that leaks a step.
 

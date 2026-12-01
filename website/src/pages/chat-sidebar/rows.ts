@@ -19,7 +19,7 @@
  *  effect keyed on `filteredSlots` or a memo keyed on `laneOrder` re-runs only when that
  *  output can have changed. The result object, its `lanes` container, `staleSplit` and
  *  `views` are fresh per build: read their members, never key on them. */
-import type { ChatTag } from '../../types'
+import type { ChatFolder, ChatTag } from '../../types'
 import type { GuideStepPlan } from '../../guide/guideActions'
 import type { PaletteBoost } from '../../utils/sessionColors'
 import { isChatPageSurface } from '../../utils/channelOrigin'
@@ -32,6 +32,8 @@ import type { MemorySourceRow } from '../../lib/agentMemorySource'
 import { sameCrewView, type CodeChannelCrewView } from './codeChannelCrew'
 import type { AgentInfo, FilterDimension, RevealBlockingFilter, SessionFilterKey, SidebarSourceLink, Slot } from './types'
 import { sessionDisplayTitle } from '../../utils/sessionDisplayTitle'
+import type { NeedsYou } from '../../types'
+import { needsYouOf } from '../../lib/needsYou'
 
 /** What the chip prints. The serializer decides it; this only covers its absence,
  * which means a bundle newer than the gateway it is talking to.
@@ -70,6 +72,9 @@ export interface LocalRowIndex {
    *  Unread chip lets it through while it is open instead of dropping the row the
    *  person is working in. No other chip changes when a chat is opened. */
   openKey: string | null
+  /** Each Crew Mode root's crew members waiting on a tool approval
+   *  (`crewWaitingApprovals`), the one fact `needsYouOf` reads from other rows. */
+  crewApprovals: Readonly<Record<string, number>>
 }
 
 export interface SidebarRowFilters {
@@ -197,6 +202,9 @@ export interface RowPlacement {
   /** A Slack code channel's conductor in the folder view, with its workers folded
    *  under it (`codeChannelCrew.ts`). Absent on every other row. */
   crew?: CodeChannelCrewView
+  /** The folder this copy names in front of its agent: set only in the "Needs you"
+   *  filter's list, where no folder is drawn around the row (./needsGroup). */
+  folderCrumb?: ChatFolder
 }
 
 /** The shell values every row shows the same way. The shell builds it once per change
@@ -294,6 +302,8 @@ export interface SessionRowView {
   folderConductor: boolean
   /** See `RowPlacement.crew`. */
   crew: CodeChannelCrewView | null
+  /** See `RowPlacement.folderCrumb`. */
+  folderCrumb: ChatFolder | null
   // Active, the open-row reclick, the crew-parent mark and unread are not view
   // fields: the row reads them from the row-status store (./rowStatus), so a chat
   // switch repaints only the rows whose answer flips.
@@ -440,6 +450,9 @@ export interface SidebarRows {
   isPinned: (slot: Slot) => boolean
   /** A peer row's own `running`, else the widened local running set. */
   isRunning: (slot: Slot) => boolean
+  /** What this row waits on the person for (`needsYouOf`), or null. A peer row is
+   *  read from its own fields only. */
+  needsOf: (slot: Slot) => NeedsYou | null
   /** The dormant-session split of one container's rows. Inert while the list is
    *  narrowed (a filter must reach every match) and under any sort but newest-first,
    *  which is the only order whose stale rows form a truthful contiguous tail. */
@@ -464,6 +477,7 @@ interface BuildMemos {
   folderOf: Memo<SidebarRows['folderOf']>
   isPinned: Memo<SidebarRows['isPinned']>
   isRunning: Memo<SidebarRows['isRunning']>
+  needsOf: Memo<SidebarRows['needsOf']>
   laneOrder: Memo<SidebarRows['laneOrder']>
   statusMatches: Memo<Record<SessionFilterKey, (slot: Slot) => boolean>>
   isRowStatusHidden: Memo<SidebarRows['isRowStatusHidden']>
@@ -513,6 +527,34 @@ function makeIsRunning(running: ReadonlySet<string>): SidebarRows['isRunning'] {
   return slot => {
     const key = localKeyOf(slot)
     return key === null ? slot.running === true : running.has(key)
+  }
+}
+
+function makeNeedsOf(crewApprovals: Readonly<Record<string, number>>): SidebarRows['needsOf'] {
+  return slot => {
+    const key = localKeyOf(slot)
+    return needsYouOf(slot, key === null ? 0 : crewApprovals[key] ?? 0)
+  }
+}
+
+/**
+ * THE reading every roll-up takes of a row it stands in for: whether that row waits
+ * on the person. A shut "sleeping sessions" expander, a shut Conductor-lane branch
+ * and a folded code-channel crew each hide rows, and each must say so when one of
+ * them waits, by the mark it already has. True when the rule every Needs-you
+ * surface reads says so (`needsYouOf`, the chip's count), or the row holds an
+ * approval or question card, or one of its sub-agents is held at the spawn gate
+ * (`subagentApprovals`, by LOCAL key). A peer row answers from its own fields.
+ */
+export function makeWaitsOnPerson(
+  crewApprovals: Readonly<Record<string, number>>,
+  subagentApprovals: Readonly<Record<string, number>>,
+): (slot: Slot) => boolean {
+  const needsOf = makeNeedsOf(crewApprovals)
+  return slot => {
+    const key = localKeyOf(slot)
+    return needsOf(slot) !== null || !!slot.pending_approval || !!slot.needs_input
+      || (key !== null && (subagentApprovals[key] ?? 0) > 0)
   }
 }
 
@@ -569,8 +611,10 @@ function makeStatusMatches(
   recent: ReadonlySet<string>,
   recentWindowMs: number,
   clock: () => number,
+  needsOf: SidebarRows['needsOf'],
 ): StatusMatches {
   return {
+    needs_you: slot => needsOf(slot) !== null,
     unread: slot => { const key = localKeyOf(slot); return key !== null && unread.has(key) },
     running: isRunning,
     pinned: slot => localKeyOf(slot) !== null && !!slot.pinned,
@@ -639,7 +683,9 @@ function makeDimensions(
   const isOpen = makeIsOpen(openKey)
   const passesChip = makePassesChip(matches, isOpen)
   // Paused Pinned withdraws only the row pin's status-chip exemption; tags and folder pins keep theirs.
-  const statusBypass = (slot: Slot): boolean => (!pinsFollowStatus && matches.pinned(slot)) || inPinnedFolder(slot)
+  // "Needs you" withdraws every pin's: its count is the rows it shows.
+  const needsNarrows = activeStatus.includes('needs_you')
+  const statusBypass = (slot: Slot): boolean => !needsNarrows && ((!pinsFollowStatus && matches.pinned(slot)) || inPinnedFolder(slot))
   return [
     {
       // Tags. Unlike the folder filter this does NOT go inert while searching: it
@@ -688,11 +734,14 @@ function makeDimensions(
     {
       // Status chips. Active chips OR together: a row passes when any active chip
       // matches it. A pinned row passes unless the Pinned chip is paused (see `statusBypass`),
-      // and the Unread chip passes the open chat (`LocalRowIndex.openKey`).
+      // or while "Needs you" narrows: that chip is the short list of chats that wait on
+      // the person, and its count is the rows it shows, so a pinned chat that waits on
+      // nobody does not ride into it. The Unread chip passes the open chat
+      // (`LocalRowIndex.openKey`).
       // `hides` also asks the chips' predicate, so a row only the search dropped never clears them.
       filtersRow: slot => activeStatus.length === 0 || statusBypass(slot) || activeStatus.some(key => passesChip(key, slot)),
       narrows: () => activeStatus.length > 0,
-      exemptsPinned: !pinsFollowStatus,
+      exemptsPinned: !pinsFollowStatus && !needsNarrows,
       isSearch: false,
       hides: (slot, excluded) => activeStatus.length > 0 && !statusBypass(slot) && excluded(slot)
         && !activeStatus.some(key => passesChip(key, slot)),
@@ -929,7 +978,7 @@ function makeViews(model: ViewModel): SidebarRows['views'] {
 export function buildSidebarRows(inputs: SidebarRowInputs, previous?: SidebarRows | null): SidebarRows {
   const prev = previous ? memosOf.get(previous) : undefined
   const { rows, local, filters, clears, crewGroups, sortKey, clock, frozen } = inputs
-  const { folderOf: slotFolders, pinned, pinnedRank, unread, running, recent, searchRanks, manualRank, drawnIndex, openKey } = local
+  const { folderOf: slotFolders, pinned, pinnedRank, unread, running, recent, searchRanks, manualRank, drawnIndex, openKey, crewApprovals } = local
   const { tags, search, status, folders: folderFilter } = filters
   // Read here, outside every compute: the drag freeze is the one place a build reads
   // the previous one's output.
@@ -938,15 +987,17 @@ export function buildSidebarRows(inputs: SidebarRowInputs, previous?: SidebarRow
   const folderOfMemo = reuse(prev?.folderOf, [slotFolders], () => makeFolderOf(slotFolders))
   const isPinnedMemo = reuse(prev?.isPinned, [pinned], () => makeIsPinned(pinned))
   const isRunningMemo = reuse(prev?.isRunning, [running], () => makeIsRunning(running))
+  const needsOfMemo = reuse(prev?.needsOf, [crewApprovals], () => makeNeedsOf(crewApprovals))
   const folderOf = folderOfMemo.value
   const isPinned = isPinnedMemo.value
   const isRunning = isRunningMemo.value
+  const needsOf = needsOfMemo.value
 
   // The running set re-sorts only `active-then-date`, the one sort that reads it.
   const laneOrder = reuse(prev?.laneOrder, [searchRanks, sortKey, pinned, pinnedRank, manualRank, sortKey === 'active-then-date' ? running : null], () =>
     makeLaneOrder(searchRanks, sortKey, pinned, pinnedRank, isPinned, manualRank, isRunning))
-  const statusMatches = reuse(prev?.statusMatches, [unread, running, recent, status.recentWindowMs, clock], () =>
-    makeStatusMatches(unread, isRunning, recent, status.recentWindowMs, clock))
+  const statusMatches = reuse(prev?.statusMatches, [unread, running, recent, status.recentWindowMs, clock, needsOf], () =>
+    makeStatusMatches(unread, isRunning, recent, status.recentWindowMs, clock, needsOf))
   const pinsFollowStatus = pinnedFollowsStatus(status)
   const isRowStatusHidden = reuse(prev?.isRowStatusHidden, [status.hidden, statusMatches.value], () =>
     makeIsRowStatusHidden(status.hidden, statusMatches.value))
@@ -1023,11 +1074,12 @@ export function buildSidebarRows(inputs: SidebarRowInputs, previous?: SidebarRow
     folderOf,
     isPinned,
     isRunning,
+    needsOf,
     staleSplit: makeStaleSplit(listNarrowed, sortKey, clock),
     views: makeViews({ pinned, pinnedRank, isRunning, searchRanks, drawnIndex }),
   }
   memosOf.set(result, {
-    folderOf: folderOfMemo, isPinned: isPinnedMemo, isRunning: isRunningMemo,
+    folderOf: folderOfMemo, isPinned: isPinnedMemo, isRunning: isRunningMemo, needsOf: needsOfMemo,
     laneOrder, statusMatches, isRowStatusHidden, dimensions, statusCounts, creatorCounts, filteredSlots, revealBlockingFilters,
     isRowFolderHidden, crewRows, main, crew, crewRowCount, flat, ungrouped, board, boardPeerCount, folderTree,
   })
@@ -1059,6 +1111,7 @@ function rowView(slot: Slot, placement: RowPlacement, scene: RowScene, model: Vi
     conductor: placement.conductor ?? null,
     folderConductor: placement.folderConductor ?? false,
     crew: placement.crew ?? null,
+    folderCrumb: placement.folderCrumb ?? null,
     // A crew window covers the chat pane, so no composer is visible to stage a
     // reference into — withhold "Reference in chat" on every row, same reason as
     // the no-active-slot case.
@@ -1088,6 +1141,22 @@ function rowView(slot: Slot, placement: RowPlacement, scene: RowScene, model: Vi
   }
 }
 
+const NO_LOCAL_SCENE: RowScene['local'] = {
+  recentRank: new Map(), subagentCounts: {}, subagentApprovalCounts: {}, poppedOut: new Set(), digits: null,
+  renaming: { key: null, scope: null, value: '' }, revealFlash: null, nativeDragKey: null,
+}
+const NO_LOCAL_MODEL: ViewModel = {
+  pinned: new Set(), pinnedRank: new Map(), isRunning: makeIsRunning(new Set()),
+  searchRanks: null, drawnIndex: new Map(),
+}
+
+/** A peer row's view on a surface that holds no sidebar state of its own (a crew's
+ *  tab off a local address, `RemoteCrewChatList`): nothing pinned, renamed, dragged
+ *  or filtered. Through `rowView`, so the origin rules are the sidebar's. */
+export function peerRowView(slot: Slot, placement: RowPlacement, crewWindow: RowScene['crewWindow'], shell: RowShell): SessionRowView {
+  return rowView(slot, placement, { crewWindow, shell, local: NO_LOCAL_SCENE, drag: null }, NO_LOCAL_MODEL)
+}
+
 /** The page a LOCAL row's session lives on when the chat page does not render its
  *  surface, else null; a peer row opens as a window instead. A row's click goes
  *  there rather than switching the pane (`SessionRowView.opensElsewhere`). */
@@ -1102,7 +1171,7 @@ export function opensElsewhereOf(slot: Slot): string | null {
 const VIEW_FIELDS: Record<keyof SessionRowView, true> = {
   slot: true, identity: true, localKey: true, peerId: true, peerName: true, scope: true, navScope: true,
   holdContainer: true, dividerNext: true, orderStamp: true, rowAnimEnabled: true, rowMotionHeld: true, conductor: true,
-  folderConductor: true, crew: true,
+  folderConductor: true, crew: true, folderCrumb: true,
   crewWindowCovers: true, isOut: true, isPinned: true, isRunning: true, recent: true,
   subagentCount: true, subagentApprovalCount: true, digitBadge: true, isRenaming: true, renamingHere: true,
   renameValue: true, revealFlash: true, pinnedOrderIndex: true, drawnOrderIndex: true, pinnedReorderEnabled: true,

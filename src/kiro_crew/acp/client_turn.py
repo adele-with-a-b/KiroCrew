@@ -20,11 +20,11 @@ Instance fields written: ``_active_run_id``, ``_active_tool_calls``,
 ``_tool_call_tool_name``, ``_tool_call_unclassified``, ``_tool_dispatched``, ``_turn_done``,
 ``last_prompt_stats``.
 
-Instance fields read: ``_agent_accepts_image``, ``_batch_window``, ``_buffer``,
-``_copilot_ambiguous_mcp_calls``, ``_copilot_unmatched_titles``, ``_engine_fallback``,
-``_last_activity``, ``_liveness_oracle``, ``_permission_gate_events``, ``_pid``,
-``_process``, ``_registered_session``, ``_sel_settled_tool_calls``, ``_sent_images``, ``_session_id``,
-``_session_key``, ``_steer_turn``, ``_turn_clock``, ``_turn_lock``.
+Instance fields read: ``_agent_accepts_image``, ``_batch_window``,
+``_buffer``, ``_copilot_ambiguous_mcp_calls``, ``_copilot_unmatched_titles``,
+``_engine_fallback``, ``_last_activity``, ``_liveness_oracle``, ``_permission_gate_events``,
+``_pid``, ``_process``, ``_registered_session``, ``_sel_settled_tool_calls``, ``_sent_images``,
+``_session_id``, ``_session_key``, ``_steer_turn``, ``_turn_clock``, ``_turn_lock``.
 """
 
 from __future__ import annotations
@@ -35,14 +35,18 @@ import time
 from contextlib import aclosing
 from typing import TYPE_CHECKING, AsyncGenerator, AsyncIterator, Callable
 
+from kiro_crew import steer_refusal
 from kiro_crew.acp import (
     batch_guard,
+    client_keeper,
     disposed_session,
     harness_notices,
     launch_tuning,
+    model_wait,
     pi_steer_turn,
     plan_checklist,
     raw_sdk_tasks,
+    reply_end,
 )
 from kiro_crew.acp._dispatch import (
     DRAIN_YIELD_AFTER_S,
@@ -50,6 +54,7 @@ from kiro_crew.acp._dispatch import (
     _loggable_request_id,
     error_is_refusal_terminal,
     parse_message_id,
+    parse_prompt_token_usage,
 )
 from kiro_crew.acp.client_timeouts import (
     _COMPACTION_FAILED_TURN_BUDGET,
@@ -410,6 +415,15 @@ async def _prompt_loop(
         self._codex_compaction_pending = False
         deadline = time.monotonic() + timeout
         consecutive_empty = 0
+        # The first turn read on a session adopted from its chat keeper: the replay
+        # started it, so this gateway may have seen neither its text nor its tool
+        # call, and a silence no cutoff below applies to is said once.
+        adopted_turn = (
+            req_id == _AGENT_STARTED_REQUEST_ID
+            and self._agent_turn_serial == 1
+            and client_keeper.adopted(self)
+        )
+        silence_said = False
         last_data_ts = time.monotonic()
         # Consumer park accounting (mirrors AcpSessionHandle._dispatch_events):
         # the interval between this generator's yield and its resume is
@@ -478,8 +492,10 @@ async def _prompt_loop(
                 await asyncio.sleep(0)
                 _last_yield = time.monotonic()
 
+            model_wait.silence_starts(self, time.monotonic())
             msg = await self._read_message(timeout=min(remaining, _READ_TIMEOUT))
             if msg is None:
+                model_wait.note_read(self, time.monotonic())
                 consecutive_empty += 1
                 if consecutive_empty >= _MAX_CONSECUTIVE_EMPTY and not self._is_process_alive():
                     rc = self._process.returncode if self._process else "?"
@@ -605,6 +621,27 @@ async def _prompt_loop(
                                 evidence,
                             )
                             return
+                if (
+                    adopted_turn
+                    and not silence_said
+                    and not self._stale_eligible
+                    and not self._tool_dispatched
+                    and self._compaction_failed_at is None
+                    and time.monotonic() - last_seen > _STALE_TURN_TIMEOUT
+                ):
+                    # Log only. The liveness oracle is not consulted: a sample would
+                    # move the baseline the stale cutoff reads if text streams later.
+                    silence_said = True
+                    logger.warning(
+                        "Adopted turn for req %d on session %s made no step for %.0fs and "
+                        "no cutoff applies: %d text chunk(s) since the adopt, no tool call "
+                        "known open, liveness not consulted, agent process %s",
+                        req_id,
+                        self._session_key,
+                        time.monotonic() - last_seen,
+                        self.last_prompt_stats.text_chunks,
+                        "alive" if self._is_process_alive() else "gone",
+                    )
                 # Tool-stall watchdog: a tool was dispatched but NOTHING has
                 # come back (no result, no progress, no permission) for the
                 # stall window.  This is the silent-hang case where
@@ -655,6 +692,7 @@ async def _prompt_loop(
                 continue
 
             consecutive_empty = 0
+            model_wait.note_frame(self)
             last_data_ts = time.monotonic()
             parked_at_data = parked_total
             # NB: do NOT clear _tool_dispatched here.  The last_data_ts reset
@@ -728,6 +766,7 @@ async def _prompt_loop(
             finally:
                 parked_total += max(0.0, time.monotonic() - _parked_since)
     finally:
+        model_wait.note_frame(self)
         self._turn_lock.release()
         # Nothing reads a steer's answer once this loop is gone, so the turn
         # stops taking steers on every exit.
@@ -1085,6 +1124,7 @@ async def _dispatch_events(
     # not just forgotten: the engine holds its tool call open until then.
     await self.cancel_pending_elicitations()
     self._stale_eligible = False
+    reply_end.reset(self)
     self._tool_dispatched = False
     if self._active_tool_calls.evicted_count:
         # The previous turn's overflow, counted and said once (the same
@@ -1102,16 +1142,29 @@ async def _dispatch_events(
         batch_window.reset()
     got_complete = False
     saw_agent_switch = False
-    # A prompt turn takes ``_session/steering`` steers; a command turn and a
-    # turn the agent started do not. Steers accepted into or held for an
-    # earlier turn were settled or dropped there.
+    # A prompt turn takes ``_session/steering`` steers; a command turn does not,
+    # and a turn the agent started takes them, folded in as a prompt, only on an
+    # adapter shown to fold one (``_steer_via_folded_prompt``). Steers accepted
+    # into or held for an earlier turn were settled or dropped there.
     self._steers_accepted = []
     self._steers_held = []
     self._held_steers_unanswered = set()
     self._held_steers_unsent = set()
+    self._steers_taken = set()
+    agent_started = req_id == _AGENT_STARTED_REQUEST_ID
+    if agent_started:
+        self._agent_turn_serial += 1
+    folds = agent_started and self._folds_prompt_into_agent_turn()
     self._steering_turn_req = (
-        None if extract_agent_from_result or req_id == _AGENT_STARTED_REQUEST_ID else req_id
+        None if extract_agent_from_result or (agent_started and not folds) else req_id
     )
+    # What a steer this turn refuses tells its sender (``kiro_crew.steer_refusal``).
+    if agent_started and not folds:
+        self._steering_closed_by = steer_refusal.AGENT_TURN
+    elif extract_agent_from_result:
+        self._steering_closed_by = steer_refusal.COMMAND_TURN
+    else:
+        self._steering_closed_by = ""
 
     # pi's report of a failed model call (``pi_steer_turn.model_error``); pi-acp
     # still ends that turn ``end_turn``, which then fails with it.
@@ -1199,6 +1252,7 @@ async def _dispatch_events(
                 stop_reason=reason,
                 refusal=_refusal,
                 usage=self.last_prompt_stats.to_turn_usage(),
+                answer_reported_usage=parse_prompt_token_usage(result) is not None,
             )
             return
         if action == "error":
@@ -1286,6 +1340,9 @@ async def _dispatch_events(
             if _child_consumed:
                 continue
             self._track_usage_update(msg)
+            _reply_end = reply_end.on_frame(self, msg, self.backend)
+            if _reply_end is not None:
+                yield _reply_end
             self._note_background_launch(msg)
             if (_pi_failure := pi_steer_turn.model_error(self, msg)) is not None:
                 _pi_model_error = _pi_failure
@@ -1336,13 +1393,15 @@ async def _dispatch_events(
                     self.last_prompt_stats.text_chunks += 1
                     self._stale_eligible = not self._active_tool_calls.possibly_open
                     self._prompt_or_tool_seen = True
-                yield AcpEvent(
+                _chunk_event = AcpEvent(
                     kind=kind,
                     text=chunk,
                     control_notice=_notice_chunk,
                     message_id=parse_message_id((msg.params or {}).get("update")),
                     harness_notice=_notice,
                 )
+                reply_end.note_event(self, _chunk_event)
+                yield _chunk_event
                 if not is_thinking and _is_tool_interrupted_marker(chunk):
                     # kiro-cli's built-in security filter cancelled the turn's tools.
                     # It will not send a ``complete`` response — synthesize one so the
@@ -1387,6 +1446,7 @@ async def _dispatch_events(
                 # is Pre-only). No-op unless audit_source is set.
                 await self._skill_reads.note(tool_event)
                 await self._maybe_fire_pre_tool_hooks(tool_event)
+                reply_end.note_event(self, tool_event)
                 yield tool_event
             # Real-time tool result from `tool_call_update` session updates.
             # kiro-cli emits these the moment a tool completes — fires before

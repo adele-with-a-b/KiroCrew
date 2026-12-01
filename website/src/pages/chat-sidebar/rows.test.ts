@@ -12,7 +12,7 @@ import vm from 'node:vm'
 import { describe, it, expect, vi } from 'vitest'
 import { i18nT } from '../../i18n/t'
 import {
-  buildSidebarRows, chipLabel, guideStepOnRowControl, sameRowView,
+  buildSidebarRows, chipLabel, guideStepOnRowControl, makeWaitsOnPerson, sameRowView,
   type ConductorRowView, type RowPlacement, type RowScene, type RowShell, type SidebarRowInputs, type SidebarRows,
 } from './rows'
 import type { SessionFilterKey, Slot } from './types'
@@ -53,7 +53,7 @@ function inputs(rows: Slot[], over: InputOverrides = {}): SidebarRowInputs {
     rows,
     local: {
       folderOf: {}, pinned: new Set(), pinnedRank: new Map(), unread: new Set(), running: new Set(), recent: new Set(),
-      searchRanks: null, manualRank: new Map(), drawnIndex: new Map(), openKey: null,
+      searchRanks: null, manualRank: new Map(), drawnIndex: new Map(), openKey: null, crewApprovals: {},
       ...over.local,
     },
     filters: {
@@ -107,7 +107,7 @@ const keys = (rows: Slot[]) => rows.map(s => s.peer_id ? `${s.peer_id}:${s.key}`
 const FULL_LOCAL: SidebarRowInputs['local'] = {
   folderOf: { k: 'F1' }, pinned: new Set(['k']), pinnedRank: new Map([['k', 0]]), unread: new Set(['k']),
   running: new Set(['k']), recent: new Set(['k']), searchRanks: null,
-  manualRank: new Map([['k', 0]]), drawnIndex: new Map([['k', 0]]), openKey: 'k',
+  manualRank: new Map([['k', 0]]), drawnIndex: new Map([['k', 0]]), openKey: 'k', crewApprovals: { k: 1 },
 }
 const FULL_SCENE_LOCAL: RowScene['local'] = {
   recentRank: new Map([['k', 1]]), subagentCounts: { k: 2 }, subagentApprovalCounts: { k: 1 }, poppedOut: new Set(['k']),
@@ -153,6 +153,31 @@ describe('a peer row never carries local state', () => {
     expect(rowStatusOf(status({ activeSlot: 'k', unread: new Set(['k']) }), theLocal)).toEqual({
       isActive: true, isSidebarActiveSlot: true, reclickPanel: true, isCrewParent: false, isUnread: true, nextIsActive: false,
     })
+  })
+
+  it('waitsOnPerson, the roll-ups\' one reading: the rule, a card, a held sub-agent, and nothing local for a peer', () => {
+    const asks = { needs_you: { count: 1, oldest_ts: 1, first_words: 'Q2a Which branch?', row_id: 'm-1', kinds: ['labelled' as const] } }
+    const waits = makeWaitsOnPerson({ root: 1 }, { held: 1, k: 1 })
+    // What the "Needs you" chip counts, on a local and on a peer row alike.
+    expect(waits(local('a', asks))).toBe(true)
+    expect(waits(peer('a', asks))).toBe(true)
+    // A Crew Mode root whose member waits on an approval.
+    expect(waits(local('root', { crew_mode_root: true }))).toBe(true)
+    // A card the row holds though the summary is null (a Crew Mode worker's approval).
+    expect(waits(local('b', { pending_approval: true, needs_you: null }))).toBe(true)
+    expect(waits(local('c', { needs_input: true, needs_you: null }))).toBe(true)
+    // A sub-agent held at the spawn gate, by LOCAL key only.
+    expect(waits(local('held', { needs_you: null }))).toBe(true)
+    expect(waits(peer('k', { needs_you: null }))).toBe(false)
+    expect(waits(local('settled', { needs_you: null, has_options: true, options: ['Yes'] }))).toBe(false)
+  })
+
+  it('never waits on the person through a local crew approval its key collides with', () => {
+    const root = { crew_mode_root: true } as Partial<Slot>
+    const rows = buildSidebarRows(inputs([local('k', root), peer('k', root)], { local: FULL_LOCAL }))
+    expect(rows.needsOf(local('k', root))?.kinds).toEqual(['approval'])
+    expect(rows.needsOf(peer('k', root))).toBeNull()
+    expect(rows.statusCounts.needs_you).toBe(1)
   })
 
   it('names its crew by display name, falling back to the crew id', () => {
@@ -813,9 +838,9 @@ describe('the lanes and the folder tree', () => {
 
   it('counts each status chip over every row, peers included where the chip reads their own fields', () => {
     const rows = buildSidebarRows(inputs([
-      local('u', { pinned: true }), local('r'), peer('u', { running: true, pinned: true }), peer('old', { last_turn_ts: iso(2 * DAY) }),
+      local('u', { pinned: true }), local('r'), peer('u', { running: true, pinned: true }), peer('old', { last_turn_ts: iso(2 * DAY), pending_approval: true }),
     ], { local: { unread: new Set(['u']), running: new Set(['r']), recent: new Set(['u', 'r']) } }))
-    expect(rows.statusCounts).toEqual({ unread: 1, running: 2, pinned: 1, recent: 3, crew: 0 })
+    expect(rows.statusCounts).toEqual({ needs_you: 1, unread: 1, running: 2, pinned: 1, recent: 3, crew: 0 })
   })
 
   it('narrows to Crew Mode roots alone when the Crew Mode chip is on', () => {

@@ -90,7 +90,7 @@ TURN_TOKENS_METRIC = "kirocrew.turn.tokens"
 #: quantity: summing or percentile-ing credits together with dollars produces a
 #: number with no unit, and a reader that must divide a histogram by attribute
 #: before it means anything is a histogram in name only. Exactly one of the two
-#: is non-zero for a given backend (``acp/types.py``: "Consumers read whichever
+#: is non-zero for a given backend (``acp/types_usage.py``: "Consumers read whichever
 #: is non-zero"), so a host emits one of them, not both.
 #:
 #: NEITHER is a duration, which is why they are registered in
@@ -325,7 +325,7 @@ def emit_turn_usage(
 
     **Every value is gated on being positive**, and that gate is the point rather
     than a micro-optimisation. Each backend fills only the dimensions it bills in
-    and leaves the rest at 0 (``acp/types.py``: "Consumers read whichever is
+    and leaves the rest at 0 (``acp/types_usage.py``: "Consumers read whichever is
     non-zero"): the kiro/acp backend fills ``credits``, the claude_code and
     bedrock backends fill ``cost_usd`` and the token counts. Emitting the zeros
     would publish a full series of them for every turn, and a recorded 0 does not

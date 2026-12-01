@@ -11,7 +11,7 @@ import type { CrewWorkFacts } from '../../types'
 import { i18nT } from '../../i18n/t'
 import { crewNeedsYou, crewWorkCounts, longestStalledWork, stalledWorkKeys, useCrewWorkClock } from '../../lib/crewWork'
 import { crewRootOf } from '../../lib/crewMode'
-import { crewRowCounts, summarizeCrewWorkers, type CrewRowCount } from '../../lib/crewWorkers'
+import { crewRowCounts, summarizeCrewWorkers, type CrewRemoteCount, type CrewRowCount } from '../../lib/crewWorkers'
 import { useCrewWorkerSummary } from '../../pages/chat/command-center/CrewWorkerList'
 import { crewRowTooltip } from './CrewRowCounts'
 
@@ -25,6 +25,8 @@ export interface CrewRootAttention {
   done: number
   rowCounts: CrewRowCount[]
   running: number
+  /** The running workers on another crew, per crew (`summarizeCrewWorkers`). */
+  remoteRunning: CrewRemoteCount[]
   /** Idle workers, and workers held on the conductor, less those counted as stalled. */
   waiting: number
   needsYou: number
@@ -40,7 +42,7 @@ export interface CrewRootAttention {
  *  *rootOwes* counts an approval or question the root itself holds. */
 export function useCrewRootAttention(root: string, work: CrewWorkFacts | null | undefined, rootOwes = 0): CrewRootAttention {
   const { lastWorkers, failed, paused, closedOmitted } = useCrewWorkerSummary(root)
-  const { groups, done, total } = summarizeCrewWorkers(lastWorkers ?? [])
+  const { groups, done, total, remoteRunning } = summarizeCrewWorkers(lastWorkers ?? [])
   const rowCounts = crewRowCounts(groups)
   const running = rowCounts.find(c => c.bucket === 'working')?.count ?? 0
   const waiting = rowCounts.find(c => c.bucket === 'waiting')?.count ?? 0
@@ -81,11 +83,12 @@ export function useCrewRootAttention(root: string, work: CrewWorkFacts | null | 
     done,
     rowCounts,
     running,
+    remoteRunning,
     waiting: Math.max(0, waiting - stalledWaiting),
     needsYou,
     stalled: stall.stalled,
     stalledName: member?.title || member?.agent || longestSlot || i18nT('commandCenter.worker_untitled'),
     stalledForMs: longest ? Date.now() - longest.since : 0,
-    title: crewRowTooltip(total + closedOmitted, rowCounts, stall.stalled, needsYou),
+    title: crewRowTooltip(total + closedOmitted, rowCounts, stall.stalled, needsYou, remoteRunning),
   }
 }

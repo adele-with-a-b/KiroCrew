@@ -10,8 +10,12 @@ import asyncio
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from kiro_crew.dashboard.agent_folders import announce_moved as announce_moved_agent_folders
+from kiro_crew.dashboard.chat_delivery_owner_steer import clear_mark as clear_owner_mark
+from kiro_crew.dashboard.chat_delivery_owner_steer import (
+    deliver_again as deliver_owner_steers_again,
+)
 from kiro_crew.dashboard.chat_utils import SYNTHESIS_HELD, SYNTHESIS_UNKNOWN
-from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY, RESTORED_SEND_CHOSEN_KEY
+from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY, restored_card_waits
 from kiro_crew.dashboard.state import SUBAGENT_FINAL_COMPLETION_NOTE, SUBAGENT_SYNTHESIS_PROMPT
 from kiro_crew.messaging.driver import strip_steering_markers
 
@@ -50,6 +54,7 @@ if TYPE_CHECKING:
         _restore_consumed_merge_contexts,
         _stamp_and_reconcile_consumed_merge_contexts,
     )
+    from kiro_crew.dashboard.chat_turn.turn_ledgers import _settle_unread_run
     from kiro_crew.dashboard.chat_turn.turn_locals import _ChatTurn
     from kiro_crew.dashboard.chat_turn.turn_marker import _gateway_shutdown_requested
     from kiro_crew.dashboard.chat_turn.turn_reply_seams import _turn_full_reply_text
@@ -266,14 +271,15 @@ def _arm_synthesis_recheck(state: DashboardState, slot: _ChatSlot) -> None:
 
 
 def _chosen_restored_head(slot: _ChatSlot) -> Any:
-    """The queue head's id when it is a restored card a "Run now" chose, else ``None``."""
-    head = slot._queue[0] if slot._queue else None
-    if (
-        isinstance(head, dict)
-        and head.get(RESTORED_QUEUE_KEY)
-        and head.get(RESTORED_SEND_CHOSEN_KEY)
-    ):
-        return head.get("id")
+    """The id of the first entry the drain would send, when it is a restored card a
+    person chose, else ``None``. Restored cards nobody chose are passed over, as the
+    drain passes them: "Send all held…" marks cards that may stand behind one."""
+    for item in slot._queue or ():
+        if not isinstance(item, dict):
+            return None
+        if restored_card_waits(item):
+            continue
+        return item.get("id") if item.get(RESTORED_QUEUE_KEY) else None
     return None
 
 
@@ -532,7 +538,27 @@ async def _send_chat_done(
     if payload is None:
         payload = await chat_done_payload(state, slot, continuing=continuing, ends_turn=ends_turn)
     _report_run_seconds(slot, payload)
+    _push_idle_wake(slot, payload)
     state.broadcast_ws("chat_done", payload)
+
+
+def _push_idle_wake(slot: _ChatSlot, payload: dict[str, Any]) -> None:
+    """At a run's end, arm the bound worker's conductor tick one idle threshold later.
+
+    ``conductor_wake.wake_for_idle_worker``, off the event loop: it reads the worker's
+    binding and item. A frame that continues the run, or pauses on a question to the
+    person, arms nothing. Best-effort: the conductor's patrol tick reads the same rule.
+    """
+    if "turn" not in payload or payload.get("continuing") or payload.get("needs_input"):
+        return
+    from kiro_crew import conductor_wake
+
+    try:
+        asyncio.get_running_loop().run_in_executor(
+            None, conductor_wake.wake_for_idle_worker, str(slot.key)
+        )
+    except Exception:  # noqa: BLE001 - the turn end must finish
+        logger.debug("idle-worker wake not scheduled (slot %s)", slot.key)
 
 
 def _report_run_seconds(slot: _ChatSlot, payload: dict[str, Any]) -> None:
@@ -577,6 +603,10 @@ async def _hand_off_queue(
     # Close steer admission for this turn before the hand-off's first await, held
     # steers or not: a peer steer sent while the hand-off awaits takes the queue.
     slot._deferred_steer_ended_gen = slot._turn_generation
+    # The owner's steers this turn read without their rights, when a call in it was
+    # refused for those rights: each runs again, once, as the owner's own turn. First,
+    # so they stay ahead of the steers the turn never read, as he typed them.
+    deliver_owner_steers_again(state, slot)
     # Steers still held for a tool boundary this turn never reached join the queue
     # first, so the drain below starts the next turn on them in this same call.
     if slot._deferred_steers:
@@ -701,12 +731,21 @@ class _TurnExit:
         "outcome",
         "reached_provider",
         "responsive_owner",
+        "run_turn",
         "runner",
         "stop_reason",
         "turn_id",
+        "unread_run",
     )
 
     def __init__(self) -> None:
+        # The agent run's entries (``_dequeue_agent_run``) the model has not started
+        # to answer and no put-back has taken, marked by the exit guard before
+        # admission: its tail settles them (``_settle_unread_run``), and a hard Stop
+        # ends them with the queue. ``run_turn`` is the turn that runs them, None
+        # while admission has not let it start.
+        self.unread_run: list[dict] | None = None
+        self.run_turn: Any = None
         # The turn's crew-log actor and its recovery id, so the hand-off can tell
         # this turn's own recovery from a new turn (``_start_next_queued_turn``).
         self.actor = ""
@@ -830,6 +869,10 @@ async def _end_turn_tail(
     # authority left lying on the slot. Clearing at a nested exit that was not
     # the turn's end costs only a refusal, the direction that cannot be wrong.
     slot._turn_owner_sent = False
+    # So does the turn's announced owner mark: no later turn's steer may carry it.
+    clear_owner_mark(slot)
+    # The patrol mark is authority too, so it ends on every exit as well.
+    slot._turn_patrol_wake = False
     # A healthy `wait` clears its own state with a final keepalive ping, but
     # that ping is best-effort and cannot run at all if the MCP subprocess died
     # mid-sleep (hard stop, crash, gateway abort). Clearing at turn end is the
@@ -855,6 +898,7 @@ async def _end_turn_tail(
     if turn_exit.actor != AGENT_STARTED_ACTOR:
         _notify_autonudge_turn_end(slot, **(outcome.nudge_facts if outcome is not None else {}))
     if turn_exit.depth == 0:
+        wrote_text = slot._turn_wrote_text is True
         slot._turn_wrote_text = False
         # A crewmate's worker reports back to the crewmate's thread on its own.
         _note_mate_wakes(
@@ -862,6 +906,7 @@ async def _end_turn_tail(
             slot,
             outcome.nudge_facts["reply_text"] if outcome else None,
             quiet_end=outcome.quiet_end if outcome else False,
+            wrote_text=wrote_text,
         )
         # A crewmate session owed a reload onto an updated spec while it was busy.
         from kiro_crew.dashboard.crewmate_worker_reload import note_turn_end
@@ -889,6 +934,11 @@ async def _end_turn_tail(
     if slot._responsive is not None and slot._responsive.owner is turn_exit.responsive_owner:
         slot._responsive.owner = None
         slot._responsive.cancel_grace()
+    # Guarded: a raise here would skip the hand-off and strand the whole queue.
+    try:
+        _settle_unread_run(state, slot, turn_exit)
+    except Exception:
+        logger.warning("unread agent run settle failed for slot %s", slot.key, exc_info=True)
     await _hand_off_queue(
         state,
         slot,

@@ -19,8 +19,10 @@ from kiro_crew.apps.permissions import (
 from kiro_crew.autonudge import (
     NudgeAdmissionReason,
     NudgeAdmissionRefused,
+    _stopped_row_is_replaceable,
     binding_key_for,
 )
+from kiro_crew.autonudge import enabled as autonudge_enabled
 from kiro_crew.autonudge import get_instance as _autonudge_get
 from kiro_crew.autonudge import (
     is_channel_key,
@@ -41,7 +43,12 @@ from kiro_crew.autonudge_authz import (  # noqa: F401 - re-exported
     loop_hosting_refusal,
     resolve_stop_sentinel,
 )
-from kiro_crew.autonudge_service.model import SERVICE_SHUTTING_DOWN_MESSAGE
+from kiro_crew.autonudge_service.model import (
+    SERVICE_SHUTTING_DOWN_MESSAGE,
+    SERVICE_STARTING_CODE,
+    SERVICE_STARTING_MESSAGE,
+    SERVICE_STARTING_PRESS_MESSAGE,
+)
 from kiro_crew.autonudge_service.store_loader import ADDRESSING_FIELDS
 from kiro_crew.dashboard.body_numbers import body_int
 from kiro_crew.dashboard.handlers import source_providers
@@ -426,9 +433,12 @@ def _autonudge_loop_reading(loop: Any) -> dict[str, Any]:
     reader is the session that owns the loop, which already receives the same
     text as every wake prompt; both pass through the scrub every other loop
     reader applies.
+
+    ``retained_stop`` is added only on a stopped row the arm path's own predicate
+    keeps (a person's pause or stop), so the arming tools refuse in band.
     """
     watched = loop.monitor
-    return {
+    reading = {
         "id": loop.id,
         "active": bool(loop.active),
         "idle_secs": loop.idle_secs,
@@ -454,12 +464,28 @@ def _autonudge_loop_reading(loop: Any) -> dict[str, Any]:
             else _project_field("watch", {"kind": watched.kind, "target": watched.target})
         ),
     }
+    if not loop.active and not _stopped_row_is_replaceable(loop):
+        reading["retained_stop"] = True
+    return reading
 
 
 def _monitor_error(message: str, code: str, *, status: int = 400) -> web.Response:
     response = web.json_response({"error": message, "code": code})
     response.set_status(status)
     return response
+
+
+def _press_while_starting() -> web.Response:
+    """A person's Stop, Pause, Delete, Play or save before the service is published.
+
+    None of the five is applied.
+
+    The stored loop comes back as it was, so "disabled" would be untrue and the
+    press would be lost without a word; the person is asked to press again.
+    """
+    return web.json_response(
+        {"error": SERVICE_STARTING_PRESS_MESSAGE, "code": SERVICE_STARTING_CODE}, status=503
+    )
 
 
 async def _audit_monitor_access(
@@ -786,6 +812,10 @@ async def api_session_monitor_get(request: web.Request) -> web.Response:
         )
     svc = _autonudge_get()
     if svc is None:
+        if autonudge_enabled():  # on, but its stored loops are not restored yet
+            return web.json_response(
+                {"error": SERVICE_STARTING_MESSAGE, "code": SERVICE_STARTING_CODE}, status=503
+            )
         return web.json_response({"enabled": False, "monitor": None})
     # Why the authorizer will refuse ANY arm on this session, judged by its own
     # predicate on the live slot, so the arming tools can say so in band instead
@@ -1004,6 +1034,8 @@ async def api_monitor_stop(request: web.Request) -> web.Response:
         return denied
     svc = _autonudge_get()
     if svc is None:
+        if autonudge_enabled():  # on, but its stored loops are not restored yet
+            return _press_while_starting()
         return _monitor_error("monitoring disabled", "monitoring_disabled", status=503)
     loop = svc.get_by_id(request.match_info["monitor_id"])
     if loop is None or not is_structured_monitor_loop(loop):
@@ -1322,6 +1354,8 @@ async def api_autonudge_update(request: web.Request) -> web.Response:
             return denied
     svc = _autonudge_get()
     if svc is None:
+        if autonudge_enabled():  # on, but its stored loops are not restored yet
+            return _press_while_starting()
         return web.json_response(
             {
                 "error": "auto-nudge disabled",
@@ -1410,6 +1444,8 @@ async def api_autonudge_delete(request: web.Request) -> web.Response:
     """
     svc = _autonudge_get()
     if svc is None:
+        if autonudge_enabled():  # on, but its stored loops are not restored yet
+            return _press_while_starting()
         return web.json_response(
             {
                 "error": "auto-nudge disabled",

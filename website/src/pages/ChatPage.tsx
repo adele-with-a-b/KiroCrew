@@ -26,6 +26,8 @@ import { useComposerDraftLifecycle, useComposerDraftStores, useStagedDraftPersis
 import { useComposerStaging, useStagedFolderRefs } from './chat/page/composerStaging'
 import { useFileMentionActions } from './chat/page/composerFileMentions'
 import { useChatEventBridges, useColdFileTabHydration } from './chat/page/eventBridges'
+import { useAnswersPage } from './chat/page/useAnswersPage'
+import { sessionDisplayTitle } from '../utils/sessionDisplayTitle'
 import { useChatPageEnvironment, usePageFlags } from './chat/page/pageEnvironment'
 import { useChatPanelTrackpadSwipe } from './chat/page/chatTrackpadSwipe'
 import { useActiveSlotState } from './chat/page/activeSlotState'
@@ -49,7 +51,7 @@ import { useSessionsDrawer } from './chat/page/sessionsDrawer'
 import { useWelcomeState } from './chat/page/welcomeState'
 import { useSessionRosters } from './chat/page/sessionRosters'
 import { useAppLaunchIntake, useAutoSendIntake, useErrorHandoffIntake, usePendingInputIntake } from './chat/page/launchIntake'
-import { useFollowUpChips } from './chat/page/followUpChips'
+import { settleSteer, useFollowUpChips } from './chat/page/followUpChips'
 import { useComposerSessionControls, useSessionControlChips } from './chat/page/sessionControls'
 import { useComposerChips } from './chat/page/composerChips'
 import { useTurnRecovery } from './chat/page/turnRecovery'
@@ -655,13 +657,17 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   )
   const pageLoaded = useAppSelector(s => selectPageLoaded(s, activeSlot ?? ''))
   const { announcement, announceSent } = useTranscriptAnnouncement(announcementTail(messages), isStreaming || !!slotRunning, undefined, activeSlot, pendingApprovals, messages.length, tailUserSpeaker, pageLoaded)
+  const currentSlot = slots.find(s => s.key === activeSlot)
+  // App-contributed session controls and the folder context they are handed.
+  // Read before the chips: an app's status may supply the reply-chip strings.
+  const sessionControlState = useComposerSessionControls({ activeSlot, currentSlot, queryClient })
   // Follow-up option chips and the ownership of the text they append.
   const {
     followUpOptions, followUpSourceKey, followUpMulti,
-    followUpPicked, followUpPickedRef, toggleFollowUpOption,
+    followUpPicked, followUpPickedRef, toggleFollowUpOption, noteFollowUpSend,
     composerRootChange, composerUserEdit: followUpUserEdit,
   } = useFollowUpChips({
-    messages, isStreaming, turnRunning: !!slotRunning, pendingQuestion, activeSlot, inputRef, setInput, prefillEdited, setPrefillEdited,
+    messages, isStreaming, appReplyChips: sessionControlState.appReplyChips, turnRunning: !!slotRunning, pendingQuestion, activeSlot, inputRef, setInput, prefillEdited, setPrefillEdited,
   })
   // Shared Crew typing presence: the user's own edit happened, never what it was.
   const composerUserEdit = useComposerEditWithTyping(followUpUserEdit)
@@ -724,7 +730,6 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     dispatch, queryClient, activeSlot, codexPairModels, setModelDropdown, modelPickerReturnsFocusRef, setPendingAgent, setPendingModel, setPendingProject,
   })
 
-  const currentSlot = slots.find(s => s.key === activeSlot)
   const transcriptProjectDir = useChatProjectDir(currentSlot)
   // The thread header carries the same session colour as the sidebar row, read
   // from the same display roster so a scope switch does not blank it.
@@ -777,8 +782,6 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   // on a brand-new chat the conductor mode chip is a toggle until the first
   // message: on, it stays in place pressed. A chat with messages never shows it.
   const crewChipPressed = crewModeEligible && crewModeChosen && !hasUserMessage && transcriptWelcome
-  // App-contributed session controls and the folder context they are handed.
-  const sessionControlState = useComposerSessionControls({ activeSlot, currentSlot, queryClient })
   const {
     sessionControls, openSessionControl, setOpenSessionControl, sessionControlRect, anchorSessionControl,
     refreshSessionControlStatuses, activeFolderName, sessionControlKey, sessionControlStatuses, chatFolders,
@@ -866,6 +869,15 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     )
     return 'pending'
   } })
+  // A card's answering mode sends through this composer, like a reply card's
+  // Start above, but isolated: the draft is never read, sent or cleared.
+  useAnswersPage({
+    slot: (splitMode && splitFeatureEnabled) || !activeSlot ? null : activeSlot,
+    chatTitle: currentSlot ? sessionDisplayTitle(currentSlot) : '',
+    canSend: (slot) => slot === activeSlotRef.current && composerSlotRef.current === slot && connected && !crewModeSwitching && !crewRootClosed && currentSlot?.stop_state !== 'killing',
+    steerFlag: (slot) => busySteerFlag({ slotKey: slot, busy: composerBusy, turnRunning: !!slotRunning, stopState: currentSlot?.stop_state, jevAutoConsented, busyMode: currentCrewRoot && currentSlot ? 'steer-only' : undefined }),
+    send,
+  })
   // Outside events feeding the side panel, the dock terminal and the composer,
   // then the cold file tabs' reads.
   const { runInTerminalScope } = useChatEventBridges({
@@ -1000,7 +1012,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   // A busy turn: steer into it, answer its question card, stop it, and the queued-message cards.
   const {
     queuedMessages, systemDeliveryCount, steer, stopTurn, keepQuestionAnswer, answerQuestionCard,
-    handleCancelQueued, handleCancelAllQueued, handleInterruptQueued, handleEditQueued, handleEditOpenQueued, handleReorderQueued, queuePendingIds,
+    handleCancelQueued, handleCancelAllQueued, handleInterruptQueued, handleSendAllHeldQueued, handleEditQueued, handleEditOpenQueued, handleReorderQueued, queuePendingIds,
     handleSteerAction, steerActionPending, steerActionRefusals, steerActionRequestFailures,
   } = useBusyTurnControls({
     activeSlot,
@@ -1038,16 +1050,19 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     // stays in the box, exactly as an upload hold does in send().
     if (crewModeSwitching || crewRootClosed) { composerRef.current?.voice()?.disarmForSend(); return }
     const slot = activeSlotRef.current
+    // A box sent with an app chip picked turns that list off, as a typed Send does.
+    const settle = noteFollowUpSend()
+    const sendBox = () => { void Promise.resolve(send()).then(settle, () => settle(false)) }
     // send() owns the disconnected guard and upload hold, so route either state there before steer() can consume the composer.
-    if (!connected || isComposerSendHeld(slot) || isComposerSendHeld(composerSlotRef.current)) { void send(); return }
+    if (!connected || isComposerSendHeld(slot) || isComposerSendHeld(composerSlotRef.current)) { sendBox(); return }
     const flag = slot
       ? slotBusySteer(store.getState(), slot, jevAutoConsented, currentCrewRoot && currentSlot ? 'steer-only' : undefined)
       : undefined
-    if (flag) steer(flag === 'auto' ? { auto: true } : undefined)
-    else void send()
+    if (flag) settleSteer(steer(flag === 'auto' ? { auto: true } : undefined), settle, true)
+    else sendBox()
   }
   // One owner of every jump's mark and its expiry (pins, quotes, links, search).
-  const { markJump, markStep, jumpSeq, jumpTarget } = useJumpMark(setHighlightTs, setLandedTs)
+  const { markJump, markStep, clearJump, jumpSeq, jumpTarget } = useJumpMark(setHighlightTs, setLandedTs)
   // The marked message's own id; a turn-step flash is no jump and carries none.
   const jumpMid = jumpTarget?.mid ?? null
   const revealScrollerEl = useCallback(() => scrollerRef.current, [scrollerRef])
@@ -1060,14 +1075,15 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   )
   const {
     messageToDisplayIdx, navigateToTurn, chatNav, turnStepAnnouncement, chatPins, chatPinsLoading, isPinned, setPendingPinnedJump, handleEditLastRequest, handleJumpToPinnedMessage, handleJumpToQuote,
-    handleJumpToPin, handlePutPinInComposer, handleTogglePinForMessage, handleUnpinById, pinError, pinStatus, dismissPinStatus, quoteJumpFor, quoteMark,
+    handleJumpToPin, handlePutPinInComposer, handleTogglePinForMessage, handleUnpinById, pinError, pinStatus, dismissPinStatus, quoteJumpFor, quoteMark, jumpLooking,
   } = useTranscriptPins({
     embedded, dispatch, isMobile, activeSlot, messages, messagesRef, slotRunning, splitMode, crewWindow, slotHasMore, slotOldestIndex, cursorIsForActiveSlot, loadingOlder, activeViewIsBoundedPage,
     isWelcomeState, activeSlotRemoteBound, scrollerRef, search, navToDisplayIndex, navToMessage, pinnedJumpChrome, scrollToPinnedPrompt, markStep, markJump, splitFeatureEnabled, regenerating, setEditLast, editSeqRef,
     renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer: insertDashboardReply,
   })
-  // The approval bar's "Show in chat", ?msg= deep links and Search all chats.
-  useTranscriptJumps({
+  // The approval bar's "Show in chat", ?msg= deep links, Search all chats, and a
+  // link-preview card's jump with its Back pill.
+  const { backSpot, goBack } = useTranscriptJumps({
     messages,
     messageToDisplayIdx,
     navToMessage,
@@ -1080,7 +1096,12 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     initialMidRef,
     initialSidRef,
     markJump,
+    clearJumpMark: clearJump,
     handleJumpToPinnedMessage,
+    scrollerRef,
+    isAtBottom,
+    scrollBottom,
+    splitView: splitMode && splitFeatureEnabled,
   })
   // Quote and fork on the messages the history search previews,
   // offered where the transcript's own rows offer them.
@@ -1186,7 +1207,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     dismissTip,
     onSendNow: sendNowAfterRace,
   })
-  const composerSessionControls = useSessionControlChips({ sessionControls, openSessionControl, activeSlot, sessionControlStatuses })
+  const composerSessionControls = useSessionControlChips({ sessionControls, openSessionControl, activeSlot, sessionControlStatuses, appKeys: sessionControlState.appKeys })
 
   const currentChatSlot = useCallback(() => activeSlotRef.current, [activeSlotRef])
   const deliveryStrip = useDeliveryWarningStrip<SentTurnRestore>({
@@ -1304,7 +1325,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
             <ChatDropOverlay active={dragOver} />
             <ChatTranscriptView
               embedded={embedded} popout={popout} steerOnly={!!(currentCrewRoot && currentSlot)} activeSlot={activeSlot} appToolCallIds={appToolCallIds} titleInTopbar={titleInTopbar} workerBreadcrumb={workerBreadcrumb} activityOpen={activityOpen}
-              completedTurnCount={completedTurnCount} cursorIsForActiveSlot={cursorIsForActiveSlot} kiroCrewVersion={kiroCrewVersion} loadingOlder={loadingOlder} olderFailed={olderFailed}
+              completedTurnCount={completedTurnCount} cursorIsForActiveSlot={cursorIsForActiveSlot} kiroCrewVersion={kiroCrewVersion} loadingOlder={loadingOlder} jumpLooking={jumpLooking} olderFailed={olderFailed}
               setTurnDisclosureFor={setTurnDisclosureFor} slotHasMore={slotHasMore} slotLoading={slotLoading} slotRunning={slotRunning} slotState={slotState} environmentStart={environmentStart} slotStopping={slotStopping}
               slotSwitchTarget={slotSwitchTarget} turnDisclosure={turnDisclosure} turnRowMayBeLive={turnRowMayBeLive} setInput={setInput} isWelcomeState={transcriptWelcome} crewModeOn={crewModeOn || crewWelcomeHeld} openTaskBoard={openTaskBoard} chatConfig={chatConfig}
               scrollerRef={scrollerRef} bindScroller={bindScroller} handleSurveyLayoutChange={handleSurveyLayoutChange} onScrollPin={onScrollPin} pinned={pinned} decideRow={decideRow}
@@ -1337,9 +1358,9 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
               anchorAgentBtn={anchorAgentBtn} projectPickerOpen={projectPickerOpen} setProjectPickerOpen={setProjectPickerOpen} anchorProjectBtn={anchorProjectBtn} projectBtnRect={projectBtnRect}
               pendingDirs={pendingDirs} composerRef={composerRef} composerVoiceOptions={composerVoiceOptions} isMac={isMac} composerUploadFiles={composerUploadFiles}
               dropTargetProps={dropTargetProps} handleCapture={handleCapture} handleFileOpen={handleFileOpen} handleOptimizeResult={handleOptimizeResult} tabsCtl={tabsCtl}
-              sendHeld={sendHeld} composerBandRef={composerBandRef} scrollBottom={scrollBottom} handleResumeSession={handleResumeSession}
+              sendHeld={sendHeld} composerBandRef={composerBandRef} scrollBottom={scrollBottom} backSpot={backSpot} onBack={goBack} handleResumeSession={handleResumeSession}
               composerRootChange={composerRootChange} composerUserEdit={composerUserEdit} followUpMulti={followUpMulti} followUpOptions={followUpOptions} followUpPicked={followUpPicked}
-              followUpPickedRef={followUpPickedRef} followUpSourceKey={followUpSourceKey} toggleFollowUpOption={toggleFollowUpOption} dashCfg={dashCfg} jevAutoConsented={jevAutoConsented}
+              followUpPickedRef={followUpPickedRef} followUpSourceKey={followUpSourceKey} toggleFollowUpOption={toggleFollowUpOption} noteFollowUpSend={noteFollowUpSend} dashCfg={dashCfg} jevAutoConsented={jevAutoConsented}
               refusedPress={refusedPress} setRefusedPress={setRefusedPress} send={send} composerSend={composerSend} pickModel={pickModel} setProject={setProject} projectSwitching={projectSwitching} switchAgent={pickAgent} currentSlot={currentSlot}
               activeFolderName={activeFolderName} anchorSessionControl={anchorSessionControl} openSessionControl={openSessionControl} refreshSessionControlStatuses={refreshSessionControlStatuses}
               sessionControlKey={sessionControlKey} sessionControlRect={sessionControlRect} sessionControls={sessionControls} setOpenSessionControl={setOpenSessionControl}
@@ -1351,7 +1372,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
               pinModelToAgentMut={pinModelToAgentMut} projectBranch={projectBranch} projectGit={projectGit} projectGitError={projectGitError} shownModel={shownModel}
               cardOwnsRecovery={cardOwnsRecovery} resumeAfterSignIn={resumeAfterSignIn} continuable={continuable} continuing={continuing} handleContinue={handleContinue} interrupted={interrupted} dockGutter={dockGutter} dockRef={dockRef}
               endQuoteFlight={endQuoteFlight} flyingQuote={flyingQuote} inputAreaRef={inputAreaRef} isAtBottom={isAtBottom} answerQuestionCard={answerQuestionCard}
-              handleCancelQueued={handleCancelQueued} handleCancelAllQueued={handleCancelAllQueued} handleEditQueued={handleEditQueued} handleEditOpenQueued={handleEditOpenQueued} handleInterruptQueued={handleInterruptQueued} handleReorderQueued={handleReorderQueued}
+              handleCancelQueued={handleCancelQueued} handleCancelAllQueued={handleCancelAllQueued} handleSendAllHeldQueued={handleSendAllHeldQueued} handleEditQueued={handleEditQueued} handleEditOpenQueued={handleEditOpenQueued} handleInterruptQueued={handleInterruptQueued} handleReorderQueued={handleReorderQueued}
               keepQuestionAnswer={keepQuestionAnswer} queuedMessages={queuedMessages} queuePendingIds={queuePendingIds} steer={steer} stopTurn={stopTurn} systemDeliveryCount={systemDeliveryCount}
               handleEditLastRequest={handleEditLastRequest} composerOptimizing={composerOptimizing} handleOptimizingChange={handleOptimizingChange} memorySwitching={memorySwitching}
               // Crew Mode is chosen on the welcome state: while it is on neither the

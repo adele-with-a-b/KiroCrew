@@ -3235,7 +3235,14 @@ owner has approved for each app are stored in
 `member-records/app-grants/<app>.json` (`{"api": [...], "events": [...]}`,
 `apps.protected_app_state`), outside the app's own tree: code in the app's
 sandbox can write `apps/<name>/`, and `member-records/` is masked in every
-sandbox mode. The owner's approval of an app's `ui.startup` module is kept
+sandbox mode. A sandboxed process (an MCP server, a `kirocrew` command) therefore
+opens no set: `_read_approved_grants` answers "nothing approved" there without
+touching the store, and the record reads that pass through it
+(`_read_installed`, so `builtin_app_names` and the first-party agent tools a
+server lists) do not fail on the hidden directory. Whether a process is
+sandboxed is `member_records._inside_sandbox`, which asks `sandbox_launch_mark`
+because the entry points drop the marker from the environment
+([security](security.md), Bot records). The owner's approval of an app's `ui.startup` module is kept
 the same way, in `member-records/app-startup/<app>.json` (`apps.startup_modules`),
 as `{version, entry, digest, files}` with per-file SHA-256 hashes. An uninstall
 snapshots, forgets and on failure restores it with the approved set. An owner install
@@ -3512,6 +3519,17 @@ this checkpoint. It applies whether or not a handler carries a check of its own.
   after the body upload, and so does `/api/chat/mode`.
 - `POST .../resume` is `HANDLER`, because it opens a persisted transcript that
   usually has no live slot (see below).
+- `GET .../sids` is `SLOT_SCOPE`: any live slot the app's approved slot scope
+  shows it, by the same rule as the slot list and the `/api/ws` slots frame
+  (`ws_event_scope.app_sees_slot`): its own slots, `slots:user` for a person's
+  chats, `slots:all`, `slots:app:<x>` with x's opt-in. A disabled app reads none,
+  and neither does an app whose own slot (or x's) is linked to a conversation or
+  transcript that is not the slot's own (`_foreign_binding_reason`, as on `OWNER`
+  routes): the ids would be that conversation's. The declarations are read once,
+  off the loop, before the slot is looked up (`_declared_slot_scope`). The route
+  answers the chat's title, which that list already shows the app, through the
+  same display redaction (`_redact_for_display`), and its native session ids, which carry no content
+  ([session](session.md#past-session-ids-sid_history)). It loads no rows.
 
 The question routes (`GET .../question`, `POST .../question/answer`,
 `POST .../question/steer`, `POST .../question/dismiss`)
@@ -5630,8 +5648,27 @@ The boundary:
   which renews and retries once. App UI files (`/apps/{name}/ui/`, already
   unauthenticated) answer `null` too, so the frame can import the module.
 - **Layout.** The dashboard owns placement. A card-mode frame is placed next to
-  its link and sized from `resize`, clamped to the viewport; `pin`, `drag` and
-  `dock` move it. An overlay-mode frame (`regions`) covers the viewport and is
+  its link and sized from `resize`, inside the room its chat leaves free
+  (`linkPreviewPlace.ts`, `cardRoom`): under the chat's header (the transcript's
+  top overlay, `topOverlays()`, and a pane's `data-pane-title-row`) and above
+  its composer dock (`composer-dock-root`: the message box with the progress
+  bars, an app's docked box, the queued messages and the question, follow-up
+  and approval cards stacked on it) and the jump-to-bottom or Back pill
+  floating over that dock (`jump-to-bottom`, `back-to-spot`), counting only the
+  ones in the link's own column, the header above the link and the dock below
+  it; a chat with no dock is bounded by its message box (`input-wrapper`), and
+  with neither it is the window less its margin. The card goes below the link
+  when the height it asked for fits there, else above; when neither side holds
+  it, it takes the side with more room and is drawn that much shorter, so the
+  app's document scrolls inside the frame. It is never laid over the header,
+  the dock, the pill or its own link. The height the app asked for is kept
+  (`PreviewFrame.height`) and drawn again once there is room. The room is
+  measured when the card is placed (a show, its `resize`, a step's landing, the
+  window's resize), not while the dock grows or a pill comes. `FrameHost.setBelow` keeps px free under the card, inside
+  the same room, for what Crew hangs there (the answering bar, §18z). `pin`,
+  `drag` and `dock` move it; a dragged or docked card keeps the height it asked
+  for, clamped to the viewport. Tests:
+  `website/src/linkPreview/linkPreviewPlace.test.ts`. An overlay-mode frame (`regions`) covers the viewport and is
   clipped with `clip-path`, which also clips hit-testing, so the page outside the
   provider's windows stays clickable.
 - **Grant.** A provider's hosts and text patterns are two staged grant families,
@@ -5661,10 +5698,42 @@ The boundary:
   provider that show's own frozen `link.card` controls, each fixed to that
   invocation (there are no card controls on `ctx`), so a late completion for an
   earlier hover names the earlier show and the dashboard drops it. Dismissal
-  (leave, Escape, blur, or a scroll that moves the link before its card is
-  open) retires the current invocation too, and a ready card
+  (leave, Escape, blur, or a scroll that moves a hovered link before its card is
+  open; a click's or tap's show is kept through such a scroll in card mode for
+  `READY_TIMEOUT_MS` from the click, never once its frame is an overlay (after
+  its first `regions`), and its card opens beside the link where the scroll put
+  it (`moveAnchor`); a link the scroll took out of view ends it there, and past
+  that timeout with no card up the next scroll that moves the link ends it)
+  retires the current invocation too, and a ready card
   that was not yet visible is still sent `hide`, so a late `open` never shows a
-  dismissed card. An unnamed text pattern is named by its declaration index before
+  dismissed card. A card's `openPanelTab`, `openSessionControl` and `jump` need `hasGesture` on its
+  frame (live activation, focus in that iframe), with one exception: a show the
+  dashboard's own click or tap handler made (`trigger` `click` or `tap`, set only
+  by `LinkPreviewLayer`'s DOM listeners, never read from a frame) stores
+  `clickGrant` on the frame, and the first open after it (`openPanelTab` or
+  `openSessionControl`: one grant opens ONE target, never both) passes when
+  the grant names the latest invocation, the frame is visible and the show is at
+  most `CLICK_GRANT_MS` (3 s) old. That show's first open of either kind spends it
+  whatever it asks (one from an earlier show leaves it); `leave`, dismissal and
+  the next show clear it (`cancelShow`), and so does `pin { pinned: true }`,
+  which takes the frame out of their reach. A card pinned while that grant still
+  names its show, which then asks `answering` `enter` while pinned, is the mode's
+  pin (`clickPins`): when the app unpins it, with no `leave`, dismissal or hover
+  show of its provider since and no newer hover frame of that provider, it goes back to the
+  hover slot as the clicked card again, noted again for a second mode ask: a
+  scroll leaves it, whether or not it moves its link, and it closes as a clicked
+  card. Any other unpinned card stays detached and goes on the next scroll.
+  Hover shows get none, `jump` and the link bridge keep the
+  gesture rule, and every scope check (own tab, chat on screen, `sessionKey`)
+  still runs. The bound counts from the show, which on a cold frame waits for
+  the module. Measured on a test Crew with Ref Links' label card: 7-34 ms from
+  show to its card's `open` on a chat it had read; its server's first read of a
+  never-read 43 MB chat took 2.9-4.0 s, so a provider opens the tab before such
+  a read. A card-mode `show` also carries `placement` (`above` | `below`), from
+  the same decision `place` makes (`beside`, `linkPreviewPlace.ts`); when a later `place` of that show
+  (its `resize`, the window's) puts the card on the other side, the frame is
+  sent `placement { invocation, placement }`. Absent in overlay mode, and for a
+  docked or dragged card. An unnamed text pattern is named by its declaration index before
   the grant filter runs, so a pattern waiting for approval never renames a later
   one or its off switch.
 - **Failure.** A frame that does not say `ready` within `READY_TIMEOUT_MS`, says
@@ -5689,7 +5758,13 @@ The boundary:
   parent's loopback origins to `frame-ancestors`. An edited port voids the token. A message over
   `MAX_MESSAGE_BYTES` (8 KB) or past the per-frame token bucket (120, refilled at
   60/s) is dropped unread. Hover sends the URL without query and fragment unless
-  the provider sets `fullUrl: true`.
+  the provider sets `fullUrl: true`. A provider with an approved `sessionKey: true`
+  (grant family `linkPreviewSessionKey`, `apps/link_preview_grants.py`) is also told
+  the chat's session key: `MarkdownRenderer` writes `data-link-preview-session`
+  (`dashboard:<previewSlot>`) on the scope only when its host passes the local slot
+  the rows belong to, and `LinkPreviewLayer` reads it from the hovered message's scope.
+  On touch a tap on a text span opens its card at once and the next tap closes it
+  (`website/docs/narrow-viewport.md`, "A link-preview span opens on a tap").
 - **Mount.** Behind a reverse proxy at a sub-path the gateway never sees the mount,
   so the frame derives it from its own URL and prefixes the module and fetch paths.
 - **Text patterns** stay in core (`textPatterns.ts`): matched in a Web Worker with a
@@ -5701,6 +5776,10 @@ The boundary:
   dashboard thread only compiles a pattern, which runs nothing. No static regex
   check is made: shape analysis cannot be complete, so the runtime budget is the
   guarantee.
+  A pattern's optional `tone` (`TEXT_PATTERN_TONES`, one list in
+  `manifest_contributes.py` and `textPatterns.ts`) becomes the span's `data-tone`,
+  coloured from the theme token of that name in `chat-transcript.css`; it is left
+  out of the `pattern_grant` entry, so a tone change never stages re-consent.
 
 Writers: `apps/app_frame.py`, `apps/link_preview_grants.py`, `apps/app_hosts.py`,
 `apps/point_grants.py`, `apps/manager_records.py` (the staged families),
@@ -6755,6 +6834,774 @@ Writers: `website/src/app-sdk/FileTree.tsx`, `website/src/pierre/workspaceTreeCl
 `website/src/app-sdk/index.ts`, `website/public/vendor/kirocrew-app-sdk.mjs`,
 `website/src/app-sdk/sdkLevel.ts`, `apps/app_sdk_level.py`.
 
+## 18o. `contributes.statusItems`: host-drawn readouts in the top bar
+
+An app may put a short live value in the top bar on every page: the desktop bar,
+left of the readout capsule, and the phone chat header, after the title. The host
+draws it; the app supplies only data.
+
+- **Manifest** (`StatusItemContribution` in `apps/manifest_status_items.py`, parsed
+  into `Contributes` and refused by its `validate`): at most 2 per app; `id`
+  kebab-case and unique, `label` (a non-blank string of at most 40 characters with
+  no control, format or separator character beyond the zero-width joiners; the
+  accessible name and the card heading, never drawn on the pill), optional `icon` (a name from
+  the app icon set, `apps/appIcons.tsx`), and a required `statusPath`. A non-array
+  value or a non-object entry fails the install rather than vanishing. The id and
+  route grammar is shared with session controls in `apps/manifest_route_grammar.py`,
+  so the two cannot accept different routes; a `//host` prefix is refused, never
+  stripped. The block is in the signing payload, so repointing a signed app's
+  route breaks its signature.
+- **Poll** (`website/src/hooks/useAppStatusItems.ts`): items come from the shared
+  `['apps']` list (enabled apps only), are re-checked against the same allowlist
+  (`safeStatusPath`) and the install-time label and per-app limits, and sorted by
+  `<appName>:<id>` in byte order. At most 4 readings are DRAWN across all apps,
+  counted after empty answers are hidden, so a hidden item holds no slot. Each is a React Query GET through `api.appSessionStatus` with no
+  parameters, at the host-built route base (`/apps/<app>/api/` for a
+  process-backed app, `/api/apps/<app>/` for hooks), every 60 seconds, never
+  retried, and stale after one interval, so a return to the tab, a remount or a
+  reconnect re-reads at once. The answer `{text, tone, tooltip}` is untrusted: `text` and `tooltip`
+  lose the Unicode C category (the zero-width joiners kept) and line/paragraph
+  separators and are cut by grapheme cluster (24 and 200); the label is cleaned
+  the same way; `tone` outside `ok|warn|danger|muted` is `muted`; an empty
+  `text` hides the pill.
+- **Draw** (`website/src/shell/topbar/AppStatusItems.tsx`): every app's items
+  share ONE button, so the bar gains one control however many apps declare items;
+  a click, tap or mouse hover opens one card, a section per app, with each item's
+  "label: text", its tooltip, and when it was
+  last polled. A hover-opened card neither takes focus nor hands it to the
+  button on close, and a click after the hover keeps it open; a click or key
+  opens it with focus, so its hand-off is reachable by Tab. The tone picks a
+  theme token (`--ok-text`, `--warn`, `--danger`, `--muted-strong`); no app
+  colour, markup or glyph reaches the bar. On the phone the items sit in their
+  own region beside `#mobile-topbar-slot`, outside the slot's two-control cell,
+  capped at 65% of the centre cell, on every page that uses the single phone bar
+  (the chat page and Crewmates). The row is shrinkable and the values
+  truncate, so it gives way before the bell or the session title; the desktop
+  collapse ladder measures max-content widths, so its rungs fold first.
+- **Places and the go** (`website/src/lib/statusGo.ts`, the one owner
+  of the answer's checks and of where a target goes; outside the shell, since
+  the chat page, the keyboard shortcuts and the App SDK read it too). The answer may add
+  `heading` (48), up to 10 `rows[]` (`lead` 12, `text` 48, `detail` 160, `tone`,
+  `target`) and one `go` (`label` 24, `target`); every string goes through the
+  same cleaner as `text`. A target is `{sid, panelTab?, sessionControl?, arg?}`:
+  `sid` must pass `isCrewLinkKey` or the target is dropped; `panelTab` or
+  `sessionControl` (level 22, §18q; with both, `panelTab` is kept, as an older
+  host reads it) must be an id shape or the chat opens alone, and whether THIS
+  app declares it is checked where the declarations are known, the chat page's
+  open listener; `arg` is kept as a JSON copy of at most 4 KB. A card with places is 400 px wide and draws, per
+  item, the heading, a row button per place (a row whose target was dropped is
+  drawn, not a button), the tooltip as a footnote and the go button, with the
+  live `status-go` chord as key caps on the desktop bar only. On the phone the go
+  button sits beside the heading instead of under the rows. A tap closes the
+  card and calls `useStatusGo`: behind `useGuardedLeave`, it records the go in a
+  module store (where it went, the chat it left when the page was a chat, the tab
+  request still to hand over), dispatches `switchSlot` for an open tab, or for a
+  closed one probes `api.sessionMeta(sid)` and `resumeFromHistory` on the key
+  and title it answers, as the command palette does (the go waits, `opening`,
+  until that lands, and follows the key it lands on). A target with no
+  transcript is never resumed, since a resume of an unknown key starts a new
+  empty chat: the go ends with the pane's "gone" notice, and a failed resume
+  with its "failed" one. A go into the chat the last go landed in keeps that
+  go's way back. It navigates to `/chat` when elsewhere. The chat page (`pages/chat/useStatusLinks.ts`) hands the tab
+  or control request to the landed chat (`sendAppNav`, `via: 'status'`), retrying
+  every 200 ms for 5 s while the panel or composer mounts; a refusal still
+  standing at 5 s is written to the console with its reason. It ends the go when the operator moves to any other chat. While
+  the go's chat is on screen the chat header draws "Back to <title>"
+  (`StatusGoBackCrumb`); `useStatusGoBack()` is that way back. The phone replaces
+  history on a chat switch (`shouldReplaceSessionUrl`), so there the chip is the
+  only way back; on a computer the browser's Back reaches the same chat.
+- **Go key.** Registry entry `status-go` (`lib/shortcutRegistry.ts`), default
+  `STATUS_GO_CHORD` (⌥⇧G / Alt+Shift+G), matched by physical key (`KeyG`) so the
+  layout does not matter, rebindable. It fires the first reading's `go` in bar
+  order, which the mounted bar registers (`setPrimaryStatusGo`, whose undo clears
+  only its own registration). The key is claimed even when no item offers a go,
+  so ⌥⇧G never types its Option-layer character (`˝` on a US Mac) into the
+  composer.
+- **Card link.** `/chat?status=<appName>:<id>` (with `sid` as usual) asks for the
+  item's card (`lib/statusCardRequest.ts`); the param is consumed from
+  the URL on the next sync. The mounted bar opens the card, with focus, once that
+  item has a reading, and drops a request older than 15 s. A URL never fires a go.
+- **Failure.** The app list failing on its FIRST load draws nothing in the bar:
+  with no list there is no item to attribute the failure to, and an error in
+  every operator's top bar, most of whom have no status app, would be a new
+  failure surface on every page; the Apps pages report that failure. A later
+  failure keeps the last list (React Query keeps `data`), so the pills stay and
+  each item's own poll reports its failure. An item
+  whose route fails keeps its pill, muted with `?`, and its card row renders the
+  failure through `ErrorNotice` with the hand-off. A failed refetch drops the
+  last good answer (React Query keeps it in `data`), so an app that stops
+  answering never leaves an old value in its old tone on the bar.
+
+Writers: `apps/manifest_status_items.py`, `apps/manifest_route_grammar.py`,
+`apps/manifest_contributes.py`, `website/src/hooks/useAppStatusItems.ts`,
+`website/src/shell/topbar/AppStatusItems.tsx`, `website/src/shell/topbar/shellHeader.tsx`,
+`website/src/lib/statusGo.ts`, `website/src/lib/statusCardRequest.ts`,
+`website/src/pages/chat/useStatusLinks.ts`, `website/src/pages/chat/page/StatusGoBackCrumb.tsx`,
+`website/src/app-sdk/statusGoBack.ts`.
+
+## 18p. An app says its own status changed (seam level 21)
+
+The host reads an app's status routes on its own schedule: a session control's
+`statusPath` when its popover closes and when a turn ends, a status item's every
+60 seconds. A change the app makes itself (the person answers in the app's own
+tab, a cron, an MCP tool) starts no turn, so the chip stayed stale and the pill
+lagged up to a minute. The app now says so, and the host re-reads at once.
+
+- **Route** (`dashboard/handlers/app_status_changed.py`, mounted in
+  `dashboard/routes/system.py`): `POST /api/apps/<app>/status-changed`, body
+  optional `{"session_key"}`. The segment is in `CORE_APP_ROUTE_SEGMENTS` and its
+  frontend mirror `website/src/apps/coreAppRoutes.ts`, so no app route shadows it.
+- **Who.** An app token reaches it through `_app_owns_path` (the path is the
+  app's own namespace, the token sent as the `mc_token_<port>` cookie). Another
+  app's path is refused `403` by `_enforce_app_scope` before the route runs; the
+  handler checks again (`403 app_status_not_own`) for a token whose
+  `permissions.api` happens to grant that path. A call with no app claim must be the owner's dashboard
+  (`require_owner_dashboard_request`); that is where an app's page runs. Either
+  way the app must be enabled and declare a `statusPath` in `sessionControls` or
+  `statusItems`, else `404 app_status_not_declared`. A `session_key` outside
+  `[A-Za-z0-9:._-]{1,200}` is `400`. Every decision is one SEL row.
+- **Frame.** `app_status_changed` `{app, session_key?}` through
+  `broadcast_ws_owners`, listed in `ws_event_scope._OWNER_ONLY_EVENTS`: a relayed
+  teammate draws no app status, and an app token's stream never sees it.
+- **Re-read** (`handleAppStatusChanged` in
+  `website/src/hooks/websocket/serverState.ts`): one `invalidateQueries` whose
+  predicate matches only that app's probes: every `APP_STATUS_ITEM_KEY` key whose
+  item key starts `<app>:` (an app name holds no `:`), and every
+  `SESSION_CONTROL_STATUS_KEY` key whose app slot is `<app>`, narrowed to the
+  named chat when `session_key` is given. Mounted probes refetch now; a
+  background chat's are marked stale. No other app and no other chat moves.
+- **SDK** (`website/src/app-sdk/appStatusRefresh.ts`): `useAppStatusRefresh()`
+  takes no app name; it binds to the name the host gave the `AppApiProvider`
+  and posts through the host client, so it needs no `permissions.api` entry.
+- **No limit and no timer.** Every call is delivered, with no dedupe or rate
+  limit: each costs only that app's own status GETs. The 60-second item poll
+  stays; the push only makes an app-caused change show at once.
+
+Writers: `dashboard/handlers/app_status_changed.py`, `dashboard/routes/system.py`,
+`dashboard/ws_event_scope.py`, `apps/manifest.py`, `apps/app_sdk_level.py`,
+`website/src/hooks/websocket/serverState.ts`, `website/src/hooks/useWebSocket.ts`,
+`website/src/app-sdk/appStatusRefresh.ts`, `website/src/apps/coreAppRoutes.ts`.
+
+## 18q. An app opens its own session control, with a payload (seam level 22)
+
+A session control (§ `contributes.sessionControls`) could only be opened by the
+person's click on its chip, so an app's link-preview card or status row could
+send the person to a side-panel tab but not to the control under the message box.
+Now one request shape opens either: `AppOpenTarget = {kind: 'panelTab' |
+'sessionControl', id}`.
+
+- **One hand-off** (`linkPreview/linkPreviewNav.ts`). `{kind: 'open', slot,
+  appName, target, payload, via: 'link' | 'status'}` goes to every chat-page
+  listener through `sendAppNav`, which answers `true` or the first `OpenRefusal`
+  (`no_click`, `not_shown`, `not_approved`, `not_on_screen`, `not_declared`,
+  `too_large`), or
+  `not_on_screen` when no listener has that chat. The panel-tab listener
+  (`pages/chat/linkPreviewPanelTabs.ts`) takes `panelTab`; the composer's
+  (`pages/chat/page/sessionControls.ts`) takes `sessionControl`. Each acts only
+  for the slot on screen and only on `appName`'s own declarations, so an app opens
+  only its own targets. `sendLinkPreviewNav` keeps its boolean for the jump.
+- **From a card** (`linkPreviewFrames.ts`). `openPanelTab` and
+  `openSessionControl` share one path: a control payload over
+  `MAX_OPEN_PAYLOAD_BYTES` (4 KB, the status `arg` cap) is refused `too_large`
+  before anything else, so it spends no grant; then the target is built, the
+  click grant is taken (the first open of either spends it), then the scope check
+  (`not_shown`, `no_click`, `not_approved`), then the page's answer.
+  `readFrameMessage` reads any tab or control id of 1-128 characters, so a
+  misspelled one reaches the page and is answered `not_declared`, never dropped
+  unread; the bootstrap answers an empty, longer or non-string id `not_declared`
+  without sending it. A message carrying a
+  `request` number is answered `opened {request, ok, reason?}`; one without (a
+  provider built on an older bootstrap) is not. The bootstrap (`app_frame.py`)
+  numbers each open, resolves its Promise with that answer, resolves `not_json`
+  for a payload it cannot serialize and `too_large` for a control's over 4 KB
+  without sending either, and `no_answer` after 5 s (an older host, or a message
+  dropped for its size or the burst limit).
+- **From a status target** (`statusGo.ts`). `sessionControl` is an id like
+  `panelTab`; `statusOpenTarget` turns either into the `AppOpenTarget` the go
+  hands over (§18o).
+- **The composer** (`useComposerSessionControls`). The listener finds the control
+  among the chat's drawn ones (`not_declared` when it is not: undeclared,
+  disabled, another app's, or past the 2-control cap) and its chip
+  (`[data-session-control-key]`, `not_on_screen` when absent), stores the request,
+  anchors on the chip and sets `openSessionControl` only when it differs, so an
+  open of the open control changes no state and nothing remounts. Closing the
+  popover, or leaving the chat, drops the request; an open captured for the chat
+  being switched to survives the switch.
+- **The request store** (`app-sdk/sessionControlRequest.ts`). `{seq, payload,
+  via}` keyed by session key and `<app>:<id>`, read by `useSessionControlRequest()`
+  inside `SessionControlRequestScope`, which `SessionControlHost` wraps around the
+  control. A request stored before the lazy module loaded is read on mount.
+  `via` leaves room for a later source (a key pressed again) without a new shape.
+- **An open wins over its own click.** The popover closes on an outside
+  `mousedown`, which comes before the label click that makes the card ask. A press
+  on a label (`[data-link-preview-scope] [data-link-preview-text]`; a link's click
+  follows the link and never shows a click card) holds the close for
+  `CLICK_GRANT_MS`, then, looking again every 250 ms, while the button is still
+  down (its click, and so its show, has not happened) or `clickOpenTimeLeft()`
+  says a click show may still open something, and closes then only if the
+  request `seq` did not move. The short re-check makes the close follow the
+  frame's real ready, never the worst-case bound. `FrameHost.clickOpenEnd()` is that window: a click or tap show waiting for
+  its frame (`clickPendingUntil`, up to `READY_TIMEOUT_MS`, plus the grant's
+  bound), or a live, unspent grant; `LinkPreviewLayer` registers it with
+  `setClickOpenProbe`. Any later press ends the hold (one in the popover keeps it
+  open), and any other outside press, a link's included, closes at once.
+- **Width.** `contributes.sessionControls[].width`, an int in
+  [`SESSION_CONTROL_DEFAULT_WIDTH` 340, `SESSION_CONTROL_MAX_WIDTH` 396]
+  (`apps/manifest_session_controls.py`, mirrored by `SESSION_CONTROL_WIDTH` in
+  `hooks/useSessionControls.ts`), refused at install otherwise (an explicit `0` or
+  `null` too, which would read as absent) and clamped again
+  on read. Drawn only at `innerWidth >= MOBILE_BREAKPOINT` (768); below it the
+  popover keeps 340, and any window clamps to `innerWidth - 16`. The cap is the
+  composer's box at a 768 px window, measured on a test Crew in the default
+  layout (icon rail and chat list showing, no side panel): the composer's glass
+  box runs from x 350 to 746 (396 px) inside a 428 px padded input area, and the
+  chip sits at its left edge, so a 396 popover anchored on the chip lines up with
+  the composer's edges; 480 overhung the chat list by 70 px.
+
+Writers: `website/src/linkPreview/linkPreviewNav.ts`,
+`website/src/linkPreview/linkPreviewFrames.ts`,
+`website/src/linkPreview/linkPreviewProtocol.ts`,
+`website/src/linkPreview/LinkPreviewLayer.tsx`,
+`website/src/pages/chat/page/sessionControls.ts`,
+`website/src/pages/chat/linkPreviewPanelTabs.ts`,
+`website/src/pages/chat/useStatusLinks.ts`, `website/src/lib/statusGo.ts`,
+`website/src/app-sdk/sessionControlRequest.ts`,
+`website/src/components/SessionControlHost.tsx`,
+`website/src/hooks/useSessionControls.ts`, `apps/app_frame.py`,
+`apps/manifest_session_controls.py`, `apps/manifest_contributes.py`, `apps/manifest.py`,
+`apps/app_sdk_level.py`.
+
+## 18r. A session control scrolls its own chat to a reply (seam level 24)
+
+An app's session control can scroll the chat it is open in to one of that chat's
+messages and light it, as a link-preview card's `card.jumpTo` does, with the same
+Back pill. It is one route, not a second scroller:
+
+- **The SDK call.** `useSessionControlJump()` (`app-sdk/sessionControlRequest.ts`)
+  returns `jumpTo(message)` inside a session control, `null` outside one. The
+  chat is the one `SessionControlRequestScope` names, so a control can jump only
+  its own chat. `message` is the card's shape, `{ ts, id? }`, read with the card's
+  `readMessageRef`, as the card's jump reads it: a `ts` that is not a string of
+  1-128 characters is answered `not_found` unsent, and an `id` that is not one (a
+  backend's `null` for a row with no mid) is left out, so `ts` names the message.
+- **The hand-off.** `jumpTo` sends `{kind: 'jump', slot, target, from: 'view',
+  onDone}` through `sendAppNav`; no listener taking it (another chat on screen,
+  Split View, a session key that is not `dashboard:<slot>`) is `not_on_screen` at
+  once. The transcript's jump listener (`transcriptJumps.ts`) takes it as it takes
+  a card's and calls `handleJumpToPinnedMessage` (`transcriptPins.ts`), the
+  pins', quotes' and `?msg=` links' jump, which pages older history in for a
+  message not loaded. A refusal is an answer, not a wait: once the cursor is the
+  chat's own (during a switch the rows can still be the chat left, and the jump
+  is handed on to wait for it), a target not loaded is `not_found` at once,
+  unsent, when the chat has no older history or the target's `ts` is later than
+  the oldest loaded message's (the loaded rows run unbroken to the newest, so it
+  is in no page still to load). The `ts` must be the message's own, as a card's
+  is, even when an `id` is given. Only a target older than the
+  window pages, so a reply of another chat with an older `ts` reads this chat's
+  history to its start before `not_found`.
+- **The answer.** `handleJumpToPinnedMessage` takes an optional `onDone`, called
+  once (`JumpOutcome`): `true` when the message is on screen (at once, or when a
+  paged page brings it), `not_found` when the chat has no such message (no older
+  history at once, or after paging to its start), `load_failed` when a page
+  failed, `not_on_screen` when the chat was left first, `replaced` when a newer
+  jump, or any other writer of the pending jump, took its place. The answer is
+  never a timer: it comes when the jump itself ends. A page settles for the jump
+  that asked for it while that jump is still the pending one, not for the effect
+  run that sent it: the page's own dispatch flips `loadingOlder`, a dependency,
+  so a run-scoped flag dropped every page's answer and asked a failed page again
+  and again (a pin's load error had the same hole). The control's Promise
+  resolves `{ ok: true }` or `{ ok: false, reason }` with those names. A jump
+  with an `onDone` writes no chat notice (`pinStatus` / `pinError`): the caller
+  says the refusal in its own words, and the dead-link notice would claim a reply
+  of another chat had left this one.
+- **By the message, never a row number.** The rows on screen draw a deferred
+  copy of the chat's list (`useTranscriptRows`), which trails the list while a
+  page of older history that has landed is still being drawn (`rowsTrailList`,
+  `ChatPage.tsx`). In that window a loaded message has no row yet, and a row
+  number read from the list names another message, a page's length away: a far
+  step scrolled there, was answered `true`, and left the chat on the wrong reply
+  when its label did not show (a 480-message chat stopped 40 to 190 replies
+  short of the label, by the window's width). So the jump aims at the message.
+  `navToMessage(message, opts)` (`useChatPageTranscriptController.tsx`) finds
+  the row that draws it in the rows on screen (`rowOfMessage`,
+  `chat-core/transcript/rowKeys.ts`) again on every frame of its scroll, mounts
+  that row again when a commit took it away before the first scroll, and answers
+  `false`, moving nothing, when no row draws it. `handleJumpToPinnedMessage`
+  keeps a jump pending while the rows trail the list, and the pending effect
+  decides nothing until they catch up, so a message on the page that just landed
+  is neither scrolled past nor reported gone. Upstream fixed the same fault
+  (kirodotdev/KiroCrew#40641, `0a0410557811`); this is that change's jump part
+  as written. Not taken here, they come with the upstream sync: its find-in-chat
+  rework, the tool-focus and `?msg=` callers and the Back spot's row
+  (`transcriptJumps.ts`, still by row number), and the pinned-prompt glide.
+- **Still looking.** A pending jump shows the transcript's own loading sign for
+  older history (`older-messages-loading`, `TranscriptScrollShell`) wherever the
+  reader is: `useTranscriptPins` returns `jumpLooking` (a jump is pending, and
+  not on a bounded page, where a landed jump stays pending by design), and
+  `ChatTranscriptView` hands the shell `loadingOlder || jumpLooking` and
+  `spinnerNearTop || jumpLooking`. Without it the sign shows only near the top of
+  the chat, and a reader at the bottom saw nothing move while pages loaded. It is
+  the sign the chat already had; nothing new is drawn. Away from the top the
+  pinned prompt band (`PinnedPrompt`, in the title overlay above the scroller)
+  paints over the sign's place by the header, so while a jump looks the view
+  names its pane's band to the shell (`spinnerBelow`), and the shell sets the
+  sign under it, clear of its fade (measured once as the sign comes up; a band
+  that does not reach the sign moves nothing).
+- **Waits count drawable time.** The jump's row poll and the step's label poll
+  end at `CONVERGE_MAX_MS` (2 s) on `drawnClock()` (`utils/searchScroll.ts`),
+  never the wall clock: one gap between two frames counts for at most
+  `STALL_CAP_MS` (100 ms). The commit that draws a far page's rows can hold the
+  thread for seconds; on the wall clock that used the wait up before the row or
+  the label had one frame to show in, and a step that had reached its message
+  answered `not_found`.
+- **The bound.** A jump pages one page of 100 messages (`OLDER_PAGE_LIMIT`) per
+  round trip, with no page cap, until the message is loaded or the history
+  starts; each page's rows are waited for before the next is asked. The far end
+  of a 480-message chat is 4 pages.
+- **Put back.** A `from: 'view'` jump that lands answers `onDone(true, putBack)`.
+  `putBack()` returns the chat at once (`behavior: 'auto'`) to the spot this jump
+  left from (the bottom through `scrollBottom`, else that row and its offset, by
+  message through `navToMessage`), sets the Back pill to what it was before this
+  jump, and clears the landing highlight. Back and `putBack` are one `returnTo`.
+  A jump that does not land moved nothing, pages loaded above the reader keep
+  their place, and it hands back nothing. The one caller today is a card's step
+  (§18y).
+- **The Back pill.** A card's spot is the message its label sat in; a control has
+  none, so `from: 'view'` keeps the view on screen: the last row whose top is on
+  screen, else the row that fills it, with its offset from the scroller's top.
+  Back returns the chat there. A spot taken while the view rested at the bottom
+  (a card's too) is marked `bottom`, and Back calls the chat's own `scrollBottom`
+  (the jump-to-bottom pill's), so the chat follows new replies again; a row offset
+  restored near the bottom landed 86-173 px short, the bottom band's height. A
+  control's spot is measured before the jump and kept only when the jump lands
+  (`true`): one that does not moves nothing and leaves the pill as it was. Its
+  jumps run from one box, so a second one keeps the spot already held, a card's
+  included (Back returns to where the person was before they began), and only
+  re-aims the arrow, unless the person has moved the view by hand since (wheel,
+  touch, or a scroll key either way with focus on the page or in the transcript,
+  never in a field; a click moves nothing): then it leaves from the view they
+  moved to. Only the transcript's own row wrappers count (`isTranscriptRow`), for
+  a card's spot too; message content may carry `data-display-index`. The
+  rest is the card's: switching chats, or scrolling to the bottom by hand, drops
+  the pill.
+- **The popover stays open.** A card is hidden on its jump because it floats over
+  the transcript it moved; the popover is the box the person is working in, and
+  its draft would be lost. A press on the Back pill is not an outside press either
+  (`data-session-control-keep`): going back is a scroll, not a dismissal. The
+  pill floats centred above the composer, so a popover as wide as the message
+  box covers it (measured at 1440, 768 and 390 px with a 396 px control); it
+  shows once the popover closes.
+
+Writers: `website/src/app-sdk/sessionControlRequest.ts`,
+`website/src/linkPreview/linkPreviewNav.ts`,
+`website/src/pages/chat/page/transcriptJumps.ts`,
+`website/src/pages/chat/page/transcriptPins.ts`,
+`website/src/pages/chat/useChatPageTranscriptController.tsx` (`navToMessage`),
+`website/src/chat-core/transcript/rowKeys.ts` (`rowOfMessage`),
+`website/src/pages/chat/page/ChatTranscriptView.tsx` (the loading sign),
+`website/src/pages/chat/TranscriptScrollShell.tsx` (`spinnerBelow`),
+`website/src/utils/searchScroll.ts` (`drawnClock`),
+`website/src/pages/chat/page/BackToSpotPill.tsx`, `website/src/pages/ChatPage.tsx`
+(hands `scrollBottom` to the jumps), `website/src/components/SessionControlHost.tsx`,
+`apps/app_sdk_level.py`.
+
+## 18s. A key opens a session control's box (seam level 25)
+
+A session control declares `keys` (at most 4), each `{id, label, default?, arg?}`.
+A key opens the control's box in the chat on screen with its `arg` as the
+request's payload and `via: 'key'`. The host has no app id in it: every rule below
+is the same for every app.
+
+- **Install.** `manifest_session_controls.SessionControlKey` parses the keys and
+  `manifest._session_control_key_errors` refuses a bad one at install, with the
+  reason: an id that is missing, not kebab-case, or used twice; a missing label; a
+  `default` outside the grammar (`session_control_key_default_error`: `Mod`,
+  `Ctrl`, `Alt`, `Shift`, each once, then a letter, a digit, US punctuation,
+  `Enter` or an arrow, holding `Mod`, `Ctrl` or `Alt`); an `arg` over 4 KB as
+  JSON; more than 4. The dashboard parses the same grammar
+  (`lib/appSessionKeys.ts` `parseKeyDefault`) and drops what it would refuse, so
+  a manifest from an older host is read the same way.
+- **Who holds a key.** `resolveAppKeys` gives each key its chord: the person's
+  choice (localStorage `mc-app-session-keys`, keyed `<app>:<control>:<key>`,
+  `null` for cleared; a durable pref) over the `default`. Crew's own keys win:
+  `crewKeyOwner` checks every shortcut registry entry's live chord and aliases
+  (the a-z and 1-9 families included, so ⌥ with a letter or a digit is Crew's),
+  the panel toggles, the search key, and the chords Crew's message box, find
+  and the browser's editing take outside the registry (`EDITING_CHORDS`: ⌘/Ctrl
+  with F, Enter, A, C, V, X, Y, Z; ⌃Enter on a Mac; raw paste ⌘/Ctrl+Shift+V and
+  ⌘⌥⇧V; redo ⌘/Ctrl+Shift+Z). A key Crew holds is off (`chord: null`,
+  `wanted` kept, `off` naming the holder). Between two apps, keys are taken in
+  `installedAt` order, so the app installed first keeps a shared chord. A key
+  stays off while the holder holds it; a change to Crew's keys or another app's
+  is re-resolved at once (the panel-toggle, search and app-key change events and
+  `storage`).
+- **The key in the chat.** One document capture-phase `keydown` listener in
+  `useComposerSessionControls`. Capture on the document runs after the
+  window-capture recorders (which stop the event) and before the popover's own
+  `stopPropagation`, so the key also works while focus is inside the box. It
+  passes on a prevented or composing event, a key no live chord matches, AltGr
+  (`getModifierState('AltGraph')`: Windows reports it as Ctrl+Alt, and it is a
+  character being typed), a terminal target (`.xterm`), an open modal dialog
+  (`utils/blockingOverlay.hasBlockingOverlay`, push-to-talk's test: the ⌥K sheet,
+  a confirm, the palette; the box itself is a non-modal `role="dialog"` and does
+  not count), and shortcuts turned off (`mc-keyboard-shortcuts` `'0'`). It acts
+  only in `activeSlot` and only when the control's chip is drawn with a layout
+  box (`getClientRects()`), so a chat page kept mounted but hidden, or a page with
+  no composer, lets it pass. Taken, it is prevented and stopped, its auto-repeats
+  too (⌥⇧Q would type Œ into the draft), but a repeat does nothing.
+- **Open, switch, close.** The same key again, on the box it opened in the same
+  chat, closes it, unless the key declares `keepOpen` (§18x). Any other open (a second key of the box, a link, a status row,
+  a click) forgets which key opened it, so the next key press re-opens with its
+  own `arg` instead of closing: the box stays mounted and only `seq` rises. A key
+  for another app's box closes the open one and opens its own, as a click does.
+- **Settings.** Settings → Shortcuts → Apps lists each key as `<app> · <label>`
+  with the panel toggles' recorder and Clear. Recording takes the window capture
+  phase and reads the matcher's token (`shortcutRegistry.eventKeyToken`), held to
+  the manifest grammar, so a bare modifier's own keydown, a numpad or ISO key and
+  AltGr keep it waiting and a recorded key fires from the key pressed; a chord Crew or another app key holds is refused with a `role="status"`
+  line naming the holder, and recording goes on; Escape keeps the old key. A key
+  that is off names its holder under its row.
+- **The chip.** Its title adds the first live key (`Questions ⌥⇧Q`) and it
+  carries `aria-keyshortcuts`.
+
+Not covered: the ⌥K shortcuts list, and phones (no keyboard row).
+
+Writers: `src/kiro_crew/apps/manifest_session_controls.py`,
+`src/kiro_crew/apps/manifest_contributes.py`, `src/kiro_crew/apps/manifest.py`,
+`apps/app_sdk_level.py`, `website/src/lib/appSessionKeys.ts`,
+`website/src/hooks/useAppSessionKeys.ts`, `website/src/hooks/useSessionControls.ts`,
+`website/src/pages/chat/page/sessionControls.ts`,
+`website/src/components/chat-input/ContextShelf.tsx`,
+`website/src/pages/settings/ShortcutsPanel.tsx`,
+`website/src/utils/blockingOverlay.ts` (shared with `usePushToTalk`),
+`website/src/app-sdk/sessionControlRequest.ts`.
+
+## 18t. An app supplies the strings of Crew's reply chips (seam level 26)
+
+The reply chips above the message box came from one source: the `[OPTIONS:]` /
+`[OPTION:]` line of the newest reply. An app that tracks what waits on the person
+in a chat (an open question, say) could not put its answer strings there. Now a
+session control's status answer may carry them; the bar, its look and its click
+stay Crew's. Nothing in the host names an app.
+
+- **Answer.** The control's `statusPath` answer (§ `contributes.sessionControls`)
+  takes an optional `replyChips: {options, multi?}`. `normalizeReplyChips` in
+  `hooks/useSessionControls.ts` reads it, the only reader: the answer goes from the
+  app's route to the browser, and no backend code parses it. `options` is 1 to
+  `APP_REPLY_CHIPS_MAX` (8) strings; each has `[\p{C}\p{Zl}\p{Zp}]` removed, is
+  trimmed, and is 1 to `APP_REPLY_CHIP_MAX_CHARS` (80) code points; a repeat
+  keeps the first. `multi` is a boolean, absent meaning one pick. Any other shape
+  (not an object, `options` not an array or empty or too long, an entry not a
+  string, blank or too long, `multi` not a boolean) drops the WHOLE list, never a
+  part: a cut list or label could say what the app never offered. The strings are
+  drawn as React text. The lists travel in their own `replyChips` map beside the
+  statuses, with `replyChipsAt` (when each was asked for), so a status with only
+  `replyChips` draws no chip state.
+- **One app.** `pickAppReplyChips` takes the list of the earliest-installed
+  control (`installedAt`, an unknown time last, then the control key). Lists are
+  never merged: they answer one question, and two would mix questions and pick
+  modes. At most 2 controls are drawn (`MAX_INLINE_SESSION_CONTROLS`), so at most
+  2 answers are read.
+- **Against the reply.** `deriveChips` in `pages/chat/page/followUpChips.ts`: an
+  app list, when present, replaces the reply's `[OPTIONS:]` line; else
+  `deriveFollowUpOptions` exactly as before. An app list does not read the
+  transcript. It is steady: a wake row, a note, a queued or a user row after the
+  question, streaming text and tool steps all leave it up, since the chats it
+  serves run turns most of the time and a bar that came and went would drop the
+  picks. It hides only under an `ask_question` card and while suppressed (below),
+  and goes when the app's next answer drops it. This is not a walk back over old
+  turns ([options are read from the newest reply only](../../decisions/2026-09-13-options-are-read-from-the-newest-reply-only.md)
+  still binds marker chips): it is the app's answer about the chat now. The source
+  key is `app:<controlKey>`; the picks reset when the list's strings or pick mode
+  change, or the chat does, and are kept while a card hides the list.
+- **Click.** Unchanged. A click fills or toggles the box, a double-click sends, quick
+  send as set; while the slot is busy a send steers or queues per its busy-send
+  mode, as any chip does (a queued row after the question changes neither).
+- **Sent once.** Every composer send (`onSend`, `onSteer`, `onFollowUpSend` in
+  `ComposerDockView.tsx`, and voice auto-submit in `ChatPage.tsx`) calls
+  `noteFollowUpSend` first. A send whose text is one of the app's strings, or a
+  box send whose text holds one of them whole, however it got there (a pick, Tab
+  on the hint, a draft kept across a switch; not inside a longer word, not a
+  slash command), records the chat, the
+  control key and the send time; that list then stays off in that chat until its
+  app answers a request started after the send (`askedAt`, stamped in the probe's
+  `queryFn`: turn end, `app_status_changed`, a switch back in), and the picks
+  clear. An answer already in flight at the send keeps it off. The record is made
+  at once, so a second click during the send repeats nothing, and the send
+  settles it: `send()` resolving false (offline, held, empty) takes it back with
+  the picks. A steer settles with the send it hands off to when no turn runs
+  (`steer()` returns that promise, `settleSteer`), and a real steer with the
+  connection. A click that only fills the box records
+  nothing. So the turn a chip started cannot be sent the same answer twice.
+- **Re-read and no leak.** At turn end and on `app_status_changed` (§ 18p), and on
+  every switch into the chat: the status probes set `staleTime: 0` (the app-wide
+  default is `Infinity`) with `refetchOnWindowFocus: false`, so a key change
+  re-asks and focus adds no polling. The session key is in the query key, so a
+  chat only ever reads its own answers. A list is offered only from an answer
+  that arrived since the person came into the chat (`dataUpdatedAt` against the
+  switch time; arrival, since a request in flight at the switch is shared, not
+  repeated): the last visit's cached answer may name a question closed since, so while
+  its re-ask runs the chat gets an empty list, which hides the bar instead of
+  flashing the reply's own line. The probes keep their answers for the page's
+  life (`gcTime: Infinity`), so this holds after any time away; only before a
+  freshly loaded page's first answer can the reply's line show. A failing probe
+  drops its list. A folder change re-keys the probe, which drops the list until
+  the app answers for the new folder, as it does a chip's state.
+
+Not covered: split-view panes (`ChatPane`) and app embeds (`ChatEmbed`) draw no
+session controls and keep marker chips only.
+
+Writers: `website/src/hooks/useSessionControls.ts`,
+`website/src/pages/chat/page/followUpChips.ts`,
+`website/src/pages/chat/page/sessionControls.ts`,
+`website/src/pages/chat/page/ComposerDockView.tsx`,
+`website/src/pages/chat/page/busyTurnControls.ts` (`steer()`'s result), `website/src/pages/ChatPage.tsx`,
+`apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`.
+
+## 18u. A session control's box docks above the message box, and may stay open (seam level 27)
+
+A session control's box was a popover on its chip that closed on any outside
+press and was unmounted on close, so an app could not keep a box open while the
+person read and clicked the chat. Two manifest booleans change where the box is
+drawn and what closes it. Nothing in the host names an app, and a control that
+declares neither is drawn exactly as before.
+
+- **Install** (`manifest_session_controls.session_control_dock_errors`, called by
+  `AppManifest.validate`). `dock` and `stayOpen` are JSON booleans, absent meaning
+  `false`, and `to_dict` writes each only when `true`, so an app that names
+  neither keeps its manifest dict and its signing payload. Anything else is
+  refused, and so is `stayOpen` without `dock: true`: the popover floats over the
+  transcript (`fixed`, portaled), and the transcript's bottom padding measures the
+  dock only, so a popover that stayed open would sit over the reply being read.
+  The dashboard reads both the same way (`resolveSessionControls`: only the
+  literal `true`, and `stayOpen` only with `dock`), so a stale manifest gets no
+  popover that stays open.
+- **Wide form only.** The box docks on a wide screen; a phone keeps the popover.
+  `docked` is `dock && !useIsMobile()`, the dashboard's own wide/narrow switch
+  (`MOBILE_BREAKPOINT`, and a touch-first device's own form), so there is no
+  second breakpoint and no manifest field: one `app.json` serves both sizes. In
+  the narrow form the control is the popover, unchanged, and `stayOpen` does not
+  apply (it closes on an outside press).
+- **One host, two frames** (`ComposerDockView`, `SessionControlHost`). The view
+  renders the open control's host in one place whatever its form, and gives it the
+  status stack's `SessionControlDockSlot`. The host renders the app's module, once,
+  into an element it keeps for the box's life (`bodyEl`, a `createPortal`
+  target), and the drawn frame holds that element (`holdBody`): the dock frame,
+  portaled into the slot, or the popover, portaled into the overlay root. A resize
+  or rotation across the breakpoint while the box is open swaps the frame and
+  moves `bodyEl` into it, so the module is never remounted (its state, its fields'
+  contents and its focus are kept; `holdBody` puts focus back after the move), and
+  the dock frame leaves the slot, so the dock gives back its height and the
+  transcript its padding. A dock-capable box drawn as a popover before its chip
+  was measured (the window narrowed under a docked box) anchors on its chip as
+  drawn now; with no chip on screen nothing is drawn. A popover that never docks
+  waits for the measured chip, as before. The module's keys are isolated inside the portal
+  (`isolateKeys` on its wrapper), since React carries them up the host's tree, not
+  the frame's.
+- **Where** (`ComposerDockView`). The slot sits
+  inside the status stack (`composer-status-stack`), after Crew's bars and before
+  `QueueStack`, as a content-column child with its own layer (`relative z-[2]`,
+  pinned by `ChatPage.statusStackLayering.test.tsx`), empty and with no height while
+  no docked box is open. Crew's question, follow-up
+  and approval cards and the composer are in the input area below it, so the box
+  never sits between them and the message box, and never covers them. It is part
+  of the dock that `dockRef` measures, so the transcript's `padding-bottom` grows
+  with it (`docs/decisions/2026-10-02-chat-transcript-scrolls-under-the-composer-glass.md`)
+  and the newest reply can be scrolled into view above it. The status stack's
+  `50svh` cap bounds it with the bars, and while a box is docked the stack is a
+  flex column (`has-[[data-session-control-dock]]:flex …:flex-col`, so it is block
+  layout whenever no box is docked) in which only the slot (`min-h-0`) and its
+  frame (`min-h-0`) shrink: on a short window the box gives way, its module
+  scrolling inside it, and the stack does not scroll it out of view. Seen in real
+  frames by `website/scripts/capture-session-control-dock.mjs` (1200x700, a task
+  bar and three queued rows, a module taller than the cap: the stack does not
+  scroll).
+- **The box** (`SessionControlHost`, `docked`). Portaled into the dock slot, not
+  the overlay, and not anchored: it renders with no chip rect. A `Glass` panel at the `thick` step (the dock-surface
+  rule of #37481 and #40743), `max-h-[min(40svh,560px)]` (so with the stack's
+  `50svh` cap a bar or two still fit before the stack overflows), the column's width
+  (`--mc-content-width`; `width` does not apply). A host header, outside the app's
+  tree, names the box (`<label> — <app>`, the popover's dialog label), with a close
+  button (`close_named`). The app's module renders below it
+  in a scroll box, inside the same error boundary, `AppApiProvider`, file-open
+  root and request scope as the popover, keyed on the session. The region is
+  `role="region"` with that name. Every chip, docked or not, carries
+  `aria-expanded` for its box.
+- **Closing.** One box per chat is open (`openSessionControl` holds one key), so a
+  second control's open replaces it, a box that stays open too, with no prompt
+  (its module's unsaved state goes unless the module keeps it). The chip toggles it; the header's close
+  button, the module's `onClose` and an Escape close it and hand focus back to the
+  chip when focus was inside (`closeDocked`), and so does the key that opened it
+  (`useComposerSessionControls` focuses the chip when focus was in a
+  `[data-session-control-dock]` box; in a popover focus is left as before). Without `stayOpen` an outside press
+  and any Escape close a docked box, as they close a popover. With `stayOpen` the
+  host takes no outside `mousedown` at all, and an Escape whose target is outside
+  the box passes on to the composer or the chat. Leaving the chat, `navigateFn`,
+  the control's key again (§18s) and a second open all work as for a popover; an
+  open of the open box hands over its payload without a remount (§18q).
+- **One Escape, one owner.** The Escape consumers are the composer's stop key
+  (`stopKey.ts`) and dictation discard (`voice.ts`), which yield to any open
+  Escape owner (`chat-input/escapeOwners.ts`) and `preventDefault` the Escape
+  they take, and the host's own document listener. The popover is an owner as a
+  `role="dialog"`. The docked frame (a `role="region"`) carries
+  `[data-escape-owner]` exactly while it will answer Escape: always without
+  `stayOpen`, and with `stayOpen` only while focus is inside it (tracked with
+  `focusin`/`focusout`). And a docked box leaves alone an Escape already
+  `defaultPrevented`. So without `stayOpen` an Escape in the message box closes
+  the box and neither stops a running reply nor discards a dictation; with
+  `stayOpen` an Escape in the message box is the composer's and the box stays,
+  and one inside the box closes it and nothing else. Pinned by
+  `sessionControlDockEscape.test.tsx`, which drives the real stop key and
+  dictation hooks.
+- **What bounds an app's box.** The app's module runs in the dashboard document
+  (§18), so these are a contract the host keeps and review checks, not a
+  boundary (`docs/architecture/app-platform-trust-model.md`): the header is the
+  host's and names the app, Crew's own prompts stay below the box and uncovered,
+  its height is capped, it opens only on an open the person made (a chip, a key,
+  the app's own card or status row) and closes on a chat switch, and the
+  publishing checklist refuses a box that imitates a Crew card or asks for a
+  secret.
+
+Not covered: a phone sheet (a phone keeps the popover), a box that follows the person to another chat, and split-view panes and
+embeds, which draw no session controls. Since the box gives way, the stack
+overflows its cap only when Crew's own bars alone do, and then takes input across
+its width (`data-overflowing`) as it always has. The box's own scroll area takes no focus of its
+own; a box whose content has nothing focusable relies on the browser's own
+keyboard-scrollable scroll containers.
+
+Writers: `apps/manifest_session_controls.py`, `apps/manifest_contributes.py`,
+`apps/manifest.py`, `apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`,
+`website/src/hooks/useSessionControls.ts`, `website/src/components/SessionControlHost.tsx`,
+`website/src/pages/chat/page/ComposerDockView.tsx`,
+`website/src/pages/chat/page/sessionControls.ts`,
+`website/src/components/chat-input/ContextShelf.tsx`. Tests:
+`test/test_app_session_controls.py`, `website/src/test/SessionControlHostDock.test.tsx`,
+`website/src/test/useSessionControls.test.ts`,
+`website/src/pages/ChatPage.composerDock.test.tsx`,
+`website/src/test/ChatPage.statusStackLayering.test.tsx`,
+`website/src/test/appSessionKeys.test.tsx`,
+`website/src/test/ChatInput.sessionControls.test.tsx`. Example:
+`docs/app-kit/examples/docked-control-app/`.
+
+## 18v. A session control opens its own box in another chat (seam level 28)
+
+Only a status item's row or go (§18o) could send the person to another chat and
+open a control's box there; a box itself could act only in its own chat (§18q's
+listener takes only the chat on screen, §18r's jump only the box's own chat). An
+app whose box lists what waits in other chats could not take the person to one.
+`useSessionControlGo()` (`app-sdk/sessionControlRequest.ts`) is that call, on the
+status go's own route, with no manifest field: a control that never calls it
+changes nothing.
+
+- **The call.** Inside a `SessionControlRequestScope` it returns `go(sid,
+  payload?)`, `null` outside one. The app and control are the scope's (`<app>:<id>`,
+  split at the first `:`, as an app name holds none), never an argument, so a box
+  opens only itself. `sid` is a slot key or `dashboard:<slot>`; after the prefix is
+  dropped it must pass `isCrewLinkKey` (`bad_chat`). `payload` must serialize to JSON
+  of at most `MAX_TARGET_ARG_BYTES` (4 KB), the status `arg` cap (`not_json`,
+  `too_large`); it is handed over as a JSON copy. These are checked first, so a
+  refused call spends no click.
+- **The click.** The scope wraps the app's module, and nothing of the host's, in a
+  `display: contents` box whose `onClickCapture` records a real click
+  (`useClickGrant`, the grant `useOpenFile` spends, §48): one go per click, within
+  `CLICK_GRANT_MS`. Without one the call is `no_click` and nothing moves. A click
+  can serve one go and one file open; the two grants are separate.
+- **The go.** `useStatusGo()(appName, {sid, sessionControl: id, arg}, 'control')`:
+  the same guarded leave, reopen of a closed chat, way back (`useStatusGoBack`) and
+  ending as a status row's. The go's `pending` carries `via: 'control'`;
+  `useStatusLinks` hands it to `openStatusTarget`, which sends the composer's open
+  with that `via` (`'status'` when the go names none, so a status row reads as
+  before). The landed chat's listener (`useComposerSessionControls`) checks the
+  control is drawn there (`not_declared`, `not_on_screen`) and stores the request
+  with `via: 'control'`. `{ ok: true }` means the switch began; the person can still
+  keep an unsaved draft and stay.
+- **Bounds.** The same as a status row's go: the person's own chats, behind the
+  person's click and the unsaved-draft guard, opening only the calling app's own
+  control. Like every in-document SDK check it is a guardrail, not a boundary
+  (`docs/architecture/app-platform-trust-model.md`).
+
+Not covered: a go that leaves the current box open in the chat it left (a chat
+switch closes it there, as before), and opening another app's control.
+
+Writers: `website/src/app-sdk/sessionControlRequest.ts`, `website/src/app-sdk/index.ts`,
+`website/public/vendor/kirocrew-app-sdk.mjs`, `website/src/lib/statusGo.ts`,
+`website/src/pages/chat/useStatusLinks.ts`, `website/src/linkPreview/linkPreviewNav.ts`,
+`apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`. Tests:
+`website/src/test/sessionControlGo.test.tsx`, `website/src/test/sessionControlOpen.test.tsx`,
+`website/src/test/appSdkTypes.test.ts`. Example: `docs/app-kit/examples/docked-control-app/`.
+
+## 18w. A docked session control puts text in its chat's message box, and reads nothing back (seam level 29)
+
+A docked box (§18u) could show an Inbox of questions but could not answer one: the only app text that reached the message box was a composer action's (§18e), and only into an empty box, from a "+" menu click. `contributes.sessionControls[].composerInsert` and the SDK's `useInsertIntoComposer()` give a docked box one write into its own chat's message box, beside the draft. Nothing in the host names an app, and a control that declares nothing is drawn and run exactly as before.
+
+- **Install** (`manifest_session_controls.session_control_dock_errors`). `composerInsert` is a JSON boolean, absent meaning `false`, written by `to_dict` only when `true`, so an app that names nothing keeps its manifest dict and signing payload. Anything else is refused, and so is `composerInsert` without `dock: true`.
+- **Grant** (`apps/session_control_insert_grants.py`). One staged family, `sessionControlInserts`, entry `<id>:insert` per declaring control, registered in `apps/point_grants.py` explicit-only (`register_point_grants(..., explicit_only=True)`): an older host ignored the field, so a stored set written there approves nothing in it. An install approves what it declares; an update that adds it waits on the App Detail page (`SessionControlInsertsStaged`) as a new composer action does. The app row carries `sessionControlInsertGrant { approved, staged }`, and `resolveSessionControls` sets `composerInsert` only for `dock: true`, the literal `true` and an approved id.
+- **The call** (`app-sdk/sessionControlRequest.ts`). Inside a `SessionControlRequestScope` whose control may insert it returns `insertIntoComposer(text)`; it is `null` outside a scope and while the control has no approved `composerInsert` (the scope carries no insert), so a box knows the grant state when it opens. Each call first judges the text alone (`literalInsert.readOfferedText`: not a string or blank once cleaned `not_allowed`, over `MAX_OFFER_CHARS` `too_large`, resolving alone `not_literal`), so a text refused on its own gets the same code whatever the box holds or whatever state the box is in. It then needs an act of the person on this control within `INSERT_ACT_MS` (5 s), else `no_gesture`. Only the host notes one (`noteSessionControlAct`), and only for a trusted event: the person's click on the control's chip that opens the box (`ContextShelf` passes `isTrustedClick`, `ComposerDockView` notes it); the person's press of the control's key that opens the box or hands it a request (`useComposerSessionControls` drops a key event that is not `isTrusted`, `trustedClick.isTrustedEvent`, before it opens, delivers or notes anything, so a chord a module dispatches does nothing); and a trusted `keydown` or `click` on the scope's own elements (`trustedClick.isTrustedKey` / `isTrustedClick`, `nativeEvent.isTrusted` only; React carries an event from a portal the module draws elsewhere up through the scope, and it does not count). No act: a request of any `via` (`putSessionControlRequest`), an open the app asked for (a card, a status go, `useSessionControlGo`), the scope's mount (it sits below the host's `Suspense`, so a module that suspends would choose it), a re-render, focus, and an open the host restores on its own. Closing the box (`clearSessionControlRequest`) drops its last act, so a box the app opens again starts with none. The newest act restarts the window, measured on `insertActClock`. Only then is the host's insert asked. It answers `{ ok: true }` or `{ ok: false, code }`, a fresh object with those keys and nothing else: no draft, caret, selection or send ever reaches the app, and the SDK has no read of the message box.
+- **The box's gate** (`components/sessionControlInsert.ts`, `useDockedBoxInsert`, used by `SessionControlHost`). One insert for the box's life, handed out only while the control's resolved `composerInsert` is true. It answers `stale` once the host is unmounted or its Crew is behind a remote one, and `not_allowed` while the box is drawn as a narrow window's popover or after the owner withdrew the grant while it was open. It reads all of this through refs, so a handle the module kept still asks the box as it is now.
+- **The chat** (`ComposerDockView`). The view hands the host an insert bound to the slot the box was opened in, through a ref the main composer fills (`ChatInput`'s `appInsertRef`); the composer answers `stale` when it holds another chat or is not mounted.
+- **The write** (`components/chat-input/composerActions.tsx`, `useComposerActions`). One owner for app text in the message box: the composer action's offer and this insert both end in its `put` (the draft through `onChange`, the live value set at once so a second call in the same handler builds on the first, then the caret after the text with focus, a collapsed box asked back first with `requestComposerExpand`). `insertAtCaret` judges the text alone first (`readOfferedText`, as the SDK does), then reads the live box: another chat, a typing lock, or a box that takes no text now (`insertPaused`: terminal-command mode, a disabled box, the optimizer rewriting it) is `stale`. The caret is the last one the person left (`voiceCaretRef`, the one dictation and "Add to chat" use; `end` of a selection, which stays), clamped out of a mention or a pasted chip by the page's `clampOutOfTokens`, then by `literalInsert.caretOutOfTokens`: each match of the literal-text readers, widened to the whitespace-free runs at its ends, is a token, and a point inside one or at its first character moves to its end, so the text never splits or sticks to the person's token (`run $de|ploy` takes it after `$deploy`, `|@src/a.ts` after the mention); none means the end. `literalInsert.joinAtCaret` puts one space first when the text before is not empty and does not end in whitespace, and keeps the text's trailing space except before a space or newline already there. `literalInsert.joinWouldResolve` then refuses `not_literal` when the joined draft gives any of `composerWouldResolve`'s readers more hits than the draft did.
+- **What bounds it.** The module runs in the dashboard document (§18), so the read side is a contract the SDK keeps and review checks (`docs/architecture/app-platform-trust-model.md`), not an origin boundary: the seam adds no read path, and an app must not reach for the message box another way. What an answer can disclose is exactly this: for text that passes the rules on its own, `stale` says the box could not take text at that moment, and `not_literal` that the characters next to the caret would have joined the text into something that resolves; at most one bit about the draft per call, and only within 5 s of the person acting on the control. The write side is the host's: only literal text, only beside the draft and never inside a token of the person's, never sent, behind the owner's approval, an open docked box and an act of the person.
+
+Not covered: the phone popover (a narrow window answers `not_allowed`), split-view panes and embeds (they draw no session controls), and inserting into another chat.
+
+Writers: `apps/manifest_session_controls.py`, `apps/session_control_insert_grants.py`, `apps/point_grants.py`, `apps/manager_lookup.py`, `apps/app_sdk_level.py`, `website/src/app-sdk/sessionControlRequest.ts`, `website/src/app-sdk/index.ts`, `website/public/vendor/kirocrew-app-sdk.mjs`, `website/src/app-sdk/sdkLevel.ts`, `website/src/components/trustedClick.ts`, `website/src/components/sessionControlInsert.ts`, `website/src/components/SessionControlHost.tsx`, `website/src/components/chat-input/composerActions.tsx`, `website/src/composerActions/literalInsert.ts`, `website/src/components/ChatInput.tsx`, `website/src/components/chat-input/ContextShelf.tsx`, `website/src/pages/chat/page/ComposerDockView.tsx`, `website/src/pages/chat/page/sessionControls.ts`, `website/src/hooks/useSessionControls.ts`, `website/src/pages/AppDetailPageStagedNotice.tsx`, `website/src/pages/AppDetailGrantBoxes.tsx`. Tests: `test/test_app_session_controls.py`, `test/test_app_session_control_inserts.py`, `website/src/test/sessionControlInsert.test.tsx`, `website/src/test/appSessionKeys.test.tsx`, `website/src/composerActions/literalInsert.test.ts`, `website/src/test/useSessionControls.test.ts`, `website/src/pages/ChatPage.composerDock.test.tsx`, `website/src/test/AppDetailPageCoverage.test.tsx`.
+
+## 18x. A key the open box takes again and again (seam level 30)
+
+A key (§18s) toggled its box: the same key again closed the box it opened. An app whose key is an action in the box, pressed again and again (an Inbox's "Next question"), shut its own box on the second press. One optional boolean on a key, `keepOpen`, makes the key an open on every press. Nothing in the host names an app, and a key that does not declare it toggles exactly as before.
+
+- **Install** (`manifest_session_controls.SessionControlKey`, `manifest._session_control_key_errors`). `keepOpen` is a JSON boolean, absent meaning `false`; anything else is refused with the reason (`… key <id> keepOpen must be true or false`). `to_dict` writes it only when `true`, so it is in `signing_payload` with the key's other fields, and a manifest that names it nowhere keeps its manifest dict and its signed bytes. The dashboard reads only the literal `true` (`parseDeclaredKeys`), so an older or hand-edited row toggles.
+- **The press** (`useComposerSessionControls`). A `keepOpen` key never takes the close branch: on the open box, however it was opened, it is the same open as a second key of the box, `putSessionControlRequest` with its `arg` and `via: 'key'`, so `seq` rises by one per press and `useSessionControlRequest()` returns a new object the box can tell from the last. `openSessionControl` keeps its identity, so the box is not remounted and keeps its state and focus. Each press the handler takes is the person's: it drops a key event that is not `isTrusted` before anything else (§18w), so a module dispatching its own `keepOpen` chord can neither hand its box requests nor keep the insert window open. Each trusted press notes the person's act (`noteSessionControlAct`) that restarts a docked box's insert window (§18w). On a closed box it opens it, as any key. It records itself as the opening key, so a toggle key of the same box pressed next is an open, and that toggle key's own second press closes, as §18s says.
+- **Unchanged.** Every gate before the branch: a held key's repeats are claimed and do nothing, a prevented or composing event, AltGr, a terminal, a modal dialog, shortcuts off, a chip not drawn. Crew's keys win (`crewKeyOwner`), the earlier app keeps a shared chord, and Settings → Shortcuts → Apps records and clears it.
+- **In the message box.** The key listener is on the document's capture phase, so it runs before the message box's own handlers (ChatInput's `onKeyDown`, the editor's), and an app key is heard while focus is in the message box; taken, it is prevented and stopped, focus stays there and the draft is untouched. Every app key holds Mod, Ctrl or Alt by the grammar, and every key that is not a live app key passes on, so typing is not eaten. `Ctrl+Shift+N` and `Ctrl+Shift+G` are free of Crew's keys on both platforms: the registry's `chat-letters` (Ctrl with a letter on a Mac) and `agent-monitor` (`Ctrl+G`) entries are matched by `crewKeyOwner` with Shift compared, and their handlers in `useKeyboardShortcuts` require `!shiftKey`. Off a Mac, Chrome and Edge keep `Ctrl+Shift+N` (a private window) and never deliver it to the page; the desktop menu binds nothing on it there, so it reaches the renderer in the desktop app. Pinned by `appSessionKeys.messageBox.test.tsx`, which runs as macOS against the real `ChatInput` and `useKeyboardShortcuts`.
+- **Older host.** Its `SessionControlKey.from_dict` drops the field, so on an app it does not verify the key closes the box on its second press; an app reads `APP_SDK_LEVEL >= 30` to know. Its `signing_payload` is built from that same `to_dict`, so a signature over `keepOpen: true` does not match there, and where the admission policy requires signatures (`apps/admission.py`, `_signature_valid`) the install is refused, not downgraded.
+
+Not covered: a per-press answer to the app (the request carries no press count beyond `seq`), and a key that acts without opening the box.
+
+Writers: `apps/manifest_session_controls.py`, `apps/manifest.py`, `apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`, `website/src/lib/appSessionKeys.ts`, `website/src/pages/chat/page/sessionControls.ts`. Tests: `test/test_app_session_control_keys.py`, `website/src/test/appSessionKeys.test.tsx`, `website/src/test/appSessionKeys.messageBox.test.tsx`.
+
+## 18y. A pinned link-preview card steps to another label (seam level 31)
+
+A pinned card (§18a) could only jump the chat to a message (`card.jumpTo`) and stay where it was, so an app that lists its labels (refs, questions) could not walk the person through them with the card riding along. `card.step` moves a pinned card to another of its provider's labels in the same chat: the chat brings that label into view, far up included, and the card is shown again beside it. The host owns the scroll, the pin and the spoken line; the app supplies only which label and the words. Nothing in the host names an app or a label grammar: a label is whatever span the provider's own `textPatterns` drew (`[data-link-preview-text]` whose owner is the provider's key).
+
+It is built on what Crew already had, not beside it:
+
+- **The call** (`apps/app_frame.py`, `_LINK_PREVIEW_POINT`). `link.card.step({ message, text, line? })` posts `step { invocation, ts, id?, text, line?, request }` for its own show and resolves with the `stepped { request, ok, reason? }` answer to that number, through the same numbered-answer table the opens use (§18q), with a 30 s `no_answer` (a far-up step may page older history first). A `message` without a string `ts`, or a `text` that is empty, not a string, or over 128 characters, resolves `not_found` unsent. A show the step lands on carries `trigger: 'step'`.
+- **The read** (`linkPreviewProtocol.ts`, `readFrameMessage`). `ts` and `id` as a `jump` reads them (`readMessageRef`); `text` 1-128 characters or the message is dropped; `line` cleaned by `displaySafe` (controls and bidi overrides) and trimmed, and dropped whole when blank or over 160 characters, never cut.
+- **The gates** (`linkPreviewFrames.ts`, `FrameHost.stepScope`), answered in order: `not_shown` (not visible, an overlay, or not the latest show), `not_pinned` (a step scrolls the chat, and a scroll closes an unpinned card), `no_click` (`hasGesture`: the person's click or key in the card a moment before; a key the dashboard forwards is never an arrow and never counts, as for `jumpTo`; the one other press that counts is the answering mode's relayed press, §18z), `not_approved` (no approved `sessionKey`: the step names a message), `not_on_screen` (no local slot). One step per card: a newer one, or the card going, ends the earlier with `replaced`.
+- **Into view** (`linkPreviewStep.ts`, `runStep`). A label already wholly in view (inside every scroller it sits in, and the window) moves the card and scrolls nothing: no highlight, no Back spot, so stepping through the labels on screen keeps the chat still. Not while an earlier step's jump still waits on older history: ending a step does not withdraw its jump, and only a newer jump replaces it (`transcriptPins.ts`, the older one told `replaced`), so that step jumps too, and the far jump can never land after it and scroll the chat away from the card. Otherwise the step is the card's own jump, `sendAppNav({ kind: 'jump', from: 'view', onDone })` (§18r): `handleJumpToPinnedMessage` pages older history in, lights the message, and the Back pill keeps the spot of the first of successive steps, as a control's jumps do. Its `onDone` refusal is the step's (`not_found`, `load_failed`, `not_on_screen`, `replaced`); no listener taking it is `not_on_screen`. On `true` the label is centred the way find-in-chat centres its hit: `pollRowSettled` with `scrollRangeToCenter` over the span, nested under the jump's row scroll by the one scroll-ownership claim (`claimScrollOwnership`), and ended by the person's own scroll (`attachUserScrollIntent`; before it landed that is `replaced`). A span never found before the poll's backstop (`CONVERGE_MAX_MS`, 2 s of time the page could draw in, `drawnClock`, §18r) is `not_found`, and the chat is put back first (the jump's `putBack`, §18r): the place it left from, the Back pill as it was, no highlight, the card still pinned where it was. So is every `not_found`: the two that come from the jump (no such message, at once or after paging to the history's start) and `load_failed` scrolled nothing. Not put back: a step the person's scroll ended (`replaced`), a cancelled step, and a wait a newer scroll took over (the poll ends `cancelled`, not `timeout`); that view is theirs. While the jump pages older history in, the chat shows its loading sign (§18r, "Still looking"). Shortcut: a jump the person starts by a click inside those 2 s (a pin, a quote) is not seen by the step, whose put-back then returns from it; a scroll is seen.
+- **The label** (`findStepLabel`). A `[data-link-preview-text]` whose whole text is `text`, whose owner (`resolveTextPreview`) is the asking provider, inside the preview scope of that chat (`data-link-preview-session`) and message (`data-link-preview-ts`, and `-mid` when both sides have one), drawn (has a client rect). Shortcut: a label written twice in one message resolves to its first copy.
+- **The pin** (`FrameHost.step`). The first landing is a new `show` of the same pinned frame beside the label (`trigger: 'step'`, a fresh scope `{ slot, origin: target, messages: true }`), so the card's next step, jump or open goes from that message; a card the person had dragged or docked comes back beside its label. Later landings while the scroll settles move the anchor and `place` it again, unless the person drags it meanwhile. `stepped ok` is posted after that show, so the app hears where its card is before the answer. The card stays detached and pinned on the host's side; an app that resets its own pin state on a new show keeps it for `trigger: 'step'`.
+- **The spoken line** (`pages/chat/turnStep.ts`, `sayStepLine`). The turn stepper's polite live region (`useTurnStepper`, rendered by `ChatTranscriptView`) is the chat's one announcer for stepping: `registerTurnStepper(stepper, say)` also registers it, and a landed step says its app's `line` there once. Saying it forgets the turn the last Alt+arrow landed on, so the next Alt+arrow reads where the reader is now.
+
+Limits: a step changes only where the card sits and what is in view. It never reads the message box, sends nothing, and carries no answer state or key mode; which keys step, and the order of the labels, are the app's.
+
+Not covered: a way back by Escape (Escape inside a card grants no user activation, and the Back pill already returns the chat); a step across chats; a step in overlay mode (the provider moves its own windows).
+
+Writers: `apps/app_frame.py`, `apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`, `website/src/linkPreview/linkPreviewProtocol.ts`, `website/src/linkPreview/linkPreviewFrames.ts`, `website/src/linkPreview/linkPreviewStep.ts`, `website/src/linkPreview/LinkPreviewLayer.tsx`, `website/src/pages/chat/turnStep.ts`, `website/src/pages/chat/useTurnStepper.ts`. Example: `docs/app-kit/examples/card-step-app/`. Tests: `test/test_app_frame.py`, `website/src/linkPreview/linkPreviewStep.test.ts`, `website/src/test/turnStep.test.ts`, `website/src/test/useTurnStepper.test.tsx`; the far step's jump and its put-back in `website/src/pages/ChatPage.transcriptPins.test.tsx`, `website/src/test/useChatPageTranscriptJumps.test.tsx`, `website/src/pages/ChatPage.views.test.tsx` and `website/src/test/ChatPage.scrollShell.render.test.tsx` (the loading sign), `website/src/test/searchScroll.test.ts` (`drawnClock`).
+
+## 18z. A pinned card's answering mode: Crew's line, and one Shift+Enter sends the kept answers (seam levels 32-34)
+
+A card that asks several questions (§18y walks it from label to label) had no way to send what the person answered except by putting text in the message box for them to send (§18e, §18w). The answering mode lets the person answer in a line Crew draws under the card and send every answer kept so far with one Shift+Enter, as their own message. The one rule it never breaks: no message from a frame causes a send. A frame can hand text over and ask to enter or leave the mode; only a press Crew's own page receives sends.
+
+Built on what Crew already had:
+
+- **The grant** (`apps/link_preview_answering_grants.py`). A provider declares `answering: true`, which needs `sessionKey: true` (the manifest refuses it alone, `manifest_contributes.LinkPreviewConfig.validate`). It is its own family, `linkPreviewAnswering` with the one entry `answering`, registered explicit-only (`point_grants`): an install approves it, an update that adds it waits on the app's page (`AppDetailPageStagedNotice`), and a stored set from before the family approves nothing. The row's `linkPreviewGrant` carries `answering` / `stagedAnswering`; the dashboard's registry (`linkPreviewRegistry.resolveLinkPreviews`) sets a provider's `answering` only when the declaration and both grants agree.
+- **The calls** (`apps/app_frame.py`, `_LINK_PREVIEW_POINT`). `link.card.answering.{enter, update, hand, leave}` post `answering { op, invocation, ..., request? }`; the first three resolve with the numbered `answered { request, ok, reason? }` through the opens' table (§18q), with a 5 s `no_answer`. A setup or hand that is not JSON is refused unsent. Events from the dashboard (`answering { event }`) reach the provider's `answering(event)`; the bootstrap keeps the latest `rev` it was told, and `hand` names it unless the app names its own.
+- **The read** (`linkPreview/answering/answeringProtocol.ts`, `readAnsweringMessage`). `place` (40), `hint` (120) and labels (32) cleaned by `displaySafe`, whitespace folded, dropped whole when over; up to 8 keys from one grammar (`DECLARED_KEY_RE`: Tab and the up and down arrows with or without Shift, or a letter or digit with Ctrl and/or Alt; never Enter, Escape or Meta); up to 4 buttons with unique ids; `keepAt` clamped. An answering message may be up to 40,000 characters of JSON (`MAX_ANSWERING_MESSAGE_BYTES`, read in `FrameHost.onMessage` before parsing); every other message keeps the 8 KB bound.
+- **The gates.** `enter` goes through `FrameHost.stepScope`, the step's own gates (§18y: shown, pinned, the person's click or key in the card, `sessionKey` approved, a chat), then the mode's (`answeringMode.ts`, `AnsweringMode.onFrameMessage`): `not_granted`, `busy` (another card's mode, or this card's send in flight), `not_on_screen` (the chat page on screen is another chat, or a split view). `update`, `hand` and `leave` act only on the mode the same frame started (`not_on`); a second app, or a card in another chat, can neither hand text into it nor end it. `hand` checks the count (an integer 0-999, `bad_count`), the line revision (`stale`), and the text with the composer insert's own reader (`composerActions/literalInsert.readOfferedText`: `too_large` over 32,000 characters, `not_literal` for anything a reader would act on); the text is kept as that reader cleaned it, and that kept text is the one shown and the one sent.
+- **What Crew draws** (`AnsweringBar.tsx`, mounted by `LinkPreviewLayer`). Under the card, following its rect every frame, with the bar's height told to the card's host as it changes (`reserve`, `FrameHost.setBelow`) so the card is placed with room for the bar under it and above the message box, and given back when the mode ends: Crew's answer line (an input of the dashboard, so its keys are Crew's), the preview line ("N answers to <chat>:" and the exact text, cut by CSS, a click opens it whole in a pre-wrap box), and the button row with Crew's "keep, next" at `keepAt`, which reads "send prompt" while Shift is held; and the mode line anchored under the message box (`input-wrapper`): the mode, the app's name, `place`, and the keys. Focus moves to the line on entry and back to the message box when the mode ends with focus in Crew's bar. Lines are said in the turn stepper's live region (`sayStepLine`) on entry and at the end.
+- **The keys.** In Crew's bar: Enter keeps (the line's text goes to the card as `kept` and the line empties), Shift+Enter sends, Escape leaves, a declared key goes to the card, every typed change goes as `draft`. On the page while the mode is on (a capture listener on the document): the same Shift+Enter, Escape and declared keys, but never in any text field (`isEditableTarget`), so the message box keeps its own Enter and Shift+Enter byte for byte, and never Enter on a focused button. Escape from inside the card (`escape`) leaves the mode before it hides cards.
+- **The relayed press** (seam level 33; `AnsweringMode.relay`, `takePress`, `FrameHostOptions.relayedPress`). While the mode is on, focus is in Crew's line, so the card's frame never passes `hasGesture` and could neither `step` nor `jumpTo` to the next label when the person pressed Enter, a declared key or a button. The mode now notes the time (`performance.now()`, injectable as `ModeDeps.now`) whenever it tells the card a `kept`, `key` or `button` whose own event was the browser's (`isPersonPress`, the event handed down from `AnsweringBar`); a `draft` (typing) notes nothing. `FrameHost.step` and the `jump` branch ask `relayedPress(frame)` first, and its `true` stands in for the click in the card in `stepScope` and `scopeOf`. `takePress` answers `true` only when that frame's own mode is on and the note is at most `RELAYED_PRESS_MS` (1 s) old, and clears the note whatever it answers: one press allows at most one step or jump (the first the card asks for, taken or refused), two presses before the card moves are still one move, and a lapsed note is gone. A held key repeating is told to the card once per repeat, as before, and each telling is one move. The note is cleared when the mode ends and when it is entered again. It is made nowhere else: no frame message reaches `relay`, a script-made event fails `isPersonPress`, and a frame whose mode is not on is answered `false` with the note untouched. An `enter` still needs the click in the card (`stepScope` without the press), and every other `hasGesture` caller (opens, links, the pane clipboard relay, dashboard pages) is unchanged: with no mode on, `relayedPress` is `false` and the gates read as before.
+- **The kept copy and the draft** (seam level 34; `AnsweringSetup.question`, `AnsweringMode.keep`, `showLine`). The line always started empty, so going back to an answered question meant typing it again. A setup (`enter`, `update`) may now carry `question`, the card's own key for the question it is at: a string of at most 64 characters (`MAX_QUESTION_KEY_CHARS`), anything else read as none, absent when the card sends none (so today's messages read as before). It is a key only: never drawn, never sent, never put in the line. The mode holds two maps by that key, both written only from Crew's own input, so every word in them was typed in Crew's line: `keptLines`, written on `keep` with the line's text (an emptied line kept deletes it), and `drafts`, written in `showLine` when an `update` changes the key, with the text the line holds as the card leaves a question (none when the line is empty or still the words kept there, so an emptied draft falls back to the kept words; once a question was named, the state with none named holds a draft too, under the empty key). The first question a card names in a mode (`named`) is the one exception: the line stays as it stands and is that question's line, so words typed before any question had a name are never out of sight. `showLine` then puts in the line, for the new key, its draft, else its kept words, else nothing, through `setLine`, the path the person's typing takes: a new line number and a `draft` to the card, so a message handed for the older line is `stale` for the send (`updating`) until the card hands again, and the sent text is still exactly the handed text the preview shows. So words typed and not kept are never dropped by a move: they wait at their question. A draft is no answer: the card is told `kept` only on the person's Enter, which also drops that question's draft; Enter on an emptied line forgets both. The same key named again changes nothing; a card that names no question never changes the key, and has the one line it had; while a send is in flight nothing changes the line. Both maps are dropped when the mode ends and when it is entered again. What a card can do with it: show the person their own earlier words under another question by re-using a key; they are still their words, in a line they can read, and nothing is sent from the line.
+- **The send** (`AnsweringMode.pressSend`). Called only from a keydown or click handler of Crew's page, and only for a browser-made event (`personPress.isPersonPress`, `isTrusted`), never on key repeat. It sends nothing with no answer kept (`note: 'nothing'`), while the handed message is for an older line (`updating`), or while a send is in flight (one press, one send). It goes through the chat page's own composer send (`pages/chat/page/useAnswersPage.ts`, registered as the page on screen in `answersPage.ts`): `send(text, slot, busySteerFlag(...), isolated: true, …, rowMeta: { answers: { count, app } })`, so it is the person's row with its receipts and the composer's steer or queue decision, and the draft, staged files, quote and pastes are never read, sent or cleared (`composerSend.ts`, the isolated branch). Where nothing can go out (offline, a held crew composer, a force stop, another chat) it is refused and nothing goes into the draft. Sent or unconfirmed (the answer was lost), the mode ends as `sent`; refused, it stays with its text and says so.
+- **The fold** (`dashboard/answers_meta.py`, `answersFold.ts`). The gateway keeps `meta.answers` only on a person's own send and only as `{ count 1-999, app ≤ 64 printable }`, so no app token or agent can fold a row it wrote as the person's answers. `UserMessage` draws it with the scripted banner's disclosure (`useRowDisclosure`, "Show full message"), with a check icon before Crew's own words "N answers sent · <app>" and no "sent by script" header; Copy, Quote and search reach the whole text.
+- **The end.** Escape (`escaped`), `leave` (`left`), the chat on screen changing (`chat`, `onAnswersPageChange`), and the card closing, unpinning, becoming an overlay or going (`closed`, `FrameHostOptions.onCardGone`) end the mode with nothing sent. An end that comes while a send is in flight waits for its answer. The card is told `ended` with the reason.
+
+Limits: one mode at a time; the mode's chat name is read when it starts; a declared Ctrl or Alt key wins over a Crew shortcut with the same keys while focus is in Crew's line or the mode holds the page's keys. Not covered: the phone (no Shift; a long press on "keep, next" was drawn but not built), per-label answer states after the labels, and split view.
+
+Writers: `apps/manifest_contributes.py`, `apps/link_preview_answering_grants.py`, `apps/link_preview_grants.py`, `apps/point_grants.py`, `apps/app_frame.py`, `apps/app_sdk_level.py`, `dashboard/answers_meta.py`, `dashboard/chat_api/chat_send.py`, `website/src/app-sdk/sdkLevel.ts`, `website/src/linkPreview/answering/`, `website/src/linkPreview/linkPreviewProtocol.ts`, `website/src/linkPreview/linkPreviewFrames.ts`, `website/src/linkPreview/linkPreviewRegistry.ts`, `website/src/linkPreview/LinkPreviewLayer.tsx`, `website/src/pages/chat/page/useAnswersPage.ts`, `website/src/pages/chat/page/composerSend.ts`, `website/src/pages/ChatPage.tsx`, `website/src/pages/chat/UserMessage.tsx`, `website/src/pages/AppDetailPageStagedNotice.tsx`, `website/src/pages/appDetailPageStagedGrants.ts`. Tests: `test/test_link_preview_answering.py`, `website/src/linkPreview/answering/answeringMode.test.ts`, `website/src/linkPreview/answering/answeringPress.test.ts`, `website/src/linkPreview/answering/answeringKept.test.ts`, `website/src/linkPreview/answering/AnsweringBar.test.tsx`, `website/src/pages/chat/page/useAnswersPage.test.ts`.
+
 ## 19. Spec Builder's backend is composed by lifecycle owner
 
 Spec Builder's backend carries more orchestration than a typical app: agent turns
@@ -7463,7 +8310,8 @@ This section records which module owns which part, so a change lands in its owne
 | `manifest_agent_tools.py` | The `agentTools` block: the MCP tools an app serves from its own process, their namespace, route, argument-schema subset and `strictSession` rules (§30.1) |
 | `manifest_memory_providers.py` | The `contributes.memoryProviders` block: the memory providers an app's backend serves, their id, route and display caps |
 | `manifest_session_create.py` | The `contributes.sessionCreateItems` block: Sessions New menu rows, their id, label, icon and endpoint, and the per-app cap (§18m) |
-| `manifest_contributes.py` | The `contributes` block: session controls, Command Bar commands and their argument, side-panel tabs, file-menu rows, `Contributes`, and the caps and grammars the dashboard mirrors for them |
+| `manifest_contributes.py` | The `contributes` block: Command Bar commands and their argument, side-panel tabs, file-menu rows, `Contributes`, and the caps and grammars the dashboard mirrors for them; it re-exports the session-control names below |
+| `manifest_session_controls.py` | Session controls: `SessionControlContribution`, `SessionControlKey`, their caps and widths, and the key-default grammar (`session_control_key_default_error`) the dashboard mirrors |
 | `job_sdk.py` | The facade, plus `JobSDK`, the per-app `JobStore`, the process-wide SDK registry, the interruption message `reconcile` composes (`_interrupt_error`), the process identity (`_ORIGIN`) and the tunables only they read |
 | `job_sdk_records.py` | The run record (`JobRun`), its lifecycle states and interruption causes, the params bounds and the ingest redaction (`_validated_params`, `_redact`), the `JobHandle` a runner holds, and the Job SDK exceptions |
 | `job_sdk_returns.py` | What a runner hands back: `_undriven_result`, `_stop_returned_work`, `_close_quietly`, and the registration-time `_lazy_call_shape` |
@@ -7505,7 +8353,7 @@ fails. `test_setup_hooks_contract.py` excludes `manifest_sections.py`, where eve
 
 Writers: `apps/manifest.py`, `apps/manifest_names.py`, `apps/manifest_containment.py`,
 `apps/manifest_sections.py`, `apps/manifest_contributes.py`, `apps/manifest_agent_tools.py`,
-`apps/manifest_memory_providers.py`, `apps/job_sdk.py`,
+`apps/manifest_memory_providers.py`, `apps/manifest_session_controls.py`, `apps/job_sdk.py`,
 `apps/job_sdk_records.py`, `apps/job_sdk_returns.py`, `apps/job_sdk_retention.py`.
 
 ### 26.1 Retention is a per-kind count cap, opt-in
@@ -8400,7 +9248,13 @@ exfiltration-URL check, `DENIED_ROOT_PARTS`, `minimal_env`, the git hook overrid
 (§40); level 18 adds a third batch: the trusted tool lookups, the host agent-template
 values, the bind-address predicate and `extra_hidden_dirs` on the spawn names (§40); level 19 adds the SDK's `FileTree` (§18n);
 level 20 adds the verified download, `ctx.verified_download` with the backend SDK's
-`verified_download` and `VerifiedDownloadError` (§40). Several seams
+`verified_download` and `VerifiedDownloadError` (§40). Levels 21 to 34 are this fork's:
+21 the app status refresh (§18p), 22 the session-control open (§18q), 23
+`permissions.openFiles` and `useOpenFile` (§48), 24 the session-control jump (§18r), 25
+a session control's `keys` (§18s), 26 `replyChips` (§18t), 27 `dock` and `stayOpen`
+(§18u), 28 `useSessionControlGo` (§18v), 29 `composerInsert` and `useInsertIntoComposer`
+(§18w), 30 a key's `keepOpen` (§18x), 31 `card.step` (§18y), and 32 to 34 the answering
+mode (§18z). Several seams
 share level 7, three share level 8, the open batch that level 10 starts shares level 10, and the backend SDK
 batches share levels 14, 17 and 18, so an app that needs one
 feature-detects it (the manifest key or attribute, or the SDK export), never the level alone. An app reads `ctx.sdk_level` or the SDK export to detect an
@@ -11942,6 +12796,90 @@ Writers: `apps/kiro_operations.py`, `apps/kiro_calls.py`, `apps/routes_kiro.py`,
 `website/src/components/appstore/trustGrants.ts`, `website/src/pages/AppDetailPage.tsx`,
 `website/src/pages/AppDetailGrantBoxes.tsx`, `website/src/pages/appDetailPageStagedGrants.ts`.
 Tests: `test/test_app_kiro_calls.py`.
+
+## 48. An app opens a local file on its owner's click (seam level 23)
+
+An app's UI shows file paths, such as a mock it wrote. `useOpenFile()`
+(`website/src/app-sdk/openFile.ts`) lets a click on one open that file the way the
+chat's own "Open with default app" row does. There is no second opener. A served call
+is `revealOrOpen(path, 'open')` (`components/FilePathMenu.tsx`), which is
+`POST /api/reveal` with `action: "open"` (`dashboard/file_api/desktop.py`). The path
+rules are that route's: `is_sensitive_path` answers 403, a remote browser gets a
+clipboard copy in place of a launch (`is_direct_local_request`), only a regular file
+opens, and `platform_compat.open_with_default_app` launches it. After its own three
+checks, the hook asks `useCanOpenFile('file')`, the same gate the row reads, and
+answers `unavailable` without a request when it is false. It opens the default app
+only. No setting chooses where file links open, so the hook does not open the Crew
+viewer.
+
+The default app of a script or a launcher file (`.command`, `.webloc`, `.pkg`) runs it.
+The route allows that for the chat's row today, and this seam keeps the route's rules
+as they are: it adds no list of its own. The owner is told instead. The app page and
+the trust prompt say that the app picks the file, and that a script or an app runs
+when it opens. `openFiles` is its own grant. The image-only `desktopCapabilities`
+`localFiles` grant does not limit it, so in a desktop window an app holding
+`openFiles` opens any file the route allows.
+
+The host (`components/appFileOpen.ts`, mounted by `AppHost` and `SessionControlHost`)
+serves a call only when all three of these hold, in this order:
+
+1. **The owner approved it.** `permissions.openFiles` is a boolean, taken only as the
+   literal `true` (`manifest_sections.Permissions.openFiles`). It is a staged grant
+   family, `openFiles`, with the one entry `"open"` (`apps/open_files.py`).
+   `point_grants.register_permission_grants` registers it with `explicit_only=True`,
+   like `desktopCapabilities`. It is a flag family like `workerAutoApprove`, so the
+   hook-context builders' `approved_manifest_permissions` passes it through as
+   declared and filters only entry lists. Install approves it with the rest of the manifest. An
+   update that adds it waits for the owner on the app detail page, and a set stored
+   before the family approves nothing. The row carries
+   `openFilesGrant: {approved, staged}` (`manager_lookup.list_apps`, `get_app`). The
+   host reads `approved`, and anything else is `not_granted`. The trust prompt
+   (`trustGrants.openFiles`), the catalog (`official_catalog._DISCLOSED_PERMISSIONS`)
+   and the CLI summary (`permissions.py`) name it.
+2. **The path is absolute.** `readOpenFilePath` takes an absolute POSIX path, or a
+   `file://` URL with no host or `localhost` and no query or fragment, decoded. It
+   refuses every other scheme, a relative path (`file:` without `//` too), `~`, a
+   `..` segment, control characters and more than 4096 characters, as
+   `not_absolute`. A `file:` URL is checked for `..`, `%2e` and `\` separators as
+   written, before the URL parser collapses them. This check is about
+   shape only. Which absolute paths are never opened is the route's
+   `is_sensitive_path`, and the host does not keep a second list.
+3. **There was a click.** `AppFileOpenRoot` wraps the app's module and nothing of the
+   host's. In `SessionControlHost` it sits inside the error boundary, so the
+   boundary's retry button never grants. In `AppHost` it wraps the module, not the
+   replaced-bundle notice. Its `onClickCapture` records a real click (`isTrusted`,
+   read in `components/trustedClick.ts`) before the app's own handler asks for it.
+   React carries the click through the app's portals (a `Modal`, a menu) as it does
+   every event. Host components an app renders from the SDK count as its UI. A grant
+   is good for one open within `CLICK_GRANT_MS`, the window a link-preview card's
+   `openPanelTab` spends (`linkPreview/linkPreviewFrames.ts`). Without one, the call
+   is `no_click`. The grant is not tied to the path: one click anywhere in the app
+   lets it open one file of its choosing.
+
+Link-preview cards run in an opaque frame and do not get the hook. The sandbox, the
+frame protocol and the click grant there are unchanged. Like every in-document SDK
+check, these three are a guardrail and not a boundary
+(`docs/architecture/app-platform-trust-model.md`). Code in the dashboard document can
+call `/api/reveal` itself, and the route's own rules are what hold there.
+
+**Seam level.** 12 (`APP_SDK_LEVEL`, both copies). An older host has no `useOpenFile`
+export, so an app reads it through a namespace import.
+
+Writers: `apps/open_files.py`, `apps/manifest_sections.py`, `apps/point_grants.py`,
+`apps/manager_lookup.py`, `apps/official_catalog.py`, `apps/permissions.py`,
+`apps/app_sdk_level.py`, `website/src/app-sdk/openFile.ts`, `website/src/app-sdk/index.ts`,
+`website/src/app-sdk/sdkLevel.ts`, `website/public/vendor/kirocrew-app-sdk.mjs`,
+`website/src/components/appFileOpen.ts`, `website/src/components/trustedClick.ts`,
+`apps/manager_records.py`, `website/src/components/FilePathMenu.tsx`,
+`website/src/components/AppHost.tsx`, `website/src/components/SessionControlHost.tsx`,
+`website/src/hooks/useSessionControls.ts`, `website/src/pages/AppDetailGrantBoxes.tsx`,
+`website/src/pages/AppDetailPage.tsx`, `website/src/pages/appDetailPageStagedGrants.ts`,
+`website/src/components/appstore/TrustAppModal.tsx`,
+`website/src/components/appstore/trustGrants.ts`. Tests: `test/test_app_open_files.py`,
+`website/src/test/appFileOpen.test.tsx`, `website/src/test/appFileOpenHosts.test.tsx`,
+`website/src/test/TrustAppModalOpenFiles.test.tsx`,
+`website/src/test/AppDetailPageCoverage.test.tsx`. Example:
+`docs/app-kit/examples/open-files-app/`.
 
 ## Windows stale-backend cleanup capacity
 

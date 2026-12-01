@@ -48,15 +48,16 @@ MAX_HOLDER_LEN = 64
 MAX_EDIT_HOLDERS = 32
 
 
-def _holds(item: dict[str, Any]) -> dict[str, float]:
-    return item.get(EDIT_HOLD_KEY) or {}
+def _holds(item: Any) -> dict[str, float]:
+    # A queue slot that is no entry (not a dict) holds nothing.
+    return (item.get(EDIT_HOLD_KEY) if isinstance(item, dict) else None) or {}
 
 
 def _live(until: Any) -> bool:
     return isinstance(until, float) and until > _clock()
 
 
-def edit_held(item: dict[str, Any]) -> bool:
+def edit_held(item: Any) -> bool:
     """Whether any of *item*'s editors is open and its deadline has not passed."""
     return any(_live(until) for until in _holds(item).values())
 

@@ -27,6 +27,7 @@ from kiro_crew.dashboard.project_mcp_cards import (
     offer_cards_for_refused_start,
     offer_project_mcp_cards,
 )
+from kiro_crew.dashboard.slot_model_wait import watch_model_wait
 from kiro_crew.dashboard.slot_queue_repository import UNREADABLE_SOURCE_CHANNEL
 from kiro_crew.dashboard.state import durable_row_count
 from kiro_crew.llm_helpers import _billing_stats
@@ -173,7 +174,14 @@ def _require_current_binding(turn, *, project_may_be_staged: bool = False) -> No
     if project_may_be_staged:
         current = current[:1] + current[2:]
         expected = expected[:1] + expected[2:]
-    if (registered_slot is slot and state._slots.get(slot.key) is not slot) or current != expected:
+    # A fenced slot that is not the one registered under its key is a closed chat,
+    # whether the key is empty or a reopen already holds it; a slot that was never
+    # registered carries no fence and still runs.
+    if (
+        (registered_slot is slot and state._slots.get(slot.key) is not slot)
+        or (registered_slot is not slot and slot.is_closing)
+        or current != expected
+    ):
         raise _MemoryUnavailable(
             "memory_unavailable: conversation binding changed during preparation; " "retry the turn"
         )
@@ -844,8 +852,8 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
         running_bot_turns.begin(turn, execution_context)
         # A crewmate's conductor chat and each of its workers take the
         # crewmate's Profile Permissions before the provider is claimed, so a
-        # session restored after a restart (slot trust is in memory only) does
-        # not fall back to asking for every tool.
+        # session restored after a restart without a mode of its own does not
+        # fall back to asking for every tool.
         from kiro_crew.dashboard.crewmate_approval import seed_for_turn
 
         seed_for_turn(state, slot, loaded_cfg, execution_context)
@@ -1553,6 +1561,8 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
     # (the dashboard steer handler) can reach the running session's client
     # to inject a mid-turn steer. Cleared in _turn_release_handles (chat_turn/turn_entry.py).
     slot._acp_client = getattr(client, "client", None)
+    # The same client says when its turn starts or stops waiting on the model.
+    watch_model_wait(state, slot._acp_client)
     # A turn the agent starts on its own between this session's prompts runs on
     # this slot (chat_turn/agent_started.py); set again by every turn, so the
     # agent.agent_started_turns switch applies from the next one.

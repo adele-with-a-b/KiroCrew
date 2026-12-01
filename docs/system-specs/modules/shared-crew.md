@@ -1079,8 +1079,19 @@ its text, `[from: <display name> (<login>)]` (`attribution.sender_line`, added i
 person other than this machine's owner (the local operator's subjects and the
 owner's tailnet login), or when more than one person has written in the session,
 in which case the owner's rows read `[from: owner (<owner login>)]`. It reads the
-server-stamped author already on the row; a merged queue row whose entries name
-different people names no one and gets no line. Brackets, parentheses and control
+server-stamped author already on the row. A queue merge never folds two named Shared
+Crew authors' entries into one row: with `dashboard.merge_queued_messages` on, the
+merge run stops where the named author changes (`turn_gate.queued_initiator`, the
+owner counting as one author from a local subject and from the tailnet login alike,
+`owner.is_owner_principal`), so each person's entries drain as their own turn, in
+queue order, under their own author. An entry a person sent that names no author (a
+steer put back at a turn's end, the owner's steer queued again) is not compared, so
+it merges with its neighbours, and two people's authorless entries can still share
+a row. A merged row of two of the owner's ids, of an authorless entry beside an
+authored one, or of one person whose label changed between sends, keeps no
+author (`drained_rows` keeps one only when every entry's is the same): it names no
+one and gets no line, or, drained inside a request's own task, takes that
+request's author (`with_request_author`). Brackets, parentheses and control
 characters are stripped from the label. Only the prompt carries it: the stored row,
 the transcript the UI shows, the channel mirror and the system prompt are unchanged.
 
@@ -1893,7 +1904,7 @@ Rules:
    People Advanced row shows the restart badge. A timer armed on the event loop at the
    earliest lease's idle end (`arm_idle_timer`) ends it on time; the socket status
    tick's presence sweep also sweeps leases.
-5. The host enforces it. `chat_send._composer_locked_answer` runs before the
+5. The host enforces it. `send_lease._composer_locked_answer` runs before the
    send race: a dashboard user's send while someone else holds the lease answers
    409 `{"error", "code": "composer_locked", session_key, holder (public), lease}`
    and nothing is accepted. A steer into a running turn passes, and Stop is a

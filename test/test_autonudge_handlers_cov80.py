@@ -1633,6 +1633,7 @@ async def test_start_surfaces_the_authorizer_refusal(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.asyncio
 async def test_update_503_when_service_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
     _svc(monkeypatch, None)
     request = _mk("PATCH", "/api/autonudge/lp-1", match={"loop_id": "lp-1"}, body={})
     response = await h.api_autonudge_update(request)
@@ -1693,6 +1694,7 @@ async def test_update_surfaces_the_authorizer_refusal(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_delete_503_when_service_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "0")
     _svc(monkeypatch, None)
     request = _mk("DELETE", "/api/autonudge/lp-1", match={"loop_id": "lp-1"})
     response = await h.api_autonudge_delete(request)

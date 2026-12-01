@@ -497,7 +497,10 @@ def _blocks(payload: str) -> dict[str, str]:
 #: then edit different lines (testing-conventions.md § Merge-safe ratchets and
 #: counts), and each block's extent stays exact.
 EXPECTED_EXTENTS = {
-    "[CRITICAL RULES": 5057,
+    # 5057 in upstream v0.14.0, plus this fork's 426: the sentences after "Users can
+    # select multiple options before submitting." that say when a reply may end on
+    # [OPTIONS:] or open a line with a question's label (output_contract.py).
+    "[CRITICAL RULES": 5483,
     "[CURRENT DATE]": 48,
     "[CURRENT AGENT]": 196,
     "[WORKSPACE IDENTITY]": 376,
@@ -780,6 +783,7 @@ def test_seeded_home_file_set_is_pinned(seeded: Seeded) -> None:
     * ``config.json.bak``: ``KiroCrewConfig.load()`` writes the file back with a backup.
     * ``config.json.lock``: ``config.loader``'s advisory lock.
     * ``connections_ui_migrated.json``: the loader's one-time migration marker.
+    * ``bot_sessions_listed_migrated.json``: the loader's one-time Bot listing marker.
     * ``config-provenance/published``: ``config.write_provenance``, POSIX only.
     * ``config-provenance/endorsed/config.json``: the same save's endorsed copy
       (``config.loosening_provenance``), every platform.
@@ -800,6 +804,7 @@ def test_seeded_home_file_set_is_pinned(seeded: Seeded) -> None:
         "config.json.bak",
         "config.json.lock",
         "connections_ui_migrated.json",
+        "bot_sessions_listed_migrated.json",
         "memory.db",
         "memory.db-shm",
         "memory.db-wal",

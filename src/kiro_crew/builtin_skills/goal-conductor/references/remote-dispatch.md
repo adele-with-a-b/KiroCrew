@@ -32,6 +32,26 @@ reads it only at its next `work_brief`; nothing wakes it. When a remote worker
 needs a message, record the `decide`, tell the user, and send it in the next
 owner turn. Skip a remote item in the patrol drift check for the same reason.
 
+**Unless the owner turned on `work_ledger.remote_dispatch_granted_turns`.** Then
+any turn of your chat may use `crew=` (a note from another session included),
+as long as your active loop is the default patrol the gateway armed and the
+owner has dispatched from this chat under it. Do not replace that loop with
+`monitor_start`: a loop you armed carries no grant. Act in the turn the note
+opens; do not defer to the next wake.
+
+**Or unless the owner turned on `work_ledger.remote_dispatch_patrol_wake`.** Then a
+wake of the default patrol (the one the gateway armed when you dispatched) may
+use `crew=` like an owner turn: create, send, read, stop and close. Try the
+call; a refusal `crew_owner_unverifiable` means one of: the setting is off;
+this wake is not that patrol; the owner has not yet dispatched from this chat
+since the patrol was armed; or another message joined this wake (a
+`session_send` from another session, a note, a person's steer). In the last
+case the next wake can try again. The patrol's own `[work-ledger wake]` line
+for one of your items is not such a message: a worker's report that lands
+while the wake runs leaves `crew=` open. A loop you
+armed yourself with your own text does not count, so keep the default patrol.
+A cron, a `session_send` turn and a worker are refused either way.
+
 **Dispatch a remote item** (`work_dispatch` is local only). Call `crew_list`
 first (read-only): it shows each registered crew's id, state, version match,
 headroom, `open_workers`, tags, and agent and model names. `logins: true` also
@@ -58,40 +78,70 @@ your default work-ledger patrol when you have no active loop. When it says no
 patrol runs, arm `monitor_start` with `watch="work-ledger"` before you end the
 turn, or nothing pulls the worker's reports.
 
-**No room.** A named crew short on memory, CPU or disk answers `crew_busy` and
-creates nothing. With no `crew=`, placement skips crews that are busy,
-unreachable, on another version or have the switch off, and answers
-`crew_none_available` when none admits the item. With `requires`, a refusal
+**No room, or no answer: run it here.** A named crew short on memory, CPU or
+disk answers `crew_busy` and creates nothing. With no `crew=`, placement skips
+crews that are busy, unreachable, on another version or have the switch off,
+and answers `crew_none_available` when none admits the item. A crew that is not
+connected answers `proxy_peer_not_connected`, and one whose version cannot be
+read (its Crew is stopped, or it refused the read), `crew_version_unknown`. In all four the item stays
+open and unbound, and the reply says so: run it on this machine in the same
+turn (`session_create` without `crew` or `work_item`, `work_ledger_record`
+`action=bind`, then `session_send` the seed, since `work_dispatch` would make a
+second item), and tell the user where it ran. Do not wait for the crew. With `requires`, a refusal
 `crew_requirements_unmet` names what each crew lacked (`login gh (expired)`,
 `tag gpu`): tell the user which crew to sign in or tag rather than retrying.
 A crew named `could not be checked` is not a sign-in or tag fix: retry once in
 a later owner turn (`crew_list` shows that crew's state).
 A crew that already holds a session for this item (an earlier create whose reply was lost) is skipped and named under `skipped`; that leftover session stays on the crew, so tell the user to close it there.
 A login named `still checking` is not a missing sign-in: retry once in a later
-owner turn. Either way the item stays open
-and unbound, and nothing falls back to this machine. Retry in a later owner
-turn; if it keeps failing, or a create is refused `crew_peer_lacks_work_items`,
-tell the user instead of retrying.
+owner turn. Any other refusal may have reached the crew, so do not dispatch a
+second worker for it; a create refused `crew_peer_lacks_work_items`, or one
+that keeps failing, goes to the user.
 
 **Driving it.** `session_send`, `session_read_message`, `session_stop` and
 `session_close` take the same `crew=` and reach only a crew session you created
-or one an open item of yours is bound to. A session you opened without
-`work_item=` is yours to drive only until this gateway restarts or you close
-it; after a restart it is refused `crew_target_not_dispatched`, and nothing can
-bind it to an item afterwards. One bound to an open item of yours stays
-drivable across restarts while that item is open, so dispatch work you will
-drive for long with `work_item=`. A session lost that way can still be used and
-closed by the person from that crew's own window. Closing a remote item ends its
+or one an open item of yours is bound to. Both survive a hub restart. A
+finished item's session takes `session_close` alone. Closing a remote item ends its
 worker's Trust and records its session as pending close (`close_pending` on
 the row). In an owner turn the session is closed for you once its crew is
 connected. On a patrol wake it is closed only once its worker is idle and
 reported `done`; otherwise `session_close(crew=)` it in the next owner turn.
 `session_read_message(crew=)` takes `since` like the local read: pass the
-`next_since` it returned to get only what is new. A
+`next_since` it returned to get only what is new.
+A `session_send` with `crew=` cuts into a busy worker unless you pass
+`steer: false`, which makes the message wait for the worker's turn to end. The
+reply says what the crew did: steered, started a turn (it was idle), or queued
+and why. "Inside a tool call" means the worker took your message and reads it
+when that call returns, which can be minutes; nothing was cut short. A steer
+never goes into a turn a person is driving there. If the reply says the crew's
+agent takes a peer's steer only with `agent.peer_steer_loss_recovery`, that
+setting is off on the worker's crew, and its owner turns it on there. A
 `decide` whose forward fails says it "did NOT reach the worker's crew"; record
 it again to retry. A remote row adds `worker_instance_id`, `crew_state`,
 `crew_down_since`, `pending_approval`, `remote_error` and
-`remote_reports_skipped`.
+`remote_reports_skipped`. While remote dispatch is on, every bound row carries
+`runs_on`: the crew's name for a remote worker, `local` for one on this machine.
+
+**Closing, and what is still open there.** `session_close` with `crew=` has
+three answers. `Closed`: the session is gone from that crew. `Error`: it is
+still open and still yours; read the reason. `NOT closed yet`: the crew gave no
+answer that settles it (not connected, being installed, on another version, or
+its own close failed), so the hub kept your close and makes it again by itself
+once that crew answers, also after a hub restart. Do not report that worker
+closed and do not send the close again. A session whose close is kept takes no
+`session_send` (`crew_target_closing`): open a new one for new work. A message
+to a session its crew already closed is refused (`crew_slot_not_found`) and
+never opens it again.
+
+`session_status` lists, under your local sessions, every session you opened on
+another crew and have not closed, with its crew and its state there: `working`,
+`idle`, `needs_approval`, `asking`, `closing` (your close is kept: wait),
+`closed` (that crew no longer holds it: `session_close` it once with `crew=` to
+drop the row) or `unknown` (that crew's list was not read). The list is the
+hub's own record and comes in any turn; the state is read only in a turn that
+may use `crew=` (above), and the answer says when it was not. Read it before
+you say nothing of yours runs on another machine: a finished worker left `idle`
+there is yours to close.
 
 **Reports reach you by a pull.** The hub pulls every report the worker filed
 since the last pull from each open remote item's crew, in order, and files each
@@ -116,7 +166,10 @@ so it needs no acceptance: relay its summary to the worker that asked. A
 `reply` replaces the item's status like any report, so verify a `done` before
 you send its worker a follow-up.
 
-**A lost crew.** When an item's crew has been seen down longer than
+**A lost crew.** A crew counts as down when its tunnel is, and also when the
+tunnel is up but nothing answers behind it (`crew_down_since` set, with
+`remote_error` `crew_version_unknown`; the same error with no `crew_down_since`
+means the crew answered and refused the read, which is not an outage). When an item's crew has been seen down longer than
 `work_ledger.remote_dispatch_retire_minutes` (default 30), the next pull
 retires that binding: the item is open and unbound again, the row shows
 `redispatch_due` and `retired_crews`, and any later report from the retired
@@ -129,7 +182,10 @@ push a NEW one. An explicit `crew=` create may still name a retired crew and
 returns no branch. The retired session can only be closed. Once its crew is
 back, a pull closes it, and retries a failed close later; the row's
 `close_pending` counts the ones still open. To close one now,
-`session_close(crew=)` it in an owner turn. An item keeps at most 8 retired sessions not yet closed; a
+`session_close(crew=)` it in an owner turn. Once the hub has closed it, `session_close(crew=)` on it
+answers `closed: true, destroyed: true` without calling the crew, and
+`send`, `read` or `stop` answer `crew_target_destroyed`: it was your session,
+and it is gone. An item keeps at most 8 retired sessions not yet closed; a
 retire past that is refused `retired_history_full` and the binding stays.
 
 **A stuck or wrong crew.** When a crew worker reports `blocked` on a login, or

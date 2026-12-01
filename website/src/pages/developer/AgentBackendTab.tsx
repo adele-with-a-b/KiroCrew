@@ -22,6 +22,7 @@ import { KiroAccountStatusLine } from './KiroAccountStatusLine'
 import { CrewmateHarnessLine } from './CrewmateHarnessLine'
 import { KasBundleCard, KasEngineDeepLink } from './KasBundleCard'
 import { OrchestratorMemoryDeepLink, OrchestratorMemoryToggle } from './OrchestratorMemoryToggle'
+import { ClaudeGuardsDeepLink, ClaudeGuardsToggle } from './ClaudeGuardsToggle'
 import { StrandsSetupCard } from './StrandsSetupCard'
 import { DeepSeekKeyCard } from './DeepSeekKeyCard'
 import { MCP_SERVERS_HREF } from '../connections/connectionsLinks'
@@ -1340,6 +1341,7 @@ export function AgentBackendTab() {
       {/* Rendered only under a router: the panel is also rendered bare, in tests
           and captures, where there is no URL to read. */}
       {inRouter && <OrchestratorMemoryDeepLink onOpen={() => highlightRow(KAS)} />}
+      {inRouter && <ClaudeGuardsDeepLink onOpen={() => highlightRow(CLAUDE)} />}
       {inRouter && <KasEngineDeepLink onOpen={() => highlightRow(KAS)} />}
       {/* A stored Kiro CLI pick that sessions run on KAS: kiro-cli now serves its
           v3 (KAS) engine, and the server resolves the pick there
@@ -1568,6 +1570,7 @@ export function AgentBackendTab() {
                       </ErrorBoundary>
                     )}
                     {value === KAS && offered.includes(KAS) && <OrchestratorMemoryToggle />}
+                    {value === CLAUDE && offered.includes(CLAUDE) && <ClaudeGuardsToggle />}
                     {/* Whether the Kiro sign-in this harness runs as is stored, and
                         the way to the Kiro account tab that manages it. Offered
                         where KAS is: on a build that lists KAS without offering it

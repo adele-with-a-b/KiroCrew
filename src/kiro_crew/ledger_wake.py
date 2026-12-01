@@ -807,6 +807,20 @@ def stall_brief(*, item_id: str, status: str | None) -> str:
     return f"[work-ledger wake] item={item_id} reason=stall last_status={status or '(none yet)'}"
 
 
+def idle_wake_brief(*, item_id: str, status: str | None, idle_secs: float) -> str:
+    """Text for a worker whose chat went IDLE owing the next move (``work_ledger.idle_spell``).
+
+    Its own reason for the reason :func:`stall_brief` has one: the worker's chat is still
+    open and nothing of its own will wake it, so the conductor's move is to send it the
+    next step (or close it), not to wait. Structural only, for the reason
+    :func:`wake_brief` gives.
+    """
+    return (
+        f"[work-ledger wake] item={item_id} reason=worker_idle "
+        f"last_status={status or '(none yet)'} idle_secs={int(max(idle_secs, 0.0))}"
+    )
+
+
 def undelivered_wake_brief(*, item_id: str, tool: str) -> str:
     """Text for a worker whose ``work_report`` / ``work_brief`` call never arrived.
 
@@ -817,6 +831,113 @@ def undelivered_wake_brief(*, item_id: str, tool: str) -> str:
     :func:`wake_brief` gives.
     """
     return f"[work-ledger wake] item={item_id} reason=report_undelivered tool={tool}"
+
+
+#: How long a conductor's message may sit unread in its own worker's queue, having
+#: asked for the running turn, before the conductor is woken about it. Ten minutes:
+#: past one worker step, so a note the turn picks up at its next boundary never wakes
+#: anyone, and well inside the stall window, so a worker that will not read its
+#: conductor's correction is surfaced before the conductor would notice the silence.
+#: The same wait wakes a conductor for its worker's note in its own queue
+#: (:func:`report_unread_wake_brief`).
+UNREAD_WAKE_SECS = 600.0
+
+
+#: How the wait identity of a note the worker's turn took in and then failed without
+#: confirming begins (``queue_age.note_unconfirmed``). Such a wait is overdue at
+#: once: the turn that could have read the note is over, so waiting longer tells the
+#: conductor nothing, and nothing will run the note again.
+UNCONFIRMED_WAIT_PREFIX = "unconfirmed@"
+
+
+def is_unconfirmed_wait(oldest_id: str) -> bool:
+    """Whether *oldest_id* names a note a failed turn took in unconfirmed."""
+    return isinstance(oldest_id, str) and oldest_id.startswith(UNCONFIRMED_WAIT_PREFIX)
+
+
+def is_unread_overdue(oldest_secs: float | None, oldest_id: str = "") -> bool:
+    """Whether a message that has waited *oldest_secs* needs its sender woken.
+
+    ``None`` -- no entry carries an enqueue stamp, as after a restart -- never wakes:
+    an age nobody measured must not be read as an old one. A wait whose identity is
+    an unconfirmed note (:func:`is_unconfirmed_wait`) is overdue whatever its age.
+    """
+    if is_unconfirmed_wait(oldest_id):
+        return True
+    return oldest_secs is not None and oldest_secs >= UNREAD_WAKE_SECS
+
+
+def unconfirmed_wake_brief(
+    *,
+    item_id: str,
+    count: int,
+    target: str = "",
+    waited_secs: float | None = None,
+    running: bool = False,
+) -> str:
+    """Text for a sender whose message went into its target's turn, with no read confirmed.
+
+    The one writer of ``reason=message_unconfirmed``, for two cases that ask the
+    opposite of the sender, so the text names which (``turn=``). ``turn=failed``:
+    the target's turn ended with an error after the note went in
+    (``queue_age.note_unconfirmed``), so the note may not have run and nothing runs
+    it again: the conductor sends it again. ``turn=running`` (*running*): the turn
+    still runs on a harness that reports a steer read only when its turn ends, so
+    the model has most likely read it at its next step, and sending it again would
+    land a second copy. *count* is the messages counted; *target* and
+    *waited_secs*, when given, name the target and the oldest one's wait.
+    Structural only, for the reason :func:`wake_brief` gives.
+    """
+    who = f" target={target}" if target else ""
+    turn = " turn=running" if running else " turn=failed"
+    age = "" if waited_secs is None else f" oldest_waited_secs={int(waited_secs)}"
+    return (
+        f"[work-ledger wake] item={item_id} reason=message_unconfirmed "
+        f"count={int(count)}{who}{turn}{age}"
+    )
+
+
+def unread_wake_brief(
+    *, item_id: str, target: str, count: int, waited_secs: float, unconfirmed: int = 0
+) -> str:
+    """Text for a chat that has not read, or not confirmed reading, a message sent it.
+
+    Says the message is still in *target*'s queue or turn, so the sender can tell this
+    apart from a report or a stall: the target may be working, but it has not seen
+    what it was told. *count* is proven unread; *unconfirmed* went into a turn whose
+    harness reports a read only when the turn ends, so the model may have read it.
+    With nothing proven unread it is :func:`unconfirmed_wake_brief`'s text for a
+    turn still running, with the unconfirmed ones as its count, so no wake says
+    unread of a message the harness took. Counts, a session key and seconds only,
+    for the reason :func:`wake_brief` is structural.
+    """
+    if count <= 0:
+        return unconfirmed_wake_brief(
+            item_id=item_id,
+            count=unconfirmed,
+            target=target,
+            waited_secs=waited_secs,
+            running=True,
+        )
+    extra = f" unconfirmed={int(unconfirmed)}" if unconfirmed > 0 else ""
+    return (
+        f"[work-ledger wake] item={item_id} reason=message_unread count={int(count)}{extra} "
+        f"target={target} oldest_waited_secs={int(waited_secs)}"
+    )
+
+
+def report_unread_wake_brief(*, item_id: str, sender: str, count: int, waited_secs: float) -> str:
+    """Text for a conductor whose own queue holds its worker's note, unread.
+
+    The other direction of :func:`unread_wake_brief`: *sender*, the item's worker,
+    sent a note that queued behind the conductor's running turn, and a queued note
+    runs only once that turn ends. Counts, a session key and seconds only, for the
+    reason :func:`wake_brief` is structural.
+    """
+    return (
+        f"[work-ledger wake] item={item_id} reason=report_unread count={int(count)} "
+        f"from={sender} oldest_waited_secs={int(waited_secs)}"
+    )
 
 
 #: Chars the briefs may contribute to a delivered wake. ``irq`` already bounds the

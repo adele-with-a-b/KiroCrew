@@ -9,7 +9,7 @@
  * @module linkPreview/linkPreviewRegistry
  */
 import { claimableUrlHost, claimsHost, grantedSet, readHostClaims } from '../appFrame/hosts'
-import { MAX_TEXT_PATTERNS, type RawTextPattern } from './textPatterns'
+import { MAX_TEXT_PATTERNS, isTextPatternTone, type RawTextPattern } from './textPatterns'
 
 // The host rule lives in appFrame/hosts, shared by every point that names hosts.
 export { CC_SECOND_LEVELS, PUBLIC_SUFFIXES, isPublicSuffix, normalizeHost } from '../appFrame/hosts'
@@ -27,7 +27,7 @@ function readTextPatterns(raw: unknown): RawTextPattern[] {
   const out: RawTextPattern[] = []
   raw.slice(0, MAX_TEXT_PATTERNS).forEach((tp, index) => {
     if (!tp || typeof tp !== 'object') return
-    const { pattern, flags, id, defaultOff } = tp as Record<string, unknown>
+    const { pattern, flags, id, defaultOff, tone } = tp as Record<string, unknown>
     if (typeof pattern !== 'string') return
     if (flags !== undefined && typeof flags !== 'string') return
     if (id !== undefined && typeof id !== 'string') return
@@ -39,6 +39,8 @@ function readTextPatterns(raw: unknown): RawTextPattern[] {
       // renames a later one or its off switch.
       id: (id as string | undefined) || String(index),
       ...(defaultOff === true ? { defaultOff: true } : {}),
+      // Cosmetic, so not part of the grant entry; an unknown tone draws the default span.
+      ...(isTextPatternTone(tone) ? { tone } : {}),
     })
   })
   return out
@@ -61,6 +63,12 @@ export interface ResolvedLinkPreview {
   textPatterns: RawTextPattern[]
   /** Hand the module the hovered URL whole; by default the query and fragment are dropped. */
   fullUrl: boolean
+  /** Tell the module which chat the hovered link or text sits in (`show({ sessionKey })`). */
+  sessionKey: boolean
+  /** A pinned card may put its chat into the answering mode (`answering/answeringMode.ts`). */
+  answering: boolean
+  /** The app's display name (its manifest's), for what Crew writes about it. */
+  title: string
   /** Which install of the module this is (entry, version, install and update time). A frame
    *  made for another revision runs the old module and is replaced. */
   revision: string
@@ -73,8 +81,9 @@ interface AppLike {
   installedAt?: string
   updatedAt?: string
   /** What the owner approved (`apps/link_preview_grants.py`). Absent: nothing to filter. */
-  linkPreviewGrant?: { hosts?: unknown; textPatterns?: unknown; fullUrl?: unknown }
+  linkPreviewGrant?: { hosts?: unknown; textPatterns?: unknown; fullUrl?: unknown; sessionKey?: unknown; answering?: unknown }
   manifest?: {
+    displayName?: unknown
     backend?: { entryPoint?: string }
     contributes?: { linkPreviews?: unknown }
   }
@@ -119,6 +128,12 @@ export function resolveLinkPreviews(apps: readonly AppLike[]): ResolvedLinkPrevi
       // Whole URLs only once the owner approved them: a query or fragment can
       // carry a signed link's credential.
       fullUrl: p.fullUrl === true && grant?.fullUrl === true,
+      // The chat's session key only once the owner approved it: which conversations
+      // a person has open is theirs.
+      sessionKey: p.sessionKey === true && grant?.sessionKey === true,
+      // The answering mode only once the owner approved it, and only with the chat.
+      answering: p.answering === true && p.sessionKey === true && grant?.sessionKey === true && grant?.answering === true,
+      title: typeof app.manifest?.displayName === 'string' && app.manifest.displayName.trim() ? app.manifest.displayName.trim() : app.name,
       // `updatedAt` too: a same-version Sync replaces the files and keeps installedAt.
       revision: JSON.stringify([entry, app.version ?? '', app.installedAt ?? '', app.updatedAt ?? '']),
     })

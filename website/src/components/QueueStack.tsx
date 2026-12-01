@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, memo } from 'react'
 import { AnimatePresence, motion, useMotionValue, useSpring } from 'framer-motion'
-import { Hourglass, ChevronUp, X, Zap, Pencil, Check, Bot, Loader2, ArrowUp, ArrowDown, AppWindow, BookOpen, ListX } from 'lucide-react'
+import { Hourglass, ChevronUp, X, Zap, Pencil, Check, Bot, Loader2, ArrowUp, ArrowDown, AppWindow, BookOpen, ListX, ListChecks } from 'lucide-react'
 import type { ChatMessage } from '../types'
-import type { QueuedCancelFailure } from '../hooks/useQueuedMessageActions'
+import type { HeldSendFailure, QueuedCancelFailure } from '../hooks/useQueuedMessageActions'
 import { useImeGuard } from '../hooks/useImeGuard'
 import { Glass } from './Glass'
 import { useConfirm } from './ConfirmDialog'
@@ -70,6 +70,32 @@ const SERVER_WRITTEN_QUEUED_KINDS: ReadonlySet<string> = new Set(['mcp_app_messa
 export function isServerWrittenQueued(m: ChatMessage | undefined): boolean {
   const kind = m?.meta?.kind
   return typeof kind === 'string' && SERVER_WRITTEN_QUEUED_KINDS.has(kind)
+}
+
+/** Why a steer this entry fell back from could not go into the running turn, one
+ *  catalog key per cause the gateway names (`kiro_crew/steer_refusal.py`,
+ *  `meta.steerRefusal`). An unknown cause reads as the plain refusal. */
+const STEER_REFUSAL_KEYS: Record<string, string> = {
+  turn_ended: 'components.queueStack.steer_refusal.turn_ended',
+  no_steer: 'components.queueStack.steer_refusal.no_steer',
+  peer_steer_off: 'components.queueStack.steer_refusal.peer_steer_off',
+  between_steps: 'components.queueStack.steer_refusal.between_steps',
+  compacting: 'components.queueStack.steer_refusal.compacting',
+  same_pending: 'components.queueStack.steer_refusal.same_pending',
+  too_many: 'components.queueStack.steer_refusal.too_many',
+  agent_turn: 'components.queueStack.steer_refusal.agent_turn',
+  command_turn: 'components.queueStack.steer_refusal.command_turn',
+  permission_wait: 'components.queueStack.steer_refusal.permission_wait',
+  too_long: 'components.queueStack.steer_refusal.too_long',
+  refused: 'components.queueStack.steer_refusal.refused',
+  not_owners_turn: 'components.queueStack.steer_refusal.not_owners_turn',
+}
+
+/** The card's words for a queued entry that a steer fell back to, or null. */
+export function queuedSteerRefusal(m: ChatMessage): string | null {
+  const code = m.meta?.steerRefusal
+  if (typeof code !== 'string' || !code) return null
+  return i18nT(Object.hasOwn(STEER_REFUSAL_KEYS, code) ? STEER_REFUSAL_KEYS[code] : STEER_REFUSAL_KEYS.refused)
 }
 
 /** Display text for a queued entry: an app-message entry drops its machine
@@ -478,7 +504,15 @@ function EditInput({ initial, onCommit, onCancel, onDraftChange, pastes = [] }: 
   )
 }
 
-function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit, onEditOpen, onEditDraft, onReorder, fuseBelow = true, pendingIds }: {
+/** Why a held card stayed held, for the Send all held error line: the catalog's
+ *  words for a refusal the gateway names by code, else its own message. */
+function heldRefusalText(failure: HeldSendFailure): string {
+  if (failure.code === 'queue_item_editing') return i18nT('components.queueStack.send_all_held_editing')
+  if (failure.code === 'queue_item_contained') return i18nT('components.queueStack.send_all_held_contained')
+  return errMessage(failure.reason) || i18nT('components.errorBoundary.something_went_wrong')
+}
+
+function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onSendAllHeld, onEdit, onEditOpen, onEditDraft, onReorder, fuseBelow = true, pendingIds }: {
   messages: ChatMessage[]
   onCancel?: (queueId: string) => void
   /** Cancel every listed card at once. When set, the collapsed stack of two or
@@ -487,6 +521,11 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
    *  the cancels that did not go through. */
   onCancelAll?: (queueIds: readonly string[]) => Promise<readonly QueuedCancelFailure[]>
   onInterrupt?: (queueId: string) => void
+  /** Send every listed held card at once. When set, the collapsed stack of two
+   *  or more cards with a held one offers Send all held, which asks first and
+   *  then hands over the ids of the held cards shown and not in flight.
+   *  Resolves to the cards that stay held. */
+  onSendAllHeld?: (queueIds: readonly string[]) => Promise<readonly HeldSendFailure[]>
   /** `pastes` is set when the entry carried paste blocks: the ones whose
    *  tokens the edit kept, in token order (empty when it kept none), for the
    *  row to carry on. Absent when the entry had none to begin with. */
@@ -521,7 +560,7 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
   // which has nothing to expand either -- drops the pointer cursor, so a reader
   // does not hesitate over a click that would do nothing (#19920). The
   // dashboard always passes callbacks, so its stack is unchanged.
-  const readOnly = !onCancel && !onCancelAll && !onInterrupt && !onEdit && !onReorder
+  const readOnly = !onCancel && !onCancelAll && !onInterrupt && !onSendAllHeld && !onEdit && !onReorder
   const clickable = messages.length > 1 || !readOnly
   const readOnlyHint = readOnly ? i18nT('components.queueStack.read_only_waiting_to_send') : undefined
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -643,6 +682,41 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
     }
   }
 
+  // Send all held: the ids are read on the press, so a card held while the box
+  // is open stays held. The count beside "N queued" is every held card shown.
+  const heldCount = messages.filter(m => m.meta?.held === true).length
+  // The cards the server kept held. The line names those still shown and held,
+  // so it goes once each has gone or been let go another way.
+  const [sendFailure, setSendFailure] = useState<{ ids: readonly string[]; message: string } | null>(null)
+  const failedStillHeld = sendFailure
+    ? messages.filter(m => m.meta?.held === true && sendFailure.ids.includes(m.meta?.queueId as string)).length
+    : 0
+  const sendableHeldIds = () => messages
+    .filter(m => m.meta?.held === true)
+    .map(m => m.meta?.queueId as string | undefined)
+    .filter((id): id is string => !!id && !pendingIds?.has(id))
+  const sendAllHeld = async () => {
+    if (!onSendAllHeld) return
+    const ids = sendableHeldIds()
+    if (!ids.length) return
+    const confirmed = await confirm({
+      title: i18nT('components.queueStack.send_all_held_title', { count: ids.length }),
+      body: i18nT('components.queueStack.send_all_held_body'),
+      confirmLabel: i18nT('components.queueStack.send_all_held_confirm'),
+      danger: false,
+      primary: true,
+    })
+    if (!confirmed) return
+    setSendFailure(null)
+    const failed = await onSendAllHeld(ids)
+    if (failed.length) {
+      setSendFailure({
+        ids: failed.map(f => f.queueId),
+        message: [...new Set(failed.map(heldRefusalText))].join(' '),
+      })
+    }
+  }
+
   // A held card (the server's `meta.held`: it waits for the person) says so on
   // a row of its own under the message. No row while an action on the card is
   // in flight (an accepted Send now stays pending until the card leaves), while
@@ -741,6 +815,17 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
           />
         </div>
       )}
+      {sendFailure && failedStillHeld > 0 && (
+        <div className="mb-1">
+          <ErrorNotice
+            variant="inline"
+            testId="queue-send-all-held-error"
+            title={i18nT('components.queueStack.send_all_held_failed', { count: failedStillHeld })}
+            message={sendFailure.message}
+            onDismiss={() => setSendFailure(null)}
+          />
+        </div>
+      )}
       <motion.div
         className={clickable ? 'relative cursor-pointer' : 'relative'}
         animate={{ height: targetHeight }}
@@ -807,6 +892,9 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
             const isWritten = m.meta?.written === true
             const displayText = queuedDisplayText(m)
             const notDurable = m.meta?.durable === false
+            // A steer that could not cut in waits here: the chip says why, so the
+            // person reading the queue knows it was meant for the running turn.
+            const steerRefusal = queuedSteerRefusal(m)
             // The card hides the knowledge envelope, so this chip is what says
             // the send still carries it. Same icon as the sent bubble's
             // knowledge chip, so the two read as one thing.
@@ -924,8 +1012,17 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
                       )}
                       {/* `min-w-16` only when a chip shares the row: the chip
                           gives way (truncates) before the typed words do. */}
-                      <span className={`truncate flex-1${knowledgeChip || notDurable ? ' min-w-16' : ''}`}>{displayText}</span>
+                      <span className={`truncate flex-1${knowledgeChip || notDurable || steerRefusal ? ' min-w-16' : ''}`}>{displayText}</span>
                       {knowledgeChip}
+                      {steerRefusal && (
+                        <span
+                          data-testid="queue-card-steer-refusal"
+                          className="min-w-0 truncate text-[11px] italic opacity-80"
+                          title={i18nT('components.queueStack.steer_refusal_title', { why: steerRefusal })}
+                        >
+                          {steerRefusal}
+                        </span>
+                      )}
                       {/* The server's verdict that the durable copy of the queue
                           cannot hold this entry: accepted, but a restart before
                           it runs loses it. Quiet on purpose, not an error. */}
@@ -1020,9 +1117,36 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onEdit,
                           </span>
                         </button>
                       )}
+                      {isFrontCollapsed && messages.length > 1 && heldCount > 0 && onSendAllHeld && (
+                        <button
+                          data-testid="queue-send-all-held"
+                          className="shrink-0 mr-1 inline-flex items-center gap-1 whitespace-nowrap px-1 py-0.5 text-[11px] rounded hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          // No aria-label: the visible "Send all held…" is the
+                          // button's name, so voice control can say the words
+                          // shown. The title adds the longer tooltip.
+                          title={i18nT('components.queueStack.send_all_held_tooltip')}
+                          disabled={!sendableHeldIds().length}
+                          // The stack's own Enter/Space toggles it open; this key
+                          // press belongs to the button.
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
+                          onClick={(e) => { e.stopPropagation(); void sendAllHeld() }}
+                        >
+                          <ListChecks size={13} aria-hidden="true" />
+                          {/* On a narrow card only the icon shows, like the
+                              knowledge chip's label, and the name stays. */}
+                          <span data-testid="queue-send-all-held-label" className="@max-[360px]/queuecard:sr-only">
+                            {i18nT('components.queueStack.send_all_held_open')}
+                          </span>
+                        </button>
+                      )}
                       {isFrontCollapsed && messages.length > 1 && (
                         <span className="shrink-0 flex items-center gap-1 text-[11px] opacity-70">
-                          {i18nT('components.queueStack.queued_count', { count: messages.length })}
+                          {heldCount > 0
+                            ? i18nT('components.queueStack.queued_held_count', {
+                              queued: i18nT('components.queueStack.queued_count', { count: messages.length }),
+                              held: i18nT('components.queueStack.held_count', { count: heldCount }),
+                            })
+                            : i18nT('components.queueStack.queued_count', { count: messages.length })}
                           <ChevronUp size={12} />
                         </span>
                       )}
@@ -1059,6 +1183,7 @@ export default memo(QueueStackInner, (prev, next) =>
   prev.onCancel === next.onCancel &&
   prev.onCancelAll === next.onCancelAll &&
   prev.onInterrupt === next.onInterrupt &&
+  prev.onSendAllHeld === next.onSendAllHeld &&
   prev.onEdit === next.onEdit &&
   prev.onEditOpen === next.onEditOpen &&
   prev.onEditDraft === next.onEditDraft &&

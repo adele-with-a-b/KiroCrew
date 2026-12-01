@@ -21,6 +21,8 @@ from kiro_crew.config.sections_agent_env import (
 from kiro_crew.config.sections_agent_fields import (
     _VALID_JAIL_MODES,
     _YOLO_DURATION_SECS,
+    CHAT_KEEPER_HELP,
+    CLAUDE_GUARDS_HELP,
     DEFAULT_CWD_ALLOWED_ROOTS,
     JAIL_MODE_AUTO,
     KAS_AUTH_CALLBACK,
@@ -1016,6 +1018,10 @@ class AgentConfig:
             "false to turn it off: that reply then shows under your next message. "
             "Applies from the next turn.",
         ),
+    )
+    chat_keeper: bool = field(default=False, metadata=_meta("Chat Keeper", CHAT_KEEPER_HELP))
+    claude_guards: bool = field(
+        default=False, metadata=_meta("Guard Claude Code Chats", CLAUDE_GUARDS_HELP)
     )
     max_subagents: int = field(
         default=0,

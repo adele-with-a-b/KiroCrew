@@ -47,6 +47,14 @@ BOT_MAX_WORKERS_CONDUCTING = 4
 CLAUDE_PROMPT_CACHE_TTL_AUTO = "auto"
 CLAUDE_PROMPT_CACHE_TTL_CHOICES = ("1h", "5m", CLAUDE_PROMPT_CACHE_TTL_AUTO)
 
+# session.conductor_context_window: Claude Code's auto-compact window, in tokens,
+# for a Conductor chat on the Claude backend (``acp/claude_conductor_window.py``).
+# 0 sends nothing, so such a chat follows
+# Claude Code's own settings like every other session. The ceiling only bounds a
+# hand-edited value; Claude Code itself keeps a window inside what the model serves.
+CONDUCTOR_CONTEXT_WINDOW_DEFAULT = 600_000
+CONDUCTOR_CONTEXT_WINDOW_MAX = 2_000_000
+
 
 def _archive_retention_days(session_data: dict) -> int:
     """Resolve session.archive_retention_days, normalizing the disable sentinel.
@@ -140,9 +148,10 @@ class SessionConfig:
         default=True,
         metadata=_meta(
             "Conductor Context Cap",
-            "Trim a goal conductor's chat on the KAS backend at the start of a "
-            "dashboard turn, only once its prompt cache has expired: a chat over "
-            "200K tokens whose previous turn ended 5 minutes or more ago starts that "
+            "Trim a goal conductor's chat on the KAS or Claude backend at the start of "
+            "a dashboard turn, only once its prompt cache has expired: a chat over "
+            "200K tokens whose previous turn ended a prompt-cache life ago (5 minutes "
+            "on KAS; on Claude the life its launch names, else never) starts that "
             "turn on a new session seeded with its session-ledger snapshot, a list "
             "of its tool results and the newest messages as text. A chat whose cache "
             "is still warm is never trimmed, at any size. Older messages and tool "
@@ -159,6 +168,21 @@ class SessionConfig:
             "prompt cache has expired (previous turn ended 5 minutes or more ago). A "
             "warm cache is never trimmed. Off by default. Read at each turn start, so "
             "a change needs no restart.",
+        ),
+    )
+    conductor_context_window: int = field(
+        default=CONDUCTOR_CONTEXT_WINDOW_DEFAULT,
+        metadata=_meta(
+            "Conductor Context Window",
+            "The context window a Conductor chat on the Claude backend runs with, "
+            "in tokens (0-2000000): Claude Code's auto-compact window for those "
+            "chats. Claude Code compacts a chat some way under its window, and the "
+            "chat's context meter reads a percent of it. It outranks the "
+            "autoCompactWindow in Claude Code's own settings for those chats only: "
+            "worker chats, Bots and Claude Code in a terminal keep theirs. 0 sends "
+            "nothing, so a Conductor chat follows Claude Code's own settings too. "
+            "Read when a chat's Claude session starts, so a change reaches a chat "
+            "at its next new session and needs no restart of Kiro Crew.",
         ),
     )
     idle_compaction: bool = field(
@@ -351,7 +375,8 @@ class SessionConfig:
             "RSS Limit still leave its session running (default 3600, 300-86400). "
             "Claude Code does not report when that work ends, so after this time the "
             "work is treated as finished and the session can be ended; the chat then "
-            "says the work may have been stopped. Raise it for work that runs longer. "
+            "says which of its processes were stopped and which still run, by pid. "
+            "Raise it for work that runs longer. "
             "Twice the Watchdog RSS Limit still ends a session inside the hold.",
         ),
     )

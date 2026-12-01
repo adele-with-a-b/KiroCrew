@@ -53,9 +53,11 @@ An item is the unit of dispatch. It holds:
 | `artifacts` | worker | pointers to what it produced |
 | `pr` | worker | a pull-request number it produced |
 | `discussion` | worker | only when it hosts a discussion: where it stands, shown on the goal board as a discussing row |
+| `plan` | conductor (`rank` also the person) | where the item sits on the board's plan; see [The board plan](#the-board-plan) |
 
 The conductor writes its half with `work_ledger_record` (one action per call:
-`goal`, `create`, `bind`, `decide`, `verdict`, `accept`, `close`) and reads the
+`goal`, `create`, `bind`, `decide`, `verdict`, `accept`, `close`, `plan`,
+`release`) and reads the
 ledger back with `work_ledger_read`. When it relays an item's question to the
 person, it records what the item needs, why, each option with what it leads to,
 and its pick with `work_ask_record`, a deferred tool it loads first; the
@@ -78,6 +80,96 @@ and is refused when the crew log is off.
 The two sets are disjoint, and that is enforced by the tools rather than by a
 rule: the reporting tool takes no parameter that names a conductor field, so a
 worker cannot write a verdict, a state, or its own acceptance condition.
+
+## The board plan
+
+A conductor can plan its board the way a scrum team does. Every key is optional,
+and an item with no `plan` is stored and read exactly as before.
+
+| `plan` key | What it is |
+|---|---|
+| `level` | `epic`, `story` or `task`; no level reads as a story. An epic is never dispatched: its stories are, and a sub-task is done by its story's worker |
+| `parent` | the `it_` id of its epic (for a story) or its story (for a task, which needs one); an epic takes none. Every link goes exactly one level down, and a level change that would strand an item under it is refused |
+| `backlog` | `true` while the item is stored but not started; `false` holds it in the sprint before its worker binds. With no key the item decides: a story with a worker is in the sprint, and one with none is in the backlog (`work_plan_vocab.in_backlog`) |
+| `rank` | a finite number, lower is sooner: the backlog's order. The person's drag on the board writes it |
+| `step` | `todo`, `mocks`, `build`, `review`, `merged` or `released`. A read moves it forward by itself; see below |
+| `release` | the name of the release the item ships in |
+| `tags` | up to 8 free labels, each up to 32 chars |
+
+The sprint is the item's `round`: an item not in the backlog is in the sprint of
+its round. Whether a story is in the backlog is worked out on every read and never
+written, so a board whose conductor never planned shows its waiting stories (no
+worker, no `backlog` key) as backlog rows without a write to its ledger. The board header holds the release list, `releases`: up to 16, each
+`{name, state, note?, shipped_at?}`, with `state` `planned` or `shipped`. A 17th
+name is refused: update a release instead of adding one.
+
+- `create` with `plan={"backlog": true, "rank": 3}` stores an item before you
+  dispatch it. A marked backlog item, an epic and a sub-task (`level: "task"`, done by
+  its story's worker) take no seat in the goal's `concurrency_cap` (the store's
+  own open bound still counts them), and none of them can be bound, locally or on
+  another crew; a plan write that would make a bound item one of them is refused.
+  None of them is flagged stale or holds the patrol's person-wait hold open: no
+  worker owes it a report. A backlog story is the conductor's next move while a
+  seat is free, so the patrol holds only once every seat is taken.
+- `plan` with `item_id` and `plan` lays the given keys over the item's plan: a
+  key given replaces, a key given as `null` clears, a key left out keeps.
+  `{"backlog": false}` pulls the item into the sprint, which takes a seat and is
+  refused with `goal_concurrency_cap_reached` when none is free. `false` is stored
+  and keeps it in the sprint until its worker binds. `null` clears the key: that
+  takes a seat too (refused the same way when none is free), as any unmarked
+  story holds one, but the item stays a backlog row until a worker is bound.
+- `release` with `release={name, state?, note?}` adds a release or updates the
+  one it names. Shipping it stamps `shipped_at` once.
+- `work_ledger_read`'s `conductor.next_pick` is the item to pull and dispatch
+  next when a seat frees: the lowest-ranked open backlog story with no worker,
+  marked or not (never an epic or a sub-task), unranked ones after ranked ones,
+  oldest first. It is derived on every
+  read and never stored. A compact read carries each planned row's `plan`.
+  The Board's read also sends `conductor.seats_held`, the seats the cap counts
+  (`null` until a goal is recorded). It can exceed the stories with a worker,
+  because an unmarked story with no worker is a backlog row yet holds a seat.
+- A work-ledger patrol turn ends with two `[seats]` lines when the board has
+  something to start or close (a Conductor is sent the first only when it
+  changed since the last one it was sent, and the second once per context;
+  its own session ledger's snapshot at the top of a patrol turn follows the
+  same rule: whole once per context, then only the rows that changed),
+  counted the same way: the stories holding a seat
+  with no worker, then, only while a seat is free (`concurrency_cap` minus the
+  seats held, or with no goal recorded), the marked backlog and its next pick,
+  the room on this computer and each crew, and the finished worker sessions still
+  open; then one fixed instruction. A full board's backlog adds nothing. A
+  finished worker is counted once per session, named by its newest closed item,
+  and never while an open item uses that session; a crew's, only while
+  `session_close(crew=)` can reach that crew.
+
+A planned item's `step` moves by itself on every read (`work_plan_vocab.shown_step`),
+so the conductor writes `todo`, `mocks` and `build` and never the rest:
+
+| What happened | Step a read shows |
+|---|---|
+| a worker's report carried a `pr` | `review` |
+| the item is accepted and has a `pr`, or its bar is `pr_merged` | `merged` |
+| the item is merged and the release its `release` names is `shipped` | `released` |
+
+A move only goes forward: a step written by hand that is already further along
+is kept. The moved step is derived, never stored, so a closed item still reaches
+`released` when its release ships. `work_ledger_read` and the Crew board show
+it; the `goal-board` page, which reads the crew log's fold, shows the stored step.
+In `work_ledger_read` an item with no `plan` gets none.
+
+The Crew board's read goes further, so a board nobody planned still shows each
+story's step. An open story with no pull request reads `todo` with no worker
+bound and `build` with one, and a pull request GitHub reports merged (the
+board's `pr_facts`) reads `merged`; a stored `mocks` is never moved to `build`.
+It is the read's `plan.step` only: the item keeps no plan. The same read gives
+each bound row `runs_on`, the crew its worker runs on or this machine's own name.
+
+The person's drag on the Crew board writes only `plan.rank`, and only on a backlog
+row (an unplanned story with no worker is one), as a `rank` entry
+with actor `person` (`dashboard/handlers/crew_board_rank.py`, through
+`POST /api/crew-board/action` with `action: "rank"`). The rest of the plan stays
+the conductor's. Every plan write lands as a `plan` event on the item, and the
+whole committed plan rides its crew-log entry, so a rebuild restores it.
 
 ## The crew log must be on
 
@@ -280,6 +372,47 @@ bound to an open item on its own board, by item id: its memory, process count,
 largest test run, whether a turn is running, and the free space of its working
 volume. No other session is shown.
 
+**A message the worker has not read is shown, and wakes the conductor.** A
+conductor's `session_send` to its own worker cuts into the worker's running turn
+by default, unless the person is driving that turn. When the turn cannot take
+it, the message waits in the worker's queue; when it can, the worker still reads
+it only at its next step, which one long tool call can hold off. The item then
+reads `messages_unread: {count, oldest_secs}` on `work_ledger_read` (full and
+compact), counting every message this conductor sent that the worker has not
+read yet. `session_status` and `session_read_message` say how long the oldest
+queued message has waited (`queue_oldest_secs`). A message that asked for the
+running turn, and has waited ten minutes (`ledger_wake.UNREAD_WAKE_SECS`), wakes
+the conductor's work-ledger watch once with `reason=message_unread`, naming the
+worker (`target=`) and the age, even while
+the watch is holding because every item waits on a person. On a harness that
+reports a steer read only when its turn ends (Claude), a steer the worker's turn
+took is not called unread: the model may have read it at its next step. It is
+counted as `unconfirmed=<n>` beside the unread count, and a wake with nothing
+proven unread says `reason=message_unconfirmed` with `turn=running` instead: the
+worker has most likely read it, so the conductor checks the worker before it
+sends anything again. Such a turn keeps its
+steers until it ends, so on a long turn they wake the conductor once per worker
+turn; a message that queues later in that turn still wakes on its own. A message restored
+from the queue after a gateway restart carries no age, so it never causes this
+wake. Neither does a remote worker, whose queue is on its peer. A message the
+worker's turn took in and then ended with an error, before the harness could
+confirm it was read, is not queued to run again: it counts in `messages_unread`
+until the conductor next sends to that worker, and it wakes the conductor at once
+with `reason=message_unconfirmed` and `turn=failed`, because only the conductor
+can send it again.
+That holds whether the worker is idle or already running its next turn.
+
+The other way round works the same. A worker's `session_send` to its conductor
+waits in the conductor's queue while the conductor's turn runs, and runs only
+once that turn ends. Two go into the running turn instead: a reply to a message
+that turn sent the worker, and a note from a worker that manages its conductor
+after a handoff. Those are in the turn already and wake nothing. A queued note
+that named no delivery and has waited ten minutes
+wakes the conductor's own work-ledger watch once with `reason=report_unread`,
+naming the worker (`from=`), the count and the age. The wake goes into the
+conductor's running turn, unless the owner sent that turn: then it comes when the
+turn ends. A note sent with `steer=false` chose to wait and wakes nothing.
+
 Reports belong at real milestones, not on a timer.
 `summary` is capped at 500 characters.
 A longer one is **cut to the cap, not refused**: the stored value carries a note
@@ -294,6 +427,47 @@ it says so, e.g. `{"tests": "not run: harness unavailable"}`.
 are wrong or oversized: a truncated pointer is a broken pointer, while prose cut
 at the cap still reads.
 
+## A question the worker did not report
+
+A worker that stops on you without a `work_report` is reported for it. When a
+bound worker's turn ends on a question line (`[Q2a] ...`) or an `[OPTIONS: ...]`
+line, waits on a tool approval, or opens a question card, the gateway files a
+`question` report on its item: reason `approval` for an approval, `needs_human`
+otherwise. Its `summary` starts `Gateway:` and quotes the question, and its
+`artifacts` carry `waits_in_chat`, naming where the question waits. A command a
+safety policy blocked in that turn shows no approval anywhere, so it is listed in
+`refused_calls`. The worker's own `artifacts` and `discussion` stay on the item
+beside them. Only the gateway writes those keys: a worker's own report that
+names them has them dropped. The report wakes the conductor and shows on the
+Board like the worker's own.
+
+Nothing is filed for a turn you typed into that chat yourself, while a
+`question`, `blocked` or `done` the worker filed is still unanswered (a `done`
+whose check failed after it is the worker's move again, so it is filed), or when
+the worker asks the same question again. Answering the approval or the card in the
+worker's chat clears it.
+
+## A turn the model road ended
+
+A worker's turn can end with no reply at all, because its model account cannot be
+used: it is signed out, it could not mint credentials, or its credentials were
+refused. The chat shows the error row it always showed, and the gateway files a
+`blocked` report on the worker's item. It carries no `reason`: the item waits on
+a service, not on a person, so it wakes the conductor and adds nothing to what
+needs you. Its `summary` starts `Gateway:` and says in fixed words which of the
+three it was, and its `artifacts` carry `model_road` with the cause:
+`signed_out`, `credentials_unavailable` or `credentials_refused`. Nothing the
+provider said is copied, since that text can name an account or a host. Only the
+gateway writes `model_road`.
+
+One report stands for the whole outage. A turn that was retried and then worked
+files nothing, and neither do the turns that die after the report, until the
+conductor answers it (a `decide`, or a steer) or the worker reports again. A
+`question`, `blocked` or `done` the worker filed and nobody answered is left as
+it is, and so is a question the gateway filed for you. A chat that holds no item,
+and a turn that failed for any other reason (a throttle, a plain 5xx, a spent
+allowance, a tool error), are not touched.
+
 ## A person's steer
 
 An item can carry a `steer` event: the time, actor `person`, and the person's own
@@ -302,7 +476,9 @@ the crew member (the worker session) that holds the item, from a conductor mode 
 It is also written, with fixed text and nothing from the tool call, when the
 person answers a tool approval in that crew member's chat while the item's last
 report is `blocked` or `question` with reason `approval` and nobody has answered
-it yet (`work_ledger_worker.record_approval_answered`). One is written per such
+it yet (`work_ledger_worker.record_approval_answered`), and when the person
+answers a question card the gateway reported
+(`work_ledger_waits.record_question_card_answered`). One is written per such
 report, so the Board, the sidebar count and goal-board stop showing the item as
 needing you once the approval it asked for is answered.
 `work_ledger_read` shows it in the item's events. A steer moves no field: status,
@@ -319,7 +495,8 @@ evaluator against the item's own condition and records the answer with
 The evaluator is the `accept_eval` tool on `kirocrew-work`. Called with no
 arguments it reads the stored condition of every item whose worker reported
 `done` from the conductor's own ledger, so the conductor reads nothing first and
-copies no document; an item that is not `done` is never evaluated. Each answer
+copies no document; an item that is not `done` is never evaluated. With
+`item_id` it checks that one item and reads only its row. Each answer
 carries what the worker reported (`reported`: its summary and claimed `pr`), the
 `fails` so far and the worker's session key; an item that has read `pending` past
 its budget also carries `pending_overdue`, the conductor's last `decision` and its
@@ -449,6 +626,38 @@ its reports any more. For such an item the board offers **Stop current turn**,
 which cancels the worker's running turn and keeps its session, branch and
 reports. There is no take-over. To ask where a goal stands, you can still ask the
 conductor session — it answers from the record.
+
+### The board's Timeline
+
+The board's **Timeline** view draws what happened to each item over the last 6, 12
+or 24 hours. It reads `GET /api/crew-board/timeline?conductor=<session key>&hours=12`,
+deliberately narrower than the board read: it answers with each line's time, kind
+and report status — and a verdict's value on a verdict line — and nothing else. No
+line's text leaves the gateway, because a `bind` line's text is a worker's session
+key and a report's is the summary the board read already sends, redacted, on the
+row. That is what lets this read send EVERY line of the window instead of the board
+read's newest twenty per item. The window also carries the newest line from BEFORE
+it that opens a stretch (a `plan` write never does), so an item already running
+when the window opened is drawn from its left edge; an item closed before the
+window is left out. A `plan` line the person wrote (a rank drag on Up next,
+`apply_person_rank`) carries `by: "person"`: the writer owns its text
+(`work_ledger_plan.PERSON_RANK_TEXT`), the route reads it with
+`is_person_rank_text`, and no text is sent. No schema field records the writer. Only 6, 12 and 24 hours are served,
+and anything else is refused with `invalid_hours`.
+
+The ledger records what a conductor WRITES, never what it reads. So the Timeline's
+Conductor lane ticks on its own writes (`create`, `bind`, `decision`, `verdict`,
+`plan`, `ask`, `close`; never a `plan` line marked `by: "person"`) and names the
+longest stretch of the window it wrote nothing in, from its newest write before the
+window when the read carries one, so a window with no tick at all is one gap; no surface claims a conductor "looked" at a time, because nothing
+stores that. Nothing on the Timeline is a forecast or a share of "done" either:
+the ledger holds no such number, and the view draws only the lines it wrote.
+
+A worker's report is a diamond on its item's lane. Consecutive `progress`
+reports are coalesced by the store, which keeps only the newest, so a long run
+with no status change in it leaves ONE progress line and draws ONE diamond,
+however many times its worker reported. The stretch itself is unbroken: the
+`bind` or `decision` before it is what opened it.
 
 ### When a run is done
 

@@ -38,6 +38,10 @@ if TYPE_CHECKING:
 AGENT_STARTED_ACTOR = "agent"
 #: The assistant row meta key that says who started the turn the row answers.
 AGENT_ORIGIN_META_KEY = "origin"
+#: The meta key of a partial reply a gateway exit cut while the chat keeper kept its
+#: turn running: the next gateway's adopted turn writes the rest, and the dashboard
+#: draws that rest in this row's bubble (``carriedOnReply.ts``), one reply, not two.
+REPLY_CARRIES_ON_META_KEY = "carries_on"
 
 
 def agent_origin_meta() -> dict[str, str]:
@@ -173,8 +177,9 @@ def _on_agent_turn(state: DashboardState, slot: _ChatSlot, provider: Any) -> Non
         # Called from the client's idle reader, whose context is the finished
         # turn's: without ``independent_turn`` this turn would run as that
         # turn's already-settled admitted work instead of being admitted itself.
-        # Protected, so a message sent meanwhile queues behind it rather than
-        # cancelling it (the client refuses a steer into this turn).
+        # Protected, so a message sent meanwhile never cancels it: a steer is
+        # folded into it where the adapter folds one, and otherwise queues
+        # behind it (``AcpClient._steer_via_folded_prompt``).
         with independent_turn():
             task = spawn_guarded_turn(
                 state,

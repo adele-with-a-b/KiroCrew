@@ -1164,6 +1164,36 @@ class TestRunChatPrompts:
         assert any("Loaded prompt" in m[1] for m in sl.messages)
         assert "Do review." in captured.get("expanded", "")
 
+    def test_slash_get_on_a_wake_keeps_the_wakes_loop(self, aim_dir, mock_sel, monkeypatch):
+        """A loop whose wake message is ``/prompts get <name>``: the re-run is the same
+        wake, so it names the same loop and generation. Every wake fence keys on the
+        loop id, and a hand-back from a wake that names no loop is refused."""
+        _aim_pkg(aim_dir, "Pkg-1.0", "1", {"review": "# R\nDo review."})
+        s, sl = _ss()
+        nested: dict = {}
+        original_run_chat = _run_chat
+
+        async def _mock_run_chat(state, slot, msg, **kw):
+            if msg.startswith("Execute the following instructions:"):
+                nested.update(kw)
+                return
+            await original_run_chat(state, slot, msg, **kw)
+
+        monkeypatch.setattr("kiro_crew.dashboard.chat_runner._run_chat", _mock_run_chat)
+        asyncio.run(
+            _mock_run_chat(
+                s,
+                sl,
+                "/prompts get agent-sop:review",
+                _directive_self_wake=True,
+                _directive_loop_id="loop-1",
+                _directive_loop_gen=3,
+            )
+        )
+        assert nested.get("_directive_self_wake") is True, nested
+        assert nested.get("_directive_loop_id") == "loop-1", nested
+        assert nested.get("_directive_loop_gen") == 3, nested
+
     def test_slash_get_no_name(self, aim_dir, mock_sel):
         """``/prompts get`` with no name falls through to list handler."""
         _aim_pkg(aim_dir, "Pkg-1.0", "1", {"review": "# R\nDo review."})

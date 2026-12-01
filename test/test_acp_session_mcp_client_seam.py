@@ -47,6 +47,16 @@ _SCHEDULER_ASKS = ("CronCreate", "CronDelete", "ScheduleWakeup")
 #: The options of an ordinary claude session envelope: the scheduler ask rules alone.
 _SCHEDULER_ONLY_OPTIONS = {"settings": {"permissions": {"ask": list(_SCHEDULER_ASKS)}}}
 
+#: A ``kirocrew`` session's agent, named to its ``claude`` child on the wire envelope,
+#: beside the scheduler ask rules every envelope carries.
+_NAMED_KIROCREW = {
+    "env": {"KIROCREW_SESSION_AGENT": "kirocrew"},
+    "settings": {
+        "permissions": {"ask": list(_SCHEDULER_ASKS)},
+        "env": {"KIROCREW_SESSION_AGENT": "kirocrew"},
+    },
+}
+
 
 class TestClientSeam:
     def _seeded(self, tmp_path, **kw):
@@ -635,7 +645,7 @@ class TestClientSeam:
         assert len(sent) == 2
         assert sent[0]["_meta"] == {
             "claudeCode": {
-                "options": _SCHEDULER_ONLY_OPTIONS,
+                "options": _NAMED_KIROCREW,
                 "emitRawSDKMessages": _RAW_SDK_FILTER,
             }
         }
@@ -657,7 +667,7 @@ class TestClientSeam:
         assert "foo" in _by_name(params["mcpServers"])
         assert params["_meta"] == {
             "claudeCode": {
-                "options": _SCHEDULER_ONLY_OPTIONS,
+                "options": _NAMED_KIROCREW,
                 "emitRawSDKMessages": _RAW_SDK_FILTER,
             }
         }

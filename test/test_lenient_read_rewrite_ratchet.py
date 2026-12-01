@@ -94,7 +94,15 @@ _KNOWN: dict[str, str] = {
     "kiro_crew/apps/builtins/spec_builder/backend/repository.py::_forget_deleted": _UNAUDITED,
     "kiro_crew/apps/dependency_ledger.py::record_uninstall": _FOUND_ONLY,
     "kiro_crew/apps/dev_mode.py::remove_dev_app": _FOUND_ONLY,
+    "kiro_crew/autonudge_selfarm.py::carry_owner_patrol": (
+        "reads with raise_unreadable=True: a record that exists and cannot be opened"
+        " raises and nothing is rewritten; the shared reader is lenient only by default"
+    ),
     "kiro_crew/autonudge_selfarm.py::forget_self_arm": _FOUND_ONLY,
+    "kiro_crew/autonudge_selfarm.py::record_owner_patrol": (
+        "reads with raise_unreadable=True: a record that exists and cannot be opened"
+        " raises and nothing is rewritten (test_remote_dispatch_patrol_wake pins it)"
+    ),
     "kiro_crew/autonudge_selfarm.py::record_self_arm": (
         "an unopenable record reads as empty so an arm never fails on it; a damaged"
         " one is set aside to a .corrupt- file before the rewrite"

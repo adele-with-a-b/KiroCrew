@@ -11,6 +11,8 @@ import pytest
 
 from kiro_crew.apps.manifest import (
     MAX_SESSION_CONTROLS_PER_APP,
+    SESSION_CONTROL_DEFAULT_WIDTH,
+    SESSION_CONTROL_MAX_WIDTH,
     AppManifest,
     _normalize_status_path,
 )
@@ -264,3 +266,138 @@ class TestSessionControlStatusPath:
         assert any("kebab-case" in e for e in errs)
         assert any("entryPoint" in e for e in errs)
         assert any("statusPath" in e for e in errs)
+
+
+class TestSessionControlWidth:
+    """``width`` asks for a wider popover on a desktop window, capped by core."""
+
+    def _manifest(self, **ctl):
+        return AppManifest.from_dict(
+            {
+                **BASE,
+                "contributes": {
+                    "sessionControls": [{"id": "c", "entryPoint": "dist/c.mjs", **ctl}]
+                },
+            }
+        )
+
+    def test_absent_is_the_default_and_omitted_from_output(self):
+        m = self._manifest()
+        assert m.contributes.sessionControls[0].width == 0
+        assert "width" not in m.to_dict()["contributes"]["sessionControls"][0]
+        assert m.validate(None) == []
+
+    @pytest.mark.parametrize("ok", [SESSION_CONTROL_DEFAULT_WIDTH, 380, SESSION_CONTROL_MAX_WIDTH])
+    def test_a_width_in_bounds_validates_and_round_trips(self, ok):
+        m = self._manifest(width=ok)
+        assert m.validate(None) == []
+        again = AppManifest.from_dict(m.to_dict())
+        assert again.contributes.sessionControls[0].width == ok
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            SESSION_CONTROL_DEFAULT_WIDTH - 1,
+            SESSION_CONTROL_MAX_WIDTH + 1,
+            -5,
+            0,
+            None,
+            True,
+            "396",
+            380.5,
+            [396],
+        ],
+    )
+    def test_anything_else_is_refused_at_install_naming_the_bounds(self, bad):
+        errs = [e for e in self._manifest(width=bad).validate(None) if "width" in e]
+        assert errs, f"expected {bad!r} to be refused"
+        assert f"{SESSION_CONTROL_DEFAULT_WIDTH} to {SESSION_CONTROL_MAX_WIDTH}" in errs[0]
+
+
+class TestSessionControlDock:
+    """``dock`` draws the box above the message box; ``stayOpen`` keeps a docked box open."""
+
+    def _manifest(self, **ctl):
+        return AppManifest.from_dict(
+            {
+                **BASE,
+                "contributes": {
+                    "sessionControls": [{"id": "c", "entryPoint": "dist/c.mjs", **ctl}]
+                },
+            }
+        )
+
+    def test_absent_is_off_and_omitted_from_output(self):
+        # An installed app that names neither keeps the same manifest dict, and so
+        # the same signing payload.
+        m = self._manifest()
+        out = m.to_dict()["contributes"]["sessionControls"][0]
+        assert "dock" not in out and "stayOpen" not in out
+        assert m.validate(None) == []
+
+    @pytest.mark.parametrize(
+        "fields", [{"dock": True}, {"dock": True, "stayOpen": True}, {"dock": False}]
+    )
+    def test_a_valid_pair_validates_and_round_trips(self, fields):
+        m = self._manifest(**fields)
+        assert m.validate(None) == []
+        again = AppManifest.from_dict(m.to_dict()).contributes.sessionControls[0]
+        assert again.dock is fields.get("dock", False)
+        assert again.stayOpen is fields.get("stayOpen", False)
+
+    @pytest.mark.parametrize("field_name", ["dock", "stayOpen"])
+    @pytest.mark.parametrize("bad", ["true", 1, 0, None, [True], {"on": True}])
+    def test_anything_but_a_boolean_is_refused(self, field_name, bad):
+        fields = {"dock": True, field_name: bad}
+        errs = [e for e in self._manifest(**fields).validate(None) if field_name in e]
+        assert errs == [f"session control contribution c {field_name} must be true or false"]
+
+    @pytest.mark.parametrize("dock", [None, False])
+    def test_stay_open_without_dock_is_refused(self, dock):
+        # A popover that stayed open would float over the reply being read.
+        fields = {"stayOpen": True} if dock is None else {"stayOpen": True, "dock": dock}
+        errs = self._manifest(**fields).validate(None)
+        assert "session control contribution c stayOpen needs dock: true" in errs
+
+
+class TestSessionControlComposerInsert:
+    """``composerInsert`` lets a docked box put text in its chat's message box (level 29)."""
+
+    def _manifest(self, **ctl):
+        return AppManifest.from_dict(
+            {
+                **BASE,
+                "contributes": {
+                    "sessionControls": [{"id": "c", "entryPoint": "dist/c.mjs", **ctl}]
+                },
+            }
+        )
+
+    def test_absent_is_off_and_omitted_from_output(self):
+        m = self._manifest(dock=True)
+        assert "composerInsert" not in m.to_dict()["contributes"]["sessionControls"][0]
+        assert m.contributes.sessionControls[0].composerInsert is False
+        assert m.validate(None) == []
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_a_boolean_with_dock_validates_and_round_trips(self, value):
+        m = self._manifest(dock=True, composerInsert=value)
+        assert m.validate(None) == []
+        out = m.to_dict()["contributes"]["sessionControls"][0]
+        assert ("composerInsert" in out) is value
+        again = AppManifest.from_dict(m.to_dict()).contributes.sessionControls[0]
+        assert again.composerInsert is value
+
+    @pytest.mark.parametrize("bad", ["true", 1, 0, None, [True], {"on": True}])
+    def test_anything_but_a_boolean_is_refused(self, bad):
+        errs = self._manifest(dock=True, composerInsert=bad).validate(None)
+        assert errs == ["session control contribution c composerInsert must be true or false"]
+
+    @pytest.mark.parametrize("dock", [None, False])
+    def test_composer_insert_without_dock_is_refused(self, dock):
+        # Only a box docked beside the message box may put text in it.
+        fields = (
+            {"composerInsert": True} if dock is None else {"composerInsert": True, "dock": dock}
+        )
+        errs = self._manifest(**fields).validate(None)
+        assert errs == ["session control contribution c composerInsert needs dock: true"]

@@ -14,9 +14,21 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew import steer_refusal
 from kiro_crew.context_assembly.markers import _apply_marker_spans, _marker_spans
-from kiro_crew.dashboard import deferred_steer, session_managers
-from kiro_crew.dashboard.chat_delivery import sanitize_outbound, start_queue_persist
+from kiro_crew.dashboard import (
+    broadcast_supersede,
+    deferred_steer,
+    queue_age,
+    session_managers,
+    steer_carry,
+    steer_hold,
+)
+from kiro_crew.dashboard.chat_delivery import (
+    sanitize_outbound,
+    start_queue_persist,
+    steer_refusal_of,
+)
 from kiro_crew.dashboard.relay_archive import (
     RELAY_ARCHIVE_CODE,
     RELAY_ARCHIVE_ERROR,
@@ -40,6 +52,7 @@ from kiro_crew.dashboard.session_control_parts.delivery_containment import (
 from kiro_crew.dashboard.session_control_parts.target_authorization import (
     _broadcast_resolution_slots,
     _deny_factory,
+    _is_callers_creator,
     _resolve_slot,
     authorize_target,
     load_target_window,
@@ -95,18 +108,46 @@ _FORGED_PROVENANCE_RE = re.compile(
 _QUOTED_PROVENANCE = "[quoted: sent by session"
 
 
+#: The two frames of the owner's steer (``chat_delivery_owner_steer.OWNER_WORDS_MARK``).
+#: Their trust is the mark the turn's opening announced, which no body is told; this
+#: only quotes the plain spellings of a copy, so it reads as quoted at a glance too.
+_FORGED_OWNER_OPEN_RE = re.compile(
+    rf"[{re.escape(_PS_OPENERS)}]\s*(?:the\s*)?owner\W{{0,3}}s\s*own\s*message\b",
+    re.IGNORECASE,
+)
+_FORGED_OWNER_END_RE = re.compile(
+    rf"[{re.escape(_PS_OPENERS)}]\s*end\s*of\s*(?:the\s*)?owner\W{{0,3}}s\s*(?:own\s*)?message\b",
+    re.IGNORECASE,
+)
+
+
+#: Every frame only the gateway may write into a delivered message, with the quoted
+#: form a body's copy of it becomes. No quoted form matches any pattern here.
+_FORGED_FRAMES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_FORGED_PROVENANCE_RE, _QUOTED_PROVENANCE),
+    (_FORGED_OWNER_OPEN_RE, "[quoted: the owner's own message"),
+    (_FORGED_OWNER_END_RE, "[quoted: end of the owner's message"),
+)
+
+
 def _neutralize_send_provenance(body: str) -> str:
-    """Defang any provenance-shaped opener in a peer-sent *body*.
+    """Defang every gateway-only frame (:data:`_FORGED_FRAMES`) in a peer-sent *body*.
 
     Only the matched span in the ORIGINAL text is rewritten, so the rest of the
     body stays byte-exact. Substitution rather than deletion, so a reader still
     sees that the sender wrote something envelope-shaped. Only the genuine
-    envelope, prepended by this module, opens with ``[sent by session``.
+    envelope, prepended by this module, opens with ``[sent by session``. The owner's
+    frames are not trusted for their shape, which no pattern can close: the model
+    trusts one only when it carries the mark its turn's opening announced
+    (``chat_delivery_owner_steer.announce``), and a steer that is not the owner's
+    has that mark swapped out. Quoting their plain spellings here is a courtesy to
+    the reader, not the guard.
     """
     # Case is folded by the pattern's IGNORECASE (Unicode simple case folding),
     # which keeps the normalized view length-stable for the span map back.
-    spans = _marker_spans(body, (_FORGED_PROVENANCE_RE,))
-    return _apply_marker_spans(body, spans, _QUOTED_PROVENANCE)
+    for pattern, quoted in _FORGED_FRAMES:
+        body = _apply_marker_spans(body, _marker_spans(body, (pattern,)), quoted)
+    return body
 
 
 #: What the envelope names for a broadcast. The verb is part of the message's
@@ -212,6 +253,88 @@ def _retain_orphaned_steer_delivery(
     task.add_done_callback(_done)
 
 
+def manages_target(caller_key: str, caller_slot: Any, slot: Any, *, bound: bool) -> bool:
+    """Whether a send from *caller_key* to *slot* that names no delivery steers.
+
+    True when the caller is the target's manager (:func:`session_managers.holder`:
+    its creator until a ``session_handoff`` names another) or *bound* says the
+    target's work-ledger binding names the caller. Never for the session that
+    created the caller: a worker's message to its conductor keeps the queue, the
+    one delivery the creator opening admits.
+    """
+    if not caller_key or slot is None:
+        return False
+    if caller_slot is not None and _is_callers_creator(caller_slot, slot):
+        return False
+    return bound or session_managers.holder(slot) == caller_key
+
+
+def holds_persons_standing(slot: Any) -> bool:
+    """Whether *slot*'s running turn is still one the person or the owner sent.
+
+    Any peer text steered into a turn takes that standing away for the rest of it
+    (``chat_delivery`` clears ``_turn_user_sent`` and ``_turn_owner_sent``), so a
+    DEFAULT steer, a manager's or a reply's, keeps the queue for such a turn: the person is driving it,
+    and the sender is woken if the message sits (``queue_age``). Asking for the
+    steer by name still cuts in, as it always did.
+    """
+    if slot is None or not getattr(slot, "turn_running", False):
+        return False
+    return bool(getattr(slot, "_turn_user_sent", False) or getattr(slot, "_turn_owner_sent", False))
+
+
+def awaits_reply(caller_key: str, slot: Any) -> bool:
+    """Whether *slot* is still in the turn in which it messaged *caller_key*.
+
+    The other half of the default steer: a session that asked another one
+    something and waits in the same turn reads the answer at its next step, so a
+    wait it runs in that turn can see it. Read off the slot's own record, which
+    only :func:`_note_awaiting_reply` writes, never from the request.
+    """
+    if not caller_key or slot is None or not getattr(slot, "turn_running", False):
+        return False
+    waiting = getattr(slot, "_awaiting_replies", None) or {}
+    return waiting.get(caller_key) == getattr(slot, "_turn_generation", None)
+
+
+def _take_awaited_reply(caller_key: str, slot: Any, generation: Any) -> None:
+    """Spend *slot*'s record that turn *generation* waits on *caller_key*.
+
+    One cut-in per ask. Only that turn's record goes: a later turn that asked the
+    same session while this reply's delivery suspended keeps its own.
+    """
+    waiting = getattr(slot, "_awaiting_replies", None)
+    if isinstance(waiting, dict) and waiting.get(caller_key) == generation:
+        waiting.pop(caller_key, None)
+
+
+def _asking_generation(caller_slot: Any) -> int | None:
+    """The generation of *caller_slot*'s running turn, or ``None`` when idle."""
+    if caller_slot is None or not getattr(caller_slot, "turn_running", False):
+        return None
+    generation = getattr(caller_slot, "_turn_generation", None)
+    return generation if isinstance(generation, int) else None
+
+
+def _note_awaiting_reply(caller_slot: Any, target_key: str, generation: int | None) -> None:
+    """Record that *caller_slot*'s turn *generation* messaged *target_key*.
+
+    *generation* is the one the send was admitted under; a turn that ended while
+    the delivery suspended records nothing, so a later turn is never credited
+    with an ask it did not make. Entries from earlier turns are dropped on each
+    write, so the record holds the current turn's targets only.
+    """
+    if generation is None or getattr(caller_slot, "_turn_generation", None) != generation:
+        return
+    if not getattr(caller_slot, "turn_running", False):
+        return
+    recorded = getattr(caller_slot, "_awaiting_replies", None)
+    recorded = recorded if isinstance(recorded, dict) else {}
+    kept = {k: g for k, g in recorded.items() if g == generation}
+    kept[target_key] = generation
+    caller_slot._awaiting_replies = kept
+
+
 def _start_auto_tag(state: DashboardState, slot: Any) -> None:
     """Tag a session whose turn this send started, as a typed message would.
 
@@ -238,18 +361,57 @@ async def send_to_target(
     caller_session_key: str,
     target: str,
     message: str,
-    steer: bool = False,
+    steer: bool | None = False,
+    caller_bound_worker: str = "",
     caller_fenced: bool | None = None,
     via: str = "session_send",
+    creator_message: bool = False,
+    records_ask: bool = True,
+    reply_default: bool = True,
+    supersede: bool = False,
     _delivery_progress: "_DeliveryProgress | None" = None,
 ) -> dict[str, Any]:
     """Deliver *message* to *target* as its next agent turn.
+
+    ``steer=None`` means the sender named no delivery. It steers when the caller
+    is the target's manager (:func:`manages_target`: it created the target, was
+    handed it, or its work-ledger binding names the caller for the slot the gate
+    resolved, *caller_bound_worker*) and queues otherwise, so a conductor's message
+    to its own busy worker is read at the worker's next step instead of when its
+    turn ends, which can be hours. It also steers a reply (:func:`awaits_reply`):
+    the target messaged the caller in the turn it is still running, so the answer
+    reaches the turn that asked; a reply that cut in spends that record. Either
+    default still queues for a turn the person is driving
+    (:func:`holds_persons_standing`), marked as wanting the turn, and a reply held
+    that way spends nothing. ``steer=False`` is the queue asked for by
+    name. The result carries
+    ``steerDefault`` (``"reply"`` or ``"manager"``) when the default chose the steer.
+
+    ``creator_message`` lets the send reach the session that created the caller
+    (:func:`authorize_target`). Only the ``session_send`` route passes it, so a
+    broadcast, a create's seed, a workflow send and any later caller keep the
+    creator fence unless they ask; a steer gets it only as a defaulted reply into
+    the creator's asking turn. It is also what records the ask a reply may cut in
+    for (:func:`_note_awaiting_reply`): a seed, a broadcast or a workflow send asks
+    nothing, and *records_ask* false is the route's seed (``work_dispatch``) asking
+    nothing either. A reply asks too, so an answer that carries a question gets its answer
+    into the same turn; each message cuts in at most once.
 
     ``via`` names the VERB in the provenance envelope the target reads. It exists
     because :func:`broadcast_to_targets` delivers through this function, and a
     worker told something every sibling was also told must be able to see that:
     the same sentence means one thing addressed to one session and another
     addressed to eight. It never affects authorization or delivery.
+
+    Two switches only :func:`broadcast_to_targets` turns. *reply_default* false
+    keeps a defaulted send to the manager rule: a broadcast answers nothing, so it
+    must not take the cut-in a target's asking turn is owed, which the caller's
+    real reply would then lose. *supersede* makes a delivery that QUEUES replace
+    the caller's older unread broadcast entries on the target
+    (:mod:`broadcast_supersede`): the new entry takes the oldest one's place and
+    wait, the others leave the queue, and the queued text says how many it
+    replaced, which the result reports as ``replaced``. A steer that cuts in
+    replaces nothing.
 
     The delivery path is the same queue-vs-run decision the dashboard composer
     uses (``enqueue_or_run_prompt``): an idle target starts a turn immediately,
@@ -311,6 +473,11 @@ async def send_to_target(
         _delivery_progress if _delivery_progress is not None else _DeliveryProgress()
     )
 
+    # The turn this send asks from, read before the first await: a turn that ends
+    # while the send suspends must not credit its successor with the ask.
+    asking_slot = state.get_slot(caller_slot_key(state, caller_session_key))
+    asking_generation = _asking_generation(asking_slot)
+
     # The delivery appends to the target's rows: a target restored as a
     # sidebar row loads its window first, ahead of the prewarm below.
     await load_target_window(state, target)
@@ -340,7 +507,41 @@ async def send_to_target(
         target=target,
         operation="send",
         precomputed_ownership_fenced=caller_fenced,
+        # A plain session_send may reach the session that created the caller; a
+        # steer may not. The steer re-gates below are only reached with ``steer``
+        # set, so they never pass it.
+        creator_message=creator_message and not steer,
     )
+    caller_slot = state.get_slot(caller_slot_key(state, caller_session_key))
+    # The sender named no delivery: its own worker, or a session still in the turn
+    # that messaged it, takes the message at its next step. Decided here, after the
+    # gate, from the slot the gate resolved.
+    own_key = caller_slot_key(state, caller_session_key)
+    awaited = steer is None and reply_default and awaits_reply(own_key, slot)
+    # The asking turn this reply answers; only that turn's ask is spent below.
+    awaited_generation = getattr(slot, "_turn_generation", None) if awaited else None
+    bound = bool(caller_bound_worker) and caller_bound_worker == slot.key
+    manager_default = steer is None and manages_target(own_key, caller_slot, slot, bound=bound)
+    # A default the person's turn holds off, a reply's included, still wanted that
+    # turn, so its queue entry is marked for the unread wake like a refused steer,
+    # and the ask it would have answered stays unspent.
+    held_for_person = (manager_default or awaited) and holds_persons_standing(slot)
+    steer_default = (manager_default or awaited) and not held_for_person
+    is_creator = caller_slot is not None and _is_callers_creator(caller_slot, slot)
+    # A reply into the creator's asking turn is the one steer the creator opening
+    # admits; the steer arm's re-gates pass the opening for it alone.
+    reply_to_creator = steer_default and awaited and is_creator and creator_message
+    # A worker's note to the session that created it queues behind the creator's
+    # running turn, except a reply into the asking turn and a note from a worker a
+    # handoff made the creator's manager, which steer in. One that names no delivery
+    # wanted that turn the way a held default does, so when it queues its entry is
+    # marked for the creator's unread wake (``report_unread``).
+    report_default = steer is None and creator_message and is_creator
+    steer = bool(steer) or steer_default
+    # Only the plain send the opening is for: a caller that reaches its creator by
+    # another road (a handoff made it the creator's manager) may steer it, and a
+    # steer is not answered as a report. A reply into the asking turn still is one.
+    to_creator = creator_message and (not steer or reply_to_creator) and is_creator
 
     # A relay archive is read-only: the delivery below would run the crew's old
     # session on THIS machine, the same thing the send / regenerate / rewind /
@@ -378,6 +579,12 @@ async def send_to_target(
         # The live witness that this child's creator still drives it, so its
         # turn ends may report back (``dashboard.mate_thread_wakes``).
         slot._reports_to_creator = True
+        # Sent from a person's turn, the worker's answer is owed to that person.
+        from kiro_crew.dashboard import mate_thread_wakes  # deferred: no facade name
+
+        mate_thread_wakes.note_dispatch(state, caller_slot, slot.key)
+    # This send is the caller's answer to any "may not have run" notice of its.
+    queue_age.forget_unconfirmed(slot, caller_key)
     # Sanitized on the same grounds as the steer path (``chat_delivery`` sanitizes
     # before ``slot.append``): this body comes from ANOTHER session and is persisted
     # into — and broadcast from — the target's transcript, so raw content must never
@@ -408,6 +615,13 @@ async def send_to_target(
 
     steered = False
     requeued = False
+    # How many of the caller's earlier queued notes a steer took into the turn
+    # ahead of this one (``steer_carry``).
+    carried = 0
+    # Why a steer could not go in (``kiro_crew.steer_refusal``), "" otherwise. The
+    # queue arm stamps it on the entry, so the queued card says why it waits, and
+    # the result carries it, so the sender is told at send time.
+    refusal = ""
     # Containment names that newly held when a successful steer's turn was stopped;
     # empty on every other path. Read by the audit below.
     steer_audience_changed: list[str] = []
@@ -511,6 +725,11 @@ async def send_to_target(
         audience_fence = uuid.uuid4().hex
         slot._steer_audience_fences[audience_fence] = admission
 
+        # The caller's own notes still queued here go into the turn first. Never
+        # with a reply into the creator's asking turn: that ask admits one cut-in,
+        # and the worker's queued reports wait for their own turn as before.
+        carry = None if reply_to_creator else steer_carry.from_session(state, caller_key)
+
         # `user_origin=False`: this text was not typed into the target's own
         # surface. The requeue reads it to decide `directive_user_origin`, and a
         # peer must not inherit the composer's exemption from the LINKED drop.
@@ -519,7 +738,9 @@ async def send_to_target(
                 state,
                 slot,
                 prompt,
-                session_deliver.peer(steer=True),
+                # ``sender_holds``: a refusal is held below for the turn's next tool
+                # boundary, so the delivery waits for no prompt of its own.
+                session_deliver.peer(steer=True, carry=carry, sender_holds=True),
                 admission=admission,
                 relay_meta=relay_meta,
             )
@@ -577,6 +798,8 @@ async def send_to_target(
                 operation="send",
                 precomputed_ownership_fenced=bool(caller_fenced)
                 or _caller_is_ownership_fenced(state, caller_key),
+                # Its fallback is the plain queued report the opening is for.
+                creator_message=reply_to_creator,
             )
             if regated is not slot:
                 # Object identity, for the reason the in-frame arm gives: a target
@@ -594,12 +817,19 @@ async def send_to_target(
                 # was told "discarded", so nothing is queued (no await from here to
                 # the queue write).
                 return False
+            # Not bounded by the queue cap below: this text was already accepted, and
+            # its caller was told the outcome is unknown and not to send again, so a
+            # refusal here would lose it (the steer's own requeue is unbounded too).
             await session_deliver.deliver(
                 state,
                 slot,
                 prompt,
                 session_deliver.peer(steer=False, sender=caller_session_key, at_head=at_head),
-                queue_meta={**send_origin_meta(state, caller_key), SESSION_SEND_QUEUED_META: True},
+                queue_meta={
+                    **send_origin_meta(state, caller_key),
+                    SESSION_SEND_QUEUED_META: True,
+                    queue_age.STEER_WANTED_META: True,
+                },
                 relay_meta=relay_meta,
             )
             logger.info(
@@ -637,6 +867,10 @@ async def send_to_target(
                     operation="send",
                     precomputed_ownership_fenced=bool(caller_fenced)
                     or _caller_is_ownership_fenced(state, caller_key),
+                    # A held reply into the creator's asking turn keeps its opening,
+                    # as the immediate arm's re-gate does: without it the gate
+                    # refuses the creator as a target and the reply is dropped.
+                    creator_message=reply_to_creator,
                 )
             except SessionControlError:
                 # The gate now refuses this sender: drop the steer. Any other failure
@@ -668,8 +902,18 @@ async def send_to_target(
                     # A fresh delivery id per attempt: `steer_id` is a fixed hash, and
                     # an earlier row of the same text would match it as "already
                     # persisted" and report a requeue for a steer the client took.
+                    # The sender's older notes still queued here go in first, as on
+                    # the immediate steer; never with a reply into the creator's turn.
                     session_deliver.peer(
-                        steer=True, held=uuid.uuid4().hex, mark=steer_id, entry=held
+                        steer=True,
+                        held=uuid.uuid4().hex,
+                        mark=steer_id,
+                        entry=held,
+                        carry=(
+                            None
+                            if reply_to_creator
+                            else steer_carry.from_session(state, caller_key)
+                        ),
                     ),
                     admission=boundary_admission,
                     relay_meta=relay_meta,
@@ -739,6 +983,7 @@ async def send_to_target(
             )
             raise
         steered = outcome == session_deliver.DELIVERED_STEERED
+        carried = carry.count if carry is not None else 0
         # The turn ended while the steer RPC was suspended and its teardown moved
         # the text onto the queue: it WILL run, and taking the queue arm below
         # would deliver it a second time. Reported as a queued delivery, which is
@@ -764,8 +1009,9 @@ async def send_to_target(
                 code="target_moved",
                 status=409,
             )
-        if steered:
-            # The text is IN the running turn: `STEER_STEERED` means kiro-cli
+        if steered or carried:
+            # The text (or an earlier note of the caller's carried in ahead of it)
+            # is IN the running turn: `STEER_STEERED` means kiro-cli
             # acknowledged consumption, so unlike the requeue arm there is nothing
             # left to remove and unlike the fallback arm there is nothing left to
             # refuse. What can still be prevented is the turn's remaining output
@@ -846,6 +1092,8 @@ async def send_to_target(
             # another peer's concurrent steer keeps its own.
             slot._steer_audience_fences.pop(audience_fence, None)
         if not steered and not requeued:
+            refusal = steer_refusal_of(outcome) or steer_refusal.REFUSED
+
             # STEER_UNAVAILABLE: no live steer-capable client, an RPC that lost the
             # text, or an identical steer already in flight. The message falls back
             # to the queue arm rather than being dropped — but that arm records the
@@ -871,6 +1119,8 @@ async def send_to_target(
                 target=target,
                 operation="send",
                 precomputed_ownership_fenced=caller_fenced,
+                # Its fallback is the plain queued report the opening is for.
+                creator_message=reply_to_creator,
             )
             if regated is not slot:
                 # Object identity, not ``regated.key != slot.key``. The delivery
@@ -930,6 +1180,8 @@ async def send_to_target(
                     # the queue arm's admission does, so a restart keeps it.
                     start_queue_persist(state, slot)
 
+    # How many older broadcast notes this delivery replaced; only the queue arm can.
+    replaced = 0
     if steered or requeued or pending_steer:
         # No arm starts a turn: a steer runs inside one that is already going, a
         # requeued steer waits for the next like any queued message, and a held
@@ -947,26 +1199,79 @@ async def send_to_target(
         # below does not have: a turn that gave up waiting for a permit would leave
         # the slot's queue stranded behind it. The composer's own queued path does
         # the same (`server.py` passes `_run_chat` directly).
+        # Imported here, not at module level, so the facade serves no new name.
+        from kiro_crew import crew_pause
+        from kiro_crew.dashboard.slot_queue_repository import MAX_LIVE_QUEUE_ENTRIES
+
+        will_wait = slot.running or crew_pause.holds_slot(slot)
+        # A broadcast that will wait replaces the caller's older unread broadcast
+        # entries here instead of stacking behind them (``broadcast_supersede``).
+        superseded = (
+            broadcast_supersede.superseded_entries(state, slot, caller_key, via=via)
+            if supersede and will_wait
+            else []
+        )
+        replaced = broadcast_supersede.replaced_count(slot, superseded)
+        # After the body, so the envelope span is unchanged and a drop notice that
+        # quotes the entry's start still quotes what the caller wrote.
+        queued_prompt = prompt + broadcast_supersede.replaced_line(replaced) if replaced else prompt
+        queued_before = (
+            {str(entry.get("id") or "") for entry in slot._queue} if superseded else set()
+        )
+        # A new send that would WAIT (the same test `enqueue_or_run_prompt` makes)
+        # obeys the bound app messages and channel hand-offs obey. Without it a
+        # session that keeps sending to a busy one grows that queue past the cap,
+        # and from then on those deliveries are refused queue-full. An idle target
+        # runs it, which is what drains the queue, so it is never refused. The
+        # entries this one replaces leave before it lands, so they make room.
+        if will_wait and len(slot._queue) - len(superseded) >= MAX_LIVE_QUEUE_ENTRIES:
+            raise SessionControlError(
+                "that session's queue is full; send again after it drains",
+                code="queue_full",
+                status=429,
+            )
         # No suspension inside: the non-steer peer arm is the synchronous
-        # queue-or-run call, so no cancellation can enter this await.
+        # queue-or-run call, so no cancellation can enter this await, and the
+        # replaced entries are dropped in the same step only once it returned.
         started = (
             await session_deliver.deliver(
                 state,
                 slot,
-                prompt,
+                queued_prompt,
                 session_deliver.peer(steer=False, sender=caller_session_key),
                 # Only the QUEUE arm keeps it (the run arm has no entry): a
                 # delivery that waits is the one a later drain can drop, and this
                 # stamp is what lets that drop be reported back to us instead of
                 # ending at the target's own transcript. The marker is what
                 # `session_queue` reads as "yours"; no steer requeue writes it.
-                queue_meta={**send_origin_meta(state, caller_key), SESSION_SEND_QUEUED_META: True},
+                queue_meta={
+                    **send_origin_meta(state, caller_key),
+                    SESSION_SEND_QUEUED_META: True,
+                    **({steer_refusal.QUEUE_META_KEY: refusal} if refusal else {}),
+                    # The sender wanted the running turn and got the queue, so it
+                    # is woken if this sits unread (``queue_age``); for a report to
+                    # the creator, the creator is.
+                    **(
+                        {queue_age.STEER_WANTED_META: True}
+                        if steer or held_for_person or report_default
+                        else {}
+                    ),
+                },
                 relay_meta=relay_meta,
             )
             == session_deliver.DELIVERED_TURN
         )
+        if superseded:
+            broadcast_supersede.replace_superseded(state, slot, superseded, queued_before)
         if started:
             _start_auto_tag(state, slot)
+    if awaited and steered:
+        # The reply reached the turn that asked: that ask is answered.
+        _take_awaited_reply(own_key, slot, awaited_generation)
+    # This turn now waits on the target: its reply cuts into it (``awaits_reply``).
+    # Only a session_send asks, a reply included: it may ask something back.
+    if creator_message and records_ask and caller_slot is asking_slot:
+        _note_awaiting_reply(caller_slot, slot.key, asking_generation)
     try:
         state.push_slots_update()
     except Exception:  # pragma: no cover - sidebar refresh is best-effort
@@ -986,6 +1291,11 @@ async def send_to_target(
             "steered": steered,
             "pending_steer": pending_steer,
             "chars": len(body),
+            # Present only when the default chose the steer, so the trail can
+            # tell it from a caller that asked.
+            **({"steer_default": True} if steer_default else {}),
+            **({"replaced": replaced} if replaced else {}),
+            **({"carried": carried} if carried else {}),
             # Only when a steer's turn was actually stopped, so the common shape is
             # unchanged. Names the constraints that newly held, which is what a
             # reader needs to tell this apart from an ordinary delivery: the message
@@ -1000,18 +1310,49 @@ async def send_to_target(
             **({"steer_containment_stop_failed": True} if steer_containment_stop_failed else {}),
         },
     )
-    reply = {"ok": True, "target": slot.key, "started": started, "steered": steered}
+    result = {"ok": True, "target": slot.key, "started": started, "steered": steered}
     if pending_steer:
-        reply.update(pending_steer=True, steer_id=steer_id, steer_state=deferred_steer.PENDING)
-    return reply
+        result.update(pending_steer=True, steer_id=steer_id, steer_state=deferred_steer.PENDING)
+    if steer_default and not started:
+        # The sender asked for nothing, so its reply names why the steer was chosen
+        # for it: a reply into the turn that asked, or the caller's own session.
+        result["steerDefault"] = "reply" if awaited else "manager"
+    if held_for_person and not started:
+        # The default would have cut in, and a person driving that turn kept it out.
+        result["heldForPerson"] = True
+    if replaced:
+        result["replaced"] = replaced
+    if carried:
+        # Earlier notes of the caller's that were queued here went into the turn
+        # ahead of this one, oldest first, and left the queue.
+        result["carried"] = carried
+    if steered and steer_hold.held_behind_tool(slot):
+        # Accepted, and waiting for the tool call the turn is in: not read yet.
+        result["held"] = True
+    if refusal and not started and not pending_steer:
+        # Only for a steer that fell back and now waits on the queue: one that found
+        # the turn over and started its own has nothing left to wait for, and a held
+        # one goes in at the turn's next tool boundary (``pending_steer``).
+        result["steerRefusal"] = refusal
+    if to_creator:
+        # The caller cannot read or queue-check its creator, so the tool reply
+        # must not tell it to (``mcp_dashboard_session_runs``).
+        result["toCreator"] = True
+    return result
 
 
 #: The two broadcast modes, named rather than a boolean. ``queue`` waits for each
 #: target's current turn; ``steer`` cuts into it. They are separate names because
 #: the choice is not a refinement of one delivery — "tell everyone when they next
-#: come up for air" and "interrupt everyone now" are different instructions, and a
-#: caller that means the first must not reach the second by defaulting.
+#: come up for air" and "interrupt everyone now" are different instructions. A
+#: caller that names neither gets :data:`BROADCAST_DEFAULT_MODE`: each target takes
+#: the default a plain ``session_send`` takes (:func:`manages_target`), so only the
+#: caller's own workers are cut into, and never a turn a person is driving.
 BROADCAST_MODES = ("queue", "steer")
+
+
+#: The ``mode`` a broadcast reports when the caller named none.
+BROADCAST_DEFAULT_MODE = "default"
 
 
 #: The per-delivery bound this module ENFORCES, and the MCP client's one request
@@ -1102,19 +1443,29 @@ async def broadcast_to_targets(
     *,
     caller_session_key: str,
     message: str,
-    mode: str,
+    mode: str | None = None,
     targets: "list[str] | None" = None,
     all_created: bool = False,
     caller_fenced: bool | None = None,
+    bound_worker: "Callable[[str], Awaitable[str]] | None" = None,
 ) -> dict[str, Any]:
     """Deliver *message* to several sessions at once, one at a time.
 
-    Two modes, and they are the whole point of the verb being separate from a loop
-    of :func:`send_to_target` calls the model writes itself: ``queue`` lets every
-    target finish what it is doing, ``steer`` cuts into every running turn. A
-    conductor telling eight workers "the base moved, rebase before you push" wants
-    the first; one telling them "stop, the issue was already fixed" wants the
-    second, and the difference is worth eight turns of latency.
+    *bound_worker* is the route's resolver for a target whose work-ledger binding
+    names the caller (``session_send`` uses the same one), so the default counts a
+    conductor's bound worker as its own even when another session created it.
+
+    Two named modes: ``queue`` lets every target finish what it is doing, ``steer``
+    cuts into every running turn. ``None`` takes, per target, the default a plain
+    ``session_send`` takes: it cuts into the caller's own worker unless a person
+    is driving that turn, and queues everywhere else. The row's ``steerDefault`` or
+    ``heldForPerson`` says which.
+
+    A delivery that queues replaces the caller's older unread broadcast entries on
+    that target (``supersede``), so a worker deep in one long turn holds at most
+    one queued broadcast note from each sender, and the row's ``replaced`` says how
+    many went. A steer the turn accepted and then requeued is not one of them: it
+    was already handed to a turn.
 
     A call selects its audience in exactly one of two ways. ``targets`` names the
     sessions, or ``all_created=True`` means :func:`broadcast_audience` — every
@@ -1159,7 +1510,7 @@ async def broadcast_to_targets(
     or was replaced also gets an unknown row. None of the rows claims delivery or
     certain execution.
     """
-    if mode not in BROADCAST_MODES:
+    if mode is not None and mode not in BROADCAST_MODES:
         raise SessionControlError(
             f"mode must be one of {', '.join(BROADCAST_MODES)}",
             code="invalid_broadcast_mode",
@@ -1284,6 +1635,25 @@ async def broadcast_to_targets(
         # failure that must not be the fallback.
         raise _too_many_targets(len(audience))
 
+    async def _deliver_one(name: str, delivery_progress: _DeliveryProgress) -> dict[str, Any]:
+        # The ledger binding is read only when the default can use it, and inside
+        # the per-target bound like the rest of the delivery: it is a read before
+        # authorization, so a timeout here still reads as not handed over.
+        bound = await bound_worker(name) if mode is None and bound_worker is not None else ""
+        return await send_to_target(
+            state,
+            caller_session_key=caller_session_key,
+            target=name,
+            message=body,
+            steer=None if mode is None else mode == "steer",
+            caller_bound_worker=bound,
+            caller_fenced=caller_fenced,
+            via=BROADCAST_VIA,
+            reply_default=False,
+            supersede=True,
+            _delivery_progress=delivery_progress,
+        )
+
     results: list[dict[str, Any]] = []
     timeout_prompt = _SEND_PROVENANCE.format(
         caller=caller_key or "unknown", via=BROADCAST_VIA
@@ -1332,16 +1702,7 @@ async def broadcast_to_targets(
             # no target-level permission row, while cancellation in an authorized
             # delivery keeps that row unchanged.
             sent = await asyncio.wait_for(
-                send_to_target(
-                    state,
-                    caller_session_key=caller_session_key,
-                    target=name,
-                    message=body,
-                    steer=(mode == "steer"),
-                    caller_fenced=caller_fenced,
-                    via=BROADCAST_VIA,
-                    _delivery_progress=delivery_progress,
-                ),
+                _deliver_one(name, delivery_progress),
                 timeout=BROADCAST_TARGET_ALLOWANCE_SECS,
             )
         except asyncio.TimeoutError:
@@ -1442,17 +1803,24 @@ async def broadcast_to_targets(
                     if sent.get("steer_id")
                     else {}
                 ),
+                **({"steerRefusal": sent["steerRefusal"]} if sent.get("steerRefusal") else {}),
+                **{
+                    k: sent[k]
+                    for k in ("steerDefault", "heldForPerson", "replaced", "carried")
+                    if k in sent
+                },
             }
         )
 
     delivered = sum(1 for row in results if row.get("ok"))
+    reported_mode = mode or BROADCAST_DEFAULT_MODE
     _audit(
         caller_session_key=caller_session_key,
         operation="broadcast",
         slot_key=caller_key,
         outcome="allowed",
         detail={
-            "mode": mode,
+            "mode": reported_mode,
             # WHERE the audience came from, because the two are different acts: an
             # explicit list is a caller naming sessions, the default is the fence's
             # own set. A trail that cannot tell them apart cannot answer "who chose
@@ -1488,7 +1856,7 @@ async def broadcast_to_targets(
         )
     return {
         "ok": True,
-        "mode": mode,
+        "mode": reported_mode,
         "requested": len(audience),
         "delivered": delivered,
         # True only for the DEFAULT audience: the caller has created nothing that
