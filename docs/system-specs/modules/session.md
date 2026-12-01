@@ -5359,6 +5359,88 @@ to the queue. Cancellation can leave an original shell or external side effect
 running: there is no automatic replay, rollback, operation transfer or completion
 claim. Background worker results retain their existing delivery ownership.
 
+### The owner's message cuts a Crew-started turn in a Conductor chat
+
+A Conductor chat takes the owner's typed message the way a Bot chat does, on the
+same grace and the same cancel. The owner types while a turn Crew opened runs there
+(a patrol wake, a work-ledger wake, another session's note, a cron or app message):
+the message is steered in as before, between the owner's frames and without the
+owner's rights ([instances](instances.md), the owner's steer). A steer the turn
+reads within `STEER_GRACE_SECONDS` cuts nothing. One still unread then cancels the
+model turn (`responsive_chat._grace` -> `_cancel_owned` ->
+`sessions.cancel_owned_turn`, exact owner, never a tool process), and the turn's
+teardown queues it at the front as the owner's own turn
+(`_requeue_unconsumed_steers`), which holds the owner's mark.
+
+**Who may cut, decided in one place** (`responsive_chat.owner_cut_claim`, read by
+`api_chat`'s composer steer branch before the steer is written, and armed by
+`arm_owner_cut` only after the steer reports steered): the machine owner's own
+dashboard request (`is_host_owner_dashboard_request`: never a Shared Crew teammate,
+whose message steers as before and cuts nothing, never a loopback caller or an
+app; the send path's `sent` word keeps out an agent-origin send and a card reply),
+into a live local chat that the one Conductor rule names
+(`conductor_step.is_conductor_slot`), not a Bot's DM (its own road above), not an
+app-owned, linked, remote, closing or replaced slot. **What may be cut**: a turn
+Crew opened (`ResponsiveTurn.crew_started`, set at the turn's entry from its own
+call: no person's send from the dashboard or a channel, not started by the agent
+itself, not a sub-agent completion) that does not hold the owner's mark. The
+owner's own turn is never cut, also after another sender's steer joined it and
+ended its mark. No other caller of `steer_into_running_turn` (a peer's steer, a
+channel person's, a loop wake) arms anything. A pending question, tool approval or
+native permission, a Stop in flight and a compaction each keep the turn
+(`_cancel_owned`'s own checks): the message stays steered and unread, and runs as
+the owner's own turn when the turn ends.
+
+**The cut turn's opener runs again, once, after the owner's entries.** A cut counts
+as a Stop for the turn's own recoveries (`_stop_pressed`), so nothing else queues
+it. The tail reads whether the cut is owed (`turn_ledgers._owner_cut_owed`: armed,
+sent, the turn did not land, no Stop a person pressed since, not an unread agent
+run, which `_settle_unread_run` already puts back), and the hand-off queues the
+opener right after the unread steers went back (`_requeue_owner_cut`), behind every
+entry of the owner's (`after_owner_front`): as the turn's own retry
+(`_queue_recovery`: the same actor, origin flags, sender addresses and wake cycle,
+never the owner's mark), or, for an agent run the model had begun to answer, as its
+entries (`_requeue_agent_run`). The queued opener is marked
+(`OWNER_CUT_OPENER_KEY`) and is no retry that leads the queue: an entry the owner
+types later, during the owner's own turn, also runs before it. A peer's steer that
+was held for a tool boundary runs after the opener: the hand-off queues it first
+(`deferred_steer.requeue_all`), at the head but behind the owner's waiting entries
+(`after_owner_front`, in every turn, cut or not: text no person sent never runs
+ahead of the owner's waiting message), and the opener then lands right behind those
+entries, ahead of the steer. That hand-off awaits, so the Stop test is
+read once more before the opener is queued (`_stopped_since_entry`): a Stop a
+person pressed in that wait keeps the opener stopped, and the reference is dropped. An owner's cut is
+not a run's one counted put-back, so a run of notes cut a second time goes back
+again and is answered; each such cut takes a message the owner typed.
+
+**A message the cut turn had read runs again.** When the owner typed A, the turn
+read it, and a later message B cut the turn (or A was read between the grace's last
+check and the cancel), A lost its answer with the turn. The cut owes it a second run
+as a refusal does (`chat_delivery_owner_steer.owed_after_cut` -> `deliver_again`):
+A runs once more as the owner's own turn, ahead of B, led by `AGAIN_NOTE`.
+
+**What the owner's turn is told.** When the opener went back and no read message
+comes again, the owner's turn is led by `OWNER_CUT_GUIDANCE` and the bounded
+reference copy of the cut turn (`_recovery_rows`, without the rows of steers that
+turn never read): that work comes again as its own turn, so it is left to that
+turn. No other turn is handed that reference: a turn after the cut that is not the
+owner's gets none. In every other case the reference is dropped and no turn gets it
+or any guidance: a cancel that came too late for a turn that finished (nothing is
+queued again), a Stop a person pressed, an unread run, and a read message that
+comes again (its turn has `AGAIN_NOTE` only).
+
+Limits. A restart between the cut and the opener's run hands the opener back as a
+waiting card with no kind, payload or origin mark, like any restored prompt
+([Queued prompt durability](#queued-prompt-durability)): it runs when a person
+sends it, and its producer's callbacks are gone. A run of notes goes back as its
+own entries, durable by the same rule as before. The owner's message is durable as
+before. A steer the backend cannot take is queued as before and cuts nothing. A
+structured monitor turn (nested depth), a completion turn and a turn the agent
+started are not cut. The re-run opener is told nothing new, and a cancelled turn is
+not in the native transcript: what the cut turn had done reaches a later turn only
+as the bounded reference in the owner's prompt. No setting, no wire field and no
+row meta is added.
+
 ### Agents' rows drain as one turn
 
 While a turn runs, a conductor's queue fills with rows no person sent: other
@@ -5649,7 +5731,10 @@ so absence clears it.
   restart is not that event happening again); an entry carrying a `payload` is a
   synthetic recovery continuation; an entry carrying `_on_consumed` /
   `_on_irreversibly_consumed` acknowledges an automatic payload through a
-  callback that does not survive the process. `meta` rides along verbatim,
+  callback that does not survive the process. One such entry is kept, as the
+  plain prompt it is without those keys: the opener of a turn the owner's message
+  cut in a Conductor chat (`OWNER_CUT_OPENER_KEY`), which no turn marker holds
+  any more. `meta` rides along verbatim,
   because it holds the admission-time containment snapshot the drain
   re-validates against and an entry without one fails closed.
 - **An agent-origin send is not a person's.** A `POST /api/chat` body that

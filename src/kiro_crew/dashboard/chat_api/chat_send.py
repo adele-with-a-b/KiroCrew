@@ -1001,7 +1001,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
     # Shared Crew: a retry under a key already accepted answers its recorded work
     # and writes nothing (no row, no queue entry, no turn), whichever way the
     # first send went, so a retry can never run a prompt twice.
-    from kiro_crew.dashboard import agent_steer
+    from kiro_crew.dashboard import agent_steer, chat_delivery
     from kiro_crew.dashboard.chat_runner import _drain_parked_queues
     from kiro_crew.shared_crew import admission_entry as _sc_entry
 
@@ -1133,6 +1133,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             from kiro_crew.shared_crew.attribution import author_meta as _steer_author_meta
             from kiro_crew.shared_crew.identity import actor_of as _steer_actor_of
 
+            _cut = responsive_chat.owner_cut_claim(request, slot, _owner_sent and not card_origin)
             outcome = await steer_into_running_turn(
                 state,
                 slot,
@@ -1165,6 +1166,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                 # records, or a Stop drops); the RPC can return before either ran.
                 crew_steer_discarded(slot, message)
             if outcome == STEER_STEERED:
+                responsive_chat.arm_owner_cut(state, slot, _cut, message)
                 _send_race.commit_request(request, message_id=_send_id_of(user_meta))
                 return web.json_response({"ok": True, "steered": True})
             if outcome == STEER_REQUEUED:
@@ -1182,9 +1184,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                 )
             # steer requested but unavailable -> fall through to queue below,
             # with its cause for the reply and the queued row.
-            from kiro_crew.dashboard.chat_delivery import steer_refusal_of
-
-            _steer_refused = steer_refusal_of(outcome)
+            _steer_refused = chat_delivery.steer_refusal_of(outcome)
         # Queue the message - return JSON immediately (no SSE needed).
         # The existing SSE reader will pick up queued messages as _run_chat
         # processes the queue in its finally block. The message is non-empty

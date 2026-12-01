@@ -4590,6 +4590,9 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   dispatch it asks for is refused as `not_owner_turn` (a guide, card or
   `update_self` call as `not_user_turn`). A patrol wake's `_turn_patrol_wake`
   stays: the owner's words take nothing from the wake, so its remote work goes on.
+  In a Conductor chat a steer of the owner's that a Crew-started turn has not read
+  within the grace cancels that turn and runs as the owner's own turn, with the
+  mark ([session](session.md#the-owners-message-cuts-a-crew-started-turn-in-a-conductor-chat)).
   The row and its `steer_push` carry `meta.steerWithoutOwnerRights` (owner's own
   dashboard request, not through a channel, running turn without `_turn_owner_sent`,
   slot not opened for another caller, turn not the owner's own: in the owner's own turn that

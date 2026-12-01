@@ -502,9 +502,9 @@ class _ChatTurn:
         self.monitor_completion = monitor_completion
         self._current_message = _current_message
         self._agent_run_entries = _agent_run_entries
-        if _agent_run_entries:
-            # The turn its exit guard's unread mark settles against (``_settle_unread_run``).
-            turn_exit.run_turn = self
+        # The turn its exit guard settles against: an unread run (``_settle_unread_run``)
+        # and an owner's cut of a Conductor's turn (``_requeue_owner_cut``).
+        turn_exit.run_turn = self
         self._agent_started = _agent_started
         self._agent_turn_stream = None
         self._agent_cancel_owed = False
