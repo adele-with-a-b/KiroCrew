@@ -34,7 +34,14 @@ from test_work_ledger_tools import (  # noqa: F401 - the autouse fixtures ride a
     _report,
     two_by_two,
 )
-from test_work_ledger_worker_waits import _conductor_wakes, _events, _item, _reports, _waits
+from test_work_ledger_worker_waits import (
+    _conductor_wakes,
+    _events,
+    _item,
+    _names,
+    _reports,
+    _waits,
+)
 
 from kiro_crew import credential_errors as ce
 from kiro_crew import llm_helpers
@@ -405,13 +412,15 @@ async def test_a_question_the_gateway_filed_for_the_person_is_not_replaced():
     state = _state()
     routes.note_question_card(state, WORKER_A, [{"question": "Which account?", "options": []}])
     await asyncio.wait_for(asyncio.gather(*list(state._background_tasks)), timeout=30)
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
+    # The worker's own wait: "checking" until its conductor records the ask.
+    assert _names(CONDUCTOR_A, ids["item_a"]) is True
+    assert _waits(CONDUCTOR_A, ids["item_a"]) is False
 
     await _dies(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
     assert (item.status, item.reason) == ("question", "needs_human")
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
+    assert _names(CONDUCTOR_A, ids["item_a"]) is True
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ Reuses the two-conductor fixture of ``test_work_ledger_tools``.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -36,7 +37,7 @@ from kiro_crew.dashboard.chat_runner import _note_worker_question
 from kiro_crew.dashboard.handlers import work_ledger as routes
 from kiro_crew.dashboard.handlers import work_ledger_waits as waits
 from kiro_crew.dashboard.handlers import work_ledger_worker as worker_routes
-from kiro_crew.dashboard.handlers.work_ledger_board import awaits_person
+from kiro_crew.dashboard.handlers.work_ledger_board import awaits_person, names_person
 
 #: A real worker reply that ended its turn on a question and filed no report.
 BLICK_REPLY = (
@@ -103,6 +104,19 @@ def _waits(board: str, item_id: str) -> bool:
     return awaits_person(_item(board, item_id), _events(board, item_id))
 
 
+def _names(board: str, item_id: str) -> bool:
+    """The worker's own claim that it waits on a person: the Board's "checking"."""
+    return names_person(_item(board, item_id), _events(board, item_id))
+
+
+def _checking_until_the_conductor_asks(board: str, item_id: str) -> None:
+    """A worker's wait reads "checking", and waits on the person only once its
+    conductor has recorded the ask."""
+    assert _names(board, item_id) is True and _waits(board, item_id) is False
+    wl.apply_ask_record(board, item_id, what="Relayed to the person")
+    assert _waits(board, item_id) is True
+
+
 def _conductor_wakes(board: str) -> str:
     """What the conductor's ``work-ledger`` watch would wake it with, this tick."""
     import json
@@ -138,11 +152,11 @@ async def test_a_turn_ending_on_a_q_label_wakes_its_conductor_at_question():
     assert "[Q2a] May I delete that 4.0 GB test home?" in item.summary
     assert item.summary.startswith("Gateway:")
     assert item.artifacts == {waits.WAIT_ARTIFACT: waits.WAIT_IN_TEXT}
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
     wakes = _conductor_wakes(CONDUCTOR_A)
     assert f"item={ids['item_a']}" in wakes and "status=question" in wakes
     # The other conductor's ledger is byte-identical.
     assert wl.item_path(CONDUCTOR_B, ids["item_b"]).read_bytes() == before_b
+    _checking_until_the_conductor_asks(CONDUCTOR_A, ids["item_a"])
 
 
 @pytest.mark.asyncio
@@ -193,13 +207,19 @@ async def test_a_pending_approval_wakes_its_conductor_and_the_answer_clears_it()
     item = _item(CONDUCTOR_A, ids["item_a"])
     assert (item.status, item.reason) == ("question", "approval")
     assert item.artifacts == {waits.WAIT_ARTIFACT: waits.WAIT_ON_APPROVAL}
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
     wakes = _conductor_wakes(CONDUCTOR_A)
     assert f"item={ids['item_a']}" in wakes and "status=question" in wakes
+    # Parked on the approval, the worker names the person (the Board's "checking";
+    # the approval has its own card) and is never flagged stale, however long it waits.
+    assert _names(CONDUCTOR_A, ids["item_a"]) is True
+    assert _waits(CONDUCTOR_A, ids["item_a"]) is False
+    much_later = datetime.now(timezone.utc) + timedelta(days=2)
+    assert wl.is_stale(item, worker_running=False, now=much_later) is False
 
     # The person answers the approval in the worker's chat: the existing approval
     # answer path clears it, because the report carries reason ``approval``.
     assert await worker_routes.record_approval_answered(object(), WORKER_A) == ids["item_a"]
+    assert _names(CONDUCTOR_A, ids["item_a"]) is False
     assert _waits(CONDUCTOR_A, ids["item_a"]) is False
 
 
@@ -214,9 +234,12 @@ async def test_a_question_card_wakes_its_conductor_and_its_answer_clears_it():
     item = _item(CONDUCTOR_A, ids["item_a"])
     assert (item.status, item.reason) == ("question", "needs_human")
     assert "Which account?" in item.summary
-    assert _waits(CONDUCTOR_A, ids["item_a"]) is True
+    wakes = _conductor_wakes(CONDUCTOR_A)
+    assert f"item={ids['item_a']}" in wakes and "status=question" in wakes
+    _checking_until_the_conductor_asks(CONDUCTOR_A, ids["item_a"])
 
     assert await routes.record_question_card_answered(object(), WORKER_A) == ids["item_a"]
+    assert _names(CONDUCTOR_A, ids["item_a"]) is False
     assert _waits(CONDUCTOR_A, ids["item_a"]) is False
     # A second answer to the same card writes nothing more.
     assert await routes.record_question_card_answered(object(), WORKER_A) == ""

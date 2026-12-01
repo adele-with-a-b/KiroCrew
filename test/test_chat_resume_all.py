@@ -1611,10 +1611,14 @@ def test_a_stop_record_older_than_thirty_minutes_resumes_nothing(tmp_path, dispa
 
 
 def test_a_stop_with_no_chat_mid_turn_removes_an_older_record(tmp_path, monkeypatch):
-    """A record a planned restart left must not outlive a later stop."""
+    """The record an earlier stop left must not outlive a later stop that cut no chat."""
+    from kiro_crew.dashboard import restart_resume
+
     state = _make_state(tmp_path)
     state.get_or_create_slot("idle")
-    path = _record(monkeypatch, tmp_path, ["left-over"])
+    path = _stop_record(monkeypatch, tmp_path)
+    restart_resume.write_last_stop(["left-over"])
+    assert path.exists()
 
     _stop_from_outside(state, monkeypatch)
 
@@ -1630,32 +1634,37 @@ def test_an_explicit_stop_keeps_its_chats_stopped(tmp_path, dispatched, monkeypa
     state = _make_state(tmp_path)
     cut = state.get_or_create_slot("cut")
     _mid_turn(cut)
-    path = _record(monkeypatch, tmp_path, None)
+    _record(monkeypatch, tmp_path, None)
+    path = _stop_record(monkeypatch, tmp_path)
     assert kept_grants.mark_user_stop("kirocrew stop")
     _stop_from_outside(state, monkeypatch)
-    # An owner stop writes no record at all.
-    assert not path.exists()
+    # The record says the owner chose the stop: `kirocrew resume` reads its chats.
+    stopped = json.loads(path.read_text())
+    assert stopped["names"] == ["cut"] and stopped["user_stop"] is True
 
     _boot_reconciles(cut)
     assert _boot(state).call_args_list == []
     dispatched.started.assert_not_awaited()
     assert [(m["role"], m["content"]) for m in cut.messages] == [("user", "refactor the parser")]
-    assert not path.exists()
+    assert json.loads(path.read_text())["boot_seen"] is True
 
 
 def test_an_explicit_stop_removes_an_older_record(tmp_path, monkeypatch):
     """A record an earlier restart left must not outlive the owner's stop, even with
     a chat mid-turn at the stop."""
     from kiro_crew import kept_grants
+    from kiro_crew.dashboard import restart_resume
 
     state = _make_state(tmp_path)
     _mid_turn(state.get_or_create_slot("cut"))
-    path = _record(monkeypatch, tmp_path, ["left-over"])
+    path = _stop_record(monkeypatch, tmp_path)
+    restart_resume.write_last_stop(["left-over"])
     assert kept_grants.mark_user_stop("ctrl-c")
 
     _stop_from_outside(state, monkeypatch)
 
-    assert not path.exists()
+    # The owner's stop replaces it: only the chat this stop cut is named.
+    assert json.loads(path.read_text())["names"] == ["cut"]
 
 
 def test_an_explicit_stop_resumes_nothing_even_when_the_next_boot_dies_early(
@@ -1669,7 +1678,8 @@ def test_an_explicit_stop_resumes_nothing_even_when_the_next_boot_dies_early(
     state = _make_state(tmp_path)
     cut = state.get_or_create_slot("cut")
     _mid_turn(cut)
-    path = _record(monkeypatch, tmp_path, None)
+    _record(monkeypatch, tmp_path, None)
+    path = _stop_record(monkeypatch, tmp_path)
     assert kept_grants.mark_user_stop("kirocrew stop")
 
     _stop_from_outside(state, monkeypatch)
@@ -1680,11 +1690,11 @@ def test_an_explicit_stop_resumes_nothing_even_when_the_next_boot_dies_early(
     assert not (kept_grants.kept_dir() / kept_grants.USER_STOP_FILE).exists()
     kept_grants._reset_for_tests()
 
-    # The boot after it: no mark left, and it must find no record either.
+    # The boot after it: no mark left, and the stop's own record still says who chose it.
     _boot_reconciles(cut)
     assert _boot(state).call_args_list == []
     dispatched.started.assert_not_awaited()
-    assert not path.exists()
+    assert json.loads(path.read_text())["boot_seen"] is True
 
 
 def test_a_failed_record_never_holds_the_stop(tmp_path, monkeypatch):
