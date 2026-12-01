@@ -65,7 +65,7 @@ def note_frame(client: Any) -> None:
 
 
 def _tell(client: Any) -> None:
-    hook = client.on_model_wait_change
+    hook = getattr(client, "on_model_wait_change", None)
     if hook is None:
         return
     try:

@@ -231,6 +231,22 @@ class TestThePromptLoop:
         assert [secs for _t, secs in clocked.told] == [61.0, None]
         assert clocked.client._model_wait_from is None
 
+    @pytest.mark.asyncio
+    async def test_a_loop_that_raises_mid_wait_clears_it_on_the_way_out(self, clocked) -> None:
+        queue: list[float] = [30.0, 31.0]
+
+        async def read(timeout: float) -> JsonRpcMessage | None:
+            if not queue:
+                raise RuntimeError("read failed")
+            clocked.clock.t += queue.pop(0)
+            return None
+
+        clocked.client._read_message = read  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="read failed"):
+            await _drive(clocked)
+        assert clocked.told == [(1061.0, 61.0), (1061.0, None)]
+        assert clocked.client._model_wait_from is None
+
 
 class TestTheDashboardReadsIt:
     def test_a_running_slot_reads_its_clients_answer(self) -> None:

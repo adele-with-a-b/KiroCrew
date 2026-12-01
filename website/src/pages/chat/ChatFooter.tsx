@@ -441,7 +441,7 @@ const ChatFooter = memo(function ChatFooter({ running, stopping, state, lastRole
   const modelWaiting = modelWaitSince != null && running && !stopping && !waitingOnUser
   const stallArmed = useStallArmed(browserSessionKey ?? '', running, activityKey, sentHere)
   const stallWatched = stallArmed && activityKey !== undefined && running && !stopping && !sendUnconfirmed && !waitingOnUser
-    && !statusLabel && !browserInControl && !modelWaiting && (state !== 'tool_running' || toolsReturned) && state !== 'compacting'
+    && !statusLabel && !browserInControl && (state !== 'tool_running' || toolsReturned) && state !== 'compacting'
     && stopState !== 'soft_pending' && stopState !== 'killing'
   const stallSince = useStallSince(`${browserSessionKey ?? ''}:${activityKey ?? ''}`, stallWatched)
   // Hidden once the turn is inactive. While the turn RUNS the indicator shows for

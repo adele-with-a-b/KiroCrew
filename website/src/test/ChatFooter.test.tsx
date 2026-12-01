@@ -746,13 +746,27 @@ describe('ChatFooter model wait', () => {
     expect(screen.getByText('Thinking…')).toBeInTheDocument()
   })
 
-  it('names the wait itself, so the quiet-turn notice stays off', () => {
+  it('shows the quiet-turn notice beside the wait, as it does without it', () => {
     fakeClock()
     const view = render(<ChatFooter {...turn} running={false} activityKey="3:user:5" modelWaitSince={now} />)
     view.rerender(<ChatFooter {...turn} activityKey="3:user:5" modelWaitSince={now} />)
     act(() => { vi.advanceTimersByTime(STALL_MS + 30_000) })
-    expect(screen.getByTestId('chat-footer-model-wait')).toBeInTheDocument()
-    expect(screen.queryByTestId('chat-footer-stall')).toBeNull()
+    expect(screen.getByTestId('chat-footer-model-wait')).toHaveTextContent('Waiting on the model for 1m 15s')
+    expect(screen.getByText(/No new output for a while/)).toBeInTheDocument()
+    expect(screen.getByTestId('chat-footer-stall-elapsed')).toHaveTextContent('Quiet for 1m 15s')
+  })
+
+  it('keeps the quiet-turn clock when the wait ends on a frame that adds no row', () => {
+    fakeClock()
+    const view = render(<ChatFooter {...turn} running={false} activityKey="3:user:5" />)
+    view.rerender(<ChatFooter {...turn} activityKey="3:user:5" />)
+    act(() => { vi.advanceTimersByTime(61_000) })
+    view.rerender(<ChatFooter {...turn} activityKey="3:user:5" modelWaitSince={now} />)
+    act(() => { vi.advanceTimersByTime(29_000) })
+    // A usage update clears the wait; the transcript has not moved.
+    view.rerender(<ChatFooter {...turn} activityKey="3:user:5" modelWaitSince={null} />)
+    expect(screen.queryByTestId('chat-footer-model-wait')).toBeNull()
+    expect(screen.getByTestId('chat-footer-stall-elapsed')).toHaveTextContent('Quiet for 1m 30s')
   })
 
   it('is not shown while the turn waits on the person or is stopping', () => {
