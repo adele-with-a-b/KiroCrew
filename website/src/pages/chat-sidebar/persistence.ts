@@ -61,6 +61,9 @@ export const FOLDERS_UNREAD_FIRST_LS_KEY = 'mc-sidebar-folders-unread-first'
 export const UNREAD_HIDDEN_LS_KEY = 'mc-session-unread-hidden'
 export const RUNNING_HIDDEN_LS_KEY = 'mc-session-running-hidden'
 export const PINNED_HIDDEN_LS_KEY = 'mc-session-pinned-hidden'
+// The needs-you chip's ONLY state ('1' = show just the chats that wait on the person).
+// Declared here, beside the other keys: the chip has no hide state.
+export const NEEDS_YOU_ONLY_LS_KEY = 'mc-session-needs-you-only'
 
 /** Read the persisted hidden-folder ids. Runs in a useState initializer during
  *  render, so a throwing localStorage (private mode / disabled storage) or a
