@@ -166,10 +166,17 @@ describe('the go key', () => {
     expect(e?.defaults.other).toBe(STATUS_GO_CHORD)
   })
 
-  it('matches by position, whatever character the layout or Option types', () => {
+  it('matches the key that types g, and the G position when Option types a glyph there', () => {
+    // The registry reads a letter as the Latin letter the layout types, and as the
+    // letter of the physical position only when the key types none (a macOS Option glyph).
     const ev = { code: 'KeyG', key: '˝', metaKey: false, ctrlKey: false, altKey: true, shiftKey: true }
     expect(chordMatchesEvent(ev, STATUS_GO_CHORD, 'mac')).toBe(true)
-    expect(chordMatchesEvent({ ...ev, key: 'g', code: 'KeyH' }, STATUS_GO_CHORD, 'mac')).toBe(false)
+    // Another position whose Option glyph is no letter is not the go key ...
+    expect(chordMatchesEvent({ ...ev, key: '˙', code: 'KeyH' }, STATUS_GO_CHORD, 'mac')).toBe(false)
+    // ... a position that types another Latin letter is that letter, not G ...
+    expect(chordMatchesEvent({ ...ev, key: 'h', code: 'KeyG' }, STATUS_GO_CHORD, 'mac')).toBe(false)
+    // ... and the key a layout types g with is the go key wherever it sits.
+    expect(chordMatchesEvent({ ...ev, key: 'g', code: 'KeyH' }, STATUS_GO_CHORD, 'mac')).toBe(true)
     expect(chordMatchesEvent({ ...ev, shiftKey: false }, STATUS_GO_CHORD, 'other')).toBe(false)
   })
 
