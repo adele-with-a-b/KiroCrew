@@ -141,6 +141,9 @@ describe('pages/chat/page owners', () => {
       'useFollowupCardActions',
       'useOpenFollowupSession',
       'useFollowupStarts',
+      // A card's answering mode sends through the composer, like a reply card's
+      // Start before it, and never reads, sends or clears the draft.
+      'useAnswersPage',
       'useChatEventBridges',
       'useColdFileTabHydration',
       'useComposerChips',
