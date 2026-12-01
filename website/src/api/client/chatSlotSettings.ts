@@ -128,7 +128,9 @@ export function createChatSlotSettingsEndpoints({ get, post, put, j, jfetch: fet
      *  `threshold_compacts` is true where an override or agent default makes
      *  Crew compact sooner (a KAS engine that serves the verb, claude), false
      *  where it never does, and null with no live session on a backend whose
-     *  engine may serve the verb: unknown until the engine answers.
+     *  engine may serve the verb: unknown until the engine answers. It is
+     *  meaningful only when `harness_managed` is set: a backend Crew compacts
+     *  itself reads false, though a threshold there always acts.
      *  `harness_may_compact_first` is present, true, where the harness still
      *  compacts first when its own point comes before a threshold set here. */
     chatSlotAutocompact: (slot: string) =>

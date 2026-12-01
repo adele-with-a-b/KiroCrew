@@ -1821,8 +1821,11 @@ to this kind would store content no reader can parse.
   not count a press on the button (`[data-frame-link-chip]`) as outside: it
   stays open for it, so the button is still there when its click arrives.
   With no room above the popover, the button goes in the corner just below the
-  popover's header row (`[data-frame-link-chip-below]`), not over the header's
-  close X, so a press on the X still closes the popover.
+  popover's header row (`[data-frame-link-chip-below]`) when the window has
+  room, not over the header's close X, so a press on the X still closes the
+  popover. Where the button lies over a control of the app's own content, a
+  press on the popover's header row or footer dismisses the button and keeps
+  the popover; Escape closes both.
   It has no timer, so a slow reader does not lose it. It goes on the next click
   or key elsewhere, on a scroll or resize, or on Escape. So a page that focuses its own frame cannot open a link on a click
   made in the dashboard or in another frame. Each web link gets its resolved URL

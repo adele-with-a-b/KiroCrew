@@ -868,6 +868,39 @@ describe('ChatInput context-usage popover', () => {
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '40')
   })
 
+  it('on claude with no threshold at all, shows "Set by CLAUDE" and the note', async () => {
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: null, agent: null, harness_managed: 'claude', threshold_compacts: true, harness_may_compact_first: true, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    expect(await screen.findByText('Set by CLAUDE')).toBeInTheDocument()
+    expect(screen.getByTestId('autocompact-harness-managed-note').textContent)
+      .toBe('This chat runs on CLAUDE, which compacts on its own. Set a threshold here to compact sooner.')
+    expect(screen.queryByText(/Following/)).toBeNull()
+  })
+
+  it('on claude following only its agent default, shows the number, the agent line and the note under it', async () => {
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: 30, agent: 'orchestrator', harness_managed: 'claude', threshold_compacts: true, harness_may_compact_first: true, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    const line = await screen.findByTitle(AGENT_SOURCE)
+    expect(line.textContent).toBe("Following the orchestrator agent's default (30%)")
+    const note = screen.getByTestId('autocompact-harness-managed-note')
+    expect(note.textContent).toBe('This chat runs on CLAUDE, which compacts on its own. Set a threshold here to compact sooner.')
+    expect(line.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText('30%')).toBeInTheDocument()
+    expect(screen.queryByText('Set by CLAUDE')).toBeNull()
+  })
+
+  it('on KAS with no live session following its agent default, shows the agent line and no note', async () => {
+    vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: null, global_pct: 70, agent_pct: 30, agent: 'orchestrator', harness_managed: 'kas', threshold_compacts: null, min: 5, max: 90 })
+    renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)
+    fireEvent.click(screen.getByLabelText('Context usage'))
+    expect((await screen.findByTitle(AGENT_SOURCE)).textContent).toBe("Following the orchestrator agent's default (30%)")
+    expect(screen.getByText('30%')).toBeInTheDocument()
+    expect(screen.queryByText('Set by KAS')).toBeNull()
+    expect(screen.queryByTestId('autocompact-harness-managed-note')).toBeNull()
+  })
+
   it('on KAS with an explicit threshold, shows that threshold and the reset link as today', async () => {
     vi.spyOn(api, 'chatSlotAutocompact').mockResolvedValue({ pct: 50, global_pct: 70, harness_managed: 'kas', threshold_compacts: true, min: 5, max: 90 })
     renderWithSlot(<ChatInput {...base} contextPct={42} contextWindowTokens={200_000} />)

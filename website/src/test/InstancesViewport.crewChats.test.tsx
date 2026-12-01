@@ -159,8 +159,10 @@ const offLocalAddress = () => vi.mocked(isEmbeddableLoopbackOrigin).mockReturnVa
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // A test below makes the create fail; no later test inherits that.
+  // A test below makes the create fail; no later test inherits that, nor
+  // another test's capabilities answer (clearAllMocks keeps implementations).
   mocks.crewPeerPost.mockReset()
+  mocks.instancesCapabilities.mockReset()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   closeCrewWindow()

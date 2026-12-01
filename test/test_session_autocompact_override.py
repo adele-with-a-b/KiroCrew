@@ -231,13 +231,14 @@ class TestAutocompactEndpoint:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("live", [True, False])
     @pytest.mark.parametrize("pct", [None, 40.0])
-    @pytest.mark.parametrize("backend", ["claude", "kas"])
+    @pytest.mark.parametrize("backend", ["claude", "kas", ""])
     async def test_get_says_claude_may_still_compact_first(
         self, backend: str, pct: float | None, live: bool
     ) -> None:
         """claude, live or idle, with or without a threshold of its own, answers
         ``harness_may_compact_first`` so the popover keeps its note beside a set
-        number. KAS answers with the keys it always had, and no such key."""
+        number. KAS, and a backend that is not harness-managed (kiro-cli), answer
+        with the keys they always had, and no such key."""
         from kiro_crew.acp.session_provider import AcpSessionProvider
 
         slot = _ChatSlot("test")
@@ -253,7 +254,7 @@ class TestAutocompactEndpoint:
             async with TestClient(TestServer(_make_app(state))) as client:
                 data = await (await client.get("/api/chat/slots/test/autocompact")).json()
         assert data["pct"] == pct
-        assert data["harness_managed"] == backend
+        assert data["harness_managed"] == (backend or None)
         base_keys = [
             "agent",
             "agent_pct",

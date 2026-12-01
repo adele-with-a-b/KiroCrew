@@ -437,17 +437,21 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
                           : i18nT('components.chatInput.reset_to_global', { pct: Math.round(autoCompact.global_pct) })}
                       </Btn>
                     )}
-                    {harnessNote ? (
-                      <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
-                        {autoCompact.threshold_compacts === false
-                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessNote.toUpperCase() })
-                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessNote.toUpperCase() })}
-                      </div>
-                    ) : autoCompact.pct == null && (
+                    {/* Where the number comes from, unless the harness's own value is
+                        shown in its place; a harness that may compact first keeps
+                        its note under this line. */}
+                    {autoCompact.pct == null && !harnessManagedNote && (
                       <div className="mt-1 text-[10px] text-muted" title={agentDefaultSource}>
                         {autoCompact.agent_pct != null
                           ? <Trans i18nKey="components.chatInput.following_agent_default" values={{ pct: Math.round(autoCompact.agent_pct) }} components={{ agent: agentName }} />
                           : i18nT('components.chatInput.following_global', { pct: Math.round(autoCompact.global_pct) })}
+                      </div>
+                    )}
+                    {harnessNote && (
+                      <div className="mt-1 text-[10px] text-muted" data-testid="autocompact-harness-managed-note">
+                        {autoCompact.threshold_compacts === false
+                          ? i18nT('components.chatInput.harness_managed_note_threshold_ignored', { backend: harnessNote.toUpperCase() })
+                          : i18nT('components.chatInput.harness_managed_note', { backend: harnessNote.toUpperCase() })}
                       </div>
                     )}
                   </div>

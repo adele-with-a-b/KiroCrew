@@ -6,6 +6,9 @@ import { setAgentSwitchNotice } from '../../store/chatSlice'
 import { agentSwitchErrorNotice } from '../../utils/agentSwitchFeedback'
 import { clearSlotWriteFailure, reportSlotWriteFailure } from '../slotWriteFailure'
 
+/** The cached GET answer the slider's updaters spread. */
+type SlotAutoCompact = Awaited<ReturnType<typeof api.chatSlotAutocompact>>
+
 /* The harness that compacts this session on its own, when the popover should
    say so. Unless the server says an explicit threshold (an override or an agent
    default) changes nothing (`threshold_compacts` false), the note goes once one
@@ -75,7 +78,7 @@ export function useAutoCompactThreshold({ activeSlot, ctxPopoverOpen, queryClien
       setAutoCompactError('')
       queryClient.setQueryData(
         ['slot-autocompact', vars.slot],
-        (prev: { pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; min: number; max: number } | undefined) =>
+        (prev: SlotAutoCompact | undefined) =>
           prev ? { ...prev, pct: r.pct, global_pct: r.global_pct, agent_pct: r.agent_pct ?? null, agent: r.agent ?? null } : prev,
       )
     },
@@ -97,7 +100,7 @@ export function useAutoCompactThreshold({ activeSlot, ctxPopoverOpen, queryClien
     const slot = activeSlot
     queryClient.setQueryData(
       ['slot-autocompact', slot],
-      (prev: { pct: number | null; global_pct: number; agent_pct?: number | null; agent?: string | null; harness_managed?: string | null; min: number; max: number } | undefined) =>
+      (prev: SlotAutoCompact | undefined) =>
         prev ? { ...prev, pct } : prev,
     )
     if (autoCompactTimer.current) clearTimeout(autoCompactTimer.current)
