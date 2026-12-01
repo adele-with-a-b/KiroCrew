@@ -117,8 +117,8 @@ export function canOpenFileInEditor(): boolean {
 
 /**
  * Extensions the desktop shell's open-file handler accepts — a renderer-side
- * MIRROR of `OPENABLE_EXTS` in `electron/ipc-registrar.js` (the
- * `dashboard:open-file` handler), which stays the security bar. The mirror only
+ * MIRROR of `OPENABLE_EXTS` in `electron/openable-exts.js` (the set the
+ * `dashboard:open-file` handler checks), which stays the security bar. The mirror only
  * lets a surface skip offering a launch the shell is certain to refuse;
  * `editorOpenerParity.test.ts` pins the two sets equal.
  */

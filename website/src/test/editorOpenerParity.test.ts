@@ -8,17 +8,25 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { EDITOR_OPENABLE_EXTS, editorAcceptsPath } from '../lib/electron'
 
+// The shell keeps the set in its own module: the open-file handler and the
+// open-copy handler (electron/ipc-registrar.js) both read it from there.
+const SHELL_SET = readFileSync(resolve(process.cwd(), 'electron/openable-exts.js'), 'utf8')
 const REGISTRAR = readFileSync(resolve(process.cwd(), 'electron/ipc-registrar.js'), 'utf8')
 
 function shellAllowlist(): string[] {
-  const m = REGISTRAR.match(/const OPENABLE_EXTS = new Set\(\[([\s\S]*?)\]\)/)
-  if (!m) throw new Error('OPENABLE_EXTS not found in electron/ipc-registrar.js')
+  const m = SHELL_SET.match(/const OPENABLE_EXTS = new Set\(\[([\s\S]*?)\]\)/)
+  if (!m) throw new Error('OPENABLE_EXTS not found in electron/openable-exts.js')
   return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).sort()
 }
 
 describe('EDITOR_OPENABLE_EXTS', () => {
   it('equals the shell handler allowlist', () => {
     expect([...EDITOR_OPENABLE_EXTS].sort()).toEqual(shellAllowlist())
+  })
+
+  it('reads the set the open-file handler checks', () => {
+    expect(REGISTRAR).toContain('const { OPENABLE_EXTS } = require("./openable-exts")')
+    expect(REGISTRAR).toContain('OPENABLE_EXTS.has(nodePath.extname(real).toLowerCase())')
   })
 })
 
