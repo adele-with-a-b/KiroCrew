@@ -95,7 +95,7 @@ _MEMBERS: dict[str, tuple[str, object, str, str]] = {
     "cleanup_session": ("function", True, "c284282f8a1d", "acp_lifecycle"),
     "clear_effort": ("function", True, "7830fb6429af", "acp_model_effort"),
     "client": ("property", False, "4d5584e1d14b", "acp"),
-    "compact": ("function", True, "416a3df991e6", "acp_turns"),
+    "compact": ("function", True, "2e867f8b4914", "acp_turns"),
     "compaction_self_managed": ("property", False, "a6632a57e602", "acp"),
     "compaction_unmanaged_backend": ("property", False, "f21e39ec5ffb", "acp"),
     "context_incarnation": ("property", False, "c22fa5e2888a", "acp"),

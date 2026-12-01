@@ -1043,6 +1043,10 @@ class CompactionCoordinator:
 
                 async def _run_compact() -> None:
                     nonlocal stop_gen, dispatched, agent_turn
+                    # Keep this lazy: importing the ACP package eagerly recreates
+                    # the providers/session cycle avoided by this module boundary.
+                    from kiro_crew.providers.acp_turns import AgentTurnPending
+
                     # Manual acquire/release, not ``async with``: a hard Stop
                     # that lands on this compaction pops the session and hands
                     # the permit to a woken claimant, and a context manager
@@ -1056,14 +1060,19 @@ class CompactionCoordinator:
                             # Read with the permit held, right before the send: a
                             # turn the agent started that has not claimed the
                             # permit yet would take this ``/compact`` into itself.
-                            # shortcut: a turn the agent starts inside compact()'s
-                            # own readiness await is not seen; closing that needs
-                            # the check where the client writes the prompt.
+                            # ``compact()`` reads it again after its readiness wait.
+                            # shortcut: a turn whose first frame is written but not
+                            # yet parsed when the prompt goes out is not seen;
+                            # closing that needs the client to drain stdout first.
                             agent_turn = True
                             return
                         stop_gen = self._stop_generation(key)
                         dispatched = True
-                        await claude_session.provider.compact()
+                        try:
+                            await claude_session.provider.compact(stand_down_for_agent_turn=True)
+                        except AgentTurnPending:
+                            dispatched = False
+                            agent_turn = True
                     finally:
                         if not owner.absorb_orphaned_release(key):
                             claude_session.semaphore.release()
@@ -1077,15 +1086,24 @@ class CompactionCoordinator:
                 except (Exception, asyncio.TimeoutError) as exc:
                     if self._stop_generation(key) > stop_gen:
                         return await self._settle_cancelled(key, pct)
+                    if isinstance(exc, asyncio.TimeoutError) and not dispatched:
+                        # The permit stayed held past the budget and nothing was
+                        # sent: a deferral, as for a held turn on the other arms.
+                        # No cooldown and no callback; the next turn end retries.
+                        self._deps.logger.warning(
+                            "Session %s compaction deferred — turn still active after %.0fs",
+                            key,
+                            timeout,
+                        )
+                        return "busy"
                     if isinstance(exc, asyncio.TimeoutError):
                         self._deps.logger.error(
                             "Compact timed out after %.0fs for %s", timeout, key
                         )
-                        if dispatched:
-                            # Its /compact may be on the wire and still finish,
-                            # and the next turn's pre-turn drain drops the late
-                            # frames only after that turn's prompt was built.
-                            claude_session.needs_context_reinjection = True
+                        # Its /compact may be on the wire and still finish, and
+                        # the next turn's pre-turn drain drops the late frames
+                        # only after that turn's prompt was built.
+                        claude_session.needs_context_reinjection = True
                     else:
                         self._deps.logger.exception("Compact failed for %s", key)
                     self.state.cooldown_until[key] = (
