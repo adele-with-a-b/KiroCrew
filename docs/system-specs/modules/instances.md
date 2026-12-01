@@ -4277,14 +4277,19 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   false-tool-blocker replay at the head stays there), and a sub-agent completion
   queued before his first entry: a child's result and a person's message drain
   in arrival order, so that completion moves up with him, the one hop over
-  another row. Every other entry keeps its order. A restored card he chose with
+  another row. Nor does he pass a card whose editor is open (`queue_edit_hold`):
+  one queued before his last entry moves up with his entries, in its place among
+  them, so a send typed while a card is edited runs after that card. Every other
+  entry keeps its order. A restored card he chose with
   "run this next" carries no owner mark (a proven peer note carries the same
   chosen mark), so it does not count as his here.
   A cut-in the ending turn did not read (a note, a wake) is put back after all
   the owner's entries at the front, never ahead of them
   (`_requeue_unconsumed_steers`, `after_owner_front`); his own unread steer goes
   back behind his entries already waiting, and one `queue_reorder` frame gives
-  open tabs the order. The card,
+  open tabs the order. A card being edited with one of his entries behind it is
+  inside that front, so nothing put back lands between it and his entries; one
+  behind his last entry ends the front. The card,
   the row and the send's reply carry the code (`meta.steerRefusal`,
   `steerRefusal`). The responsive path takes its own queue arm for a steer that
   did not go in: the message waits as a priority entry, the running turn is asked
