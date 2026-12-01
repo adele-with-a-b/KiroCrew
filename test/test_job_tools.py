@@ -53,19 +53,23 @@ JOB_TOOL_BUDGETS: dict[str, int] = {
     # session_close ``target`` fields (108 measured: 7,733 -> 7,841, the next 50 up),
     # so a fenced caller learns the rule before a refusal teaches it; then +150 for a
     # worker's trigger list, ``skills`` on ``session_create`` and ``work_dispatch``
-    # (137 measured: 7,841 -> 7,978, the next 50 up). This fork's row was 115 over
-    # the same base (7,768 against 7,653), 45 of it ``work_ledger_record``'s board
-    # plan (its ``plan`` and ``release`` arguments and actions; their how-to lives in
-    # the goal-conductor skill): 7,978 + 115 = 8,093, the next 50 up.
-    "kirocrew-pipeline-conductor": 8_100,
-    "kirocrew-security-conductor": 8_100,
+    # (137 measured: 7,841 -> 7,978, the next 50 up). This fork's row measures
+    # 190 over that one, tool by tool: ``work_ledger_record`` +87 (the board plan's
+    # ``plan`` and ``release`` arguments and actions, whose how-to lives in the
+    # goal-conductor skill, and what a patrol reply reads as while the gateway is
+    # still restoring loops), ``wait`` +46 (a queued message ends a wait, and when to
+    # end the turn to read it), ``work_ledger_read`` +32 (``messages_unread``) and
+    # ``session_send`` +25 (the ``steer`` default, and a created session's reply to
+    # its creator): 7,978 + 190 = 8,168, the next 50 up.
+    "kirocrew-pipeline-conductor": 8_200,
+    "kirocrew-security-conductor": 8_200,
     # 7,808 with it: the next 50 up; then +50 for the ``git_commit`` shape; then +100
     # for the same reach sentence (7,888 -> 7,996, the next 50 up); then +150 for
-    # ``skills`` (7,996 -> 8,133, the next 50 up). This fork's 115 (7,923 against
-    # 7,808): 8,248, the next 50 up.
-    "kirocrew-conductor": 8_250,
-    "kirocrew-ledger-conductor": 8_250,
-    "kirocrew-team-lead": 8_250,
+    # ``skills`` (7,996 -> 8,133, the next 50 up). This fork's same 190 on the same
+    # four tools (8,138 measured for that row): 8,328, the next 50 up.
+    "kirocrew-conductor": 8_350,
+    "kirocrew-ledger-conductor": 8_350,
+    "kirocrew-team-lead": 8_350,
 }
 
 
