@@ -13,8 +13,8 @@ left out of a message only by its byte-equal check (``session_head.holds``).
 The claude client's members that put the head on the wire and record it are in
 ``kiro_crew.acp.client_claude_head``.
 
-A claude chat carries no ``[TOOL NAMES]`` block, so its head holds none: a head
-never adds text the chat would not have had.
+The head holds no ``[TOOL NAMES]`` block: a claude chat's own block rides its
+message, and a head never adds text the chat would not have had.
 
 Sent only to an adapter whose ``initialize`` answer advertises
 ``sessionCapabilities.systemPrompt``. Any other adapter is sent nothing and

@@ -385,15 +385,17 @@ def test_an_ineligible_crew_is_skipped(recorded, crews, over):
     assert crews.creates == ["b"]
 
 
-def test_a_version_skewed_crew_is_still_placed_on(recorded, crews):
+def test_a_version_skewed_crew_is_never_placed_on(recorded, crews):
+    # The roomier crew runs another major.minor: this hub refuses it, so the item
+    # goes to the crew it can drive.
     crews.add("a", mem=99, version="0.0.1")
     crews.add("b", mem=4)
 
     async def body(state, items):
-        assert await _place(state, items[0]) == "a"
+        assert await _place(state, items[0]) == "b"
 
     _run(crews, 1, body)
-    assert crews.creates == ["a"]
+    assert crews.creates == ["b"]
 
 
 @pytest.mark.parametrize(

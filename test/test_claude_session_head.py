@@ -170,10 +170,10 @@ def test_the_claude_head_holds_the_agent_prompt_and_the_rules_and_no_tool_names(
     text = claude_session_head.head_text(blocks)
     assert text.startswith(AGENT_BLOCK) and text.endswith(session_head.HEAD_NOTE)
     assert RULES_BLOCK in text and "[END CRITICAL RULES]" in text
-    # A claude chat carries no tool-names block, so its head adds none.
+    # The head adds no tool-names block: a claude chat's own rides its message, once.
     assert TOOLS_BLOCK not in text
     assert session_head.TOOL_NAMES_KEY not in dict(blocks)
-    assert TOOLS_BLOCK not in _turn(tmp_path, _provider({}))
+    assert _turn(tmp_path, _provider({})).count(TOOLS_BLOCK) == 1
 
 
 def test_the_head_is_appended_and_never_replaces_claude_codes_own_prompt(fixed_readings):

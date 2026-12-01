@@ -488,16 +488,22 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
     # Past the owner's entries already waiting at the front: his requeued
     # steers go here, after the messages he sent before them.
     owner_at = after_owner_front(slot._queue)
-    for steer_msg in reversed(requeued):
+    # A held peer steer marked delivered before its injection
+    # (``dashboard.deferred_steer``): the harness may have acted on it, so it
+    # is not queued back -- it never runs a second time. Its sender is told
+    # it may not have run, its receipt and its row read "unconfirmed", and
+    # its per-text records are released with it. Settled oldest first, so each
+    # sender's notices arrive in send order (the requeue below walks newest
+    # first only because each insert goes in front).
+    settled: set[str] = set()
+    for steer_msg in requeued:
         if steer_msg in slot._deferred_steer_delivered.values():
-            # A held peer steer marked delivered before its injection
-            # (``dashboard.deferred_steer``): the harness may have acted on it, so it
-            # is not queued back -- it never runs a second time. Its sender is told
-            # it may not have run, its receipt and its row read "unconfirmed", and
-            # its per-text records are released with it.
             _mark_steer_row_state(state, slot, steer_msg, STEER_STATE_UNCONFIRMED, requeued)
             _tell_sender_unconfirmed(state, slot, steer_msg)
             _release_delivered_peer_steer(slot, steer_msg)
+            settled.add(steer_msg)
+    for steer_msg in reversed(requeued):
+        if steer_msg in settled:
             continue
         # An injected held steer that is not marked runs from the queue: its receipt
         # says so.

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -514,8 +513,9 @@ def test_after_a_restart_the_item_pair_still_fences_the_slot(env, monkeypatch):
     monkeypatch.setattr(remote_ingest, "holds_peer_slot", never)
     status, body = _call(env, "send", crew="lab", target=target, message="again")
     assert (status, body["code"]) == (403, "crew_target_not_dispatched")
-    # The refusal names the restart and the path that survives one.
-    assert "restarts" in body["error"] and "work_item=" in body["error"]
+    # The dispatch record is kept on disk here, so the refusal blames no restart
+    # and names the path that holds whatever happens to the record.
+    assert "restarts" not in body["error"] and "work_item=" in body["error"]
 
     async def only_target(board, inst, slot):
         return (inst, slot) == (INSTANCE, target)
@@ -934,50 +934,64 @@ def test_a_disconnected_crew_is_refused_typed(env):
     assert (status, body["code"]) == (503, "proxy_peer_not_connected")
 
 
-@pytest.mark.parametrize("version", ["99.0.0", "0"])
-def test_a_version_skewed_crew_still_dispatches(env, version):
+#: Another patch of this hub's own major.minor: the one skew the version read lets through.
+_SAME_MINOR = ".".join([*kiro_crew.__version__.split(".")[:2], "99"])
+
+
+@pytest.mark.parametrize("version", ["0.0.1", "99.0.0"])
+def test_a_version_skewed_crew_is_refused_before_any_create(env, version):
     env.peer.version = version
-    target = _create(env)
-    assert env.peer.calls[0]["path"] == "api/chat/slots"
-    assert _call(env, "send", crew="lab", target=target, message="go")[0] == 200
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert f"runs {version}" in body["error"] and kiro_crew.__version__ in body["error"]
+    assert env.peer.calls == []
 
 
-@pytest.mark.parametrize(
-    "version, refused", [("0.11.9", True), ("0.12.0", False), ("0", False), ("build-x", False)]
-)
-def test_a_send_to_a_crew_known_to_drop_turn_origin_is_refused(env, version, refused):
+def test_a_placeholder_zero_version_is_refused_as_unknown(env):
+    env.peer.version = "0"
+    status, body = _call(env, "create", crew="lab")
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert "runs an unknown version" in body["error"]
+    assert env.peer.calls == []
+
+
+@pytest.mark.parametrize("version", ["0.11.9", "0.12.0", "0", "build-x"])
+def test_a_send_to_a_crew_on_another_major_minor_is_refused(env, version):
     target = _create(env)
     env.peer.version = version
     env.peer.calls.clear()
     status, body = _call(env, "send", crew="lab", target=target, message="go")
-    if refused:
-        assert (status, body["code"]) == (502, "crew_peer_incompatible")
-        assert "runs 0.11.9" in body["error"]
-        assert env.peer.calls == []  # nothing reached the crew
-    else:
-        assert status == 200, body
-        assert env.peer.calls[0]["body"]["turn_origin"] == "agent"
+    assert (status, body["code"]) == (409, "crew_version_mismatch")
+    assert env.peer.calls == []  # nothing reached the crew
 
 
-def test_a_version_skew_warns_once_per_crew_and_version(env, caplog):
+def test_a_send_to_a_crew_on_another_patch_goes_ahead(env):
+    target = _create(env)
+    env.peer.version = _SAME_MINOR
+    env.peer.calls.clear()
+    status, body = _call(env, "send", crew="lab", target=target, message="go")
+    assert status == 200, body
+    assert env.peer.calls[0]["body"]["turn_origin"] == "agent"
+
+
+def test_a_version_skew_is_refused_on_every_call(env):
+    target = _create(env)
     env.peer.version = "0.0.1"
-    with caplog.at_level(logging.WARNING, logger=crew.logger.name):
-        target = _create(env)
-        _call(env, "send", crew="lab", target=target, message="go")
-        _call(env, "stop", crew="lab", target=target)
-    warned = [r for r in caplog.records if "crew_peer_incompatible" in r.getMessage()]
-    assert len(warned) == 1
-    assert "0.0.1" in warned[0].getMessage()
+    env.peer.calls.clear()
+    for verb, extra in (("send", {"message": "go"}), ("stop", {}), ("send", {"message": "again"})):
+        status, body = _call(env, verb, crew="lab", target=target, **extra)
+        assert (status, body["code"]) == (409, "crew_version_mismatch"), verb
+    assert env.peer.calls == []
 
 
 def test_a_route_the_crew_lacks_names_both_versions(env):
-    env.peer.version = "0.0.1"
+    env.peer.version = _SAME_MINOR
     target = _create(env)
     env.peer.content_type = "text/plain"  # aiohttp's own 404: no such route
     env.peer.reply("POST", f"api/chat/slots/{target}/stop", 404, None)
     status, body = _call(env, "stop", crew="lab", target=target)
     assert (status, body["code"]) == (502, "crew_peer_incompatible")
-    assert "runs 0.0.1" in body["error"] and kiro_crew.__version__ in body["error"]
+    assert f"runs {_SAME_MINOR}" in body["error"] and kiro_crew.__version__ in body["error"]
 
 
 @pytest.mark.parametrize(
