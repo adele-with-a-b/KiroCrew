@@ -282,7 +282,8 @@ async def hand_back_default_patrol(
         raise _denied(
             "this session's loop is stopped, and not by the gateway on its own: a person "
             "paused or stopped it, this chat's own stop was kept for the app that drives "
-            "it, or its reason is one this version does not know. A hand-back never "
+            "it, the app that drives this chat stopped it, or its reason is one this "
+            "version does not know. A hand-back never "
             "restarts or replaces such a stop. A person can resume or clear it from the "
             "goal popover."
         )

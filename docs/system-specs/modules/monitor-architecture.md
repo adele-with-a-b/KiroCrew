@@ -234,10 +234,10 @@ the default patrol, so its refusal says there is none to hand back to. An ACTIVE
 fixed default is a no-op; a
 structured monitor (`monitor_watch`) and a chat whose app keeps its stopped loop
 as a finish record are refused. A loop stopped by anyone but the gateway on its
-own (a person, this chat's own stop kept for the app that drives it, a reason
-this version does not know) is refused and kept as it is, from any turn, and the
-refusal names those
-three: the split is the `_stopped_row_is_replaceable` allowlist
+own (a person, this chat's own stop kept for the app that drives it, that app's
+own stop, a reason this version does not know) is refused and kept as it is,
+from any turn, and the refusal names those
+four: the split is the `_stopped_row_is_replaceable` allowlist
 every re-arm uses, and the hand-back stores no marker of its own, so an agent's
 call leaves nothing behind that could later read as an agent's stop. Otherwise
 the session's active prompt loop is removed through the stop implementation its
@@ -749,7 +749,7 @@ agent instruction names `monitor_inspect` only for the monitor tools and stays
 tool-neutral for every other directive tool, as does the turn-end notice for a parked
 record no call claimed. A delivered maintenance wake may outlive
 a user's Stop, including the prompt-loop path that removes its row, so the wake
-carries its loop id and an arm it issues is refused when that row is gone or
+carries its loop id (its `/prompts get` re-run too) and an arm it issues is refused when that row is gone or
 was stopped by a person (a retained `USER_STOP`, a manual pause); a row that is
 active or that its own cycle cap or runtime budget deactivated admits the arm.
 That check is read lock-free (`_refuse_stale_wake_arm`), and the arm awaits

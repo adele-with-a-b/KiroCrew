@@ -158,10 +158,11 @@ class _WakeArmGuard:
     then awaits (a session-log read, the authorizer's audit and trust writes) before
     the service adds. The service calls this on the slot's live row (``None`` for an
     empty slot) inside that hold, so a person's Stop or Delete that landed during
-    those awaits leaves nothing armed. It admits what the early check admits: the
-    wake's own loop, still this slot's row, active or stopped by the gateway where a
-    replace is allowed. A wake that names no loop takes the slot's row, as the early
-    check does. It is a check on the row, not a grant: the arm's own rules still run.
+    those awaits leaves nothing armed. It asks that the slot's row be the wake's own
+    loop, still this slot's row, active or stopped by the gateway where a replace is
+    allowed; the early check reads that loop by id and asks it to be this slot's row
+    only with ``require_current``. The two agree while a wake runs on its own loop's
+    slot. A wake that names no loop takes the slot's row, as the early check does. It is a check on the row, not a grant: the arm's own rules still run.
     """
 
     def __init__(self, wake_loop_id: str) -> None:
