@@ -192,7 +192,7 @@ def _concrete(path: str, slot: str) -> str:
 
 #: An app's declared slot scope, which ``SLOT_SCOPE`` routes read through the
 #: real loader, so the cache the own-slot revocation check reads is primed.
-_EVENTS = "kiro_crew.dashboard.ws_event_scope._read_declared_events"
+_EVENTS = "kiro_crew.dashboard.ws_event_scope._read_declared_events_checked"
 _CACHE = "kiro_crew.dashboard.ws_event_scope._declared_cache"
 
 

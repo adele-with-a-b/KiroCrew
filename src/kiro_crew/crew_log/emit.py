@@ -268,6 +268,7 @@ from kiro_crew.crew_log.emit_tree import (  # noqa: F401
     _record_session_tree_decision,
     _record_session_tree_edge,
     _record_session_tree_spawn,
+    _refused_for_another_slot,
     _tree_settle_hooks,
     _TreeSettle,
     awaiting_commit,
@@ -393,9 +394,6 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     )
     from kiro_crew.crew_log.emit_state import (  # noqa: F401
         _subsystem,
-    )
-    from kiro_crew.crew_log.emit_tree import (  # noqa: F401
-        _refused_for_another_slot,
     )
 
 if TYPE_CHECKING:  # names it serves from outside the emitter family, from their homes

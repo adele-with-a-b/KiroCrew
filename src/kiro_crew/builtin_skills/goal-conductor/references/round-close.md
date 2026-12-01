@@ -52,6 +52,9 @@ running, deal with that item now — `session_stop` it and `close` its ledger it
 or `session_send` the correction straight into it with `steer: true`. Do not
 tear down the whole round for one item.
 
+**Steer every direct follow-up; never queue it.** Follow your prompt's direct-worker
+communication rule after the seed.
+
 **Your message reaches your worker now.** A `session_send` with no `steer` to a
 busy worker you created, were handed, or bound cuts into its running turn: it
 reads it at its next step, after the tool call it is in returns, instead of when
@@ -74,8 +77,8 @@ length. A steer does not withdraw what is already queued: if `session_read_messa
 reports a non-zero `queue_depth`, those messages still run after the turn, so
 say in the steered message which earlier instruction it supersedes.
 
-The same rule holds for a fleet: `session_broadcast` with no `mode` cuts into
-each busy worker of yours the same way and queues for the rest; `mode: steer`
-cuts into every target. A broadcast that queues replaces your older unread
+The same rule holds for a fleet: use `session_broadcast` with `mode: steer` to
+cut into every target; with no `mode` it cuts into each busy worker of yours the
+same way and queues for the rest. A broadcast that queues replaces your older unread
 broadcast on that worker and says how many it replaced, so send the current
 state ("main is at <sha>") rather than a delta that needs the earlier note.

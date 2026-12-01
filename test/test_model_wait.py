@@ -12,7 +12,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from kiro_crew.acp import client_turn, model_wait
+from kiro_crew.acp import client as acp_client
+from kiro_crew.acp import model_wait
 from kiro_crew.acp.client import AcpClient
 from kiro_crew.acp.client_transport import _AGENT_STARTED_REQUEST_ID
 from kiro_crew.acp.types import JsonRpcMessage
@@ -137,7 +138,9 @@ class TestTheRule:
 def clocked(tmp_path, monkeypatch):
     """An AcpClient whose prompt loop reads a scripted stdout on an injected clock."""
     clock = _Clock(1000.0)
-    monkeypatch.setattr(client_turn, "time", SimpleNamespace(monotonic=clock))
+    # Through the facade: more than one module of the client family binds ``time``,
+    # and the facade's patch and undo reach every holder alike.
+    monkeypatch.setattr(acp_client, "time", SimpleNamespace(monotonic=clock))
     client = AcpClient(work_dir=tmp_path)
     proc = MagicMock()
     proc.returncode = None

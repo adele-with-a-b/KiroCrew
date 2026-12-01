@@ -1207,7 +1207,7 @@ class TestDashboardRunnerHonoursTheSignal:
             if m.get("role") in ("tool", "notice")
         ]
         assert kept == [
-            ("tool", "🔧 nothing_to_do", None),
+            ("tool", "Tool: nothing_to_do", None),
             ("notice", answer, TEXT_AFTER_QUIET_END_NOTICE),
         ], worker.messages
         # Nothing wakes: the worker's quiet end still records no report.

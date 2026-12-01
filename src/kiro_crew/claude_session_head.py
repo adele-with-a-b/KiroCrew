@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from kiro_crew import session_head
+from kiro_crew.bounded_read import bounded_read
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def _read_head_file(path: Path) -> str | None:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HEAD_FILE_BYTES:
             return None
         with os.fdopen(os.dup(fd), "rb") as handle:
-            return handle.read(MAX_HEAD_FILE_BYTES + 1).decode("utf-8", "surrogatepass")
+            return bounded_read(handle, MAX_HEAD_FILE_BYTES + 1).decode("utf-8", "surrogatepass")
     except (OSError, ValueError):
         return None
     finally:
