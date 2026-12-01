@@ -362,6 +362,10 @@ class TestServerAppliers:
             channel_manager=None,
             push_refresh=MagicMock(),
             notify=MagicMock(),
+            # A background rebuild that wrote also restarts the warm background
+            # runtimes, as a tracked task: the applier reads both of these then.
+            sessions=SimpleNamespace(get_provider=lambda _key: None, reset=AsyncMock()),
+            _background_tasks=set(),
         )
         apply = self._register(state)[key].callback()
 
@@ -402,6 +406,9 @@ class TestServerAppliers:
             rebuild.return_value = (spec, True)
             await apply(saved("model-b"))
             assert rebuild.call_count == 5, "a refusal that clears is rebuilt on the next retry"
+            # Only the rebuild that wrote starts the restart, and only for the background role.
+            assert len(state._background_tasks) == int(key == "agent.role_models.background")
+            await asyncio.gather(*state._background_tasks)
 
     @pytest.mark.asyncio
     async def test_a_background_model_change_restarts_the_warm_background_runtimes(

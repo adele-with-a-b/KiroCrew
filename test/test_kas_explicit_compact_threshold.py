@@ -196,7 +196,7 @@ class TestIdleTriggerCompactsIt:
         cfg.session.idle_compaction = True
         kas = _Kas(60.0)
         async with _managed(cfg, kas) as mgr:
-            mgr.set_idle_compaction_probe(lambda _key: None)
+            mgr.set_idle_compaction_probe(lambda _key, _left: None)
             provider = await _live(mgr)
             mgr.set_autocompact_pct(KEY, 20.0)
             callback = AsyncMock()

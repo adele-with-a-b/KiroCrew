@@ -62,6 +62,15 @@ def _item(item_id: str, **over):
 ASK = {"what": "pick one", "options": [], "written_at": "2026-11-01T05:59:00+00:00"}
 
 
+def _running_as_pulled() -> work_ledger.RemoteState:
+    """A running turn's record as a pull that just reached its crew stores it. A
+    stored ``running`` counts only from a connected crew pulled within the fresh
+    bound, which is read on the real clock."""
+    return work_ledger.RemoteState(
+        running=True, crew_state="connected", ingested_at=datetime.now(timezone.utc).isoformat()
+    )
+
+
 def _summary(items, *, closed=(), looping=()):
     return crew_work.summarize(
         items, closed=lambda k: k in closed, looping=lambda k: k in looping, now=NOW
@@ -160,12 +169,18 @@ def test_a_remote_worker_s_running_turn_rides_its_row_from_its_stored_record():
     items themselves did not move."""
     item_id = "it_0123abcd"
     reported = _item(item_id, worker_instance_id="peer-1", status="done", last_report_at=_stamp(40))
-    work_ledger.write_remote_state("chat-7", item_id, work_ledger.RemoteState(running=True))
+    work_ledger.write_remote_state("chat-7", item_id, _running_as_pulled())
     assert crew_work.remember("chat-7", {"items": [reported]}) == "chat-7"
     (only,) = crew_work.summary_for_state("chat-7", SimpleNamespace(_slots={}))["items"]
     assert only["worker_running"] is True
     work_ledger.write_remote_state("chat-7", item_id, work_ledger.RemoteState(running=False))
     assert crew_work.remember("chat-7", {"items": [reported]}) == "chat-7"
+    (only,) = crew_work.summary_for_state("chat-7", SimpleNamespace(_slots={}))["items"]
+    assert only["worker_running"] is False
+    # A running answer no pull stands behind (its crew went away) is not a running
+    # turn: the fold reads it as the ended turn it already holds, so nothing moves.
+    work_ledger.write_remote_state("chat-7", item_id, work_ledger.RemoteState(running=True))
+    assert crew_work.remember("chat-7", {"items": [reported]}) is None
     (only,) = crew_work.summary_for_state("chat-7", SimpleNamespace(_slots={}))["items"]
     assert only["worker_running"] is False
     # A local worker's item never carries it: its running row answers instead.
@@ -184,7 +199,7 @@ def test_a_remote_turn_that_ends_with_no_ledger_move_is_read_from_the_pull():
     reported = _item(item_id, worker_instance_id="peer-1", status="done", last_report_at=_stamp(40))
     heard: list[str] = []
     crew_work.set_listener(heard.append)
-    assert remote_ingest._store(board, item_id, work_ledger.RemoteState(running=True))
+    assert remote_ingest._store(board, item_id, _running_as_pulled())
     assert crew_work.remember(board, {"items": [reported]}) == "chat-7"
     state = SimpleNamespace(_slots={})
     assert crew_work.summary_for_state("chat-7", state)["items"][0]["worker_running"] is True
@@ -196,10 +211,10 @@ def test_a_remote_turn_that_ends_with_no_ledger_move_is_read_from_the_pull():
     # An unchanged answer pushes nothing, and a record for an item the row does not
     # list changes nothing.
     assert remote_ingest._store(board, item_id, work_ledger.RemoteState(running=False))
-    assert remote_ingest._store(board, "it_00000000", work_ledger.RemoteState(running=True))
+    assert remote_ingest._store(board, "it_00000000", _running_as_pulled())
     assert heard == ["chat-7"]
     # A turn that starts again reads running on the same road.
-    assert remote_ingest._store(board, item_id, work_ledger.RemoteState(running=True))
+    assert remote_ingest._store(board, item_id, _running_as_pulled())
     assert crew_work.summary_for_state("chat-7", state)["items"][0]["worker_running"] is True
 
 
