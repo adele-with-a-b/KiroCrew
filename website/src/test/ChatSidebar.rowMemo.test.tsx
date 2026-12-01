@@ -674,7 +674,8 @@ describe('chat sidebar — open-session switch', () => {
 
   it('still repaints the unread marker when a session is read', () => {
     const { view, read } = renderSwitchable()
-    const marker = () => view.container.querySelector('[data-slot-key="k-b"] [role="img"][style*="--ok"]')
+    // The unread marker is the row's quiet grey dot (`UNREAD_DOT_CLS`), found by its test id.
+    const marker = () => view.container.querySelector('[data-slot-key="k-b"] [data-testid="session-unread-dot"][role="img"]')
     expect(marker()).not.toBeNull()
 
     read([])
