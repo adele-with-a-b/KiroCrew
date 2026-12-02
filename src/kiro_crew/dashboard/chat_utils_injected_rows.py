@@ -17,6 +17,7 @@ import secrets
 from enum import Enum
 from typing import Any
 
+from kiro_crew.dashboard.answers_meta import ANSWERS_META_KEY
 from kiro_crew.dashboard.slot_queue_repository import ATTACHMENT_META_KEYS, source_channels_of
 from kiro_crew.dashboard.state import (
     BUSY_RECOVERY_PREFIX,
@@ -702,6 +703,9 @@ def carries_attachments(item: dict) -> bool:
     # A display label (``meta.banner``) stands for one entry's text, so a merged
     # row would show it over every other entry's words.
     if isinstance(meta.get("banner"), str) and meta.get("banner"):
+        return True
+    # So does the "N answers sent" fold (``meta.answers``): it counts one send's answers.
+    if isinstance(meta.get(ANSWERS_META_KEY), dict) and meta.get(ANSWERS_META_KEY):
         return True
     return any(isinstance(meta.get(k), list) and meta.get(k) for k in ATTACHMENT_META_KEYS)
 

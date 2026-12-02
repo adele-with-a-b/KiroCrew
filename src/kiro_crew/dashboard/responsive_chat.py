@@ -631,6 +631,7 @@ async def accept(
         queued_work=queued_admission,
         knowledge=knowledge_meta(meta),
         pastes=paste_meta(meta, message),
+        answers_from=meta,
     )
     entry = next(item for item in slot._queue if item["id"] == qid)
     entry[RESPONSIVE_KEY] = True
