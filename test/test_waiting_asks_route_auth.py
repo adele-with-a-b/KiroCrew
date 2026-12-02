@@ -58,7 +58,7 @@ async def test_a_call_to_the_quiet_route_through_the_proxy_is_refused(
     monkeypatch.setattr(routes, "get_app_manifest", lambda name: manifest)
     audits: list[dict] = []
     monkeypatch.setattr(
-        routes_proxy, "sel", lambda: SimpleNamespace(log_api_access=lambda **k: audits.append(k))
+        routes, "sel", lambda: SimpleNamespace(log_api_access=lambda **k: audits.append(k))
     )
     request = make_mocked_request(
         "POST", "/apps/fixture/api/quiet", match_info={"name": "fixture", "path": "quiet"}
