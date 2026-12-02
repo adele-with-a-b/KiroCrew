@@ -29,6 +29,7 @@ from test_remote_dispatch_hub_ingest import CONDUCTOR, StubCrew, _remote_item, _
 from kiro_crew import work_ledger
 from kiro_crew.dashboard.handlers import remote_ingest, remote_puller
 from kiro_crew.probes.work_ledger import WorkLedgerProbe, person_wait_fingerprint
+from kiro_crew.testing.wait import await_until, finished
 
 _isolated = helpers._isolated
 recorded = hub.recorded
@@ -159,11 +160,14 @@ class _Clock:
 
     async def interval(self, task: asyncio.Task[None]) -> None:
         """Let one interval pass; return once *task* sleeps again or has ended."""
-        await asyncio.wait_for(self.asleep.wait(), 10)
+        await await_until(self.asleep, what="the pull task's sleep")
         self.asleep.clear()
         self._due.put_nowait(None)
         asleep = asyncio.ensure_future(self.asleep.wait())
-        await asyncio.wait({asleep, task}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        await finished(
+            asyncio.wait({asleep, task}, return_when=asyncio.FIRST_COMPLETED),
+            "the pull task sleeping again or ending",
+        )
         asleep.cancel()
 
 
