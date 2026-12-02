@@ -955,6 +955,7 @@ class AppManifest:
 
         errors.extend(self.agentTools.validate(self.name, process_backed(self)))
         errors.extend(self.contributes.memoryProviders.validate(process_backed(self)))
+        errors.extend(self.contributes.waitingAsks.validate(process_backed(self)))
 
         # A contributed command's `agent` is contained to the agents THIS app ships.
         # The prompt is app-authored, so letting it name any host agent would let an
