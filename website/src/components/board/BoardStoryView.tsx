@@ -46,7 +46,7 @@ const SPAN_TONE: Record<SpanKind, string> = {
   conductor: 'bg-current text-muted',
   person: 'bg-current crew-tone-warn',
   stuck: 'border border-current crew-tone-muted',
-  idle: 'bg-current text-muted opacity-50',
+  idle: 'bg-current crew-tone-muted',
 }
 
 const spanTone = (span: Pick<TimelineSpan, 'kind' | 'late'>) => (span.late ? 'bg-current crew-tone-danger' : SPAN_TONE[span.kind])
