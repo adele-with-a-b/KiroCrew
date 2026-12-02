@@ -6,7 +6,7 @@ import { readRelay } from './sessionRelay'
 import { pasteBlocksOf, unseededUserText } from './userMessageText'
 import SenderAvatar from './SenderAvatar'
 import { motion } from 'framer-motion'
-import { Pencil, Send, Copy, Check, Link2, MessageSquare, Target, Pin, PinOff, X, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronRight, ShieldOff, type LucideIcon } from 'lucide-react'
+import { Pencil, Send, Copy, Check, Link2, MessageSquare, Target, Pin, PinOff, X, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronDown, ChevronRight, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useDoneFlash } from '../../hooks/useDoneFlash'
 import QuotedMark, { QUOTED_BTN_CLS } from './QuotedMark'
 import { copyToClipboard } from '../../utils/clipboard'
@@ -36,7 +36,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { readSteerRecord } from './decisionRecord'
 import { useRowDisclosure } from './rowDisclosure'
 import { revealComposer } from './composerFocus'
-import { answersFoldLine, readAnswersFold } from '../../linkPreview/answering/answersFold'
+import { answersFoldLine, answersSent, readAnswersFold } from '../../linkPreview/answering/answersFold'
 import type { SteerRetractAction, SteerRetractRefusalNotice } from '../../hooks/useSteerRetract'
 import { useChatSetting } from '../../hooks/useChatSetting'
 // Steer bubbles play a one-shot entrance (slide-in + ring pulse) when they land.
@@ -229,8 +229,9 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // A scripted send's short label (`meta.banner`): the bubble shows it, and the
   // full message the agent received opens behind a disclosure. Copy and Quote
   // still act on the full text.
-  // A send from a card's answering mode folds the same way, under Crew's own
-  // "N answers sent" line (`meta.answers`), and is not "sent by script".
+  // A send from a card's answering mode folds behind the same disclosure, under
+  // Crew's own "N answers sent" line (`meta.answers`) in a pill at the end of a
+  // full-width rule (see `bubble`), and is not "sent by script".
   const answersFold = readAnswersFold(meta)
   const rowBanner = answersFold ? answersFoldLine(answersFold)
     : typeof meta?.banner === 'string' && meta.banner.trim() ? meta.banner : ''
@@ -818,6 +819,29 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // it is (`OtherSenderBubble`'s `other` and `held`, the byline's own rule), so
   // the bubble is outlined rather than filled and reads apart from the viewer's.
   // It wins over the accent fill; a steer keeps its own surface.
+  const bubblePaint = (outlined: boolean) => `px-4 py-2 rounded-xl ${isSteer ? 'bg-accent-subtle text-text' : outlined ? 'user-bubble user-bubble-other text-text ring-1 ring-inset ring-border-strong forced-colors:border' : tone === 'accent' ? 'user-bubble user-bubble-accent bg-accent text-accent-fg' : 'user-bubble bg-card text-card-fg'}`
+  // The disclosure's one button: under a scripted banner, and at the end of the
+  // answers fold's pill.
+  const bannerToggle = (className: string, chevron: ReactNode) => (
+    <button
+      type="button"
+      onClick={() => setBannerExpanded(v => !v)}
+      aria-expanded={bannerExpanded}
+      className={`inline-flex items-center gap-0.5 text-[12px] leading-5 hover:underline underline-offset-2 ${className}`}
+      data-testid="user-message-banner-toggle"
+      data-message-search-skip
+    >
+      {bannerExpanded ? i18nT('pages.chat.userMessage.hide_full_message') : i18nT('pages.chat.userMessage.show_full_message')}
+      {chevron}
+    </button>
+  )
+  const fullMessage = () => renderContent(renderedBody, meta, messageTs || ((meta as { clientTs?: string })?.clientTs))
+  // The answers fold (panel 5b of the agreed answering pages) draws no bubble:
+  // the bubble's box spans the row as a thin rule with the fold's pill at its
+  // right end, and its paint goes to the words opened under the rule, so they
+  // still read as this message. The box keeps every hook the row's readers use
+  // (`message-bubble`, the search scope, Copy, the menu, the pinned card's
+  // measure).
   const bubble = (outlined: boolean) => (
     // 'message-bubble' is a stable theming hook — see website/docs/theming-contract.md
     // `max-w-full`, not a pixel cap: the bubble's maximum is the content column
@@ -833,7 +857,7 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
     // Disable is safe: the keyboard-accessible edit path is the aria-labelled
     // pencil button in the action row below, not this bubble.
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div ref={userRef} data-hl-scope="" onCopy={handleCopy} onDoubleClick={dblClickEdits ? handleDoubleClick : undefined} onAnimationEnd={landedFlash ? endLandedFlash : undefined} data-landed-from-steer={landedFlash ? '' : undefined} className={`message-bubble mc-message-font-scope msg-content px-4 py-2 leading-relaxed rounded-xl overflow-hidden min-w-0 w-fit max-w-full ${carriedQuote ? 'min-w-64' : ''} ${landedFlash ? 'animate-steer-landed' : ''} ${isSteer ? 'bg-accent-subtle text-text' : outlined ? 'user-bubble user-bubble-other text-text ring-1 ring-inset ring-border-strong forced-colors:border' : tone === 'accent' ? 'user-bubble user-bubble-accent bg-accent text-accent-fg' : 'user-bubble bg-card text-card-fg'}`} style={{ overflowWrap: 'anywhere', wordBreak: 'break-word', fontSize: 'var(--mc-message-font-size, 14px)' }}>
+    <div ref={userRef} data-hl-scope="" onCopy={handleCopy} onDoubleClick={dblClickEdits ? handleDoubleClick : undefined} onAnimationEnd={landedFlash ? endLandedFlash : undefined} data-landed-from-steer={landedFlash ? '' : undefined} className={`message-bubble mc-message-font-scope msg-content leading-relaxed overflow-hidden min-w-0 max-w-full ${answersFold ? 'w-full' : `w-fit ${bubblePaint(outlined)}`} ${carriedQuote ? 'min-w-64' : ''} ${landedFlash ? 'animate-steer-landed' : ''}`} style={{ overflowWrap: 'anywhere', wordBreak: 'break-word', fontSize: 'var(--mc-message-font-size, 14px)' }}>
       {/* `messageTs` FIRST, `clientTs` only as a fallback. The opposite order is
           correct for the audio key above, which wants the optimistic bubble's own
           identity, but this value is COMPARED against server-clock slot mint
@@ -869,27 +893,36 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
       )}
       {rowBanner && !answersFold && <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide opacity-70" data-testid="user-message-banner-from" data-message-search-skip>{i18nT('pages.chat.userMessage.sent_by_script')}</p>}
       {carriedQuote && <QuoteCard quote={carriedQuote} variant="sent" onJump={carriedQuote.ts ? onJumpToQuote : undefined} />}
-      {rowBanner ? (
+      {answersFold ? (
         <>
-          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{answersFold && <Check className="lucide-inline mr-1" aria-hidden="true" />}{rowBanner}</p>
-          <button
-            type="button"
-            onClick={() => setBannerExpanded(v => !v)}
-            aria-expanded={bannerExpanded}
-            className="mt-1 inline-flex items-center gap-0.5 text-[12px] leading-5 opacity-70 hover:opacity-100 hover:underline underline-offset-2"
-            data-testid="user-message-banner-toggle"
-            data-message-search-skip
-          >
-            {bannerExpanded ? i18nT('pages.chat.userMessage.hide_full_message') : i18nT('pages.chat.userMessage.show_full_message')}
-            <ChevronRight size={11} className={`lucide-inline shrink-0 transition-transform ${bannerExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />
-          </button>
+          {/* The rule is EarlierConversation's divider line; the pill wraps
+              rather than cut an app name too long for a phone. */}
+          <div className="flex items-center gap-2" data-testid="user-message-answers-row">
+            <span aria-hidden="true" className="h-px flex-1 bg-border" data-testid="user-message-answers-rule" />
+            <span className="inline-flex max-w-full flex-wrap items-center justify-end gap-x-1 rounded-full border border-border px-2.5 py-0.5 text-[12px] leading-5 text-muted" data-testid="user-message-answers-pill" data-message-search-skip>
+              <span data-testid="user-message-banner"><strong className="font-semibold text-text"><Check className="lucide-inline mr-1" aria-hidden="true" />{answersSent(answersFold)}</strong> · {answersFold.app}</span>
+              <span aria-hidden="true">·</span>
+              {bannerToggle('hover:text-text', <ChevronDown size={11} className={`lucide-inline shrink-0 transition-transform ${bannerExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />)}
+            </span>
+          </div>
+          {/* The opened words sit on the sender's side, as the bubble would. */}
           {bannerExpanded && (
-            <div className="mt-1" data-testid="user-message-banner-full">
-              {renderContent(renderedBody, meta, messageTs || ((meta as { clientTs?: string })?.clientTs))}
+            <div className={`msg-content mt-2 ml-auto group-data-[user-side=start]/msg:ml-0 w-fit max-w-full overflow-hidden ${bubblePaint(outlined)}`} data-testid="user-message-banner-full">
+              {fullMessage()}
             </div>
           )}
         </>
-      ) : renderContent(renderedBody, meta, messageTs || ((meta as { clientTs?: string })?.clientTs))}
+      ) : rowBanner ? (
+        <>
+          <p className="whitespace-pre-wrap" data-testid="user-message-banner" data-message-search-skip>{rowBanner}</p>
+          {bannerToggle('mt-1 opacity-70 hover:opacity-100', <ChevronRight size={11} className={`lucide-inline shrink-0 transition-transform ${bannerExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />)}
+          {bannerExpanded && (
+            <div className="mt-1" data-testid="user-message-banner-full">
+              {fullMessage()}
+            </div>
+          )}
+        </>
+      ) : fullMessage()}
     </div>
   )
   // The right-click menu wraps the bubble only when Quote is offered (the
@@ -913,7 +946,11 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   return sideOf((other, held) => (
     // Every box between the content column and the bubble is a fit-content flex
     // item, so a percentage cap only bites once ALL of them carry one.
-    <div data-role="user" data-user-side={other ? 'start' : undefined} className={`group/msg flex flex-col ${other ? 'items-start' : 'items-end'} max-w-full`}>
+    // An answers fold spans the column instead: `data-message-answers-fold`
+    // stretches the transcript's wrappers (`has-[...]:self-stretch`), and a
+    // message body cannot mint a `data-message-*` attribute (MarkdownRenderer
+    // reserves the prefix), so no text can stretch a row.
+    <div data-role="user" data-user-side={other ? 'start' : undefined} data-message-answers-fold={answersFold ? '' : undefined} className={`group/msg flex flex-col ${other ? 'items-start' : 'items-end'} ${answersFold ? 'self-stretch' : ''} max-w-full`}>
       {/* Offscreen heading — see the editing branch above for why. */}
       <SpeakerHeading meta={meta} slotKey={slotKey} relayedFrom={seed || relay ? (senderTitle || seedFrom || undefined) : undefined} />
       {/* User-typed line breaks (Shift+Enter) are preserved at the markdown
@@ -949,7 +986,7 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
                differed from the bubble's would inflate to the full column and
                the capped bubble inside would land at its LEFT edge while the
                badge stays right; one shared cap resolves both to one width. */
-            className="relative w-fit max-w-full"
+            className={`relative ${answersFold ? 'w-full' : 'w-fit'} max-w-full`}
             initial={playSteer ? { opacity: 0, x: 16 } : false}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.32, ease: 'easeOut' }}
