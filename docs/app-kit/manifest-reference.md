@@ -2490,7 +2490,7 @@ it. Needs `backend.entryPoint`.
       "schema": 1,
       "chats": "door_chats_v1",
       "waiting": "door_waiting_v1",
-      "quietRoute": "/api/quiet"
+      "quietRoute": "/quiet"
     }
   }
 }
@@ -2503,7 +2503,7 @@ it. Needs `backend.entryPoint`.
 | `schema` | a whole number from 1 up |
 | `chats` | the view with one row per chat the store has read: `^[a-z][a-z0-9_]{0,63}$` |
 | `waiting` | the view with one row per question; same pattern, a different name |
-| `quietRoute` | a plain path below your app's API that takes the person's "Not now"; only the gateway calls it, and the app proxy refuses it |
+| `quietRoute` | a plain path below your app's API that takes the person's "Not now": the gateway posts `/api/<quietRoute>` (here `/api/quiet`) to your backend; only the gateway calls it, and the app proxy refuses it |
 
 All six keys are required and no other key is allowed; a malformed block refuses
 the install.

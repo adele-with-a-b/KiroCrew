@@ -13,7 +13,7 @@ DOCUMENTED = {
     "schema": 1,
     "chats": "door_chats_v1",
     "waiting": "door_waiting_v1",
-    "quietRoute": "/api/quiet",
+    "quietRoute": "/quiet",
 }
 
 
@@ -44,7 +44,7 @@ def test_the_documented_block_is_accepted_and_round_trips() -> None:
         "door_chats_v1",
         "door_waiting_v1",
     )
-    assert decl.quiet_route == "api/quiet"
+    assert decl.quiet_route == "quiet"
     serialized = manifest.to_dict()["contributes"]["waitingAsks"]
     assert serialized == DOCUMENTED
     again = AppManifest.from_dict(manifest.to_dict())

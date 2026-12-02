@@ -15,8 +15,9 @@ What a declaration can and cannot do is decided here, before anything reads it:
   which it reads);
 - ``chats`` and ``waiting`` are the two view names, lower-case identifiers, never
   equal: they are written into SQL, so the pattern is the guard;
-- ``quietRoute`` is a plain path below the app's own API, never a URL, that takes
-  the person's "Not now" from the gateway alone; so the app needs a process backend.
+- ``quietRoute`` is a plain path below the app's own API (the backend serves it as
+  ``/api/<quietRoute>``), never a URL, that takes the person's "Not now" from the
+  gateway alone; so the app needs a process backend.
 
 A malformed block is kept with its errors: ``AppManifest.validate`` refuses the
 install, and the reader reads nothing from a block that carries an error.
