@@ -223,6 +223,29 @@ def sign_proxy_request_v2(
     return f"{ts_str}:{signature}"
 
 
+def sign_gateway_request(secret: str, method: str, target: str, body: bytes) -> dict[str, str]:
+    """The headers of a JSON request the gateway itself sends an app's backend.
+
+    The v1 signature and the replay-proof v2 pair, exactly as the reverse proxy
+    signs a forwarded request, for the calls only the gateway makes (a memory
+    provider operation, the waiting asks quiet route).
+    """
+    ts = int(time.time())
+    digest = hashlib.sha256(body).hexdigest()
+    v1 = hmac.new(
+        secret.encode(), f"{ts}:{method}:{target}:{digest}".encode(), hashlib.sha256
+    ).hexdigest()
+    nonce = new_proxy_nonce()
+    return {
+        "Content-Type": "application/json",
+        "X-KiroCrew-Proxy": f"{ts}:{v1}",
+        PROXY_NONCE_HEADER: nonce,
+        PROXY_V2_HEADER: sign_proxy_request_v2(
+            secret=secret, ts=ts, nonce=nonce, method=method, target=target, body=body
+        ),
+    }
+
+
 def verify_proxy_request_v2(
     header_value: str,
     nonce: str,

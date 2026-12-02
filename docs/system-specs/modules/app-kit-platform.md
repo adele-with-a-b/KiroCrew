@@ -12899,7 +12899,11 @@ block refuses the install, and nothing is read from a block that carries an erro
 
 Core names no app for it: any installed app may declare the field, and the decision
 is the fork's decision entry of 2026-12-02 on labelled questions (its own pull
-request adds it under `docs/decisions/`). The field has no seam level. A host without it ignores the key.
+request adds it under `docs/decisions/`). The field has no seam level. A host without it ignores the key. The reader of the
+store and the rule it feeds are in
+[session](session.md#labelled-questions-from-an-apps-store); what the app's file and
+route must offer is in the App Kit
+[api-reference](../../app-kit/api-reference.md#waiting-asks-contract).
 
 **The quiet route is the gateway's alone to call.** It takes the person's "Not now",
 so the app proxy refuses it from a page, an app token or an agent with

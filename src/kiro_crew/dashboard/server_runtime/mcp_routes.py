@@ -481,6 +481,12 @@ def _register_mcp_routes(app: web.Application) -> None:
     from kiro_crew.dashboard import full_chat_waits
 
     app.on_startup.append(full_chat_waits.startup_warm)
+    # The reader of an installed app's store of waiting asks (``needs_you``'s
+    # labelled questions): one owner thread, started here and closed with the app.
+    from kiro_crew.dashboard import waiting_asks_store
+
+    app.on_startup.append(waiting_asks_store.startup)
+    app.on_cleanup.append(waiting_asks_store.cleanup)
     # ``request_server`` (kirocrew-core): any template session asks for an MCP
     # server; MCP-only under the same strict "/api/cards/agent" prefix.
     for _method, _path, _name in (
