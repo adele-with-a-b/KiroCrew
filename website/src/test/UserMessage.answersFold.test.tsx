@@ -81,6 +81,24 @@ describe('UserMessage answers fold (panel 5b)', () => {
     expect(full.closest('[data-hl-scope]')).toBe(bubbleBox())
   })
 
+  it('spans the row when the send steered the turn, where a row without the fold hugs its bubble', () => {
+    // A steered row splices one more box between the column and the bubble, to
+    // animate the bubble's entrance and host the ring drawn inside its edges.
+    // That box shrink-wraps (`relative w-fit max-w-full`, the bubble's own cap,
+    // so both land on one end edge), which a fold row must not inherit: it
+    // draws no bubble and its rule spans the column.
+    const { unmount } = renderRow({ ...FOLD, steer: true })
+    expect(screen.getByTestId('user-message-answers-row')).toBeTruthy()
+    expect(bubbleBox().classList.contains('w-full')).toBe(true)
+    expect(bubbleBox().closest('.relative.w-fit')).toBeNull()
+    unmount()
+
+    renderRow({ steer: true })
+    const hug = bubbleBox().closest('.relative.w-fit') as HTMLElement
+    expect(hug).toBeTruthy()
+    expect(hug.classList.contains('max-w-full')).toBe(true)
+  })
+
   it.each([undefined, { banner: 'Rebase CR-1 and rebuild' }, { answers: { count: 0, app: 'Answer Cards' } }])(
     'keeps the bubble of a row without the fold (%o)',
     meta => {

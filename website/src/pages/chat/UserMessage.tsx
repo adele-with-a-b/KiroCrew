@@ -977,35 +977,43 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
               what happened, because the badge is the outcome and this is the
               decision behind it. */}
           {steerDecision && <SteerDecisionLine record={steerDecision} ownMessage={steerOwnMessage} />}
-          <motion.div
-            /* Same width cap as the bubble (the column, `max-w-full`): this
-               wrapper sits between the content column and the bubble, and a
-               percentage cap only bites once EVERY box in that chain carries
-               one (see the root's comment). During intrinsic sizing a
-               percentage max-width is treated as none, so a wrapper whose cap
-               differed from the bubble's would inflate to the full column and
-               the capped bubble inside would land at its LEFT edge while the
-               badge stays right; one shared cap resolves both to one width. */
-            className={`relative ${answersFold ? 'w-full' : 'w-fit'} max-w-full`}
-            initial={playSteer ? { opacity: 0, x: 16 } : false}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.32, ease: 'easeOut' }}
-          >
-            {bubbleWithMenu(other || held)}
-            {playSteer && (
-              <motion.div
-                aria-hidden="true"
-                /* The ring is drawn INSIDE the bubble box (inset-0, opacity
-                   fade only). The row wrapper is overflow-hidden and hugs the
-                   bubble's edges, so anything drawn outside (-inset-*) or
-                   scaled outward is clipped flat on the right. */
-                className="pointer-events-none absolute inset-0 rounded-xl border-2 border-accent"
-                initial={{ opacity: 0.55 }}
-                animate={{ opacity: 0 }}
-                transition={{ duration: 0.9, ease: 'easeOut' }}
-              />
-            )}
-          </motion.div>
+          {/* An answers fold draws no bubble (see `bubble`), so it takes no
+              bubble wrapper either: its box is the row's own child and spans
+              the column from the row's stretch, the way the plain arm's box
+              does. The wrapper below hugs a bubble and hosts the entrance ring
+              drawn inside that bubble's edges, and a rule with a pill at its
+              end has neither edge to hug nor bubble to ring. */}
+          {answersFold ? bubbleWithMenu(other || held) : (
+            <motion.div
+              /* Same width cap as the bubble (the column, `max-w-full`): this
+                 wrapper sits between the content column and the bubble, and a
+                 percentage cap only bites once EVERY box in that chain carries
+                 one (see the root's comment). During intrinsic sizing a
+                 percentage max-width is treated as none, so a wrapper whose cap
+                 differed from the bubble's would inflate to the full column and
+                 the capped bubble inside would land at its LEFT edge while the
+                 badge stays right; one shared cap resolves both to one width. */
+              className="relative w-fit max-w-full"
+              initial={playSteer ? { opacity: 0, x: 16 } : false}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.32, ease: 'easeOut' }}
+            >
+              {bubbleWithMenu(other || held)}
+              {playSteer && (
+                <motion.div
+                  aria-hidden="true"
+                  /* The ring is drawn INSIDE the bubble box (inset-0, opacity
+                     fade only). The row wrapper is overflow-hidden and hugs the
+                     bubble's edges, so anything drawn outside (-inset-*) or
+                     scaled outward is clipped flat on the right. */
+                  className="pointer-events-none absolute inset-0 rounded-xl border-2 border-accent"
+                  initial={{ opacity: 0.55 }}
+                  animate={{ opacity: 0 }}
+                  transition={{ duration: 0.9, ease: 'easeOut' }}
+                />
+              )}
+            </motion.div>
+          )}
         </>
       ) : (
         <>
