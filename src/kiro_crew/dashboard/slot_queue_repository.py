@@ -163,6 +163,12 @@ OWNER_FRONT_KEPT_KEY = "_owner_front_kept"
 #: too. A restart hands it back as a waiting card (:func:`_is_durable_queue_entry`).
 OWNER_CUT_OPENER_KEY = "_owner_cut_opener"
 
+#: Process-local queue-entry key: the owner's message queued because the running
+#: turn could not take it (its prompt was over) while that turn still held
+#: steers of the owner's it had not put back. Those were sent first, so they go
+#: back ahead of it (:func:`owner_steers_at`). The hand-off drops the mark.
+SENT_AFTER_TURN_STEERS_KEY = "_sent_after_turn_steers"
+
 
 def is_owner_queue_entry(item: Any) -> bool:
     """Whether *item* is the owner's own words: the owner typed it on the
@@ -282,19 +288,16 @@ def put_owner_entries_first(queue: list[dict[str, Any]]) -> bool:
     return True
 
 
-def owner_entries_last(queue: list[dict[str, Any]], later: set[str]) -> bool:
-    """Move the owner's entries whose id is in *later* to the end of the queue's
-    front, behind the owner's other entries there, each run in its order. The
-    turn's end calls it for what the owner sent while held steers joined the queue:
-    the steers of the owner's the turn never read were sent before, and their
-    requeue put them behind. Return whether the order changed."""
+def owner_steers_at(queue: list[dict[str, Any]]) -> int:
+    """Where a turn's own steers of the owner's go back (read and owed again, or
+    unread): past the owner's front (:func:`after_owner_front`), but ahead of the
+    first owner's message sent after them (:data:`SENT_AFTER_TURN_STEERS_KEY`), so
+    the owner's words run in the order sent. Nothing already queued moves."""
     front = after_owner_front(queue)
-    moved = [i for i in queue[:front] if is_owner_queue_entry(i) and i.get("id") in later]
-    kept = [item for item in queue[:front] if not any(item is m for m in moved)]
-    if all(a is b for a, b in zip(queue[:front], kept + moved)):
-        return False
-    queue[:front] = kept + moved
-    return True
+    return next(
+        (i for i, item in enumerate(queue[:front]) if item.get(SENT_AFTER_TURN_STEERS_KEY)),
+        front,
+    )
 
 
 def owner_front_order(queue: list[dict[str, Any]], queue_id: str) -> list[str] | None:

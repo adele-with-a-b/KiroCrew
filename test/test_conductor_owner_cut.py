@@ -1004,8 +1004,125 @@ async def test_a_message_sent_while_held_steers_join_runs_after_the_one_that_cut
     await live.finish()
 
     assert len(sent) == 1, "the second message came in the hand-off's wait"
+    assert sent[0].get("queued") is True, "queued, not steered: the turn's prompt was over"
     assert _order(live) == ["U", "U", "O", "H"], live.texts()
     assert _runs_of(live, GO) == [1] and _runs_of(live, THEN) == [2], live.texts()
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_as_the_cut_turn_ends_runs_after_the_one_that_cut(
+    tmp_path, monkeypatch
+) -> None:
+    """The owner's first message cuts the turn. Its prompt is over and its end has
+    begun, before any wait, when the owner sends a second message: it is queued at
+    once. The first runs before the second, as typed, then the opener."""
+    from kiro_crew.dashboard import chat_runner as cr
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    settle = cr.settle_regenerate
+    sent: list[dict] = []
+
+    async def the_owner_sends_as_it_ends(state, slot):
+        if not sent:
+            sent.append(await live.type(THEN))
+        await settle(state, slot)
+
+    monkeypatch.setattr(cr, "settle_regenerate", the_owner_sends_as_it_ends)
+    await live.type(GO)
+    await live.grace_ends()
+    live.state.sessions.cancel_owned_turn.assert_awaited_once()
+
+    await live.finish()
+
+    assert [receipt.get("queued") for receipt in sent] == [True], sent
+    assert _runs_of(live, GO) == [1] and _runs_of(live, THEN) == [2], live.texts()
+    assert _runs_of(live, OPENER_TEXT["wake"]) == [0, 3], live.texts()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("window", ["as the cut turn ends", "while held steers join"])
+async def test_a_restart_in_the_cut_turns_end_hands_back_the_owners_messages_in_order(
+    tmp_path, monkeypatch, window: str
+) -> None:
+    """The owner's second message is queued in the cut turn's end, and the gateway
+    stops right then: what it hands back has the message that cut first."""
+    from kiro_crew.dashboard import chat_runner as cr
+    from kiro_crew.dashboard import deferred_steer
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    on_disk: list[list[str]] = []
+
+    async def send_then_stop_here() -> None:
+        assert (await live.type(THEN)).get("queued") is True
+        on_disk.append([item["content"] for item in _a_restart_hands_back(live.slot)])
+
+    if window == "as the cut turn ends":
+        settle = cr.settle_regenerate
+
+        async def at_the_end(state, slot):
+            if not on_disk:
+                await send_then_stop_here()
+            await settle(state, slot)
+
+        monkeypatch.setattr(cr, "settle_regenerate", at_the_end)
+    else:
+        await _hold_a_peer_steer(live)
+        joined = deferred_steer.requeue_all
+
+        async def in_the_wait(state, slot):
+            await joined(state, slot)
+            await send_then_stop_here()
+
+        monkeypatch.setattr(deferred_steer, "requeue_all", in_the_wait)
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    (restored,) = on_disk
+    assert [text for text in restored if text in (GO, THEN)] == [GO, THEN], restored
+
+
+@pytest.mark.asyncio
+async def test_a_result_queued_right_behind_a_message_sent_in_the_wait_runs_after_it(
+    tmp_path, monkeypatch
+) -> None:
+    """In the cut turn's wait for a held steer, before it joins, the owner sends a
+    second message and a sub-agent's result joins the queue right behind it. The
+    result does not run ahead of the owner's messages: the one that cut, the second,
+    then the result."""
+    from kiro_crew.dashboard import deferred_steer
+    from kiro_crew.dashboard.chat_utils_injected_rows import SUBAGENT_COMPLETION_KIND
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    await _hold_a_peer_steer(live)
+    joined = deferred_steer.requeue_all
+    result = "a sub-agent's result"
+
+    async def in_the_wait(state, slot):
+        assert (await live.type(THEN)).get("queued") is True
+        slot.queue_append(result, kind=SUBAGENT_COMPLETION_KIND)
+        await joined(state, slot)
+
+    monkeypatch.setattr(deferred_steer, "requeue_all", in_the_wait)
+    provider = live.state.sessions.get_or_create.return_value[0]
+    stream, waiting = provider.stream, []
+
+    async def watching(message):
+        waiting.append([item["content"] for item in live.slot._queue])
+        async for event in stream(message):
+            yield event
+
+    provider.stream = provider.stream_command = watching
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    assert live.texts()[1].endswith(GO), live.texts()
+    # The queue as the owner's first message starts its turn: the second, then the result.
+    assert [text for text in waiting[0] if text in (THEN, result)] == [THEN, result], waiting
 
 
 @pytest.mark.asyncio
