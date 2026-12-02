@@ -1876,9 +1876,9 @@ answer kept so far in one press:
   entries count. Each `hand` with `answers` replaces your kept marks; a `hand`
   without it changes none. The sent marks ride on the sent row and are drawn
   again after a reload; a "kept" mark lives in the page only, so it is gone
-  after a reload until your card hands again. The whole `hand`, `answers`
-  included, keeps the 40,000-character bound. A dashboard older than level 37
-  ignores `answers`.
+  after a reload until your card hands again. The whole `hand` as JSON,
+  `answers` included, keeps the 40,000-character bound, and its `text` alone
+  keeps 32,000. A dashboard older than level 37 ignores `answers`.
 - No message from the card sends by itself: the card cannot press, and a key or
   click the card's own frame saw is never Crew's. A `hand` completes a send only
   as the answer to the person's own Enter at the last open question (above). The mode ends with nothing sent on Escape

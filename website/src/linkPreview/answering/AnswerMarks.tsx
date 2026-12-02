@@ -120,25 +120,33 @@ export function drawAnswerMarks(root: ParentNode, chat: string | null, marks: re
 }
 
 /** The marks for the chat on screen: the page's own first, then the sent ones
- *  its loaded rows record. The rows are read again only when they or the
- *  labels' owners changed. */
+ *  its loaded rows record. The rows are walked again only when the chat, the
+ *  labels' owners or the rows changed (`sentOf`). */
 function marksOnScreen(): { chat: string | null; marks: readonly AnswerMark[] } {
   const page = answersPage()
   if (!page) return { chat: null, marks: [] }
   const own = answerMarksChat() === page.slot ? answerMarks() : []
-  return { chat: page.slot, marks: [...own, ...sentOf(page.rows?.() ?? [])] }
+  return { chat: page.slot, marks: [...own, ...sentOf(page.slot, page.rows?.() ?? [])] }
 }
 
+let readSlot: string | null = null
 let readRows: readonly MarkRow[] | null = null
 let readGeneration = -1
 let readSent: AnswerMark[] = []
-function sentOf(rows: readonly MarkRow[]): AnswerMark[] {
+function sentOf(slot: string, rows: readonly MarkRow[]): AnswerMark[] {
   const generation = textPatternGeneration()
-  if (rows !== readRows || generation !== readGeneration) {
-    readRows = rows
-    readGeneration = generation
-    readSent = sentMarks(rows, ownerOf)
-  }
+  const same = slot === readSlot && generation === readGeneration
+  // A reply coming in makes a new rows array at each change but adds no row: when
+  // the last walk found no sent mark and the count holds, there is none to draw,
+  // and the rows are not walked. A row added or gone is walked again, so a sent
+  // mark comes back after a reload.
+  // shortcut: a sent record written into a row already loaded shows once a row is
+  // added; key on a row version if rows start changing their meta in place.
+  if (same && (rows === readRows || (!readSent.length && rows.length === readRows?.length))) return readSent
+  readSlot = slot
+  readRows = rows
+  readGeneration = generation
+  readSent = sentMarks(rows, ownerOf)
   return readSent
 }
 

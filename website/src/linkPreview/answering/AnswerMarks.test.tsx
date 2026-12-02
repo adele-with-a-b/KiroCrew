@@ -1,6 +1,8 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
-import { drawAnswerMarks } from './AnswerMarks'
-import type { AnswerMark } from './answerMarks'
+import { describe, it, expect, afterEach, beforeEach, onTestFinished } from 'vitest'
+import { act, render } from '@testing-library/react'
+import AnswerMarks, { drawAnswerMarks } from './AnswerMarks'
+import type { AnswerMark, MarkRow } from './answerMarks'
+import { setAnswersPage } from './answersPage'
 import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest, textPatternHits } from '../textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'
 
@@ -137,5 +139,34 @@ describe('drawAnswerMarks', () => {
     expect(shown(row, '[Q1a]')).toBeNull()
     expect(said.childElementCount).toBe(0)
     expect(spanFor(row, '[Q1a]')?.style.getPropertyValue('--answer-mark-check')).toBe('')
+  })
+})
+
+describe('AnswerMarks', () => {
+  it('while a reply comes in, rows that hold no sent mark are not walked again; a row added is', async () => {
+    let walks = 0
+    const row = (ts: string): MarkRow => ({ get role() { walks += 1; return 'assistant' }, content: TEXT, ts })
+    let rows: MarkRow[] = [row('t1'), row('t2')]
+    const clear = setAnswersPage({ slot: 'chat-7', chatTitle: 'garden-log', rows: () => rows, send: async () => ({ kind: 'refused' }) })
+    const view = render(<AnswerMarks />)
+    onTestFinished(() => { view.unmount(); clear() })
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
+    /** A change to the page, as each piece of a reply makes, and the frames after it. */
+    const change = () => act(async () => {
+      document.body.append(document.createTextNode('.'))
+      await Promise.resolve()
+      await frame()
+      await frame()
+    })
+    await change()
+    // Read once: a sent mark in a loaded row must be found with nothing drawn yet.
+    expect(walks).toBe(2)
+    rows = [rows[0], row('t2')]
+    await change()
+    await change()
+    expect(walks).toBe(2)
+    rows = [...rows, row('t3')]
+    await change()
+    expect(walks).toBe(5)
   })
 })
