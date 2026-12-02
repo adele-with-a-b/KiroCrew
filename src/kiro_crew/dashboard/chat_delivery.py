@@ -1607,6 +1607,7 @@ def queue_for_next_turn(
     # The owner's queued message runs next, whatever queued it (a refused
     # steer, his own Queue pick, a turn starting or ending): ahead of every
     # waiting entry no person of his sent, in the order he sent his own.
+    owner_steer.mark_sent_after_turn_steers(slot, qid, steer_refused)
     moved_order = owner_front_order(slot._queue, qid)
     if queued_work is not None:
         from kiro_crew.shared_crew import admission_entry as _sc_entry
