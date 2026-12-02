@@ -39,7 +39,7 @@ from kiro_crew.config.loader import (
     resolve_agent_bindings,
 )
 from kiro_crew.dashboard.request_priority import owner_start_priority
-from kiro_crew.dashboard.side_context import build_side_message
+from kiro_crew.dashboard.side_context import build_side_message, parent_execution
 from kiro_crew.dashboard.side_readonly_spec import ReadOnlySpecError, publish_readonly_spec
 from kiro_crew.dashboard.side_state import (
     MAX_SIDE_QUEUE,
@@ -772,6 +772,12 @@ async def _run_side_turn(
         shell_available = not (claude_side or goose_side or strands_side)
         if send_envelope and shell_available:
             shell_available = await asyncio.to_thread(name_grant.environment_refusal) is None
+        # The parent chat's record picks the envelope's reply-style level.
+        side_execution = (
+            await asyncio.to_thread(parent_execution, slot)
+            if send_envelope and cfg is not None
+            else None
+        )
         message = build_side_message(
             slot,
             question,
@@ -781,6 +787,7 @@ async def _run_side_turn(
             file_reads_available=not goose_side,
             searches_available=not strands_side,
             cfg=cfg,
+            execution=side_execution,
         )
         try:
             response_text = await stream_and_collect(

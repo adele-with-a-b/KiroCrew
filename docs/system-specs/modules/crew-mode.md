@@ -2674,7 +2674,11 @@ level, stores the retired `ultra` as `answer_only`, and refuses anything else
 with 400 `invalid_verbosity` before any write; no Bot tool, change card or Bot
 file writes or carries it. The load reads a missing key or a value that is not a
 level as `""` (`coerce_member_verbosity`), so junk never means "no rules", and
-`GET /api/members` carries it on each row.
+`GET /api/members` carries it on each row. The level reaches the Bot's own chats
+and the chats of its own workers, the same sessions its Permissions reach
+(`crewmate_approval.crewmate_name_for`); every other chat keeps
+`dashboard.verbosity`. How the reply-style frame reads it is
+[config § Response verbosity reaches every agent](config.md#response-verbosity-reaches-every-agent).
 The permission PUT is compare-and-set: the profile sends
 `expected_approval_mode` (the value it last read), and the server refuses a
 stale write with 409 `approval_mode_conflict` carrying the stored value, which

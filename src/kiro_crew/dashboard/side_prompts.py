@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from kiro_crew.config.loader import KiroCrewConfig
@@ -147,7 +147,7 @@ def build_side_system_prompt(
     return f"{SIDE_DEVELOPER_INSTRUCTIONS}\n\n{boundary}"
 
 
-def build_side_format_prompt(cfg: KiroCrewConfig | None = None) -> str:
+def build_side_format_prompt(cfg: KiroCrewConfig | None = None, execution: Any = None) -> str:
     """The dashboard's rendering contract and the reply-style setting, for a side turn.
 
     The main chat gets both on every turn from ``context.build_message``: the
@@ -167,7 +167,9 @@ def build_side_format_prompt(cfg: KiroCrewConfig | None = None) -> str:
 
     ``cfg`` is the config the turn already loaded (``_run_side_turn`` reads it to
     resolve the agent); ``None`` when that load failed, in which case the
-    reply-style block is omitted rather than loaded again here. Imported inside
+    reply-style block is omitted rather than loaded again here. ``execution`` is
+    the parent chat's attested record, so a side turn in a Bot's chat carries the
+    Bot's own level as that chat does; ``None`` reads the Crew's. Imported inside
     the function: ``kiro_crew.context`` is a heavy module that the dashboard
     handlers load lazily for the same reason.
     """
@@ -176,5 +178,5 @@ def build_side_format_prompt(cfg: KiroCrewConfig | None = None) -> str:
 
     block = _CRITICAL_RULES_HEAD + _CRITICAL_RULES_TAIL
     if cfg is not None:
-        block += _build_response_preferences_section(cfg)
+        block += _build_response_preferences_section(cfg, execution)
     return block.rstrip("\n")

@@ -5194,7 +5194,7 @@ in, so it is told to follow the user's language there, falling back to the tag
 `dashboard.verbosity` describes how the PERSON wants replies to read, so it is
 delivered as session-context chrome — the same class as `[CURRENT DATE]` and
 `[UI LANGUAGE]` — not as a token an agent prompt has to opt into.
-`context_assembly/sections.py::_build_response_preferences_section(cfg)` renders the level's
+`context_assembly/sections.py::_build_response_preferences_section(cfg, execution=None)` renders the level's
 rules (`_reply_style_rules`) inside a `[RESPONSE PREFERENCES — MANDATORY]` …
 `[END RESPONSE PREFERENCES]` frame whose one sentence of preamble states that the
 rules bind every reply, on every surface, for every agent, and outrank any
@@ -5241,6 +5241,33 @@ A `subagent:` session is the one kind that does NOT receive the frame
 as `[RUNTIME]`): its final message is read by its parent agent, which needs the
 caveats and edge cases the `answer_only` level tells the writer to
 drop.
+
+A Bot may carry its own level, `agents.<name>.verbosity` (`""` = Inherited). The
+level comes from `context_assembly/reply_style.py::reply_level_for(cfg,
+execution)`. It matches the session's attested execution record to a Bot through
+`crewmate_approval.crewmate_name_for`, the matcher the Bot's Permissions use. So
+it answers for the Bot's own chat (a `member` record on the conductor) and for
+the chats of its own workers (a `template` record on `kirocrew-mate-worker`
+carrying the Bot's `member_id`), which includes a Bot's scheduled run on its
+worker and its chat on any transport. When that Bot's record holds a level, the
+level replaces `dashboard.verbosity` in the frame. Every other session, a Bot on
+Inherited, a record that matches no Bot (a deleted Bot, an id two records share),
+a matcher that raises, a stored value that is not a level, and a call with no
+record (`execution=None`, the default) read `dashboard.verbosity`, so their frame
+is byte-equal to the Crew's. Only the level is per-Bot: the language half stays
+`dashboard.preferred_language`, the frame's wording is the same, and a sub-agent
+still gets none. Every builder site passes the record it holds:
+
+- the session start in `build_message`;
+- the `held_blocks` record of what a Conductor's context holds, which must equal
+  the frame sent;
+- the re-send after a compaction (`turn.post_compaction_parts`'s
+  `execution_context`);
+- a side turn, whose handler reads the parent chat's record
+  (`side_context.parent_execution`).
+
+A pick reaches the Bot's next chat and its new workers at once, and an open chat
+at its next re-send after a compaction; nothing is pushed live.
 
 Session-start context is what compaction drops, so `build_message` re-injects
 the block on a continuing turn with `needs_reinjection` set, beside the skills
