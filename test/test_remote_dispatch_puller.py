@@ -41,6 +41,12 @@ def _switch(monkeypatch, on: bool) -> None:
 
 @pytest.fixture
 def peer(monkeypatch) -> StubCrew:
+    # The close backoff and the crew-down marks are process-global: an earlier
+    # test's failed close of the same crew slot, or its silent crew, would hold
+    # this test's close back.
+    monkeypatch.setattr(remote_ingest, "_CLOSE_RETRY", {})
+    monkeypatch.setattr(remote_ingest, "_UNANSWERED", {})
+    monkeypatch.setattr(remote_ingest, "_DOWN_SEEN", {})
     _switch(monkeypatch, True)
     return StubCrew()
 
