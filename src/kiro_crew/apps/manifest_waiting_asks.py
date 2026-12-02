@@ -3,7 +3,7 @@
 An app may name ONE store on disk that holds the questions its chats still wait
 on the person for. The gateway reads two views of it read-only and writes nothing;
 no app code runs in the gateway for it. This fork only (the fork's decision entry
-of 2026-12-02 on labelled questions).
+on labelled questions that wait in an app's store).
 
 What a declaration can and cannot do is decided here, before anything reads it:
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Any
 
 WAITING_ASKS_PATH_MAX = 512
@@ -66,7 +67,9 @@ def _waiting_asks_path_error(path: object) -> str:
         return f"{_WAITING_ASKS_WHERE}.path must be a string of 1 to {WAITING_ASKS_PATH_MAX} characters"
     if not (path.startswith("~/") or path.startswith("/")):
         return f"{_WAITING_ASKS_WHERE}.path must start with ~/ or /"
-    if ".." in path.split("/") or any(char in path for char in _WAITING_ASKS_PATH_FORBIDDEN):
+    if ".." in PurePosixPath(path).parts or any(
+        char in path for char in _WAITING_ASKS_PATH_FORBIDDEN
+    ):
         return f"{_WAITING_ASKS_WHERE}.path must have no '..' part and none of ? # % or NUL"
     return ""
 
@@ -114,7 +117,7 @@ class WaitingAsksConfig:
             errors.append(
                 f"{_WAITING_ASKS_WHERE}.quietRoute must be a plain path below the app's API"
             )
-        elif route.lstrip("/").split("/")[0] == "api":
+        elif PurePosixPath(route.lstrip("/")).parts[0] == "api":
             # The route is the part AFTER ``/api/``: the proxy compares that part, so a
             # declared ``/api/quiet`` would leave the backend's ``/api/quiet`` unfenced.
             errors.append(
