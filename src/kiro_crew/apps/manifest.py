@@ -242,6 +242,18 @@ from kiro_crew.apps.manifest_status_items import (  # noqa: F401
     parse_status_items,
     status_item_errors,
 )
+from kiro_crew.apps.manifest_waiting_asks import (  # noqa: F401
+    _WAITING_ASKS_KEYS,
+    _WAITING_ASKS_PATH_FORBIDDEN,
+    _WAITING_ASKS_WHERE,
+    WAITING_ASKS_FORMATS,
+    WAITING_ASKS_PATH_MAX,
+    WAITING_ASKS_ROUTE_RE,
+    WAITING_ASKS_VIEW_RE,
+    WaitingAsksConfig,
+    WaitingAsksDecl,
+    _waiting_asks_path_error,
+)
 from kiro_crew.apps.store_links import sanitize_links
 from kiro_crew.atomic_write import read_bytes_with_retry
 from kiro_crew.constants import WINDOWS_DEVICE_STEMS  # noqa: F401

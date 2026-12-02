@@ -46,6 +46,7 @@ LAYERS: dict[str, frozenset[str]] = {
             "kiro_crew.apps.manifest_route_grammar",
             "kiro_crew.apps.manifest_session_controls",
             "kiro_crew.apps.manifest_status_items",
+            "kiro_crew.apps.manifest_waiting_asks",
         }
     ),
     "kiro_crew.apps.manifest_agent_tools": frozenset(),
@@ -57,6 +58,7 @@ LAYERS: dict[str, frozenset[str]] = {
         {"kiro_crew.apps.manifest_route_grammar"}
     ),
     "kiro_crew.apps.manifest_status_items": frozenset({"kiro_crew.apps.manifest_route_grammar"}),
+    "kiro_crew.apps.manifest_waiting_asks": frozenset(),
 }
 OWNERS = (
     "kiro_crew.apps.manifest_names",
@@ -70,6 +72,7 @@ OWNERS = (
     "kiro_crew.apps.manifest_route_grammar",
     "kiro_crew.apps.manifest_session_controls",
     "kiro_crew.apps.manifest_status_items",
+    "kiro_crew.apps.manifest_waiting_asks",
 )
 APPS_DIR = Path(manifest.__file__).resolve().parent
 _THIS_FILE = Path(__file__).resolve()

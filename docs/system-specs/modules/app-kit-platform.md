@@ -12891,8 +12891,10 @@ six keys. `path` is the store's file (1 to 512 characters, starting `~/` or `/`,
 store is read). `format` is `sqlite`. `schema` is a whole number from 1 up. `chats`
 and `waiting` are the two view names (`^[a-z][a-z0-9_]{0,63}$`, never equal). They
 are written into SQL, so the pattern is the injection guard. `quietRoute` is a plain
-path below the app's own API (the backend serves it as `/api/<quietRoute>`), never a
-URL, and needs a process backend. A malformed
+path below `/api/`, as a memory provider's `route` is: the gateway calls
+`/api/<quietRoute>` and the proxy refuses `/apps/<app>/api/<quietRoute>`. It is never
+a URL, it may not itself begin with `api` (a declared `/api/quiet` would leave the
+backend's `/api/quiet` unfenced), and it needs a process backend. A malformed
 block refuses the install, and nothing is read from a block that carries an error.
 
 Core names no app for it: any installed app may declare the field, and the decision
