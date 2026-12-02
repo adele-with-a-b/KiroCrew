@@ -251,6 +251,7 @@
     "host_offline_reconnects": "Avvialo da un terminale con {{command}}. Questa pagina si riconnette quando torna disponibile.",
     "host_offline_sessions_kept": "Le tue sessioni sono conservate.",
     "gateway_offline_session_expired_see_banner_above": "Gateway offline — sessione scaduta, vedi il banner qui sopra",
+    "signed_out_sign_in_again_to_send": "Disconnesso — sessione scaduta. Accedi di nuovo per inviare.",
     "gateway_restarting_reconnecting": "Il gateway si sta riavviando — riconnessione in corso…",
     "hide_full_changelog": "▾ Nascondi il changelog completo",
     "i_d_like_to_request_a_feature": "Vorrei richiedere una funzionalità!",

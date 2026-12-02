@@ -261,6 +261,7 @@
     "host_offline_reconnects": "Запусти его в терминале командой {{command}}. Страница переподключится, когда он снова заработает.",
     "host_offline_sessions_kept": "Твои сессии сохранены.",
     "gateway_offline_session_expired_see_banner_above": "Шлюз офлайн — срок сессии истёк, см. баннер выше",
+    "signed_out_sign_in_again_to_send": "Вы вышли — срок сессии истёк. Войдите снова, чтобы отправить.",
     "gateway_restarting_reconnecting": "Шлюз перезапускается — переподключение…",
     "hide_full_changelog": "▾ Скрыть полный журнал изменений",
     "i_d_like_to_request_a_feature": "Хочу предложить функцию!",

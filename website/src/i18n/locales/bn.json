@@ -241,6 +241,7 @@
     "host_offline_reconnects": "টার্মিনালে {{command}} দিয়ে এটি চালু করো। চালু হলে এই পেজ নিজে থেকেই আবার সংযুক্ত হবে।",
     "host_offline_sessions_kept": "তোমার সেশনগুলো রাখা আছে।",
     "gateway_offline_session_expired_see_banner_above": "গেটওয়ে অফলাইন — সেশনের মেয়াদ শেষ, উপরের ব্যানার দেখো",
+    "signed_out_sign_in_again_to_send": "সাইন আউট — সেশনের মেয়াদ শেষ হয়ে গেছে। পাঠাতে আবার সাইন ইন করুন।",
     "gateway_restarting_reconnecting": "গেটওয়ে রিস্টার্ট হচ্ছে — আবার কানেক্ট হচ্ছে…",
     "hide_full_changelog": "▾ পূর্ণ চেঞ্জলগ লুকাও",
     "i_d_like_to_request_a_feature": "আমি একটা ফিচার চাই!",

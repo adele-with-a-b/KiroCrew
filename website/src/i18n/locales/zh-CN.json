@@ -231,6 +231,7 @@
     "host_offline_reconnects": "在终端运行 {{command}} 启动它。恢复运行后，此页面会自动重新连接。",
     "host_offline_sessions_kept": "你的会话会被保留。",
     "gateway_offline_session_expired_see_banner_above": "网关离线 — 会话已过期，见上方横幅",
+    "signed_out_sign_in_again_to_send": "已退出登录 — 会话已过期。请重新登录后再发送。",
     "gateway_restarting_reconnecting": "网关正在重启 — 正在重连…",
     "hide_full_changelog": "▾ 隐藏完整更新日志",
     "i_d_like_to_request_a_feature": "我想提一个功能建议！",

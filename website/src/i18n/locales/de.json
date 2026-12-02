@@ -241,6 +241,7 @@
     "host_offline_reconnects": "Starte es in einem Terminal mit {{command}}. Diese Seite verbindet sich neu, sobald es wieder läuft.",
     "host_offline_sessions_kept": "Deine Sitzungen bleiben erhalten.",
     "gateway_offline_session_expired_see_banner_above": "Gateway offline — Sitzung abgelaufen, siehe Banner oben",
+    "signed_out_sign_in_again_to_send": "Abgemeldet — Sitzung abgelaufen. Melden Sie sich erneut an, um zu senden.",
     "gateway_restarting_reconnecting": "Gateway startet neu — wird neu verbunden…",
     "hide_full_changelog": "▾ Vollständiges Änderungsprotokoll ausblenden",
     "i_d_like_to_request_a_feature": "Ich möchte eine Funktion vorschlagen!",
