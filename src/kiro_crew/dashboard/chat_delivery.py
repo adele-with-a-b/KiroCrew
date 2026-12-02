@@ -742,7 +742,13 @@ async def steer_into_running_turn(
     # id and the first's row can persist twice. The dict is keyed by message
     # precisely because this guard promises one in-flight steer per text, so the
     # guard has to read it or the uniqueness it promises is not enforced.
-    if slot._pending_steers.count(message) or message in slot._steer_delivery_ids:
+    # The record of the owner's steers is keyed by text too: a copy of one the turn
+    # has read would write over it, and taking the copy back would forget both.
+    if (
+        slot._pending_steers.count(message)
+        or message in slot._steer_delivery_ids
+        or owner_steer.holds(slot, message)
+    ):
         logger.info("identical steer already pending for slot %s; queueing instead", slot.key)
         return SteerUnavailable(steer_refusal.SAME_PENDING)
 

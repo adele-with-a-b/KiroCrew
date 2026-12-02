@@ -415,6 +415,12 @@ def discard(slot: Any) -> None:
     slot._owner_steer_turn = OwnerSteers()
 
 
+def holds(slot: Any, message: str) -> bool:
+    """Whether *slot*'s running turn holds a record of the owner's steer *message*."""
+    held = getattr(slot, "_owner_steer_turn", None)
+    return isinstance(held, OwnerSteers) and message in held.taken
+
+
 def holds_unrighted_steer(slot: Any) -> bool:
     """Whether *slot*'s running turn holds an owner's steer taken without their rights."""
     held = getattr(slot, "_owner_steer_turn", None)

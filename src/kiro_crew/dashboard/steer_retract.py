@@ -45,6 +45,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import responsive_chat
 from kiro_crew.dashboard.chat_delivery import (
     CHAT_BANNER_META_KEY,
@@ -427,6 +428,8 @@ def _forget(slot: "_ChatSlot", message: str) -> None:
     if message in slot._pending_steers:
         slot._pending_steers.remove(message)
     responsive_chat.forget_steer(slot, message)
+    # Taken back, so never the owner's steer a cut or a refusal owes a second run.
+    owner_steer.forget(slot, message)
     for held in (
         slot._steer_delivery_ids,
         slot._steer_send_ids,
