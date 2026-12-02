@@ -197,6 +197,18 @@ describe('a read a person is waiting on', () => {
     expect(calls.at(-1)?.url).toContain('/api/chat/slots/chat-1-100?')
   })
 
+  it('the app list reads at the next free place, ahead of the reads queued before it', async () => {
+    // An app tab restored with the page mounts only once this list answers.
+    fillAndQueue()
+    void api.listApps().catch(() => undefined)
+    // A front read still waits for a place: nothing goes out past the width.
+    expect(reads()).toBe(READ_GATE_WIDTH)
+
+    calls[0].answer(json({ workers: [] }))
+    await vi.waitFor(() => expect(reads()).toBe(READ_GATE_WIDTH + 1))
+    expect(calls.at(-1)?.url).toBe('/api/apps')
+  })
+
   it('the session list keeps its place in the ordinary line, so the folders asked for before it still answer first', async () => {
     fillAndQueue()
     void createTestStore().dispatch(fetchSlots())

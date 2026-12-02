@@ -12,13 +12,15 @@
  * out. Writes never wait here. A read holds its place until its answer's body has
  * arrived, because the connection is busy until then.
  *
- * A read a person is waiting on goes to the front of the line. One caller uses
- * it: opening a chat reads that chat's page inside `asFrontRead`. Opening the
- * dashboard queues about thirty reads at once, and the chat named in the URL is
- * read only once the session list has answered, so in line order its page would
- * go out behind the fifteen or so reads still waiting by then. A front read
- * still waits for a place, so the reads that are out never exceed
- * `READ_GATE_WIDTH` and a send keeps its free connection.
+ * A read a person is waiting on goes to the front of the line. Two callers use
+ * it: opening a chat reads that chat's page inside `asFrontRead`, and the app
+ * list (`api.listApps`) is always read inside it, because an app tab, page or
+ * rail row cannot mount before that list answers. Opening the dashboard queues
+ * about thirty reads at once, and the chat named in the URL is read only once the
+ * session list has answered, so in line order its page would go out behind the
+ * fifteen or so reads still waiting by then. A front read still waits for a
+ * place, so the reads that are out never exceed `READ_GATE_WIDTH` and a send
+ * keeps its free connection.
  *
  * The session list itself stays in the ordinary line on purpose. The sidebar
  * asks for its folders a moment before the list; sent first, the list answers
