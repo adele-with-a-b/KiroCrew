@@ -5415,10 +5415,15 @@ ahead of the owner's waiting message), and the opener then lands right behind th
 entries, ahead of the steer. That hand-off awaits, so the Stop test is
 read once more before the opener is queued (`_stopped_since_entry`): a Stop a
 person pressed in that wait keeps the opener stopped, and the reference is dropped. A
-message the owner sends in that wait is queued at once, but the owner's steers the
-turn never read were sent before it: after they go back, the hand-off moves what the
-owner sent in the wait behind them (`owner_entries_last`), so the owner's message
-that cut runs first, as typed, in every turn, cut or not. An owner's cut is
+message the owner sends once the turn's prompt is over (its end, that wait) is queued
+at once (`BETWEEN_STEPS` or `TURN_ENDED`), but the owner's steers the turn still holds,
+read and owed again or never read, were sent before it: that entry is marked
+(`SENT_AFTER_TURN_STEERS_KEY`, process-local), and those steers go back ahead of it
+(`owner_steers_at`: the unread requeue, `deliver_again`, and the disk copy a restart
+reads, `durable_queue`). Nothing already queued moves, so a sub-agent result or a
+kept card behind it stays behind it; the hand-off drops the marks once the steers
+are back. So the owner's message that cut runs first, as typed, in every turn, cut
+or not, and a restart in that time hands them back in the same order. An owner's cut is
 not a run's one counted put-back, so a run of notes cut a second time goes back
 again and is answered; each such cut takes a message the owner typed.
 

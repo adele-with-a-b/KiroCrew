@@ -33,7 +33,13 @@ import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.dashboard.slot_queue_repository import after_owner_front
+from kiro_crew import steer_refusal
+from kiro_crew.dashboard.slot_queue_repository import (
+    SENT_AFTER_TURN_STEERS_KEY,
+    broadcast_queue_order,
+    is_owner_queue_entry,
+    owner_steers_at,
+)
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.state import DashboardState, _ChatSlot
@@ -415,6 +421,20 @@ def holds_unrighted_steer(slot: Any) -> bool:
     return isinstance(held, OwnerSteers) and bool(held.taken)
 
 
+def mark_sent_after_turn_steers(slot: Any, queue_id: str, steer_refused: str) -> None:
+    """Mark the owner's message *queue_id*, queued because the running turn's prompt
+    was over (*steer_refused*), while that turn still holds steers of the owner's it
+    has not put back, read or unread: those were sent first, and go back ahead of it
+    (:data:`SENT_AFTER_TURN_STEERS_KEY`, :func:`owner_steers_at`)."""
+    if steer_refused not in (steer_refusal.TURN_ENDED, steer_refusal.BETWEEN_STEPS):
+        return
+    pending = getattr(slot, "_pending_steers", None) or ()
+    if holds_unrighted_steer(slot) or any(_owners(slot, m) for m in pending):
+        for item in slot._queue:
+            if item.get("id") == queue_id and is_owner_queue_entry(item):
+                item[SENT_AFTER_TURN_STEERS_KEY] = True
+
+
 def refused_for_owner_rights(state: Any, slot: Any, refusal: str) -> str:
     """*refusal*, as a gate arm that refused for want of the owner's rights returns it.
 
@@ -516,10 +536,15 @@ def deliver_again(state: "DashboardState", slot: "_ChatSlot") -> int:
             knowledge=knowledge_meta(meta) or None,
         )
         first = _first_row_mid(slot.messages, record["delivery_id"]) or True
-        for item in slot._queue:
-            if item.get("id") == qid:
-                item[DELIVERED_AGAIN_KEY] = True
-                item.setdefault("meta", {})[OWNER_STEER_AGAIN_META] = first
+        item = next(item for item in slot._queue if item.get("id") == qid)
+        item[DELIVERED_AGAIN_KEY] = True
+        item.setdefault("meta", {})[OWNER_STEER_AGAIN_META] = first
+        # Ahead of what the owner sent after the turn's prompt was over.
+        was = slot._queue.index(item)
+        slot._queue.remove(item)
+        slot._queue.insert(owner_steers_at(slot._queue), item)
+        if slot._queue.index(item) != was:
+            broadcast_queue_order(state, slot, [entry["id"] for entry in slot._queue])
     return len(owed)
 
 
@@ -534,7 +559,8 @@ def durable_queue(slot: Any) -> list[dict[str, Any]]:
 
     Two kinds of the owner's steer live only in the turn's own records, so the
     durable copy carries each as a queued prompt where the turn's end would put it
-    (behind the owner's waiting entries, in send order): one the turn has read that a
+    (behind the owner's waiting entries and ahead of those sent after them, in send
+    order, :func:`owner_steers_at`): one the turn has read that a
     refusal owes a second run (:func:`refused_for_owner_rights`), labelled as that
     message again, then one the turn has not read yet. Read with nothing owed, it
     leaves this view; once the turn's end queues it, the queue itself carries it.
@@ -567,5 +593,5 @@ def durable_queue(slot: Any) -> list[dict[str, Any]]:
     ]
     if not owed and not unread:
         return queue
-    at = after_owner_front(queue)
+    at = owner_steers_at(queue)
     return queue[:at] + owed + unread + queue[at:]

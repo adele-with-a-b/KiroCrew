@@ -51,6 +51,7 @@ from kiro_crew.dashboard.slot_queue_repository import (
     after_owner_front,
     broadcast_queue_order,
     is_owner_queue_entry,
+    owner_steers_at,
     restored_card_waits,
     source_channels_of,
 )
@@ -485,9 +486,10 @@ def _requeue_unconsumed_steers(state: "DashboardState", slot: "_ChatSlot") -> No
 
     requeued = slot._pending_steers[:]
     slot._pending_steers.clear()
-    # Past the owner's entries already waiting at the front: his requeued
-    # steers go here, after the messages he sent before them.
-    owner_at = after_owner_front(slot._queue)
+    # Past the owner's entries already waiting at the front: the owner's requeued
+    # steers go here, after the messages the owner sent before them and ahead of
+    # those the owner sent after them, once this turn's prompt was over.
+    owner_at = owner_steers_at(slot._queue)
     # A held peer steer marked delivered before its injection
     # (``dashboard.deferred_steer``): the harness may have acted on it, so it
     # is not queued back -- it never runs a second time. Its sender is told

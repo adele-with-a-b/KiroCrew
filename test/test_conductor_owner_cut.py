@@ -1004,8 +1004,210 @@ async def test_a_message_sent_while_held_steers_join_runs_after_the_one_that_cut
     await live.finish()
 
     assert len(sent) == 1, "the second message came in the hand-off's wait"
+    assert sent[0].get("queued") is True, "queued, not steered: the turn's prompt was over"
     assert _order(live) == ["U", "U", "O", "H"], live.texts()
     assert _runs_of(live, GO) == [1] and _runs_of(live, THEN) == [2], live.texts()
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_as_the_cut_turn_ends_runs_after_the_one_that_cut(
+    tmp_path, monkeypatch
+) -> None:
+    """The owner's first message cuts the turn. Its prompt is over and its end has
+    begun, before any wait, when the owner sends a second message: it is queued at
+    once. The first runs before the second, as typed, then the opener."""
+    from kiro_crew.dashboard import chat_runner as cr
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    settle = cr.settle_regenerate
+    sent: list[dict] = []
+
+    async def the_owner_sends_as_it_ends(state, slot):
+        if not sent:
+            sent.append(await live.type(THEN))
+        await settle(state, slot)
+
+    monkeypatch.setattr(cr, "settle_regenerate", the_owner_sends_as_it_ends)
+    await live.type(GO)
+    await live.grace_ends()
+    live.state.sessions.cancel_owned_turn.assert_awaited_once()
+
+    await live.finish()
+
+    assert [receipt.get("queued") for receipt in sent] == [True], sent
+    assert _runs_of(live, GO) == [1] and _runs_of(live, THEN) == [2], live.texts()
+    assert _runs_of(live, OPENER_TEXT["wake"]) == [0, 3], live.texts()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("window", ["as the cut turn ends", "while held steers join"])
+async def test_a_restart_in_the_cut_turns_end_hands_back_the_owners_messages_in_order(
+    tmp_path, monkeypatch, window: str
+) -> None:
+    """The owner's second message is queued in the cut turn's end, and the gateway
+    stops right then: what it hands back has the message that cut first."""
+    from kiro_crew.dashboard import chat_runner as cr
+    from kiro_crew.dashboard import deferred_steer
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    on_disk: list[list[str]] = []
+
+    async def send_then_stop_here() -> None:
+        assert (await live.type(THEN)).get("queued") is True
+        on_disk.append([item["content"] for item in _a_restart_hands_back(live.slot)])
+
+    if window == "as the cut turn ends":
+        settle = cr.settle_regenerate
+
+        async def at_the_end(state, slot):
+            if not on_disk:
+                await send_then_stop_here()
+            await settle(state, slot)
+
+        monkeypatch.setattr(cr, "settle_regenerate", at_the_end)
+    else:
+        await _hold_a_peer_steer(live)
+        joined = deferred_steer.requeue_all
+
+        async def in_the_wait(state, slot):
+            await joined(state, slot)
+            await send_then_stop_here()
+
+        monkeypatch.setattr(deferred_steer, "requeue_all", in_the_wait)
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    (restored,) = on_disk
+    assert [text for text in restored if text in (GO, THEN)] == [GO, THEN], restored
+
+
+@pytest.mark.asyncio
+async def test_a_result_queued_right_behind_a_message_sent_in_the_wait_runs_after_it(
+    tmp_path, monkeypatch
+) -> None:
+    """In the cut turn's wait for a held steer, before it joins, the owner sends a
+    second message and a sub-agent's result joins the queue right behind it. The
+    result does not run ahead of the owner's messages: the one that cut, the second,
+    then the result."""
+    from kiro_crew.dashboard import deferred_steer
+    from kiro_crew.dashboard.chat_utils_injected_rows import SUBAGENT_COMPLETION_KIND
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    await _hold_a_peer_steer(live)
+    joined = deferred_steer.requeue_all
+    result = "a sub-agent's result"
+
+    async def in_the_wait(state, slot):
+        assert (await live.type(THEN)).get("queued") is True
+        slot.queue_append(result, kind=SUBAGENT_COMPLETION_KIND)
+        await joined(state, slot)
+
+    monkeypatch.setattr(deferred_steer, "requeue_all", in_the_wait)
+    provider = live.state.sessions.get_or_create.return_value[0]
+    stream, waiting = provider.stream, []
+
+    async def watching(message):
+        waiting.append([item["content"] for item in live.slot._queue])
+        async for event in stream(message):
+            yield event
+
+    provider.stream = provider.stream_command = watching
+    await live.type(GO)
+    await live.grace_ends()
+    await live.finish()
+
+    assert live.texts()[1].endswith(GO), live.texts()
+    # The queue as the owner's first message starts its turn: the second, then the result.
+    assert [text for text in waiting[0] if text in (THEN, result)] == [THEN, result], waiting
+
+
+#: A steer the owner sends and then takes back.
+TAKEN_BACK = "this, which the owner takes back"
+
+
+async def _take_back(live: _Cut, action: str) -> None:
+    """The owner steers *TAKEN_BACK* into the running turn, which does not read it,
+    then presses Unsend or Edit on it. The harness takes the clear and never reports
+    the drop, so the turn's end settles the take-back."""
+    from kiro_crew.dashboard import steer_retract
+    from kiro_crew.dashboard.chat_delivery import find_written_steer_row
+
+    live.agent.supports_steer_retract = True
+    live.agent.clear_pending_steers = AsyncMock(return_value=True)
+    assert (await live.type(TAKEN_BACK)).get("steered") is True
+    mid = find_written_steer_row(live.slot, TAKEN_BACK)["meta"]["mid"]
+    answer = await steer_retract.begin(live.state, live.slot, mid, action)
+    assert answer == steer_retract.RETRACT_ACCEPTED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["unsend", "edit"])
+@pytest.mark.parametrize("then", ["a cut", "a refused call"])
+async def test_a_steer_the_owner_took_back_never_runs_again(
+    tmp_path, monkeypatch, then: str, action: str
+) -> None:
+    """The owner steers a message into a turn Crew started and takes it back; the
+    harness reports it dropped. Then the owner's next message cuts the turn, or a call
+    in it is refused for want of the owner's rights: either owes the owner's read
+    steers a second run, and the one taken back is none of them."""
+    from kiro_crew.dashboard import steer_retract
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    await _take_back(live, action)
+    await steer_retract.on_dropped(live.state, live.slot)
+    assert TAKEN_BACK not in live.slot._pending_steers
+    if then == "a cut":
+        assert (await live.type(GO)).get("steered") is True
+        await live.grace_ends()
+        live.state.sessions.cancel_owned_turn.assert_awaited_once()
+    else:
+        status, _ = await live.crew_create()
+        assert status == 403
+    await live.finish()
+
+    assert not any(TAKEN_BACK in text for text in live.texts()[1:]), live.texts()
+    assert live.slot.queue_depth == 0
+
+
+@pytest.mark.asyncio
+async def test_after_a_take_back_the_owners_next_messages_run_in_the_order_sent(
+    tmp_path, monkeypatch
+) -> None:
+    """A take-back settles at a turn's end. As the next turn, a note, starts, the owner
+    sends a message (queued: that turn has no prompt yet), then a later one into
+    that turn, which it does not read. The first runs before the later one."""
+    from test_typed_message_runs_alone import _note
+
+    live = _Cut(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    await _take_back(live, "unsend")
+    await _note(live.state, live.slot, "a worker's note")
+    first, later = "the owner's message as the note starts", "and a later one"
+    provider = live.state.sessions.get_or_create.return_value[0]
+    stream, sent = provider.stream, []
+
+    async def the_note_starts(message):
+        if not sent:
+            live.agent.has_active_turn = lambda: False
+            sent.append(await live.type(first))
+            live.agent.has_active_turn = lambda: True
+            sent.append(await live.type(later))
+        async for event in stream(message):
+            yield event
+
+    provider.stream = provider.stream_command = the_note_starts
+    await live.finish()
+
+    assert [receipt.get("queued") for receipt in sent] == [True, None], sent
+    assert sent[1].get("steered") is True, sent
+    ran = [next(n for n, t in enumerate(live.texts()) if t.endswith(x)) for x in (first, later)]
+    assert ran[0] < ran[1], live.texts()
+    assert not any(TAKEN_BACK in text for text in live.texts()[1:]), live.texts()
 
 
 @pytest.mark.asyncio
