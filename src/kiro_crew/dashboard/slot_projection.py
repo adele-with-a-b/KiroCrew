@@ -537,7 +537,13 @@ class SlotProjection:
         fallback_ts = ask_epoch(last_activity_ts) or 0.0
         # A reply ask the owner pressed "Not now" on stays out (``needs_you_aside``).
         open_reply_asks, reply_ask = split_set_aside(
-            slot, reply_asks(rows, reply, open_now=reply_open, is_system_notice=is_system_notice)
+            slot,
+            reply_asks(rows, reply, open_now=reply_open, is_system_notice=is_system_notice),
+            store,
+            rows=rows,
+            newest_reply_ts=summary.last_reply_ts,
+            turn_running=turn_in_flight,
+            redact=redact,
         )
         needs_you = needs_you_of(
             [

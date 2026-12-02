@@ -15149,6 +15149,7 @@
       "not_now_bring_back": "Rétablir",
       "not_now_refused": "Rien n'a été mis de côté : cette question a changé ou a reçu une réponse depuis son affichage.",
       "not_now_failed": "Impossible de mettre cette question de côté. Réessaie.",
+      "not_now_store_down": "Rien n'a changé : l'application qui conserve ces questions ne fonctionne pas.",
       "could_not_set_the_agent_default_model": "Impossible de définir le modèle par défaut de l’agent",
       "could_not_switch_variant": "Impossible de changer de version",
       "side_chat_pane_gone": "Impossible d’ouvrir un Chat annexe pour ce volet — sa session n’est plus disponible : {{error}}",

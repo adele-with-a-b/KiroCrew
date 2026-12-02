@@ -3576,6 +3576,41 @@ items and 512 KB; text over 8,000 characters (64,000 for a `document`) is cut. A
 `python -m kiro_crew.memory_provider.conformance --app <app id>`; a complete stdlib
 example is `test/fixtures/memory_provider_app/backend/server.py`.
 
+### Waiting asks contract
+
+This fork only. An app that declares `contributes.waitingAsks`
+([manifest-reference](manifest-reference.md)) offers the gateway a SQLite file with two
+views, and one route. The gateway opens the file read-only, reads only the two views,
+and writes nothing.
+
+**The chats view** has one row per chat the store has read: `key` (the chat's session
+key, the exact string your processes get as `KIROCREW_SESSION_KEY`), `through_at` (epoch
+seconds of the newest reply read for the chat) and `quiet_at` (epoch seconds of the
+person's last "Not now" for the chat, or null). A chat with no row is counted by the
+newest-reply rule.
+
+**The waiting view** has one row per question: `key`, `label` (`Q`, digits, one
+lower-case letter), `epoch` (the numbering stretch), `status` (`waiting` counts; any
+other value does not), `asked_at` and `expires_at` (epoch seconds; `expires_at` null for
+no end), `line` (the asking line from the label on), `crew_mid` (the `meta.mid` of the
+asking reply's row, or null) and `asks_owner` (1 when the question is addressed to the
+chat's dispatching session, else 0 or null).
+
+**The quiet route** is served at `/api/<quietRoute>` and called by the gateway alone,
+signed as every proxied request is, when the person presses "Not now" or "Bring back":
+
+```json
+{"v": 1, "key": "dashboard:chat-1", "quiet": true, "shown_through": 1800000000.0}
+```
+
+Keep one mark per chat: the time of the press for `quiet: true`, none for
+`quiet: false`, and show it as `quiet_at`. The questions stay `waiting`.
+`shown_through` is the newest `asked_at` the page drew. Answer
+`{"ok": true, "shown_through": <the same number>}`; an answer that does not echo it is
+treated as no answer. When you hold a waiting question for the chat asked after
+`shown_through`, change nothing and answer
+`{"ok": false, "error": {"code": "not_waiting"}}`. The whole call has 2 seconds.
+
 ### Context Injection
 
 Silent background context for LLM — content appears in the next user-initiated turn without triggering a response or showing a visible message.

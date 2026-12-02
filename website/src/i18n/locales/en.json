@@ -7813,6 +7813,7 @@
       "not_now_bring_back": "Bring back",
       "not_now_refused": "Nothing was set aside: this ask changed or was answered since it was shown.",
       "not_now_failed": "Couldn't set this ask aside. Try again.",
+      "not_now_store_down": "Nothing changed: the app that keeps these questions is not running.",
       "could_not_set_the_agent_default_model": "Could not set the agent's default model",
       "could_not_switch_variant": "Couldn't switch version",
       "side_chat_pane_gone": "Couldn't open a Side Chat for that pane — its session is no longer available: {{error}}",

@@ -369,6 +369,36 @@ window. A newer reply has a new `row_id`, so a new ask lights again even with
 the same label; the old mark then matches nothing. The press sends the agent
 nothing, writes no transcript row and changes nothing the agent reads.
 
+**Store questions.** Where an installed app's store knows the chat and holds a
+question that lights it or one a "Not now" hides, `reply_ask` covers those too
+and carries a fourth field, `shown_through`: the newest asking time among them.
+Its `row_id` is the reply ask's row when there is one, else the newest finished
+reply, so the control sits where the person looks even when the question was
+asked replies ago; `first_words` names the question, and the chat's line shows
+it. `set_aside` is true when no reply-kind ask lights the chat. No such value is
+offered while a turn runs, since the turn's own question may not be in the store
+yet, so a press then is `409 not_waiting` as before.
+
+The same route takes the press. The body then also carries the `shown_through`
+the page drew. After the user-only fences, and before anything is marked, the
+gateway calls the app's quiet route off the slot-metadata lock
+(`dashboard/waiting_asks_quiet.py`; the contract is in
+[api-reference](../../app-kit/api-reference.md#waiting-asks-contract)). The app
+keeps the one mark for the chat and the questions stay waiting in its store;
+Crew keeps no copy of a question. A press that names no `shown_through`, or an
+older one than the row now shows, is `409 not_waiting` without a call; the app
+answers the same for a question it holds that the gateway has not read yet.
+When the app's backend is not healthy, does not answer in 2 seconds or answers
+anything else, the press is `503 ask_store_unavailable`, the chat says the app
+that keeps the questions is not running, and nothing has changed on either
+side. Once the app took it, the reader is asked to look at once and the chat's
+own mark is set on that reply, which hides the store's questions asked at or
+before it straight away (the rule above). "Bring back" sends `quiet: false` and
+clears the chat's own mark whichever reply it named.
+
+Tests: `test/test_needs_you_aside.py`, `test/test_needs_you_store_aside.py`,
+`website/src/test/NotNowLine.test.tsx`.
+
 ## Return-triggered warm task brief
 
 The owner-only `slot_focused` WebSocket frame also drives the warm task brief.

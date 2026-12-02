@@ -87,6 +87,24 @@ describe('NotNowLine', () => {
     fireEvent.click(screen.getByTestId('not-now'))
     expect(await screen.findByText("Couldn't set this ask aside. Try again.")).toBeTruthy()
   })
+
+  it('an ask over stored questions names the question and sends back what it drew', async () => {
+    const stored: ReplyAsk = { row_id: 'm-9', first_words: 'Q7a Ship tonight?', set_aside: false, shown_through: 1800000000 }
+    slotWith(stored)
+    setReplyAskAside.mockResolvedValue({ ok: true, set_aside: true, changed: true })
+    renderLine('m-9')
+    expect(screen.getByTestId('not-now-question').textContent).toBe('· Q7a Ship tonight?')
+    fireEvent.click(screen.getByTestId('not-now'))
+    await waitFor(() => expect(setReplyAskAside).toHaveBeenCalledWith('chat-a', 'm-9', true, 1800000000))
+  })
+
+  it('says so when the app that keeps the questions is down', async () => {
+    slotWith({ row_id: 'm-9', first_words: 'Q7a Ship tonight?', set_aside: false, shown_through: 1800000000 })
+    setReplyAskAside.mockRejectedValue(new ApiError(503, 'down', JSON.stringify({ code: 'ask_store_unavailable' })))
+    renderLine('m-9')
+    fireEvent.click(screen.getByTestId('not-now'))
+    expect(await screen.findByText('Nothing changed: the app that keeps these questions is not running.')).toBeTruthy()
+  })
 })
 
 describe('SetAsideLine', () => {

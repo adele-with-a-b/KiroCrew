@@ -14407,6 +14407,7 @@
       "not_now_bring_back": "元に戻す",
       "not_now_refused": "何も保留にしていません: 表示後にこの質問が変わったか、回答されました。",
       "not_now_failed": "この質問を保留にできませんでした。もう一度お試しください。",
+      "not_now_store_down": "何も変更されていません: これらの質問を管理するアプリが実行されていません。",
       "could_not_set_the_agent_default_model": "エージェントのデフォルトモデルを設定できませんでした",
       "could_not_switch_variant": "バージョンを切り替えられませんでした",
       "side_chat_pane_gone": "そのペインのサイドチャットを開けませんでした — セッションが利用できなくなっています: {{error}}",
