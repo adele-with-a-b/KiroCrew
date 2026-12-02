@@ -25,6 +25,12 @@ installFrameWindows()
 
 const listApps = vi.fn()
 vi.mock('../api/client', () => ({ api: { listApps: () => listApps() } }))
+// jsdom marks every event it is handed as untrusted, and a label's click and tap
+// take the person's own only: a test's tap stands in a real one.
+vi.mock('../components/trustedClick', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../components/trustedClick')>()),
+  isTrustedEvent: () => true,
+}))
 
 const TICKET = { id: 'ticket', pattern: '(?<![\\w-])(TK-\\d{4,})(?![\\w-])' }
 const PERSON = { id: 'person', pattern: '(?<![\\w.@])([a-z][a-z0-9]{1,11})@(?![\\w-])' }

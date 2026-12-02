@@ -99,6 +99,9 @@ Level 34 adds the answering setup's ``question``, the card's own key for the
 question it is at: Crew keeps the words the person kept in its line under that
 key, and the words they typed there and had not kept, and shows them in the
 line again when the card comes back to it.
+Level 35 adds ``useSessionControlShowCard``: on the person's act on it, a session
+control shows its own app's link-preview card at one of its labels in its chat, as
+a click on that label shows it, and that card may ask for the answering mode once.
 """
 
-APP_SDK_LEVEL = 34
+APP_SDK_LEVEL = 35
