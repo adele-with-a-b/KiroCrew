@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from kiro_crew.apps.app_hosts import HOST_RE as _HOST_RE
 from kiro_crew.apps.app_hosts import host_list_errors, normalize_host
@@ -55,7 +55,9 @@ from kiro_crew.apps.manifest_status_items import (
     parse_status_items,
     status_item_errors,
 )
-from kiro_crew.apps.manifest_waiting_asks import WaitingAsksConfig
+
+if TYPE_CHECKING:
+    from kiro_crew.apps.manifest_waiting_asks import WaitingAsksConfig
 
 # A contributed command's id keys the Command Bar row and its usage record, so the
 # grammar is the same narrow kebab slug the overlay registry uses -- no dots, no
@@ -1482,6 +1484,14 @@ class FileMenuItemConfig:
         return errors
 
 
+def _waiting_asks_block(value: object = None) -> WaitingAsksConfig:
+    """The ``waitingAsks`` block, read by its owner. The owner is imported here on
+    first use, not with this module, which every MCP server loads before its list."""
+    from kiro_crew.apps import manifest_waiting_asks  # noqa: PLC0415
+
+    return manifest_waiting_asks.WaitingAsksConfig.from_value(value)
+
+
 @dataclass
 class Contributes:
     """What an app adds to host surfaces it does not own.
@@ -1568,7 +1578,7 @@ class Contributes:
         default_factory=MemoryProvidersConfig
     )
     #: The one store of waiting asks the app names (``manifest_waiting_asks``).
-    waitingAsks: WaitingAsksConfig = field(default_factory=WaitingAsksConfig)  # noqa: N815
+    waitingAsks: WaitingAsksConfig = field(default_factory=_waiting_asks_block)  # noqa: N815
     #: Rows in the Sessions New menu (``manifest_session_create``); the endpoint's
     #: namespace is checked in ``AppManifest.validate``, which knows the app's name.
     sessionCreateItems: SessionCreateItemsConfig = field(  # noqa: N815
@@ -1725,7 +1735,7 @@ class Contributes:
             bad_file_menu_items="fileMenuItems" in data and not isinstance(items_raw, list),
             dropped_file_menu_items=sum(1 for i in item_entries if not isinstance(i, dict)),
             memoryProviders=MemoryProvidersConfig.from_value(data.get("memoryProviders")),
-            waitingAsks=WaitingAsksConfig.from_value(data.get("waitingAsks")),
+            waitingAsks=_waiting_asks_block(data.get("waitingAsks")),
             sessionCreateItems=SessionCreateItemsConfig.from_value(data.get("sessionCreateItems")),
         )
 

@@ -159,12 +159,8 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: rest of its owners. Each is one file whose own imports were already loaded: these
 #: seven are the whole difference from upstream v0.14.0's listings, measured server by
 #: server (the same seven names on each).
-#: Raised by 1 for ``mcp-core`` (515 to 516): the app manifest parser loads
-#: ``kiro_crew.apps.manifest_waiting_asks``, the ``waitingAsks`` section's own small
-#: module, which the manifest dataclass needs at import. Measured with it on macOS:
-#: core 515, cron 377, guide 371, mate 374; the other three had room.
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 516,
+    "mcp-core": 515,
     "mcp-cron": 380,
     "mcp-guide": 374,
     "mcp-mate": 377,

@@ -145,6 +145,7 @@ from kiro_crew.apps.manifest_contributes import (  # noqa: F401
     _normalize_status_path,
     _session_control_width,
     _strict_int,
+    _waiting_asks_block,
     session_control_dock_errors,
     session_control_key_default_error,
 )
@@ -241,18 +242,6 @@ from kiro_crew.apps.manifest_status_items import (  # noqa: F401
     _str_field,
     parse_status_items,
     status_item_errors,
-)
-from kiro_crew.apps.manifest_waiting_asks import (  # noqa: F401
-    _WAITING_ASKS_KEYS,
-    _WAITING_ASKS_PATH_FORBIDDEN,
-    _WAITING_ASKS_WHERE,
-    WAITING_ASKS_FORMATS,
-    WAITING_ASKS_PATH_MAX,
-    WAITING_ASKS_ROUTE_RE,
-    WAITING_ASKS_VIEW_RE,
-    WaitingAsksConfig,
-    WaitingAsksDecl,
-    _waiting_asks_path_error,
 )
 from kiro_crew.apps.store_links import sanitize_links
 from kiro_crew.atomic_write import read_bytes_with_retry
@@ -1722,13 +1711,24 @@ def requirements_verdict(app_root: Path, req_file: Path) -> tuple[tuple[Path, Pa
 #: Helpers served as attributes of this module on first access, so
 #: ``kiro_crew.apps.manifest.<name>`` is the object its home module holds. The
 #: cron service is heavy and the stdio MCP servers read manifests at start-up; the
-#: lifecycle-timeout bound runs only when a script is about to run.
+#: lifecycle-timeout bound runs only when a script is about to run; the
+#: ``waitingAsks`` owner loads when a manifest is read (``_waiting_asks_block``).
 _LAZY_CRON_NAMES: dict[str, str] = {
     "is_valid_skip_date": "kiro_crew.cron",
     "is_valid_timezone": "kiro_crew.cron",
     "validate_create_timeouts": "kiro_crew.cron_service.fields",
     "clamp_lifecycle_timeout": "kiro_crew.apps.manifest_lifecycle_timeouts",
     "lifecycle_timeout_seconds": "kiro_crew.apps.manifest_lifecycle_timeouts",
+    "WAITING_ASKS_FORMATS": "kiro_crew.apps.manifest_waiting_asks",
+    "WAITING_ASKS_PATH_MAX": "kiro_crew.apps.manifest_waiting_asks",
+    "WAITING_ASKS_ROUTE_RE": "kiro_crew.apps.manifest_waiting_asks",
+    "WAITING_ASKS_VIEW_RE": "kiro_crew.apps.manifest_waiting_asks",
+    "WaitingAsksConfig": "kiro_crew.apps.manifest_waiting_asks",
+    "WaitingAsksDecl": "kiro_crew.apps.manifest_waiting_asks",
+    "_WAITING_ASKS_KEYS": "kiro_crew.apps.manifest_waiting_asks",
+    "_WAITING_ASKS_PATH_FORBIDDEN": "kiro_crew.apps.manifest_waiting_asks",
+    "_WAITING_ASKS_WHERE": "kiro_crew.apps.manifest_waiting_asks",
+    "_waiting_asks_path_error": "kiro_crew.apps.manifest_waiting_asks",
 }
 
 
