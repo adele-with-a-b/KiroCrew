@@ -40,8 +40,7 @@ from kiro_crew.dashboard.handlers_instances_gate import (
     _registry,
 )
 from kiro_crew.dashboard.peer_redaction import redact_peer_text
-from kiro_crew.dashboard.state import MAX_LIVE_SLOTS
-from kiro_crew.dashboard.state_parts.slot_transcript import _LAST_MESSAGE_PREVIEW_CHARS
+from kiro_crew.dashboard.state import _LAST_MESSAGE_PREVIEW_CHARS, MAX_LIVE_SLOTS
 from kiro_crew.instances.constants import (
     PEER_SLOTS_REPLY_MAX_BYTES,
     PROXY_PATH_MAX_DECODE_PASSES,
