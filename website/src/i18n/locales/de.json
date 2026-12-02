@@ -7865,6 +7865,9 @@
         "say_ended": "Antwortmodus beendet.",
         "answers_sent_one": "{{count}} Antwort gesendet",
         "answers_sent_other": "{{count}} Antworten gesendet",
+        "send_answers_one": "{{count}} Antwort senden",
+        "send_answers_other": "{{count}} Antworten senden",
+        "kept_not_sent": "Behalten, nicht gesendet. Mit ⇧↵ senden.",
         "grant_staged": "Seine angehefteten Karten dürfen einen Antwortmodus starten: Deine Antworten gehen als deine Nachricht hinaus, wenn du Umschalt+Enter drückst."
       },
       "copied": "Kopiert",

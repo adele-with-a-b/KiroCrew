@@ -8070,6 +8070,10 @@
         "answers_sent_one": "{{count}} risposta inviata",
         "answers_sent_many": "{{count}} risposte inviate",
         "answers_sent_other": "{{count}} risposte inviate",
+        "send_answers_one": "invia {{count}} risposta",
+        "send_answers_many": "invia {{count}} risposte",
+        "send_answers_other": "invia {{count}} risposte",
+        "kept_not_sent": "Tenuto, non inviato. Premi ⇧↵ per inviare.",
         "grant_staged": "Le sue schede fissate possono avviare una modalità risposta: le tue risposte partono come tuo messaggio quando premi Maiusc+Invio."
       },
       "copied": "Copiato",

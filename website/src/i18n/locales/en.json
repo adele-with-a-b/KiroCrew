@@ -6249,6 +6249,9 @@
         "say_ended": "Answering mode ended.",
         "answers_sent_one": "{{count}} answer sent",
         "answers_sent_other": "{{count}} answers sent",
+        "send_answers_one": "send {{count}} answer",
+        "send_answers_other": "send {{count}} answers",
+        "kept_not_sent": "Kept, not sent. Press ⇧↵ to send.",
         "grant_staged": "Its pinned cards may start an answering mode: your answers go out as your message when you press Shift+Enter."
       },
       "load_failed": "Couldn't load this preview.",

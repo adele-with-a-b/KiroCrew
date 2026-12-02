@@ -7660,6 +7660,8 @@
         "say_entered": "回答モードです。Enter で回答を保持、Shift+Enter で送信、Escape で終了します。",
         "say_ended": "回答モードを終了しました。",
         "answers_sent_other": "回答 {{count}} 件を送信しました",
+        "send_answers_other": "回答 {{count}} 件を送信",
+        "kept_not_sent": "保持しましたが、送信されていません。⇧↵ で送信してください。",
         "grant_staged": "このアプリのピン留めカードは回答モードを開始できます。Shift+Enter を押すと、回答があなたのメッセージとして送信されます。"
       },
       "copied": "コピー済み",

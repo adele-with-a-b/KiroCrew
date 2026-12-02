@@ -8070,6 +8070,10 @@
         "answers_sent_one": "{{count}} respuesta enviada",
         "answers_sent_many": "{{count}} respuestas enviadas",
         "answers_sent_other": "{{count}} respuestas enviadas",
+        "send_answers_one": "enviar {{count}} respuesta",
+        "send_answers_many": "enviar {{count}} respuestas",
+        "send_answers_other": "enviar {{count}} respuestas",
+        "kept_not_sent": "Guardado, no enviado. Pulsa ⇧↵ para enviar.",
         "grant_staged": "Sus tarjetas fijadas pueden iniciar un modo de respuesta: tus respuestas salen como tu mensaje cuando pulsas Mayús+Intro."
       },
       "copied": "Copiado",

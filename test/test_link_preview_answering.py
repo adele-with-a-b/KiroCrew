@@ -184,10 +184,10 @@ for (let i = 0; i < 50 && !posted.some((m) => m.type === 'ready'); i++) await ne
 const rect = { left: 0, top: 0, width: 1, height: 1 };
 deliver({ type: 'show', invocation: 5, text: '[Q4a]', rect, theme: 'dark', sessionKey: 'dashboard:s', message: { ts: 't' } });
 const [a] = shows;
-const entered = a.card.answering.enter({ place: 'Q4a · 2 of 3', hint: 'go', keys: [{ key: 'Tab', label: 'go' }], keepAt: 1 });
+const entered = a.card.answering.enter({ place: 'Q4a · 2 of 3', hint: 'go', keys: [{ key: 'Tab', label: 'go' }], keepAt: 1, last: true });
 deliver({ type: 'answering', event: { kind: 'draft', text: 'yes, after lunch', rev: 7 } });
-const handed = a.card.answering.hand({ text: 'Q1a go', count: 1 });
-const pinned = a.card.answering.hand({ text: 'Q1a go', count: 1, rev: 3 });
+const handed = a.card.answering.hand({ text: 'Q1a go', count: 1, left: -1 });
+const pinned = a.card.answering.hand({ text: 'Q1a go', count: 1, rev: 3, left: 0 });
 const odd = a.card.answering.enter(() => 1);
 a.card.answering.leave();
 deliver({ type: 'answering', event: { kind: 'ended', why: 'sent' } });
@@ -210,7 +210,9 @@ def test_the_cards_answering_calls_shape_messages_and_events_reach_the_provider(
     """``enter`` / ``hand`` are numbered and answered; ``hand`` names the latest line
     text Crew told the card about unless the app names its own; ``leave`` is unnumbered;
     events from the dashboard reach ``answering(event)``; a non-JSON setup is refused
-    unsent. No call here sends a message: the dashboard alone does, on a press."""
+    unsent. A setup's ``last`` and a hand's ``left`` (a whole number from 0, else
+    left out) go as the card gave them. No call here sends a message: the dashboard
+    alone does, on a press."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
@@ -233,6 +235,7 @@ def test_the_cards_answering_calls_shape_messages_and_events_reach_the_provider(
             "hint": "go",
             "keys": [{"key": "Tab", "label": "go"}],
             "keepAt": 1,
+            "last": True,
         },
         {
             "type": "answering",
@@ -251,6 +254,7 @@ def test_the_cards_answering_calls_shape_messages_and_events_reach_the_provider(
             "text": "Q1a go",
             "count": 1,
             "rev": 3,
+            "left": 0,
         },
         {"type": "answering", "op": "leave", "invocation": 5},
     ]
