@@ -33,7 +33,7 @@ from kiro_crew.apps.manager import (
 )
 from kiro_crew.apps.manifest_contributes import LinkPreviewConfig
 from kiro_crew.apps.point_grants import explicit_only_grant_families, grant_source
-from kiro_crew.dashboard.answers_meta import answers_meta
+from kiro_crew.dashboard.answers_meta import MAX_ANSWER_MARKS, answers_meta
 from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 APP = "answer-cards"
@@ -158,6 +158,67 @@ def test_the_fold_is_kept_only_on_a_persons_send_in_its_one_shape(raw, person, k
     assert answers_meta(raw, person_send=person) == kept
 
 
+_TEXT = "[Q1a] go, but phone first. [Q6a] skip."
+_ITEM = {"message": {"ts": "t1", "id": "m1"}, "text": "[Q1a]", "words": "go, but phone first"}
+
+
+def _fold(items, text=_TEXT):
+    """The fold kept for a person's send of ``text`` whose meta names ``items``."""
+    return answers_meta(
+        {"count": 2, "app": "Answer Cards", "items": items}, person_send=True, text=text
+    )
+
+
+@pytest.mark.parametrize(
+    ("items", "kept"),
+    [
+        ([_ITEM], [_ITEM]),
+        # No id: the dashboard then matches the row by its timestamp alone.
+        (
+            [{"message": {"ts": "t1"}, "text": "[Q1a]", "words": "skip"}],
+            [{"message": {"ts": "t1"}, "text": "[Q1a]", "words": "skip"}],
+        ),
+        ([{**_ITEM, "words": "water them all"}], None),  # words the sent text does not hold
+        ([{"text": "[Q1a]", "words": "skip"}], None),  # no message
+        ([{"message": {"id": "m1"}, "text": "[Q1a]", "words": "skip"}], None),  # no ts
+        ([{"message": "t1", "text": "[Q1a]", "words": "skip"}], None),
+        ([{**_ITEM, "text": ""}], None),
+        ([{**_ITEM, "text": "x" * 129}], None),
+        ([{**_ITEM, "words": ""}], None),
+        ([{**_ITEM, "words": "x" * 201}], None),
+        # An id the dashboard's own reader would not take (`readMessageRef`) is
+        # left out, as it leaves it out, and the timestamp still names the row:
+        # the gateway is never stricter than the reader, or a mark is lost.
+        (
+            [{**_ITEM, "message": {"ts": "t1", "id": "x" * 129}}],
+            [{"message": {"ts": "t1"}, "text": "[Q1a]", "words": "go, but phone first"}],
+        ),
+        ([_ITEM, "skip"], [_ITEM]),  # one bad entry drops itself, not the fold
+        ("items", None),
+        ([], None),
+    ],
+)
+def test_the_folds_items_are_kept_in_one_shape_with_their_words_in_the_sent_text(items, kept):
+    fold = _fold(items)
+    assert fold is not None and fold["count"] == 2 and fold["app"] == "Answer Cards"
+    assert fold.get("items") == kept
+
+
+def test_the_items_are_dropped_whole_on_a_send_that_is_not_the_persons():
+    assert (
+        answers_meta({"count": 2, "app": "A", "items": [_ITEM]}, person_send=False, text=_TEXT)
+        is None
+    )
+
+
+def test_no_more_items_are_kept_than_the_count_and_the_drawn_cap():
+    many = [{**_ITEM, "text": f"[Q{i}a]"} for i in range(1, 9)]
+    assert len(_fold(many)["items"]) == 2
+    most = [{**_ITEM, "text": f"[Q{i}a]"} for i in range(1, 300)]
+    fold = answers_meta({"count": 999, "app": "A", "items": most}, person_send=True, text=_TEXT)
+    assert len(fold["items"]) == MAX_ANSWER_MARKS
+
+
 _HARNESS = r"""
 const posted = [];
 const listeners = {};
@@ -188,6 +249,8 @@ const entered = a.card.answering.enter({ place: 'Q4a · 2 of 3', hint: 'go', key
 deliver({ type: 'answering', event: { kind: 'draft', text: 'yes, after lunch', rev: 7 } });
 const handed = a.card.answering.hand({ text: 'Q1a go', count: 1, left: -1 });
 const pinned = a.card.answering.hand({ text: 'Q1a go', count: 1, rev: 3, left: 0 });
+const marked = a.card.answering.hand({ text: 'Q1a go', count: 1, rev: 3, answers: [{ message: { ts: 't' }, text: '[Q1a]', words: 'go' }] });
+const unmarked = a.card.answering.hand({ text: 'Q1a go', count: 1, rev: 3, answers: 'go' });
 const odd = a.card.answering.enter(() => 1);
 a.card.answering.leave();
 deliver({ type: 'answering', event: { kind: 'ended', why: 'sent' } });
@@ -196,7 +259,9 @@ const asked = posted.filter((m) => m.type === 'answering');
 deliver({ type: 'answered', request: asked[0].request, ok: true });
 deliver({ type: 'answered', request: asked[1].request, ok: false, reason: 'stale' });
 deliver({ type: 'answered', request: asked[2].request, ok: true });
-const results = await Promise.all([entered, handed, pinned, odd]);
+deliver({ type: 'answered', request: asked[3].request, ok: true });
+deliver({ type: 'answered', request: asked[4].request, ok: true });
+const results = await Promise.all([entered, handed, pinned, marked, unmarked, odd]);
 console.log(JSON.stringify({
   sent: asked.map(({ 'kirocrew-app-frame': _t, ...m }) => m),
   results,
@@ -211,7 +276,8 @@ def test_the_cards_answering_calls_shape_messages_and_events_reach_the_provider(
     text Crew told the card about unless the app names its own; ``leave`` is unnumbered;
     events from the dashboard reach ``answering(event)``; a non-JSON setup is refused
     unsent. A setup's ``last`` and a hand's ``left`` (a whole number from 0, else
-    left out) go as the card gave them. No call here sends a message: the dashboard
+    left out) go as the card gave them, and so does a hand's ``answers`` when it is a
+    list (anything else is left out). No call here sends a message: the dashboard
     alone does, on a press."""
     node = shutil.which("node")
     if node is None:
@@ -256,11 +322,32 @@ def test_the_cards_answering_calls_shape_messages_and_events_reach_the_provider(
             "rev": 3,
             "left": 0,
         },
+        {
+            "type": "answering",
+            "op": "hand",
+            "invocation": 5,
+            "request": 4,
+            "text": "Q1a go",
+            "count": 1,
+            "rev": 3,
+            "answers": [{"message": {"ts": "t"}, "text": "[Q1a]", "words": "go"}],
+        },
+        {
+            "type": "answering",
+            "op": "hand",
+            "invocation": 5,
+            "request": 5,
+            "text": "Q1a go",
+            "count": 1,
+            "rev": 3,
+        },
         {"type": "answering", "op": "leave", "invocation": 5},
     ]
     assert result["results"] == [
         {"ok": True},
         {"ok": False, "reason": "stale"},
+        {"ok": True},
+        {"ok": True},
         {"ok": True},
         {"ok": False, "reason": "not_json"},
     ]

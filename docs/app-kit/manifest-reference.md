@@ -1610,7 +1610,7 @@ export function activate(ctx: {
       answering: {
         enter(setup: AnsweringSetup): Promise<AnsweringResult>   // a click or key in this PINNED card
         update(setup: Partial<Omit<AnsweringSetup, 'keys'>>): Promise<AnsweringResult>
-        hand(h: { text: string; count: number; rev?: number; left?: number }): Promise<AnsweringResult>   // left: level 36
+        hand(h: { text: string; count: number; rev?: number; left?: number; answers?: AnsweredLabel[] }): Promise<AnsweringResult>   // left: level 36; answers: level 37
         leave(): void
       }
     }
@@ -1625,6 +1625,8 @@ export function activate(ctx: {
   //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
   //   question?: string;    // your own key for the question the card is at (level 34)
   //   last?: boolean }      // true while that question is the last open one (level 36)
+  // AnsweredLabel = { message: { ts: string; id?: string }; text: string; words: string }
+  //   // a kept answer's label (its message and whole text) and its words (level 37)
   // AnsweringResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
   //   'not_approved' | 'not_on_screen' | 'not_granted' | 'busy' | 'not_on' | 'not_literal' |
   //   'too_large' | 'bad_count' | 'stale' | 'not_json' | 'no_answer' }
@@ -1861,6 +1863,22 @@ answer kept so far in one press:
   says neither keeps Enter as at level 34, and a dashboard older than level 36
   ignores both, so the same card works there with Shift+Enter. Level 35 is not
   this seam's: another open change holds that number.
+- Marks after the labels (level 37). With each `hand`, add `answers`: one
+  entry per kept answer, `{ message, text, words }`, where `message` and `text`
+  name its label as `card.step` does (the label's message and whole text) and
+  `words` is the answer as your text holds it, on one line. Crew draws a small
+  mark after that label: "kept: <words>" while the mode is on and after Escape,
+  "Sending…" while the send goes, and after the send the label dimmed with a
+  check and "You: <words>". Crew drops an entry with no `message`, one whose
+  message is not loaded in the chat or does not hold the label, one whose label
+  is not your provider's, and one whose `words` your handed text does not hold,
+  so a mark never shows words that are not in the message; at most `count`
+  entries count. Each `hand` with `answers` replaces your kept marks; a `hand`
+  without it changes none. The sent marks ride on the sent row and are drawn
+  again after a reload; a "kept" mark lives in the page only, so it is gone
+  after a reload until your card hands again. The whole `hand`, `answers`
+  included, keeps the 40,000-character bound. A dashboard older than level 37
+  ignores `answers`.
 - No message from the card sends by itself: the card cannot press, and a key or
   click the card's own frame saw is never Crew's. A `hand` completes a send only
   as the answer to the person's own Enter at the last open question (above). The mode ends with nothing sent on Escape

@@ -3172,8 +3172,9 @@ tells it their Enter, declared key or button, [manifest reference](manifest-refe
 adds the answering setup's `question` (the card's own key for the question it is at:
 Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)), and level 36
 adds the answering setup's `last` and a hand's `left` (the card says when it is at the last open
-question, and the person's own Enter there keeps the answer and sends every kept answer, [manifest reference](manifest-reference.md)).
-Levels 21 to 36 are this fork's (35 is held by another open change); each level includes every level below it. Several seams
+question, and the person's own Enter there keeps the answer and sends every kept answer, [manifest reference](manifest-reference.md)), and level 37
+adds a hand's `answers` (each kept answer's label and words: Crew draws "kept", "Sending…" and, once sent, "You: <words>" after the label, [manifest reference](manifest-reference.md)).
+Levels 21 to 37 are this fork's (35 is held by another open change); each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it

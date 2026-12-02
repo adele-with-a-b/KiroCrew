@@ -6252,6 +6252,9 @@
         "send_answers_one": "send {{count}} answer",
         "send_answers_other": "send {{count}} answers",
         "kept_not_sent": "Kept, not sent. Press ⇧↵ to send.",
+        "mark_kept": "kept: {{words}}",
+        "mark_sent": "You: {{words}}",
+        "mark_sent_said": "Sent. You: {{words}}",
         "grant_staged": "Its pinned cards may start an answering mode: your answers go out as your message when you press Shift+Enter."
       },
       "load_failed": "Couldn't load this preview.",

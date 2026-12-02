@@ -24,6 +24,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
+import { focusComposerNow } from '../../pages/chat/composerFocus'
 import { isEditableTarget } from '../../utils/editableTarget'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
@@ -116,17 +117,25 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
   }, [drawn, frame, reserve])
 
   // Focus moves to Crew's line when the mode starts; the message box's draft is
-  // left as it was. When the mode ends with focus in Crew's bar, it goes back to
-  // the message box rather than to nowhere.
-  useEffect(() => {
-    lineRef.current?.focus({ preventScroll: true })
+  // left as it was.
+  useEffect(() => { lineRef.current?.focus({ preventScroll: true }) }, [])
+  // When the mode ends, focus goes back to the message box from Crew's bar, and,
+  // for an end the person made (`escaped`, `sent`, `left`), also from the mode's
+  // own card or from nowhere. Read in a layout cleanup, while the bar is still in
+  // the page, and moved on the next frame, once Crew's line is gone.
+  const slot = s.slot
+  useLayoutEffect(() => {
     const bar = barRef.current
     return () => {
-      if (bar && bar.contains(document.activeElement)) {
-        document.querySelector<HTMLElement>('[data-composer-input]')?.focus({ preventScroll: true })
-      }
+      // Still on: the bar only went with the card's rect, or the card entered again.
+      if (mode.state) return
+      const active = document.activeElement
+      const why = mode.lastEnd
+      const own = why === 'escaped' || why === 'sent' || why === 'left'
+      const back = !!bar?.contains(active) || (own && (active === frame.el || !active || active === document.body))
+      if (back) requestAnimationFrame(() => focusComposerNow(slot))
     }
-  }, [])
+  }, [drawn, mode, frame, slot])
 
   // The mode's keys, in Crew's bar and on the page: everywhere but another text
   // field (the message box keeps its own Enter and Shift+Enter). Shift held

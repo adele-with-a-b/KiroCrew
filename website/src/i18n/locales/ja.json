@@ -7662,6 +7662,9 @@
         "answers_sent_other": "回答 {{count}} 件を送信しました",
         "send_answers_other": "回答 {{count}} 件を送信",
         "kept_not_sent": "保持しましたが、送信されていません。⇧↵ で送信してください。",
+        "mark_kept": "保持：{{words}}",
+        "mark_sent": "あなた：{{words}}",
+        "mark_sent_said": "送信済み。あなた：{{words}}",
         "grant_staged": "このアプリのピン留めカードは回答モードを開始できます。Shift+Enter を押すと、回答があなたのメッセージとして送信されます。"
       },
       "copied": "コピー済み",
