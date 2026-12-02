@@ -912,7 +912,7 @@ _BASE_SURFACE: dict[str, tuple[tuple[str, str, str], ...]] = {
         (
             "_hand_off_queue",
             "async function",
-            "(state: 'DashboardState', slot: '_ChatSlot', *, drain: 'bool', allow_automatic_successor: 'bool', predecessor_actor: 'str' = '', predecessor_turn_id: 'str' = '') -> 'None'",
+            "(state: 'DashboardState', slot: '_ChatSlot', *, drain: 'bool', allow_automatic_successor: 'bool', predecessor_actor: 'str' = '', predecessor_turn_id: 'str' = '', owner_cut_turn: 'Any' = None) -> 'None'",
         ),
         (
             "_notify_autonudge_turn_end",
