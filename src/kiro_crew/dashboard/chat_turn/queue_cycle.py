@@ -770,7 +770,7 @@ class _TurnExit:
         # to answer and no put-back has taken, marked by the exit guard before
         # admission: its tail settles them (``_settle_unread_run``), and a hard Stop
         # ends them with the queue. ``run_turn`` is the turn this exit guards, None
-        # while admission has not let it start.
+        # while admission has not let it start and again once its tail has read it.
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
         # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
@@ -976,6 +976,9 @@ async def _end_turn_tail(
         _settle_unread_run(state, slot, turn_exit)
     except Exception:
         logger.warning("unread agent run settle failed for slot %s", slot.key, exc_info=True)
+    # Its last reader is done: the turn holds its exit guard, so the guard lets go
+    # of the turn, and the two form no cycle that keeps an ended turn alive.
+    turn_exit.run_turn = None
     await _hand_off_queue(
         state,
         slot,
