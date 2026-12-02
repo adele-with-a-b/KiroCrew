@@ -8309,6 +8309,7 @@ This section records which module owns which part, so a change lands in its owne
 | `manifest_sections.py` | The typed `app.json` blocks other than `contributes`: `CronEntry`, `UIConfig` with its pages, overlays and sidebar, `BackendConfig` with `HooksConfig`, `Permissions`, `SetupConfig`, `Dependencies`, `PlatformConfig`, `PublishProviderConfig` and `NotificationsConfig` |
 | `manifest_agent_tools.py` | The `agentTools` block: the MCP tools an app serves from its own process, their namespace, route, argument-schema subset and `strictSession` rules (§30.1) |
 | `manifest_memory_providers.py` | The `contributes.memoryProviders` block: the memory providers an app's backend serves, their id, route and display caps |
+| `manifest_waiting_asks.py` | The `contributes.waitingAsks` block: the one store of waiting asks an app names, its path, format, schema, two view names and quiet route |
 | `manifest_session_create.py` | The `contributes.sessionCreateItems` block: Sessions New menu rows, their id, label, icon and endpoint, and the per-app cap (§18m) |
 | `manifest_contributes.py` | The `contributes` block: Command Bar commands and their argument, side-panel tabs, file-menu rows, `Contributes`, and the caps and grammars the dashboard mirrors for them; it re-exports the session-control names below |
 | `manifest_session_controls.py` | Session controls: `SessionControlContribution`, `SessionControlKey`, their caps and widths, and the key-default grammar (`session_control_key_default_error`) the dashboard mirrors |
@@ -12880,6 +12881,33 @@ Writers: `apps/open_files.py`, `apps/manifest_sections.py`, `apps/point_grants.p
 `website/src/test/TrustAppModalOpenFiles.test.tsx`,
 `website/src/test/AppDetailPageCoverage.test.tsx`. Example:
 `docs/app-kit/examples/open-files-app/`.
+
+## 49. An app can name a store of waiting asks (this fork only)
+
+An app declares ONE store of the questions its chats still wait on the person for in
+`contributes.waitingAsks` (`apps/manifest_waiting_asks.py`): an object with exactly
+six keys. `path` is the store's file (1 to 512 characters, starting `~/` or `/`, no
+`..` part, none of `?`, `#`, `%` or NUL; expanded for the gateway's own user when the
+store is read). `format` is `sqlite`. `schema` is a whole number from 1 up. `chats`
+and `waiting` are the two view names (`^[a-z][a-z0-9_]{0,63}$`, never equal). They
+are written into SQL, so the pattern is the injection guard. `quietRoute` is a plain
+path below `/api/`, as a memory provider's `route` is: the gateway calls
+`/api/<quietRoute>` and the proxy refuses `/apps/<app>/api/<quietRoute>`. It is never
+a URL, it may not itself begin with `api` (a declared `/api/quiet` would leave the
+backend's `/api/quiet` unfenced), and it needs a process backend. A malformed
+block refuses the install, and nothing is read from a block that carries an error.
+
+Core names no app for it: any installed app may declare the field, and the decision
+is the fork's decision entry of 2026-12-02 on labelled questions (its own pull
+request adds it under `docs/decisions/`). The field has no seam level. A host without it ignores the key.
+
+**The quiet route is the gateway's alone to call.** It takes the person's "Not now",
+so the app proxy refuses it from a page, an app token or an agent with
+`403 waiting_asks_route` (`routes_proxy._is_waiting_asks_route`), as it refuses a
+declared memory provider route. An app's own page therefore cannot call that route
+through the proxy.
+
+Tests: `test/test_app_waiting_asks_manifest.py`, `test/test_waiting_asks_route_auth.py`.
 
 ## Windows stale-backend cleanup capacity
 
