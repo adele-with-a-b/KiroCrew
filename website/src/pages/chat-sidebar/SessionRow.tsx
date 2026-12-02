@@ -1038,8 +1038,8 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
         // LAST on purpose. Naming where the session is and what clicking does is
         // true of every unlinked peer row and therefore the weakest thing this
         // slot can say — any live state the crew reported (running, needs
-        // approval, a monitor) is more useful, so each of those claims the slot
-        // first and this only lights when none did.
+        // approval, a monitor) or the chat's latest line (drawn as on a local row)
+        // is more useful, so each comes first and this lights only when none does.
         //
         // It says what the click DOES rather than what the row is not: the promise
         // was otherwise hover-only, and a row that merely reports its own absence
@@ -1050,10 +1050,6 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
         // This is a LIFECYCLE state with exactly one transition: once the row is
         // opened locally the local slot wins the identity dedupe, `peerId` is
         // gone, and the line goes with it.
-        //
-        // A row whose chat has a latest line shows that line instead, as a local
-        // row does: it says where the chat stands. The hook keeps the line only
-        // while the crew is connected, so a disconnected crew's row still says so.
         key: 'peer_not_open_here',
         when: !!peerId && !s.last_message,
         build: () => (

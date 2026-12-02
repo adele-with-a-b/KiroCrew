@@ -954,10 +954,12 @@ class TestLatestLine:
         assert data[0]["last_message"] == "The build is green on both machines."
 
     async def test_another_caller_past_the_gate_gets_no_line(self, monkeypatch):
-        """The gate also admits a Shared Crew teammate on the routes they share.
+        """A reader past the door who is not the machine owner gets no line.
 
-        With the gate open to a reader who is not the machine owner, the rows still
-        arrive and not one of them carries message text.
+        On this route, no caller the real gate admits passes the door test and
+        fails the host-owner test today, so both tests are patched here. If a later
+        change admits one, this holds the line: the rows still arrive and not one
+        of them carries message text.
         """
         _enable_instances(monkeypatch)
         monkeypatch.setattr(
