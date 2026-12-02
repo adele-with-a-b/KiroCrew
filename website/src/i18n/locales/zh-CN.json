@@ -7647,7 +7647,7 @@
         "keep_next": "保留，下一个",
         "bar_label": "{{app}} 的回答",
         "line_label": "你的回答",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_other": "发给 {{chat}} 的 {{count}} 条回答",
         "open_whole": "显示完整消息",
         "nothing_kept": "尚未保留任何回答",

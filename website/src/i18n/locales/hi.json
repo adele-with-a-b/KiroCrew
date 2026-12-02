@@ -7850,7 +7850,7 @@
         "keep_next": "रखो, अगला",
         "bar_label": "{{app}} के लिए जवाब",
         "line_label": "तुम्हारा जवाब",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_one": "{{chat}} को {{count}} जवाब",
         "answers_to_other": "{{chat}} को {{count}} जवाब",
         "open_whole": "पूरा संदेश दिखाओ",

@@ -8053,7 +8053,7 @@
         "keep_next": "guardar, próxima",
         "bar_label": "Respostas para {{app}}",
         "line_label": "Sua resposta",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_one": "{{count}} resposta para {{chat}}",
         "answers_to_many": "{{count}} respostas para {{chat}}",
         "answers_to_other": "{{count}} respostas para {{chat}}",

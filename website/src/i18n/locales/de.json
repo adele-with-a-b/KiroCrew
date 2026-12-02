@@ -7850,7 +7850,7 @@
         "keep_next": "behalten, weiter",
         "bar_label": "Antworten für {{app}}",
         "line_label": "Deine Antwort",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_one": "{{count}} Antwort an {{chat}}",
         "answers_to_other": "{{count}} Antworten an {{chat}}",
         "open_whole": "Ganze Nachricht zeigen",

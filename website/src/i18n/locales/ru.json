@@ -8256,7 +8256,7 @@
         "keep_next": "сохранить, дальше",
         "bar_label": "Ответы для {{app}}",
         "line_label": "Твой ответ",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_one": "{{count}} ответ в {{chat}}",
         "answers_to_few": "{{count}} ответа в {{chat}}",
         "answers_to_many": "{{count}} ответов в {{chat}}",
