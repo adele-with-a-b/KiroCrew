@@ -318,7 +318,7 @@ export default function LinkPreviewLayer() {
       if (hit.a === current?.a && !again) return
       // The person's own click or tap on a label is newer than a show a session
       // control asked for that is still on its way.
-      if (!forAct && trigger !== 'hover') endAsked('replaced')
+      if (!forAct && trigger !== 'hover') endByPerson()
       const key = hit.p.key
       const lastFailed = failedAt.current.get(key)
       const approved = Boolean(hit.p.sessionKey && hit.session)
@@ -384,6 +384,13 @@ export default function LinkPreviewLayer() {
     let asked: { stop: () => void; done: (o: ShowCardOutcome) => void } | null = null
     // These listeners are gone: an ask still waiting on the worker is answered, not run.
     let closed = false
+    // How many times the person ended a show themselves: a click or tap on a
+    // label or one that closes a clicked card, Escape, the page losing focus.
+    // An ask that waits on the worker is not `asked` yet, so it reads this
+    // before the wait and is replaced when it has moved by the answer. A newer
+    // ask is not counted: asks that wait together are told oldest first, and
+    // the older must not cut the newer.
+    let ends = 0
     const endAsked = (o: ShowCardOutcome) => {
       const was = asked
       if (!was) return
@@ -391,6 +398,10 @@ export default function LinkPreviewLayer() {
       // A show that landed keeps its scroll settling, as a step's does.
       if (o !== true) was.stop()
       was.done(o)
+    }
+    const endByPerson = () => {
+      ends += 1
+      endAsked('replaced')
     }
     /** `ask`'s label's provider, when the worker's answers say it is the asking app's. */
     const ownerOf = (ask: ShowCardAsk) => {
@@ -443,8 +454,11 @@ export default function LinkPreviewLayer() {
      *  that has text patterns, and never for a label known as its own. */
     const showCard = (ask: ShowCardAsk) => {
       if (ownerOf(ask) || !providersRef.current.some((x) => x.appName === ask.appName && x.textPatterns.length > 0)) { showKnown(ask); return }
+      // The wait is part of the ask's way: the person's own end during it
+      // replaces the ask before it takes the act, jumps or shows.
+      const at = ends
       whenTextPatternsAnswered(ask.text, () => {
-        if (closed) ask.done('replaced')
+        if (closed || ends !== at) ask.done('replaced')
         else showKnown(ask)
       })
     }
@@ -542,7 +556,7 @@ export default function LinkPreviewLayer() {
     }
     const hideAll = (reason: string) => {
       // Not a scroll: the asked show's own jump scrolls the chat.
-      if (reason !== 'scroll') endAsked('replaced')
+      if (reason !== 'scroll') endByPerson()
       setNotice(null)
       window.clearTimeout(timer)
       pending = false

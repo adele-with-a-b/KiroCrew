@@ -272,6 +272,71 @@ describe('useSessionControlShowCard: the card is shown as a click shows it', () 
     await settle()
     expect(asked).toEqual({ ok: false, reason: 'replaced' })
   })
+
+  it('the person\'s own click on a label replaces a call still waiting on the worker, and their card stays', async () => {
+    const spans = await mount([app()])
+    const far = { message: { ts: '2026-11-20T08:00:00.000Z' }, text: '[R9]' }
+    let asked: SessionControlShowCardResult | null = null
+    personActs()
+    void held.show!(far).then((r) => { asked = r })
+    // No turn has passed: the worker has not said whose `[R9]` is.
+    const span = spans.get('[R4]')!
+    fireEvent.pointerDown(span, { pointerType: 'mouse' })
+    fireEvent.click(span)
+    const [frame] = await ready()
+    await settle()
+    expect(asked).toEqual({ ok: false, reason: 'replaced' })
+    expect(heard.filter((r) => r.kind === 'jump')).toEqual([])
+    expect(framesIn()).toEqual([frame])
+    expect(shows(frame)).toEqual([expect.objectContaining({ text: '[R4]', trigger: 'click' })])
+  })
+
+  it('Escape replaces a call still waiting on the worker, and the act is not spent', async () => {
+    await mount([app()])
+    const far = { message: { ts: '2026-11-20T08:00:00.000Z' }, text: '[R9]' }
+    let asked: SessionControlShowCardResult | null = null
+    personActs()
+    void held.show!(far).then((r) => { asked = r })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await settle()
+    expect(asked).toEqual({ ok: false, reason: 'replaced' })
+    expect(heard.filter((r) => r.kind === 'jump')).toEqual([])
+    expect(framesIn()).toEqual([])
+    // The act is still the person's to use: the next call shows on it.
+    expect(await call()).toEqual({ ok: true })
+  })
+
+  it('the page losing focus replaces a call still waiting on the worker', async () => {
+    await mount([app()])
+    const far = { message: { ts: '2026-11-20T08:00:00.000Z' }, text: '[R9]' }
+    let asked: SessionControlShowCardResult | null = null
+    personActs()
+    void held.show!(far).then((r) => { asked = r })
+    // The blur is read on a timer; run it with no turn for the worker between.
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+      vi.advanceTimersByTime(0)
+    })
+    await settle()
+    expect(asked).toEqual({ ok: false, reason: 'replaced' })
+    expect(heard.filter((r) => r.kind === 'jump')).toEqual([])
+    expect(framesIn()).toEqual([])
+  })
+
+  it('two calls waiting on the worker together are told oldest first: the older takes the act, the newer finds none', async () => {
+    await mount([app()])
+    const far = { message: { ts: '2026-11-20T08:00:00.000Z' }, text: '[R9]' }
+    let first: SessionControlShowCardResult | null = null
+    let second: SessionControlShowCardResult | null = null
+    personActs()
+    void held.show!(far).then((r) => { first = r })
+    void held.show!({ message: { ts: '2026-11-20T09:00:00.000Z' }, text: '[R8]' }).then((r) => { second = r })
+    await settle()
+    // The older is on its way to its label; it did not replace the newer.
+    expect(heard).toEqual([expect.objectContaining({ kind: 'jump', slot: SLOT, target: far.message, from: 'view' })])
+    expect(first).toBeNull()
+    expect(second).toEqual({ ok: false, reason: 'no_click' })
+  })
 })
 
 describe('useSessionControlShowCard: the refusals, in their order', () => {
