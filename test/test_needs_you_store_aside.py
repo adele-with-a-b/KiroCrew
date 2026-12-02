@@ -13,7 +13,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from loopback_servers import LoopbackThreadingHTTPServer
 from waiting_asks_helpers import APP, QUIET_ROUTE, Store
 
 from kiro_crew.dashboard import (
@@ -414,7 +415,7 @@ class _Quiet(BaseHTTPRequestHandler):
 @pytest.fixture
 def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_Quiet]]:
     handler = type("Handler", (_Quiet,), {"seen": [], "answer": b""})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr(waiting_asks_quiet, "_backend_port", lambda app: server.server_address[1])

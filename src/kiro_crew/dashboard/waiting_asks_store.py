@@ -443,6 +443,9 @@ class Runner:
         self._queued = False
         self._handle: Any = None
         self._stopped = False
+        #: The first :meth:`stop`'s close on the owner thread; ``None`` before it,
+        #: or when the pool took no more work.
+        self._closed: Any = None
 
     def start(self) -> None:
         self._tick()
@@ -468,13 +471,37 @@ class Runner:
             self._loop.call_soon_threadsafe(self._push)
 
     async def stop(self) -> None:
-        self._stopped = True
-        if self._handle is not None:
-            self._handle.cancel()
-        # Closed on the owner thread: sqlite refuses a close from any other.
-        await self._loop.run_in_executor(self._pool, self.reader.close)
-        self._pool.shutdown(wait=False)
+        """Stop the timer, close the connection on its own thread, read "no store".
+
+        Safe in any order of the app's cleanup. A second call (the cleanup run again)
+        queues nothing and waits on the first call's close; a pool that takes no more
+        work is given none. The close waits behind a check already queued, so that
+        check ends first, and it is shielded: a cleanup cancelled while it waits does
+        not drop it.
+        """
+        import asyncio
+
+        if not self._stopped:
+            self._stopped = True
+            if self._handle is not None:
+                self._handle.cancel()
+            self._closed = self._close_on_owner()
+        if self._closed is not None:
+            await asyncio.shield(self._closed)
         _publish(EMPTY)
+
+    def _close_on_owner(self) -> Any:
+        """Queue the close on the owner thread and shut the pool; ``None`` if it took none."""
+        try:
+            # sqlite refuses a close from any thread but the one that opened it.
+            closed = self._loop.run_in_executor(self._pool, self.reader.close)
+        except RuntimeError:
+            # The pool was shut down under the runner (the interpreter is exiting).
+            # The connection only reads, so no write is owed; the exit closes it.
+            logger.debug("waiting asks: pool already shut down, close left to the exit")
+            closed = None
+        self._pool.shutdown(wait=False)
+        return closed
 
 
 def runner_of(app: Any) -> Runner | None:

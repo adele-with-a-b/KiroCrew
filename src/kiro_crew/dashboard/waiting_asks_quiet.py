@@ -90,6 +90,7 @@ def post_quiet(
     contract's.
     """
     from kiro_crew.apps.proxy_auth import sign_gateway_request
+    from kiro_crew.bounded_read import bounded_read
 
     port = _backend_port(app)
     secret = _app_secret(app) if port else ""
@@ -110,7 +111,7 @@ def post_quiet(
         connection.request(
             "POST", target, body=body, headers=sign_gateway_request(secret, "POST", target, body)
         )
-        raw = connection.getresponse().read(MAX_ANSWER_BYTES + 1)
+        raw = bounded_read(connection.getresponse(), MAX_ANSWER_BYTES + 1)
     except (OSError, http.client.HTTPException) as exc:
         raise QuietUnavailable(f"no answer ({type(exc).__name__})") from None
     finally:

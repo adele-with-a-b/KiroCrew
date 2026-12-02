@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import sqlite3
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -318,3 +319,89 @@ def test_a_changed_snapshot_pushes_the_slot_list(store: Store):
     asyncio.run(drive())
     assert store.reader._conn is None
     assert current() is EMPTY
+
+
+def _real_closes(store: Store) -> list[str]:
+    """The thread of every close of an open connection of the reader."""
+    threads: list[str] = []
+    real_close = store.reader.close
+
+    def close() -> None:
+        if store.reader._conn is not None:
+            threads.append(threading.current_thread().name)
+        real_close()
+
+    store.reader.close = close  # type: ignore[method-assign]
+    return threads
+
+
+async def _opened_on_the_owner(store: Store) -> Runner:
+    loop = asyncio.get_running_loop()
+    runner = Runner(loop, lambda: None, store.reader)
+    store.chat(KEY, 100.0)
+    store.ask(KEY, "Q1a", 90.0)
+    await loop.run_in_executor(runner._pool, runner._check)
+    assert current().chats
+    return runner
+
+
+def test_a_second_cleanup_queues_nothing_and_the_close_runs_once(store: Store):
+    """The app's cleanup runs twice: a test server over an app that was already started."""
+    closes = _real_closes(store)
+
+    async def drive() -> None:
+        app = {waiting_asks_store._APP_KEY: await _opened_on_the_owner(store)}
+        await waiting_asks_store.cleanup(app)
+        # The pool is shut down now; the second cleanup must give it nothing.
+        await waiting_asks_store.cleanup(app)
+
+    asyncio.run(drive())
+    assert len(closes) == 1 and closes[0].startswith("waiting-asks")
+    assert store.reader._conn is None
+    assert current() is EMPTY
+
+
+def test_a_cleanup_after_the_pool_is_gone_does_not_raise(store: Store):
+    """The interpreter's exit shuts every pool down, before the app's cleanup or after."""
+    _one_question(store)
+
+    async def drive() -> None:
+        runner = Runner(asyncio.get_running_loop(), lambda: None, store.reader)
+        runner._pool.shutdown(wait=True)
+        await waiting_asks_store.cleanup({waiting_asks_store._APP_KEY: runner})
+        assert current() is EMPTY
+        runner.poke()  # a press after the stop queues nothing either
+
+    asyncio.run(drive())
+
+
+def test_a_cancelled_cleanup_still_closes_on_the_owner_thread(store: Store):
+    closes = _real_closes(store)
+    check_running = threading.Event()
+
+    async def drive() -> None:
+        loop = asyncio.get_running_loop()
+        runner = await _opened_on_the_owner(store)
+        # A check still under way holds the owner thread, so the close queues behind it.
+        runner._pool.submit(check_running.wait)
+        stopping = asyncio.ensure_future(runner.stop())
+        try:
+            # One turn of the loop: the stop runs up to its wait on the close.
+            turned = loop.create_future()
+            loop.call_soon(turned.set_result, None)
+            await turned
+            stopping.cancel()
+            # Once the cancelled stop has ended, all it cancels is cancelled.
+            await asyncio.gather(stopping, return_exceptions=True)
+        finally:
+            check_running.set()
+        # The owner thread runs every queued item before it ends.
+        await asyncio.to_thread(runner._pool.shutdown, True)
+        assert stopping.cancelled()
+        assert len(closes) == 1 and closes[0].startswith("waiting-asks")
+        # The cleanup run again finds the close done and reads "no store".
+        await runner.stop()
+        assert current() is EMPTY
+
+    asyncio.run(drive())
+    assert store.reader._conn is None
