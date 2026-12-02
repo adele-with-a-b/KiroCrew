@@ -3381,7 +3381,19 @@ or any glob), when its entry has a key outside
 no-op `disabled: false` or `disabledTools: []` aside) or a `versionNegotiation`
 KAS does not know, or when an `env` value holds `${` (KAS expands a reference only
 in the block and passes a session-level element's env verbatim, measured on the
-0.66.33 bundle). The session-level array reaches every agent of the batch, so
+0.66.33 bundle). No user server moves for an agent whose block keeps one of its
+own that sets `waitForReady` (`kas_agents_session_hoist.hoist_servers_for_session`).
+That key keeps its entry in the block, KAS queues the block behind the
+session-level array when the session starts in the start agent
+(`kas_start_agent`), and each prompt waits for that server only for its own
+`timeout`. Every moved server would connect ahead of it, and with enough of them
+KAS refuses the first prompt with `Required MCP server <name> did not become
+ready in time`. Such an agent's block is sent with its waited servers first and
+the rest in map order, because a session that starts in the agent itself (one
+that mounts the sub-agent tool, a full batch, a `session/load`) queues the block
+ahead of the array, in the order it is sent. Each classic server of such an
+agent is started twice. The
+session-level array reaches every agent of the batch, so
 each other entry gets `@<server>` in its `excludedTools` for every user server
 moved, as it never saw the server in the active agent's block. A sub-agent the
 engine runs from its own roster is no entry of the batch and reaches the array
@@ -3869,12 +3881,39 @@ same session id over still counts), keyed by a fixed-size digest of the session
 id and bounded to 1,024 sessions. At the deadline, if every pending required
 server is `connecting` and the epoch moved since the last grant, the barrier
 waits one more budget window (`session_handle_mcp._QueueWait`), never past the
-budget plus `QUEUE_EXTENSION_SECS` (240 s). No movement, a pending server in any
+budget plus `QUEUE_EXTENSION_SECS` (240 s). A required server that launches as a
+broker stub (its recorded launch carries `-m kiro_crew.mcp_gateway.stub`) can
+instead wait in the MCP gateway daemon's spawn gate, behind starts of other
+host processes that this runtime never sees settle, so its epoch does not move.
+For such a session the barrier also reads the gate's `granted` and `queued`
+counts off the daemon's existing `stats` reply (`admission.spawn_gate`), through
+the broker manager that the gateway's broker publishes in
+`mcp_gateway/live_manager.py` when its start succeeds and clears when it stops
+(`slack/gateway_runtime/mcp_broker.py`), on every gateway that runs a broker,
+with or without Slack. Each read is bounded by that call's own 2 s timeout. The
+gate is read when the wait begins, in the background so the start does not wait
+on it, and tried once more at once when that first read answers nothing, since a
+wait with no baseline can never see movement; then once at each deadline where
+the epoch did not move. A `granted` count that rose since the last read (a lower
+count is a restarted daemon, not a grant), with starts still queued, extends the
+wait the same way under the same ceiling (`acp/mcp_spawn_gate_read.py`,
+`_QueueWait._gate_moved`). No manager in the process, an empty, malformed or late
+reply, or any error reads as no movement. No movement, a pending server in any
 other state, or a runtime without the tracker fails at the deadline exactly as
-before. A timeout after an extension names `agent.session_start_timeout_secs`.
+before. A timeout after an extension names `agent.session_start_timeout_secs`;
+when the last gate read still had starts queued, it says the MCP gateway was
+still starting servers a few at a time and how many starts were waiting,
+instead of naming the host's queue.
 The allowance is bounded so the subagent startup watchdog still outlives a
 start that spends its whole `session/new` budget and this wait, at the default
 and the 900 s maximum budget.
+The barrier's deadlines, the extension and the governed checkpoints are all on
+`platform_compat.awake_now()`, so time the host spent asleep is not budget the
+servers had: on Windows the event loop's timer counts a sleep and fires at wake,
+and the barrier then waits out the awake time still left instead of failing.
+The watchdog measures a start on `time.monotonic()`, which counts a Windows
+sleep, so the ordering above holds for a host that stayed awake: a subagent start
+that slept can be ended by the watchdog before this wait ends.
 With registry mode off, a `_kiro/mcp/governance_disabled` for this session
 with `reason: "api_failure"` arms a checkpoint `GOVERNED_SETTLE_SECS` (6s)
 later. The host sends it when its governance read failed and it fail-closed
