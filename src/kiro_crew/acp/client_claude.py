@@ -82,6 +82,9 @@ class ClaudeAcpClient(AcpClient, serves=ACP_BACKEND_CLAUDE):
         self._claude_held_asks: tuple[str, ...] = ()
         # Whether those held limits cover MCP, so the session runs strictMcpConfig.
         self._claude_held_mcp = False
+        # Whether the session key is bound to a hub's mailbox item, read with them:
+        # such a worker runs strictMcpConfig.
+        self._claude_hub_worker = False
         # Project-file holds are read off-loop before each session envelope.
         self._claude_held_project_servers: tuple[str, ...] = ()
         # Whether that file exists but cannot be read, so the session runs strictMcpConfig.
