@@ -267,7 +267,6 @@ _load_floor_part("per_test_guards")
 for _stem in _FLOOR_PARTS:
     _load_floor_part(_stem)
 
-# Collection: a directory is scanned once per run, however many of its files a run names.
 from conftest_floor_collect import pytest_collect_directory  # noqa: E402,F401 -- bound for pytest
 
 # Once-per-run redirects pytest_configure installs, and the warning trim.
@@ -1635,9 +1634,7 @@ def _isolate_tempfile_base(tmp_path_factory):
     * A test that patches ``tempfile.gettempdir`` or passes its own ``dir=`` still
       wins, as it should.
     """
-    # Resolve pytest's basetemp FIRST: the call is what matters, and the value goes to the
-    # delete guard, since a `--basetemp` can put every per-test data home outside the
-    # system temp dirs the guard counts by itself.
+    # Resolve pytest's basetemp FIRST: the call is what matters; the value goes to the delete guard.
     # pytest computes basetemp lazily from `tempfile.gettempdir()` on first use, so
     # forcing it now pins it OUTSIDE the redirect below. Skip this and pytest's whole
     # basetemp lands INSIDE the run's temp root, where the teardown here would delete
