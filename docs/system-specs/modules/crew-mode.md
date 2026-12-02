@@ -205,8 +205,8 @@ description other than the template's own (the one a template enrolled through
 `POST /api/agents/sync` carries). The catalog answers for the rest with the member
 row's `own_setup` bool (`agent_catalog._own_setup`, sent on shared-store member
 rows only): `true` when the member has permanent rules, a goal or a briefing on
-disk, or a harness (`acp_backend`), worker model or effort, `approval_mode` or
-`dynamic_capabilities` of its own, and also when one of those records cannot be
+disk, or a harness (`acp_backend`), worker model or effort, `approval_mode`, a
+reply style (`verbosity`) or `dynamic_capabilities` of its own, and also when one of those records cannot be
 read. Own skills need no check: adding one forks the member onto a private copy,
 which the catalog never lists as a template. A member with nothing of its own is
 the template under another name (the built-in `default` crew is this case).
@@ -2665,6 +2665,15 @@ the page's caption says when the thread holds one; the page then offers
 and leaves the record alone. `PUT /api/agents/{name}`
 takes `autocompact_pct` as `0` or a number from 5 to 90, checked by
 `crew_autocompact_pct_refusal` over the slot route's own `parse_autocompact_pct`, and refuses anything else (a bool included) with 400 `invalid_autocompact_pct` before any write;
+`GET /api/members` carries it on each row.
+A Bot's own reply style is `agents.<name>.verbosity`: `""` (the default) is
+Inherited, and the Bot follows `dashboard.verbosity`; otherwise it is one of that
+setting's levels (`default`, `concise`, `answer_only`). It has no row on the
+Settings page yet; `PUT /api/agents/{name}` is the one writer. It takes `""` or a
+level, stores the retired `ultra` as `answer_only`, and refuses anything else
+with 400 `invalid_verbosity` before any write; no Bot tool, change card or Bot
+file writes or carries it. The load reads a missing key or a value that is not a
+level as `""` (`coerce_member_verbosity`), so junk never means "no rules", and
 `GET /api/members` carries it on each row.
 The permission PUT is compare-and-set: the profile sends
 `expected_approval_mode` (the value it last read), and the server refuses a

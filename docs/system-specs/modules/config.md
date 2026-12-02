@@ -332,6 +332,14 @@ switch off 0 still sets no limit. Owned by
 when its owner says so") and
 [rfc-bot-workers-conduct](../../request-for-change/rfc-bot-workers-conduct.md).
 
+`agents.<name>.verbosity` (default `""`) is a per-Bot string: `""` is Inherited
+(the Bot follows `dashboard.verbosity`), otherwise one of `VERBOSITY_LEVELS`. The
+load coerces it with `sections_dashboard.coerce_member_verbosity`: the retired
+`ultra` reads as `answer_only`, and anything else that is not a level reads as
+`""`, never as a level. Only `PUT /api/agents/{name}` writes it (an unknown level
+is refused with `invalid_verbosity` before any write), and `GET /api/members`
+ships it. Owned by [crew-mode](crew-mode.md).
+
 ## Orchestration prompt contract
 
 `config/prompt.md` guides direct work and delegation using a concrete-value

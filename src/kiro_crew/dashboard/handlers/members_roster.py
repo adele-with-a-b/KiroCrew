@@ -23,6 +23,7 @@ from aiohttp import web
 
 from kiro_crew import members as members_mod
 from kiro_crew.config.loader import load_config_with_content_stamp
+from kiro_crew.config.sections import coerce_member_verbosity
 from kiro_crew.dashboard import members_roster_agent, members_roster_goals
 from kiro_crew.dashboard.conditional_get import conditional_json_response
 from kiro_crew.dashboard.handlers._shared import require_owner_dashboard_request
@@ -465,6 +466,9 @@ async def _build_roster(state: DashboardState | None) -> BoardAnswer:
                 # The owner's switch for conducting workers, read at each worker's
                 # session start (``members.conducting_worker_session``).
                 "worker_conducts": bool(getattr(agent_cfg, "worker_conducts", False)),
+                # The Bot's own reply style: "" is Inherited (dashboard.verbosity).
+                # Held to the level vocabulary here too, so no free text ships.
+                "verbosity": coerce_member_verbosity(getattr(agent_cfg, "verbosity", "")),
                 # Presentation-only, but `_safe_avatar` pins only the SHAPE:
                 # its `traits` and `expressions` values are free text, so the
                 # avatar is masked leaf-by-leaf (`_roster_avatar`) rather than
