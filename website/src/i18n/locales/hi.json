@@ -241,7 +241,7 @@
     "host_offline_reconnects": "टर्मिनल में {{command}} से इसे शुरू करो। वापस चलने पर यह पेज अपने आप फिर से कनेक्ट हो जाएगा।",
     "host_offline_sessions_kept": "तुम्हारे सेशन सुरक्षित हैं।",
     "gateway_offline_session_expired_see_banner_above": "गेटवे ऑफ़लाइन — सत्र समाप्त हो गया, ऊपर दिया बैनर देखें",
-    "signed_out_sign_in_again_to_send": "साइन आउट — सत्र समाप्त हो गया। भेजने के लिए फिर से साइन इन करें।",
+    "signed_out_sign_in_again_to_send": "साइन आउट — सत्र समाप्त हो गया। भेजने के लिए फिर से साइन इन करो।",
     "gateway_restarting_reconnecting": "गेटवे पुनः शुरू हो रहा है — फिर से कनेक्ट हो रहा है…",
     "hide_full_changelog": "▾ पूरा चेंजलॉग छिपाएँ",
     "i_d_like_to_request_a_feature": "मुझे एक फ़ीचर का अनुरोध करना है!",

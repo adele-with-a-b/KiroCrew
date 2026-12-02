@@ -251,7 +251,7 @@
     "host_offline_reconnects": "Relance-la depuis un terminal avec {{command}}. Cette page se reconnecte dès son retour.",
     "host_offline_sessions_kept": "Tes sessions sont conservées.",
     "gateway_offline_session_expired_see_banner_above": "Passerelle hors ligne — session expirée, voir la bannière ci-dessus",
-    "signed_out_sign_in_again_to_send": "Déconnecté — session expirée. Reconnectez-vous pour envoyer.",
+    "signed_out_sign_in_again_to_send": "Déconnecté — session expirée. Reconnecte-toi pour envoyer.",
     "gateway_restarting_reconnecting": "La passerelle redémarre — reconnexion en cours…",
     "hide_full_changelog": "▾ Masquer le journal complet des modifications",
     "i_d_like_to_request_a_feature": "J’aimerais demander une fonctionnalité !",

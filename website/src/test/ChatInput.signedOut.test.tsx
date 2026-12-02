@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
-import { createConnectedTestStore, renderWithProviders } from '../../test/helpers'
-import ChatInput from '../ChatInput'
-import en from '../../i18n/locales/en.manual.json'
+import { createConnectedTestStore, renderWithProviders } from './helpers'
+import ChatInput from '../components/ChatInput'
+import en from '../i18n/locales/en.manual.json'
 
 /**
  * A signed-out page whose socket is still up. The latch is the banner's own
