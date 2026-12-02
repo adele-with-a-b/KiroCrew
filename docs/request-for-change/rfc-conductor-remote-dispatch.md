@@ -434,6 +434,12 @@ replacement can resume from the pushed branch (§5b). Before it reports `done`
 the worker deletes the clone. The scratch sweep's quarantine stays the backstop
 for a worker that died first.
 
+The peer starts a bound worker's Claude Code session with only the servers Crew
+sends (`strictMcpConfig`, read from its `hub:` binding;
+`docs/system-specs/modules/claude-code-provider.md`, "A Bot's worker session"), so
+a worker start does not also bring up the user's own, the project's and plugins'
+servers on that computer.
+
 ### 3. Binding
 
 | | (a) Two steps: create, then `bind(crew=)` | (b) Born bound: `session_create(crew=, work_item=)` |
