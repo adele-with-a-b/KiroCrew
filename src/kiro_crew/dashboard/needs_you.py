@@ -37,6 +37,15 @@ What counts, and what clears it:
   the person (its questions go to its conductor), so on a worker's row these
   two kinds never count. The owner's next message is a newer row, so it clears
   them.
+* ``labelled`` from an app's store -- on this fork, when an installed app
+  declares a store of waiting asks and that store knows the chat
+  (``dashboard/waiting_asks_store.py``), the chat's labelled questions are the
+  store's waiting records, not the newest reply's labels
+  (:func:`store_view`; the fork's decision of 2026-12-02 in docs/decisions). A
+  record counts until it is answered, withdrawn, expired or set aside, whoever
+  started the turn and while a turn runs. The newest reply's own labels count
+  only for the one reply the store has not read yet. A chat the store does not
+  know, and every chat when there is no store, reads as above.
 
 Nothing is stored: the field is derived on each projection from the
 transcript and the in-memory approval and question state the row already
@@ -367,6 +376,209 @@ def reply_asks(
         if present
     )
     return [Ask(kinds, len(reply.labels) or 1, ts, reply.words, reply.row_id)]
+
+
+#: A chat whose newest finished reply is this much newer than the store's last
+#: read of the chat is read by the newest-reply rule: the store stopped reading it.
+STORE_BEHIND_MAX_SECS = 300.0
+
+#: Chats last seen that far behind, so the log says it once per chat. Bounded.
+_behind: set[str] = set()
+_BEHIND_MAX = 512
+
+
+class StoreView(NamedTuple):
+    """One chat's labelled questions as an app's store holds them (:func:`store_view`)."""
+
+    #: The chat's record: ``waiting_asks_store.ChatAsks``.
+    chat: Any
+    #: The waiting questions that light the chat, oldest first.
+    lit: tuple[Any, ...]
+    #: The waiting questions a "Not now" hides, oldest first.
+    quieted: tuple[Any, ...]
+
+    def asks(self, *, fallback_ts: float, redact: Callable[[str], str]) -> list[Ask]:
+        """The lit questions as one ask: rows are counted, the oldest names the words and row."""
+        if not self.lit:
+            return []
+        oldest = self.lit[0]
+        return [
+            Ask(
+                (KIND_LABELLED,),
+                len(self.lit),
+                _or(oldest.asked_at, fallback_ts),
+                clean_words(store_line_words(oldest), redact),
+                oldest.crew_mid,
+            )
+        ]
+
+    def reply(self, reply: ReplyAsk | None) -> ReplyAsk | None:
+        """What is left of the newest reply's own ask beside the store's records.
+
+        A reply the store has read asks no labelled question of its own: its
+        labels are the store's to count. A reply the store has not read yet
+        keeps the labels the store holds no record of, so a label is neither
+        counted twice nor lit again after it was answered. The options line
+        counts as before, unless one of the reply's labels still waits in the
+        store (the choices answer that question).
+        """
+        if reply is None:
+            return None
+        chat = self.chat
+        asked = ask_epoch(reply.ts)
+        # An unreadable stamp on either side reads as "not read yet".
+        behind = asked is None or chat.through_at is None or asked > chat.through_at
+        labels = (
+            tuple(
+                label
+                for label in reply.labels
+                if label not in chat.waiting_labels and label not in chat.closed_labels
+            )
+            if behind
+            else ()
+        )
+        options = reply.options and not any(label in chat.waiting_labels for label in reply.labels)
+        if not labels and not options:
+            return None
+        if labels == reply.labels and options == reply.options:
+            return reply
+        # shortcut: the summary keeps only the first label's line, so a reply
+        # whose first label was dropped has no words; keep per-label words in
+        # ``ReplyAsk`` if that line ever matters.
+        first_kept = bool(reply.labels) and bool(labels) and labels[0] == reply.labels[0]
+        words = reply.words if first_kept or not reply.labels else ""
+        return reply._replace(labels=labels, options=options, words=words)
+
+
+def store_line_words(row: Any) -> str:
+    """A store row's asking line as a reply's label line reads: the label without its brackets."""
+    line = row.line.strip()
+    opener = f"[{row.label}]"
+    if line.startswith(opener):
+        return f"{row.label} {line[len(opener) :].strip()}".rstrip()
+    return line or row.label
+
+
+def created_floor(created_at: Any, rows: Sequence[Mapping[str, Any]]) -> float | None:
+    """The earliest instant the chat can have asked anything, ``None`` when unknown.
+
+    A record older than the chat belongs to an earlier chat of the same name. A
+    chat restored from metadata without its creation time carries the time of
+    that restore, so the oldest row it holds counts too: the earlier of the two.
+    """
+    created = ask_epoch(created_at)
+    if created is None:
+        return None
+    first = ask_epoch(rows[0].get("ts")) if rows else None
+    return created if first is None else min(created, first)
+
+
+def row_stamp(rows: Sequence[Mapping[str, Any]], row_id: str) -> float | None:
+    """The stamp of the row whose ``meta.mid`` is *row_id*, within the starter look-back."""
+    if not row_id:
+        return None
+    # circular import: the state facade imports the row summary, which imports this.
+    from kiro_crew.dashboard.state import row_mid
+
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        if row_mid(rows[index]) == row_id:
+            return ask_epoch(rows[index].get("ts"))
+    return None
+
+
+def newest_reply_row(rows: Sequence[Mapping[str, Any]], stamp: str) -> str | None:
+    """The ``meta.mid`` of the newest reply, the assistant row stamped *stamp*."""
+    if not stamp:
+        return None
+    from kiro_crew.dashboard.state import row_mid
+
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        row = rows[index]
+        if row.get("role") == "assistant" and row.get("ts") == stamp:
+            return row_mid(row)
+    return None
+
+
+def _conducts(slot: Any) -> bool:
+    # Loaded here as late as ``settle_crew_rows`` loads it.
+    from kiro_crew import crew_mode
+
+    return crew_mode.runs_crew_mode(
+        getattr(slot, "agent", ""),
+        getattr(slot, "agent_kind", ""),
+        getattr(slot, "mode", ""),
+        getattr(slot, "crew_mode_agent", "") or "",
+    )
+
+
+def store_view(
+    chat: Any,
+    slot: Any,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    key: str,
+    newest_reply_ts: str,
+    turn_running: bool,
+    set_aside_row: str,
+    now: float,
+) -> StoreView | None:
+    """The store's questions for *slot*'s chat, ``None`` when the newest-reply rule applies.
+
+    *chat* is the store's record under the chat's exact session key (*key*), or
+    ``None``. A record whose last read of the chat is more than
+    :data:`STORE_BEHIND_MAX_SECS` behind the newest finished reply reads as no
+    record, so a store that stopped being written cannot keep an answered
+    question lit.
+
+    A waiting question counts unless it is addressed to the chat's dispatching
+    session (it still counts in a chat that runs Conductor mode: a worker's row
+    is settled later, ``settle_crew_rows``), it has expired, or it is older than
+    the chat (:func:`created_floor`). A counting question is quiet, not lit,
+    when it was asked at or before the app's "Not now" mark, or at or before the
+    reply the chat's own mark names (*set_aside_row*).
+    """
+    if chat is None:
+        return None
+    newest = ask_epoch(newest_reply_ts)
+    if (
+        not turn_running
+        and newest is not None
+        and (chat.through_at is None or newest - chat.through_at > STORE_BEHIND_MAX_SECS)
+    ):
+        if key not in _behind and len(_behind) < _BEHIND_MAX:
+            _behind.add(key)
+            logger.warning(
+                "waiting asks: the store is far behind a chat's newest reply, "
+                "newest-reply rule in force for that chat"
+            )
+        return None
+    _behind.discard(key)
+    if not chat.waiting:
+        return StoreView(chat, (), ())
+    floor = created_floor(getattr(slot, "created_at", None), rows)
+    hidden = chat.quiet_at
+    mark = row_stamp(rows, set_aside_row)
+    if mark is not None and (hidden is None or mark > hidden):
+        hidden = mark
+    conducts: bool | None = None
+    lit: list[Any] = []
+    quieted: list[Any] = []
+    for row in chat.waiting:
+        if row.to_dispatcher:
+            if conducts is None:
+                conducts = _conducts(slot)
+            if not conducts:
+                continue
+        if row.expires_at is not None and row.expires_at <= now:
+            continue
+        asked = row.asked_at
+        if asked is not None and floor is not None and asked < floor:
+            continue
+        if asked is not None and hidden is not None and asked <= hidden:
+            quieted.append(row)
+        else:
+            lit.append(row)
+    return StoreView(chat, tuple(lit), tuple(quieted))
 
 
 def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
