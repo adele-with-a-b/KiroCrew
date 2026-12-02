@@ -311,9 +311,11 @@ views.
 - A reply's `[OPTIONS:]` line counts as before, unless one of that reply's
   labels still waits in the store (the choices answer it).
 - A store that stopped reading a chat cannot keep it lit: when no turn runs and
-  the chat's newest finished reply is more than `STORE_BEHIND_MAX_SECS` (300 s)
-  newer than `through_at`, the chat reads by the newest-reply rule, and one log
-  line says so.
+  the chat's newest finished reply has waited more than `STORE_BEHIND_MAX_SECS`
+  (300 s) unread (its stamp is after `through_at`, and that long before now),
+  the chat reads by the newest-reply rule, and one log line says so. The gap
+  between two replies is not measured: a reply that landed a moment ago is
+  simply the one reply the store has not read yet.
 - "Not now": a counting record asked at or before the app's mark for the chat
   (`quiet_at`) is quiet, not lit, and stays waiting in the store. The chat's own
   mark (`needs_you_set_aside`, below) hides the records asked at or before the
@@ -325,8 +327,9 @@ views.
 with one log line per change of state that carries no key, label, question text
 or path: no file, a path that does not resolve to a regular file outside the
 data home, a file that does not open, a missing view or column, a declared
-schema the reader does not read, more than `MAX_ROWS` rows in a view, or two
-enabled apps that both declare a store. A locked store keeps the last good
+schema the reader does not read, more than `MAX_ROWS` rows in a view, two
+enabled apps that both declare a store, or an app whose quiet route took a
+press without echoing `shown_through` (below). A locked store keeps the last good
 snapshot for one check; a second locked check in a row is "no store". With no
 app declaring the field nothing is logged. For about a second after the gateway
 starts there is no snapshot yet, and the newest-reply rule holds.
@@ -391,7 +394,12 @@ answers the same for a question it holds that the gateway has not read yet.
 When the app's backend is not healthy, does not answer in 2 seconds or answers
 anything else, the press is `503 ask_store_unavailable`, the chat says the app
 that keeps the questions is not running, and nothing has changed on either
-side. Once the app took it, the reader is asked to look at once and the chat's
+side. One answer is treated more strictly: `ok` without the echo of
+`shown_through`. Such a route ignores what the page drew and may have set
+aside a question the person never saw, so besides the same 503 that app's
+store becomes "no store" (`waiting_asks_store.distrust`, one log line): every
+chat reads by the newest-reply rule until the app's declaration is read again
+changed, or the gateway restarts. Once the app took it, the reader is asked to look at once and the chat's
 own mark is set on that reply, which hides the store's questions asked at or
 before it straight away (the rule above). "Bring back" sends `quiet: false` and
 clears the chat's own mark whichever reply it named.

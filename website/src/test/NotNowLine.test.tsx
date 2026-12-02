@@ -94,6 +94,9 @@ describe('NotNowLine', () => {
     setReplyAskAside.mockResolvedValue({ ok: true, set_aside: true, changed: true })
     renderLine('m-9')
     expect(screen.getByTestId('not-now-question').textContent).toBe('· Q7a Ship tonight?')
+    // Naming a stored question again does not bring it back, so the note does not say so.
+    expect(screen.getByText('Hides this question. Only a new question brings this chat back.')).toBeTruthy()
+    expect(screen.queryByText('Hides this ask. It comes back only if it asks again.')).toBeNull()
     fireEvent.click(screen.getByTestId('not-now'))
     await waitFor(() => expect(setReplyAskAside).toHaveBeenCalledWith('chat-a', 'm-9', true, 1800000000))
   })

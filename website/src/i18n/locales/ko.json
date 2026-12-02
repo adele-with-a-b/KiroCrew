@@ -14403,6 +14403,7 @@
       "regenerate_new_reply": "새 버전",
       "not_now": "나중에",
       "not_now_note": "이 질문을 숨깁니다. 다시 질문할 때만 돌아옵니다.",
+      "not_now_note_store": "이 질문을 숨깁니다. 새 질문이 있을 때만 이 채팅이 돌아옵니다.",
       "not_now_set_aside": "내가 보류함.",
       "not_now_bring_back": "되돌리기",
       "not_now_refused": "보류된 것이 없습니다: 표시된 뒤 이 질문이 바뀌었거나 답변되었습니다.",

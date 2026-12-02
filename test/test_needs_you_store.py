@@ -397,10 +397,17 @@ def test_a_restored_legacy_chat_keeps_its_older_records(store: Store):
 def test_a_store_that_stopped_reading_the_chat_falls_back_to_today(
     store: Store, caplog: pytest.LogCaptureFixture
 ):
-    # The owner answered long ago, but nothing writes the store any more.
-    slot = _moved_on()
-    store.chat(KEY, NOW - 200 - needs_you.STORE_BEHIND_MAX_SECS - 1)
-    store.ask(KEY, "Q7a", NOW - 400)
+    # The owner answered, and nothing writes the store: its newest finished reply
+    # has waited unread for longer than the limit.
+    waited = needs_you.STORE_BEHIND_MAX_SECS + 1
+    slot = _slot(
+        _person("Plan the release.", NOW - waited - 300),
+        _reply("Ready.\n[Q7a] Ship tonight? I would.", NOW - waited - 200, "m-ask"),
+        _person("Yes, ship it.", NOW - waited - 100),
+        _reply("Shipping tonight.", NOW - waited, "m-last"),
+    )
+    store.chat(KEY, NOW - waited - 200)  # the store's last read: the asking reply
+    store.ask(KEY, "Q7a", NOW - waited - 200)
     assert store.read()
     with caplog.at_level(logging.WARNING, logger=needs_you.__name__):
         assert slot.to_dict()["needs_you"] is None
@@ -408,10 +415,37 @@ def test_a_store_that_stopped_reading_the_chat_falls_back_to_today(
     said = [r.getMessage() for r in caplog.records if "far behind" in r.getMessage()]
     assert len(said) == 1
     assert KEY not in said[0] and "Q7a" not in said[0]
-    # Inside the window the record still counts.
-    store.chat(KEY, NOW - 200 - needs_you.STORE_BEHIND_MAX_SECS)
+    # Once the store has read that reply, its record counts again.
+    store.chat(KEY, NOW - waited)
     assert store.read()
     assert slot.to_dict()["needs_you"]["count"] == 1
+
+
+def test_a_long_gap_between_two_replies_does_not_make_the_store_behind(store: Store):
+    # The store read the asking reply 1000 s before the newest reply, which landed
+    # 30 s ago and is simply the one reply it has not read yet.
+    def chat(newest: str) -> _ChatSlot:
+        return _slot(
+            _person("Plan the release.", NOW - 1100),
+            _reply("Ready.\n[Q7a] Ship tonight? I would.", NOW - 1030, "m-ask"),
+            _person("Let me think about it.", NOW - 60),
+            _reply(newest, NOW - 30, "m-last"),
+        )
+
+    store.chat(KEY, NOW - 1030)
+    store.ask(KEY, "Q7a", NOW - 1030, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
+    assert store.read()
+    assert chat("Take your time.").to_dict()["needs_you"] == {
+        "count": 1,
+        "oldest_ts": NOW - 1030,
+        "first_words": "Q7a Ship tonight? I would.",
+        "row_id": "m-ask",
+        "kinds": ["labelled"],
+    }
+    # Answered meanwhile: a newest reply that names the label keeps the chat dark.
+    store.set_status(KEY, "Q7a", "answered")
+    assert store.read()
+    assert chat("[Q7a] is settled: shipping tonight.").to_dict()["needs_you"] is None
 
 
 # ── the chat's own "Not now" mark beside the store ──

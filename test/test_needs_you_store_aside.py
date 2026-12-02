@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -22,9 +23,19 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from waiting_asks_helpers import APP, QUIET_ROUTE, Store
 
-from kiro_crew.dashboard import needs_you_aside, slot_projection, waiting_asks_quiet
+from kiro_crew.dashboard import (
+    needs_you_aside,
+    slot_projection,
+    waiting_asks_quiet,
+    waiting_asks_store,
+)
 from kiro_crew.dashboard.state import _ChatSlot
-from kiro_crew.dashboard.waiting_asks_quiet import QuietRefused, QuietUnavailable, post_quiet
+from kiro_crew.dashboard.waiting_asks_quiet import (
+    QuietNoEcho,
+    QuietRefused,
+    QuietUnavailable,
+    post_quiet,
+)
 from kiro_crew.history_schema import HUMAN_TURN_META_KEY
 from kiro_crew.testing.clock import ManualClock
 
@@ -272,6 +283,40 @@ async def test_a_backend_that_is_down_says_so_and_changes_nothing(store: Store, 
 
 
 @pytest.mark.asyncio
+async def test_a_route_that_does_not_echo_makes_the_store_no_store(
+    store: Store, backend: _Backend, caplog: pytest.LogCaptureFixture
+):
+    slot = _moved_on(store)
+    assert slot.to_dict()["needs_you"]["count"] == 1
+    backend.fault = QuietNoEcho("the app did not echo shown_through")
+    state = _state(slot)
+    save = _committing_save()
+    with caplog.at_level(logging.WARNING, logger=waiting_asks_store.__name__):
+        status, body = await _press(state, _not_now(), save)
+        # This press still says nothing changed, and marks nothing here.
+        assert (status, body["code"]) == (503, "ask_store_unavailable")
+        assert slot._needs_you_set_aside == ""
+        save.assert_not_called()
+        state.push_slots_update.assert_called_once_with()
+        # The row reads the newest-reply rule: the newest reply names no question.
+        row = slot.to_dict()
+        assert (row["needs_you"], row["reply_ask"]) == (None, None)
+        # The store is not counted again while its declaration stands, whatever it holds.
+        store.ask(KEY, "Q8a", NOW - 10)
+        assert store.read() is False
+        assert waiting_asks_store.current() is waiting_asks_store.EMPTY
+        assert slot.to_dict()["needs_you"] is None
+    said = [r.getMessage() for r in caplog.records if "echo" in r.getMessage()]
+    assert len(said) == 1
+    assert KEY not in said[0]
+    # A changed declaration is read afresh.
+    store.declared = [store.declaration(quiet_route="quiet-v2")]
+    store.reader.forget_declaration()
+    assert store.read()
+    assert slot.to_dict()["needs_you"]["count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_a_question_written_after_the_draw_is_not_set_aside(store: Store, backend: _Backend):
     slot = _moved_on(store)
     # The gateway already holds a newer question than the page drew.
@@ -402,9 +447,6 @@ def test_the_gateway_posts_the_signed_contract_below_the_apps_api(served: type[_
 @pytest.mark.parametrize(
     "answer",
     [
-        {"ok": True},  # an app that ignores shown_through
-        {"ok": True, "shown_through": NOW},
-        {"ok": True, "shown_through": True},
         {"ok": False, "error": {"code": "busy"}},
         {"ok": "yes"},
         ["ok"],
@@ -412,7 +454,22 @@ def test_the_gateway_posts_the_signed_contract_below_the_apps_api(served: type[_
 )
 def test_an_answer_that_is_not_the_contracts_changes_nothing(served: type[_Quiet], answer: Any):
     served.answer = json.dumps(answer).encode()
-    with pytest.raises(QuietUnavailable):
+    with pytest.raises(QuietUnavailable) as raised:
+        _send()
+    assert not isinstance(raised.value, QuietNoEcho)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"ok": True},  # a route that takes the press and ignores shown_through
+        {"ok": True, "shown_through": NOW},
+        {"ok": True, "shown_through": True},
+    ],
+)
+def test_an_ok_answer_without_the_echo_is_told_apart(served: type[_Quiet], answer: Any):
+    served.answer = json.dumps(answer).encode()
+    with pytest.raises(QuietNoEcho):
         _send()
 
 

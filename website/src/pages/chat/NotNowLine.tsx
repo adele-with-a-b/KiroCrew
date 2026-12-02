@@ -74,7 +74,8 @@ export default function NotNowLine({ slotKey, rowId }: { slotKey: string; rowId:
           {i18nT(aside ? 'pages.chatPage.not_now_bring_back' : 'pages.chatPage.not_now')}
         </Btn>
         {named && <span className="min-w-0 break-words" data-testid="not-now-question">{`· ${named}`}</span>}
-        {!aside && <span>{i18nT('pages.chatPage.not_now_note')}</span>}
+        {/* A stored question does not come back by being named again: only a new one lights the chat. */}
+        {!aside && <span>{i18nT(shownThrough === undefined ? 'pages.chatPage.not_now_note' : 'pages.chatPage.not_now_note_store')}</span>}
       </p>
       <ErrorNotice variant="inline" message={error?.message} impact={error?.stale ? 'minor' : 'partial'} />
     </motion.div>

@@ -3606,8 +3606,10 @@ signed as every proxied request is, when the person presses "Not now" or "Bring 
 Keep one mark per chat: the time of the press for `quiet: true`, none for
 `quiet: false`, and show it as `quiet_at`. The questions stay `waiting`.
 `shown_through` is the newest `asked_at` the page drew. Answer
-`{"ok": true, "shown_through": <the same number>}`; an answer that does not echo it is
-treated as no answer. When you hold a waiting question for the chat asked after
+`{"ok": true, "shown_through": <the same number>}`. An `ok` answer that does not echo it
+reads as a route that ignores `shown_through`: the person is told nothing changed, and
+the gateway stops counting your store until your declaration changes or the gateway
+restarts. When you hold a waiting question for the chat asked after
 `shown_through`, change nothing and answer
 `{"ok": false, "error": {"code": "not_waiting"}}`. The whole call has 2 seconds.
 

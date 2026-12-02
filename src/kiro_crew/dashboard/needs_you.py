@@ -41,7 +41,7 @@ What counts, and what clears it:
   declares a store of waiting asks and that store knows the chat
   (``dashboard/waiting_asks_store.py``), the chat's labelled questions are the
   store's waiting records, not the newest reply's labels
-  (:func:`store_view`; the fork's decision of 2026-12-02 in docs/decisions). A
+  (:func:`store_view`; the fork's decision entry on labelled questions). A
   record counts until it is answered, withdrawn, expired or set aside, whoever
   started the turn and while a turn runs. The newest reply's own labels count
   only for the one reply the store has not read yet. A chat the store does not
@@ -378,8 +378,8 @@ def reply_asks(
     return [Ask(kinds, len(reply.labels) or 1, ts, reply.words, reply.row_id)]
 
 
-#: A chat whose newest finished reply is this much newer than the store's last
-#: read of the chat is read by the newest-reply rule: the store stopped reading it.
+#: A chat whose newest finished reply has waited this long unread by the store is
+#: read by the newest-reply rule: the store stopped reading it.
 STORE_BEHIND_MAX_SECS = 300.0
 
 #: Chats last seen that far behind, so the log says it once per chat. Bounded.
@@ -525,9 +525,10 @@ def store_view(
     """The store's questions for *slot*'s chat, ``None`` when the newest-reply rule applies.
 
     *chat* is the store's record under the chat's exact session key (*key*), or
-    ``None``. A record whose last read of the chat is more than
-    :data:`STORE_BEHIND_MAX_SECS` behind the newest finished reply reads as no
-    record, so a store that stopped being written cannot keep an answered
+    ``None``. When the chat's newest finished reply has waited more than
+    :data:`STORE_BEHIND_MAX_SECS` unread by the store (its stamp is after the
+    store's last read of the chat, and that long before *now*), the record reads
+    as no record, so a store that stopped being written cannot keep an answered
     question lit.
 
     A waiting question counts unless it is addressed to the chat's dispatching
@@ -540,10 +541,13 @@ def store_view(
     if chat is None:
         return None
     newest = ask_epoch(newest_reply_ts)
+    # Unread AND old by the clock: the gap between two replies says nothing about
+    # the store, which reads each reply a moment after it lands.
     if (
         not turn_running
         and newest is not None
-        and (chat.through_at is None or newest - chat.through_at > STORE_BEHIND_MAX_SECS)
+        and (chat.through_at is None or newest > chat.through_at)
+        and now - newest > STORE_BEHIND_MAX_SECS
     ):
         if key not in _behind and len(_behind) < _BEHIND_MAX:
             _behind.add(key)

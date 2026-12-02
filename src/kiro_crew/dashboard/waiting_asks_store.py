@@ -65,7 +65,7 @@ class WaitingRow(NamedTuple):
     label: str
     #: Epoch seconds of the reply that first asked it; ``None`` when unreadable.
     asked_at: float | None
-    #: Epoch seconds after which it no longer waits; ``None`` for no end.
+    #: Epoch seconds at which it stops waiting; ``None`` for no end.
     expires_at: float | None
     #: The asking line from the label on, raw: the reader of it strips and redacts.
     line: str
@@ -97,10 +97,39 @@ class Snapshot(NamedTuple):
     #: The app that declares the store and its quiet route, ``""`` for no store.
     app: str = ""
     quiet_route: str = ""
+    #: The declaration the store was read under, ``None`` for no store.
+    declared: Declared | None = None
 
 
 EMPTY = Snapshot({})
 _snapshot: Snapshot = EMPTY
+
+_NO_ECHO = "the app's quiet route does not echo shown_through, its store is not counted"
+#: The declaration of an app whose quiet route took a press without echoing
+#: ``shown_through`` (:func:`distrust`). Its store is "no store" until the
+#: declaration is read again changed, or the gateway restarts.
+_distrusted: Declared | None = None
+
+
+def distrust(declared: Declared | None) -> None:
+    """Stop counting the store read under *declared*, at once. Loop thread; no I/O.
+
+    An app whose route ignores ``shown_through`` can hide a question the person
+    never saw, so none of its questions is counted: every chat reads by the
+    newest-reply rule. A check already under way may put its snapshot back for
+    one more check; the next one empties it for good.
+    """
+    global _distrusted
+    if declared is None or declared == _distrusted:
+        return
+    _distrusted = declared
+    logger.warning("waiting asks: %s, newest-reply rule in force", _NO_ECHO)
+    _publish(EMPTY)
+
+
+def _trust_again() -> None:
+    global _distrusted
+    _distrusted = None
 
 
 def current() -> Snapshot:
@@ -299,6 +328,13 @@ class StoreReader:
         if len(decls) > 1:
             raise _NoStore(f"{len(decls)} apps declare a store, none is read")
         decl = decls[0]
+        if _distrusted is not None:
+            if decl == _distrusted:
+                # Said once, by :func:`distrust`.
+                self.close()
+                self._reason = _NO_ECHO
+                return _publish(EMPTY)
+            _trust_again()
         if decl.schema not in SUPPORTED_SCHEMAS:
             raise _NoStore("store schema not readable (declared schema)")
         path = self._regular_file(decl.path)
@@ -321,7 +357,7 @@ class StoreReader:
         self._version = version
         self._busy_before = False
         self._say(f"store read, {len(chats)} chats", logging.INFO)
-        return _publish(Snapshot(chats, decl.app, decl.quiet_route))
+        return _publish(Snapshot(chats, decl.app, decl.quiet_route, decl))
 
     def _regular_file(self, declared: str) -> str:
         """*declared* expanded and resolved; refused unless it is a regular file outside the data home."""

@@ -14774,6 +14774,7 @@
       "regenerate_new_reply": "Neue Version",
       "not_now": "Nicht jetzt",
       "not_now_note": "Blendet diese Frage aus. Sie kommt nur zurück, wenn erneut gefragt wird.",
+      "not_now_note_store": "Blendet diese Frage aus. Nur eine neue Frage bringt diesen Chat zurück.",
       "not_now_set_aside": "von dir zurückgestellt.",
       "not_now_bring_back": "Zurückholen",
       "not_now_refused": "Nichts wurde zurückgestellt: Diese Frage hat sich geändert oder wurde beantwortet, seit sie angezeigt wurde.",

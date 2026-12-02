@@ -15145,6 +15145,7 @@
       "regenerate_new_reply": "Nouvelle version",
       "not_now": "Pas maintenant",
       "not_now_note": "Masque cette question. Elle ne revient que si elle est posée à nouveau.",
+      "not_now_note_store": "Masque cette question. Seule une nouvelle question fait revenir cette discussion.",
       "not_now_set_aside": "mise de côté par toi.",
       "not_now_bring_back": "Rétablir",
       "not_now_refused": "Rien n'a été mis de côté : cette question a changé ou a reçu une réponse depuis son affichage.",

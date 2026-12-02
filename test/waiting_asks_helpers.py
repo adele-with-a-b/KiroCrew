@@ -120,4 +120,5 @@ class Store:
     def close(self) -> None:
         self.reader.close()
         waiting_asks_store._publish(waiting_asks_store.EMPTY)
+        waiting_asks_store._trust_again()
         needs_you._behind.clear()

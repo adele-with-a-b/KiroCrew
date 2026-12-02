@@ -164,6 +164,13 @@ async def _tell_the_app(
         )
     except waiting_asks_quiet.QuietRefused:
         return _NOT_WAITING
+    except waiting_asks_quiet.QuietNoEcho:
+        # A route that ignores ``shown_through`` may have hidden a question the
+        # person never saw: that app's store is not counted from here on, and
+        # every chat is drawn again by the newest-reply rule.
+        waiting_asks_store.distrust(snapshot.declared)
+        request.app["state"].push_slots_update()
+        return _STORE_UNAVAILABLE
     except waiting_asks_quiet.QuietUnavailable as exc:
         logger.warning("set-aside: the waiting asks app did not take the press (%s)", exc)
         return _STORE_UNAVAILABLE

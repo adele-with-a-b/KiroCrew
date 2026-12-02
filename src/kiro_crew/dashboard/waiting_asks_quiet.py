@@ -13,8 +13,9 @@ mark for the chat (or clears it for ``quiet: false``) and answers
 ``{"ok": true, "shown_through": <the same number>}``. It refuses with
 ``{"ok": false, "error": {"code": "not_waiting"}}`` when it holds a waiting question
 asked after ``shown_through``, so a question the person never saw is not set aside.
-An answer that does not echo ``shown_through`` reads as an app that ignores it, and
-is treated as no answer.
+An ``ok`` answer that does not echo ``shown_through`` reads as an app that ignores
+it (:class:`QuietNoEcho`): the press reports that nothing changed, and that app's
+store is not counted from then on (``waiting_asks_store.distrust``).
 
 Only ``needs_you_aside``'s route calls this, after its user-only fences, and never
 on the event loop: the caller runs :func:`post_quiet` on a worker thread. The proxy
@@ -41,6 +42,14 @@ class QuietRefused(Exception):
 
 class QuietUnavailable(Exception):
     """The app's backend did not take the press; nothing changed."""
+
+
+class QuietNoEcho(QuietUnavailable):
+    """The app answered ``ok`` without echoing ``shown_through``: it ignores it.
+
+    Such a route may have set aside a question the person never saw, so the
+    caller stops counting that app's store (``waiting_asks_store.distrust``).
+    """
 
 
 def _backend_port(app: str) -> int | None:
@@ -126,4 +135,4 @@ def post_quiet(
         or not isinstance(echoed, (int, float))
         or float(echoed) != shown_through
     ):
-        raise QuietUnavailable("the app did not echo shown_through")
+        raise QuietNoEcho("the app did not echo shown_through")
