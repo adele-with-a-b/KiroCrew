@@ -41,9 +41,12 @@ moved from `SKILL.md` to `references/remote-dispatch.md`; only the `crew` and
 **Revision 2026-11-15.** Owner decision: the 30 s background puller is removed.
 The pull runs on the conductor's work-ledger patrol tick instead (§2 "Pull on
 the patrol tick", open question 1): the 30 s had no measured basis, and it cost
-one peer call per board every 30 s whether or not anyone was patrolling.
+one peer call per board every 30 s whether or not anyone was patrolling. On this
+fork, see Revision 2026-12-01 (this fork only).
 
 **Revision 2026-11-20.** Owner decision after a design review: remote reports reach the hub only by the patrol-tick pull (§2) and by `work_ledger_read`. A long-poll pull ([#39528](https://github.com/kirodotdev/KiroCrew/pull/39528)) was closed unmerged, because the patrol pull already delivers every report at the next tick. Worker write-back to the hub is not planned: it would open a new peer-to-hub trust boundary, which §4 rules out. The same revision records what shipped since 2026-11-15 (`crew_list`, `agent_kind` on a crew create, the hub receive time, the stale rule for a crew gone away, placement past a duplicate item, the close of a closed item's peer worker, `since` on crew reads, the per-crew batch pull, `patrol=` on the create reply), moves the status to `implemented`, and lists the known gaps.
+
+**Revision 2026-12-01 (this fork only).** This fork also pulls a board's remote worker reports every 30 s while that board has an open row on a second computer: one task per board in `dashboard/handlers/remote_puller.py` (`ensure_running`, `PULL_INTERVAL_SECS`), started at a bind and at each patrol tick whose pull ran, and ended at the first pull the board does not need. A board with only local items gets no such task. The patrol-tick pull and the read-time pull stay exactly as upstream has them. Why: with workers on a second computer, a `done`, `question` or `blocked` report that waits for the 300 s tick can hold its conductor up to ten times longer than before the move to v0.14.0, and this fork keeps what its owner uses every day across a version move. Upstream's Revision 2026-11-15 and its Revision 2026-11-20, with the matching amendments under open question 1, stand for upstream; this revision applies to this fork only.
 
 ## Summary
 
@@ -737,6 +740,8 @@ nothing that passes today.
    closed at the next boot or patrol tick.
 
    **Amended 2026-11-20 (owner decision).** The patrol-tick pull and `work_ledger_read` are the only paths a remote report takes to the hub. A long-poll pull ([#39528](https://github.com/kirodotdev/KiroCrew/pull/39528)) was closed unmerged after a design review: the patrol pull already files every report at the next tick, so holding a request open per crew bought no wake the conductor needs. A worker writing its report back to the hub is not planned either, because it would need a peer-to-hub route and a hub credential on the peer, the trust boundary §4 rules out. Since #39150 the pull reads each crew once per tick (`POST api/chat/work-items/pull`, `dashboard/handlers/remote_batch_pull.py`), at most 32 items per read (`MAX_ITEMS_PER_READ`) within 6 s (`READ_DEADLINE_SECS`); an item a crew did not answer, or flagged `more`, is read on its own.
+
+   **Amended 2026-12-01 (this fork only).** On this fork a board with an open row on a second computer is also pulled every 30 s; see Revision 2026-12-01 (this fork only). The two amendments above stand for upstream.
 2. **Folder on the peer.** Should `session_create(crew=)` accept `folder` and file
    the worker into a peer folder? Proposed: no in wave 1; the crew group already
    says where it is.

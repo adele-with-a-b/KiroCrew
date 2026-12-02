@@ -189,7 +189,7 @@ def _no_background_puller(_floor_monkeypatch):
     own tests (``test_remote_dispatch_puller``) and must not race these."""
     from kiro_crew.dashboard.handlers import remote_puller
 
-    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state, board="": None)
 
 
 @pytest.fixture

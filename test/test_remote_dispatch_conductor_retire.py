@@ -54,7 +54,7 @@ recorded = hub.recorded
 def _no_background_puller(_floor_monkeypatch):
     from kiro_crew.dashboard.handlers import remote_puller
 
-    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state: None)
+    _floor_monkeypatch.setattr(remote_puller, "ensure_running", lambda state, board="": None)
 
 
 #: The verbs the stand-in gate was asked for, newest last.
