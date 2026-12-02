@@ -20,8 +20,6 @@ provider for the Health view (``latency_summary``).
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import http.client
 import json
 import logging
@@ -247,27 +245,9 @@ def _app_secret(app: str) -> str:
 
 
 def _signed_headers(secret: str, method: str, target: str, body: bytes) -> dict[str, str]:
-    from kiro_crew.apps.proxy_auth import (
-        PROXY_NONCE_HEADER,
-        PROXY_V2_HEADER,
-        new_proxy_nonce,
-        sign_proxy_request_v2,
-    )
+    from kiro_crew.apps.proxy_auth import sign_gateway_request
 
-    ts = int(time.time())
-    digest = hashlib.sha256(body).hexdigest()
-    v1 = hmac.new(
-        secret.encode(), f"{ts}:{method}:{target}:{digest}".encode(), hashlib.sha256
-    ).hexdigest()
-    nonce = new_proxy_nonce()
-    return {
-        "Content-Type": "application/json",
-        "X-KiroCrew-Proxy": f"{ts}:{v1}",
-        PROXY_NONCE_HEADER: nonce,
-        PROXY_V2_HEADER: sign_proxy_request_v2(
-            secret=secret, ts=ts, nonce=nonce, method=method, target=target, body=body
-        ),
-    }
+    return sign_gateway_request(secret, method, target, body)
 
 
 class _DeadlinePassed(Exception):

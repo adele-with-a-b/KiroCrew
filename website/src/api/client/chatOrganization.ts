@@ -122,8 +122,10 @@ export function createChatOrganizationEndpoints({ post, del, patch, j, jfetch: f
     // Turn this session's PR and Issue chips off (true) or back on (false).
     setSlotSourceLinksOff: (slot: string, off: boolean) => patch('/api/chat/slots/' + encodeURIComponent(slot) + '/source-links-off', { source_links_off: off }).then(j),
     /** "Not now" (`setAside` true) or "Bring back" on the reply ask in row `rowId`.
-     *  A 409 `not_waiting` means a newer reply replaced that ask before the press. */
-    setReplyAskAside: (slot: string, rowId: string, setAside: boolean) => patch('/api/chat/slots/' + encodeURIComponent(slot) + '/set-aside', { row_id: rowId, set_aside: setAside }).then(j) as Promise<{ ok: boolean; set_aside: boolean; changed: boolean }>,
+     *  A 409 `not_waiting` means a newer reply replaced that ask before the press.
+     *  `shownThrough` is the ask's `shown_through`, sent back when it has one; a
+     *  503 `ask_store_unavailable` means the app that keeps those questions is down. */
+    setReplyAskAside: (slot: string, rowId: string, setAside: boolean, shownThrough?: number) => patch('/api/chat/slots/' + encodeURIComponent(slot) + '/set-aside', shownThrough === undefined ? { row_id: rowId, set_aside: setAside } : { row_id: rowId, set_aside: setAside, shown_through: shownThrough }).then(j) as Promise<{ ok: boolean; set_aside: boolean; changed: boolean }>,
     /** Set the order of pinned sessions in one atomic write; answers the stored order.
      *  `onlyIfUnset` lands the write only while no order is stored (a 409
      *  otherwise), which is how the sidebar's first-load seed lands. */

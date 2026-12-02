@@ -208,10 +208,14 @@ shown on another chat's row), and the open kinds in the order `approval`,
 | `approval` | a tool approval is pending: one per live slot future (matched to its permission row for time, words and row) and per live coordinator record | it is decided, expires or is withdrawn |
 | `question` | a question card is open (`_question_pending`, the record `needs_input` reads); the words are its first question, which a blocking ask's record now carries too | it is answered, dismissed or withdrawn |
 | `options` | the newest finished reply ends in an `[OPTIONS: ...]` line | the owner's next message, or any newer reply |
-| `labelled` | the newest finished reply has lines that open (after list, heading or emphasis marks) with a question label: `Q`, digits and one lower-case letter in square brackets, such as `[Q7a]`; each distinct label is one ask | the owner's next message, or any newer reply |
+| `labelled` | the newest finished reply has lines that open (after list, heading or emphasis marks) with a question label: `Q`, digits and one lower-case letter in square brackets, such as `[Q7a]`; each distinct label is one ask. In a chat an installed app's store of waiting asks knows (below), each waiting record of the chat instead | the owner's next message, or any newer reply. In a chat the store knows: the record is answered, withdrawn or expired, or the person sets it aside |
 
-The two reply kinds follow the newest-reply-only decision
-([2026-09-13](../../decisions/2026-09-13-options-are-read-from-the-newest-reply-only.md)):
+The `options` kind follows the newest-reply-only decision
+([2026-09-13](../../decisions/2026-09-13-options-are-read-from-the-newest-reply-only.md)).
+The `labelled` kind follows it wherever no store knows the chat; where one does,
+the fork's decision of 2026-12-02 on labelled questions applies
+([Labelled questions from an app's store](#labelled-questions-from-an-apps-store)).
+Under the newest-reply rule
 only the newest assistant reply is read, never tool output, a user row, a quote
 or a fenced code block (found by the control-tag strip's walker,
 `constants._FenceWalk`, which also reads everything after a fence it cannot
@@ -258,6 +262,89 @@ before they are joined into one line, as an approval's tool and purpose are, so
 a credential the redactor matches at a line's start is masked in `first_words`
 as it is in the chat.
 
+### Labelled questions from an app's store
+
+This fork only. An installed app may declare ONE store of waiting asks on disk
+(`contributes.waitingAsks`, [app-kit-platform](app-kit-platform.md) section 49):
+a SQLite file with two views, one row per chat the store has read and one row
+per question. Core names no app for it. Where the store knows a chat, the chat's
+`labelled` asks are the store's waiting records, so a question asked once stays
+counted while later replies say nothing of it, and an answered question is not
+lit again by a later reply that names its label.
+
+**The reader** (`dashboard/waiting_asks_store.py`) never runs on the frame path.
+One thread owns one kept read-only connection. About once a second it takes one
+`stat` of the file (a rebuilt store is a new file, opened again) and one
+`PRAGMA data_version`; only when one of them moved does it read both views
+whole, close every cursor so no read stays open, and swap an immutable snapshot
+in by one assignment. A changed snapshot pushes the slot list, because no timer
+redraws an idle chat. The row build reads the snapshot with a dictionary lookup
+and does no disk work. The list of declaring apps is read again every 60
+seconds. The gateway writes nothing to the store and reads no table but the two
+views.
+
+**The rule** (`needs_you.store_view`, merged in `SlotProjection.to_dict`):
+
+- The chat is looked up by its exact session key (`effective_session_key`),
+  never folded or lower-cased. No row for the chat means the newest-reply rule,
+  unchanged. A row and no waiting record means nothing waits.
+- A waiting record counts whoever started the turn and while a turn runs, with
+  no age cap of Crew's own: its status and `expires_at` decide. Records are
+  counted, not labels. The oldest names `first_words` (its asking line, cleaned
+  as a reply's label line is) and `row_id` (the store's `crew_mid`, `null` when
+  the store has none, and then the chat opens without a jump).
+- A record does not count when it is addressed to the chat's dispatching session
+  (`asks_owner` 1), except in a chat that runs Conductor mode
+  (`crew_mode.runs_crew_mode`): a Conductor's own chat that another chat opened
+  asks the person. A null `asks_owner` counts like 0. A Crew Mode worker's row
+  keeps only approvals and question cards, as before (`settle_crew_rows`).
+- A record older than the chat is dropped (a reused chat name). The chat's age is
+  the earlier of its `created` time and the stamp of the oldest row it holds,
+  because a chat restored from metadata without a creation time carries the time
+  of that restore. A legacy chat whose held rows are all newer than that false
+  time can still drop an older record. A record with no readable time is kept.
+- The store can be one reply behind. For the newest reply the store has not read
+  yet (its stamp is after the chat's `through_at`, or either is unreadable), the
+  newest-reply rule applies to that one reply, less every label the store
+  already holds: a waiting one is counted once, a closed one is not lit again.
+  A label reused after a renumbering can so light up to one read late.
+- A reply's `[OPTIONS:]` line counts as before, unless one of that reply's
+  labels still waits in the store (the choices answer it).
+- A store that stopped reading a chat cannot keep it lit: when no turn runs and
+  the chat's newest finished reply has waited more than `STORE_BEHIND_MAX_SECS`
+  (300 s) unread (its stamp is after `through_at`, and that long before now),
+  the chat reads by the newest-reply rule, and one log line says so. The gap
+  between two replies is not measured: a reply that landed a moment ago is
+  simply the one reply the store has not read yet.
+- "Not now": a counting record asked at or before the app's mark for the chat
+  (`quiet_at`) is quiet, not lit, and stays waiting in the store. The chat's own
+  mark (`needs_you_set_aside`, below) hides the records asked at or before the
+  reply it names in the same way, so an ask set aside before the store read it,
+  or before the store existed, stays set aside. A later question lights the
+  chat again.
+
+**Every failure is "no store"**, which is the newest-reply rule for every chat,
+with one log line per change of state that carries no key, label, question text
+or path: no file, a path that does not resolve to a regular file outside the
+data home, a file that does not open, a missing view or column, a declared
+schema the reader does not read, more than `MAX_ROWS` rows in a view, two
+enabled apps that both declare a store, or an app whose quiet route took a
+press without echoing `shown_through` (below). A locked store keeps the last good
+snapshot for one check; a second locked check in a row is "no store". With no
+app declaring the field nothing is logged. For about a second after the gateway
+starts there is no snapshot yet, and the newest-reply rule holds.
+
+**Trust.** The store is a file of the person's own user, and the standard
+sandbox tier does not fence a shell, so an agent's shell can write it. A forged
+row can light or clear a `needs_you` row. It grants nothing, and a rebuild of
+the store removes it. No sandbox seal is added for it.
+
+**Known limits.** After the person answers, the chat stays lit until the store
+marks the record answered. A chat keeps its key across `/clear`, so its waiting
+records keep waiting. Two rows that share one session key both light.
+
+Tests: `test/test_needs_you_store.py`, `test/test_waiting_asks_store.py`.
+
 ### Not now: setting a reply ask aside
 
 The owner can set the open reply ask (`options` or `labelled`) aside without
@@ -284,6 +371,41 @@ clears the mark only when it names that row. The mark is the slot field
 window. A newer reply has a new `row_id`, so a new ask lights again even with
 the same label; the old mark then matches nothing. The press sends the agent
 nothing, writes no transcript row and changes nothing the agent reads.
+
+**Store questions.** Where an installed app's store knows the chat and holds a
+question that lights it or one a "Not now" hides, `reply_ask` covers those too
+and carries a fourth field, `shown_through`: the newest asking time among them.
+Its `row_id` is the reply ask's row when there is one, else the newest finished
+reply, so the control sits where the person looks even when the question was
+asked replies ago; `first_words` names the question, and the chat's line shows
+it. `set_aside` is true when no reply-kind ask lights the chat. No such value is
+offered while a turn runs, since the turn's own question may not be in the store
+yet, so a press then is `409 not_waiting` as before.
+
+The same route takes the press. The body then also carries the `shown_through`
+the page drew. After the user-only fences, and before anything is marked, the
+gateway calls the app's quiet route off the slot-metadata lock
+(`dashboard/waiting_asks_quiet.py`; the contract is in
+[api-reference](../../app-kit/api-reference.md#waiting-asks-contract)). The app
+keeps the one mark for the chat and the questions stay waiting in its store;
+Crew keeps no copy of a question. A press that names no `shown_through`, or an
+older one than the row now shows, is `409 not_waiting` without a call; the app
+answers the same for a question it holds that the gateway has not read yet.
+When the app's backend is not healthy, does not answer in 2 seconds or answers
+anything else, the press is `503 ask_store_unavailable`, the chat says the app
+that keeps the questions is not running, and nothing has changed on either
+side. One answer is treated more strictly: `ok` without the echo of
+`shown_through`. Such a route ignores what the page drew and may have set
+aside a question the person never saw, so besides the same 503 that app's
+store becomes "no store" (`waiting_asks_store.distrust`, one log line): every
+chat reads by the newest-reply rule until the app's declaration is read again
+changed, or the gateway restarts. Once the app took it, the reader is asked to look at once and the chat's
+own mark is set on that reply, which hides the store's questions asked at or
+before it straight away (the rule above). "Bring back" sends `quiet: false` and
+clears the chat's own mark whichever reply it named.
+
+Tests: `test/test_needs_you_aside.py`, `test/test_needs_you_store_aside.py`,
+`website/src/test/NotNowLine.test.tsx`.
 
 ## Return-triggered warm task brief
 

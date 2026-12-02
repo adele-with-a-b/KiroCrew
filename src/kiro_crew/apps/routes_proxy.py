@@ -268,6 +268,22 @@ def _is_memory_provider_route(name: str, path: str) -> bool:
     return False
 
 
+def _is_waiting_asks_route(name: str, path: str) -> bool:
+    """Whether *path* falls under the quiet route app *name* declares for its waiting asks."""
+    manifest = get_app_manifest(name)
+    if manifest is None:
+        return False
+    decl = manifest.contributes.waitingAsks.usable()
+    if decl is None:
+        return False
+    # Read as :func:`_is_memory_provider_route` reads its route, and imported as there.
+    from pathlib import PurePosixPath
+
+    parts = PurePosixPath(path.lstrip("/")).parts
+    route = PurePosixPath(decl.quiet_route.lstrip("/")).parts
+    return bool(route) and parts[: len(route)] == route
+
+
 async def handle_app_api_proxy(
     request: web.Request, *, read_body: bytes | None = None
 ) -> web.StreamResponse:
@@ -305,6 +321,25 @@ async def handle_app_api_proxy(
             {
                 "code": "memory_provider_route",
                 "error": "memory provider routes are called by the gateway only",
+            },
+            status=403,
+        )
+
+    # A declared quiet route takes the person's "Not now" from the gateway alone,
+    # behind the gateway's own user-only fence; a proxied call would go around it.
+    if await asyncio.to_thread(_is_waiting_asks_route, name, path):
+        sel().log_api_access(
+            caller=request.get("app", "") or "dashboard",
+            operation="app_proxy_waiting_asks_route",
+            outcome="denied",
+            source="app_routes",
+            resources=f"/apps/{name}/{path}",
+            error="the waiting asks quiet route is called by the gateway only",
+        )
+        return web.json_response(
+            {
+                "code": "waiting_asks_route",
+                "error": "the waiting asks quiet route is called by the gateway only",
             },
             status=403,
         )

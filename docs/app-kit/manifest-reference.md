@@ -1790,8 +1790,12 @@ answer kept so far in one press:
   while the mode holds the keys: `Tab`, `ArrowUp`, `ArrowDown` (each with `Shift+`
   or not), or a letter or digit with `Ctrl+` and/or `Alt+` (and `Shift+` or not),
   written `Ctrl+Alt+Shift+K` in that order; Enter, Shift+Enter, Escape and Meta are
-  Crew's. A `label` shows the key in the mode line. One mode at a time: another
-  card's `enter` is answered `busy`.
+  Crew's. A `label` shows the key in the mode line, in your order; `ArrowUp` and
+  `ArrowDown` with the same label show once, as `↑↓ <label>`, and `Ctrl+L` shows
+  as `⌃l`. When the line is short, your keys drop whole from the end of the list,
+  so put the most used first and keep labels to a word; Crew's own `↵ next`,
+  `⇧↵ send` and `esc leave` always show. One mode at a time: another card's
+  `enter` is answered `busy`.
 - What the person types in Crew's line reaches the card as `{ kind: 'draft', text,
   rev }`; Enter keeps it (`{ kind: 'kept', text, rev }`, and the line empties). The
   card keeps its own answers, builds the message they make, and calls
@@ -2475,6 +2479,40 @@ memory or as a read-only extra source. Needs `backend.entryPoint`.
 
 At most four providers per app; a malformed block refuses the install. The contract
 your backend answers is in [api-reference](api-reference.md#memory-provider-contract).
+
+### `contributes.waitingAsks` — A Store of Waiting Asks (this fork only)
+
+An app can name one store on disk that holds the questions its chats still wait on
+the person for. The gateway reads two views of it read-only and writes nothing to
+it. Needs `backend.entryPoint`.
+
+```json
+{
+  "backend": { "entryPoint": "backend/server.py", "healthCheck": "/health" },
+  "contributes": {
+    "waitingAsks": {
+      "path": "~/.example-app/store.db",
+      "format": "sqlite",
+      "schema": 1,
+      "chats": "door_chats_v1",
+      "waiting": "door_waiting_v1",
+      "quietRoute": "/quiet"
+    }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `path` | the store's file, 1 to 512 characters, starting `~/` or `/`; no `..` part and none of `?`, `#`, `%` |
+| `format` | `sqlite` |
+| `schema` | a whole number from 1 up |
+| `chats` | the view with one row per chat the store has read: `^[a-z][a-z0-9_]{0,63}$` |
+| `waiting` | the view with one row per question; same pattern, a different name |
+| `quietRoute` | a plain path below your app's API that takes the person's "Not now": the part after `/api/`, as a memory provider's `route` is. The gateway posts `/api/<quietRoute>` (here `/api/quiet`) to your backend; only the gateway calls it, and the app proxy refuses `/apps/<app>/api/<quietRoute>`. A value that itself begins with `api` is refused |
+
+All six keys are required and no other key is allowed; a malformed block refuses
+the install.
 
 ### `backend` — App Backend Process
 

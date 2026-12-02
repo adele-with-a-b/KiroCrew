@@ -5,8 +5,9 @@
  *
  * App entry points (rail rows, the pop-out button, app side-panel tabs,
  * session-control chips) start it on hover, focus or press, so the fetch is
- * mostly done by the click. No idle prefetch: a user who never opens an app
- * should not pay for it.
+ * mostly done by the click. A page that restores an app-contributed side-panel
+ * tab starts it at boot (hooks/usePanelTabs.ts), since that tab will mount an
+ * app. No idle prefetch: a user who never opens an app should not pay for it.
  */
 let registry: Promise<unknown> | null = null
 /** The load still in flight: who is waiting on it, or null once it settled. */

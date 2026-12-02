@@ -1734,7 +1734,20 @@ A `spawn_run` sub-agent (session key `subagent:<id>`) is started with
 `strictMcpConfig` too (`_claude_session_meta`). Its wire array already carries the
 servers its spec's `tools` allowlist grants; without the option the harness also
 added the user's, the project's and plugins' servers, including ones the spec leaves
-out. Ordinary and member chats keep the adapter's default.
+out.
+
+A worker a hub's Conductor dispatched to this crew from a second computer is started
+with `strictMcpConfig` too: its session key is bound to a `hub:` mailbox item
+(`remote_dispatch_mailbox.bound_mailbox`). The peer's create binds the slot before
+it can first start (`POST /api/chat/slots` with a `work_item`), and the binding is
+read off the loop with the held-limit asks (`_prepare_claude_held_asks`), so the new
+session, a load, a reset, a model-substitution retry and a shared-process session
+all carry it. Without the option each such start also brought up every server in
+the user's own config, the project's `.mcp.json` and plugins. An adapter older than
+0.84.0 may ignore session options, and such a worker starts as before; the user's
+`SessionStart` hook and the plugins' other parts still load. A worker bound to a
+Conductor on its own crew, and a chat opened on a second computer with no work
+item, keep the adapter's default, as ordinary and member chats do.
 
 ### An incognito or temporary chat
 
