@@ -1050,8 +1050,12 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
         // This is a LIFECYCLE state with exactly one transition: once the row is
         // opened locally the local slot wins the identity dedupe, `peerId` is
         // gone, and the line goes with it.
+        //
+        // A row whose chat has a latest line shows that line instead, as a local
+        // row does: it says where the chat stands. The hook keeps the line only
+        // while the crew is connected, so a disconnected crew's row still says so.
         key: 'peer_not_open_here',
-        when: !!peerId,
+        when: !!peerId && !s.last_message,
         build: () => (
           <div className={ROW_STATUS_LINE_MUTED_CLS} data-testid="session-peer-not-open-here">
             {/* Inside a crew group the header already names the machine. */}

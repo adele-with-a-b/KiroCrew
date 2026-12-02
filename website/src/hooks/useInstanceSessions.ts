@@ -105,6 +105,9 @@ interface PeerSlot {
   /** ISO-8601 slot creation instant; last rung of the ladder. */
   created?: string
   agent?: string
+  /** The chat's latest line, redacted and at most 81 characters. The hub sends it
+   *  to the machine owner only, and only for a persistent chat. */
+  last_message?: string
   /** Stamped by `api_instances_chat_slots`, not by the peer: the hub resolves
    *  `<instance_id>:<key>` for every shaped row so the browser never composes
    *  that format itself. Optional only because the field is read defensively. */
@@ -158,6 +161,9 @@ export interface InstanceSessionRow {
   last_ts?: string
   created?: string
   agent?: string
+  /** The chat's latest line, the row's tail as on a local row. Kept only while the
+   *  crew is connected, so a disconnected crew's row says that instead. */
+  last_message?: string
   running: boolean
   messages: number
   pending_approval?: boolean
@@ -443,6 +449,7 @@ export function useInstanceSessions(
           ...(str(s.crew_root) ? { crew_root: s.crew_root } : {}),
           ...(s.slack_list_hidden === true ? { slack_list_hidden: true } : {}),
           ...(str(s.folder_id) ? { peer_folder_id: s.folder_id } : {}),
+          ...(live && str(s.last_message) ? { last_message: s.last_message } : {}),
           key: s.key,
           title: str(s.title),
           last_turn_ts: str(s.last_turn_ts),

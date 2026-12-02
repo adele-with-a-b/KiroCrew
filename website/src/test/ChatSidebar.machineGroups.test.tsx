@@ -260,6 +260,25 @@ describe('ChatSidebar – per-machine groups', () => {
     expect(within(group).queryByText(/On astro/)).toBeNull()
   })
 
+  it("shows a crew chat's latest line in the group, and drops it when the crew disconnects", async () => {
+    localStorage.setItem(PREVIEW_INSTANCE_SESSIONS, '1')
+    const line = 'Two of the three checks are green.'
+    instanceChatSlotsMock.mockResolvedValue([{ ...PEER_ROW, last_message: line }])
+    const { qc } = renderSidebar()
+
+    const group = await screen.findByTestId('crew-group-inst-a')
+    await waitFor(() => expect(within(group).getByText(line)).toBeInTheDocument())
+    expect(within(group).queryByTestId('session-peer-not-open-here')).toBeNull()
+
+    listInstancesMock.mockResolvedValue({ instances: [crew('disconnected')] })
+    await act(async () => { await qc.invalidateQueries({ queryKey: ['instances'] }) })
+
+    await waitFor(() => expect(screen.getByTestId('crew-group-inst-a')).toHaveAttribute('data-offline'))
+    const body = screen.getByTestId('crew-group-body-inst-a')
+    expect(within(body).getByTestId('session-peer-not-open-here')).toHaveTextContent(S.crew_row_offline)
+    expect(within(body).queryByText(line)).toBeNull()
+  })
+
   it('opens a collapsed crew group to reveal a session inside it', async () => {
     localStorage.setItem(PREVIEW_INSTANCE_SESSIONS, '1')
     const { store } = renderSidebar({ relay: true })

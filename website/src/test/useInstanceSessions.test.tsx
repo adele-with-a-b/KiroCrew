@@ -387,6 +387,27 @@ describe('useInstanceSessions', () => {
     expect(result.current.failed).toEqual([])
     expect(instanceChatSlotsMock.mock.calls.length).toBe(calls)
   })
+
+  it('keeps a string latest line, and only while the crew is connected', async () => {
+    instanceChatSlotsMock.mockResolvedValue([
+      { key: 'chat-1', last_message: 'The proof is rising.' },
+      { key: 'chat-2', last_message: { text: 'smuggled' } as unknown as string },
+      { key: 'chat-3', last_message: 7 as unknown as string },
+      { key: 'chat-4', last_message: '' },
+    ])
+    const { result, rerender } = renderHook(
+      ({ list }: { list: unknown[] }) => useInstanceSessions(true, list as InstanceView[]),
+      { wrapper, initialProps: { list: [CONNECTED] } },
+    )
+    await waitFor(() => expect(result.current.rows).toHaveLength(4))
+
+    expect(result.current.rows.map(r => r.last_message)).toEqual(['The proof is rising.', undefined, undefined, undefined])
+    expect(result.current.rows.filter(r => 'last_message' in r).map(r => r.key)).toEqual(['chat-1'])
+
+    rerender({ list: [{ ...CONNECTED, status: { state: 'disconnected' } }] })
+    // A disconnected crew's row says so instead of its cached line.
+    expect(result.current.rows.every(r => !('last_message' in r))).toBe(true)
+  })
 })
 
 describe('crew groups', () => {

@@ -341,7 +341,14 @@ fixed in DIP, so a static 138 CSS px would reach over Minimize below 100% zoom; 
    the agent hand-off. A busy row reads
    **Working…** (`pages.chatSidebar.crew_row_working`), as every peer row in the
    Sessions list does: a peer row has no live status detail to name, so its
-   running line never guesses "Thinking…". A tap navigates to
+   running line never guesses "Thinking…". An idle row's second line is that
+   chat's latest line, drawn as a local row draws `last_message`; the hook keeps
+   it only when it is a string and the crew is connected. A row with no line, and
+   every row of a crew that is not connected, keeps its click line ("Click to open
+   here", "Not connected right now"). An approval that waits reads "Needs
+   approval · <line>"; a question that waits reads "Needs your answer" alone,
+   since the line is from before the ask. The sidebar's crew group draws the same
+   rows the same way. A tap navigates to
    the crew's dashboard address (`crewAddressPath`, §7 "Crew deep link", "On
    the dashboard address"), which brings the local chat page forward and opens that session
    in the crew window, and Back from it shows this list again with the window
