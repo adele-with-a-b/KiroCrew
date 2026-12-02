@@ -17,6 +17,7 @@ import {
 import { i18nT } from '../../i18n/t'
 import { SESSION_CONTROL_STATUS_PATH_RE } from '../../lib/sessionControlStatusPath'
 import { ApiError, toApiError } from '../apiError'
+import { asFrontRead } from '../readGate'
 import type { ClientTransport } from './transport'
 
 /** Final payload resolved by installFromRegistryStream's SSE `done` event. */
@@ -114,8 +115,11 @@ export interface FileMenuContext {
 export function createAppsEndpoints({ get, post, put, del, j, jApps, jfetch: fetch, sessionKeyHeader: _sk, checkSessionExpired, removeAuthBanner }: ClientTransport) {
   // A `relay_apps_teammate` refusal is kept by the transport (`refusedReads` in
   // `api/client.ts`), so a later ask of `/api/apps` makes no request (#32031).
+  // A front read (`api/readGate.ts`): an app tab, page or rail row restored with
+  // the page cannot mount until this list answers, so it does not wait behind the
+  // thirty-odd reads the dashboard queues at boot. It still waits for a free place.
   const listApps = (): Promise<ReturnType<typeof normalizeInstalledApps>> =>
-    fetch('/api/apps').then(jApps).then(normalizeInstalledApps)
+    asFrontRead(() => fetch('/api/apps')).then(jApps).then(normalizeInstalledApps)
   const platform = {
     // --- Apps ---
     // Installed-app payloads are normalized HERE rather than in a queryFn. The

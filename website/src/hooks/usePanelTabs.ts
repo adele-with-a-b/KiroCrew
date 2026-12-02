@@ -4,6 +4,7 @@ import type { PartialCause } from '../utils/fileReadQuery'
 import { i18nT } from '../i18n/t'
 import { safeSetItem } from '../utils/safeStorage'
 import { clearPanelTabRequests } from '../app-sdk/panelTabRequest'
+import { loadAppRegistry } from '../components/appRegistryPrefetch'
 import { secureRandomId } from '../utils/secureId'
 import { createTerminalHydrateRuling } from '../utils/terminalHydrateRuling'
 import {
@@ -324,6 +325,19 @@ const PERSIST_DEBOUNCE_MS = 300
 
 let store: BySlot = loadPersisted()
 const listeners = new Set<() => void>()
+// A restored app-contributed tab mounts the app's ESM entry, and that import
+// waits for the app registry chunk (components/appBundleImport.ts). Start the
+// chunk now, while the page boots, instead of only once the app list has
+// answered and the tab's AppHost mounts. `demanded: false`: a failure here must
+// not reload the page; the AppHost's own load reports it.
+try {
+  if (Object.values(store).some(b => b.tabs.some(t => isPanelTabKind(t.kind)))) {
+    loadAppRegistry({ demanded: false }).catch(() => {})
+  }
+} catch {
+  // A malformed stored entry (loadPersisted does not check each tab) must not
+  // throw while this module loads; the tab's AppHost still loads the chunk.
+}
 
 /* ── Inline file-preview drafts (keyed by absolute path) ───────────────────
  * The Files-tab inline editor's working copy lives HERE, at module scope, not
