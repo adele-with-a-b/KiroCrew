@@ -725,7 +725,10 @@ _GATEWAY_SINKS: tuple[tuple[str, str, str], ...] = (
         "as-sent would be the one row in a merged list whose text never met a "
         "redactor. Allowlist-reshaped to the fields the sidebar reads, then every "
         "string run through the peer-text sink (scrub before clamp, so a "
-        "credential cannot survive by sitting past the length limit).",
+        "credential cannot survive by sitting past the length limit). For the "
+        "machine owner alone, a persistent chat's row also carries its latest "
+        "line, message text from the other machine, through the same sink and "
+        "clamped to the local preview length.",
     ),
     (
         "Profile artifact",

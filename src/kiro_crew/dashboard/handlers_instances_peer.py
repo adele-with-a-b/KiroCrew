@@ -26,7 +26,10 @@ from kiro_crew.dashboard.chat_persistence import (
     register_reasoning_effort_values,
 )
 from kiro_crew.dashboard.handlers._shared import _owner_denial_response, read_capped_response
-from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
+from kiro_crew.dashboard.handlers.source_providers import (
+    is_host_owner_dashboard_request,
+    is_owner_dashboard_request,
+)
 from kiro_crew.dashboard.handlers_instances_gate import (
     _PEER_FIELD_MAX_CHARS,
     MANAGER_UNAVAILABLE_CODE,
@@ -38,6 +41,7 @@ from kiro_crew.dashboard.handlers_instances_gate import (
 )
 from kiro_crew.dashboard.peer_redaction import redact_peer_text
 from kiro_crew.dashboard.state import MAX_LIVE_SLOTS
+from kiro_crew.dashboard.state_parts.slot_transcript import _LAST_MESSAGE_PREVIEW_CHARS
 from kiro_crew.instances.constants import (
     PEER_SLOTS_REPLY_MAX_BYTES,
     PROXY_PATH_MAX_DECODE_PASSES,
@@ -628,12 +632,14 @@ async def api_instances_bots(request: web.Request) -> web.Response:
 #: Every field ``useInstanceSessions.ts`` reads off a peer slot, with the clamp
 #: each one gets. An ALLOWLIST rather than a passthrough, for the same reason as
 #: ``_cap_rows``: the peer's ``/api/chat/slots`` projection carries far more than
-#: this — a message preview, the pending tool's input and kind, the option
-#: labels, source links, todo and MCP payloads — none of which this list renders.
-#: Forwarding them would hand the browser peer-authored text no local code path
-#: has a use for, and a peer on a build with extra fields could put content into
-#: a row through a key this gateway has never heard of. Timestamps are clamped
-#: short because they are PARSED as ISO-8601 instants, never shown as prose.
+#: this — the pending tool's input and kind, the option labels, source links,
+#: todo and MCP payloads — none of which this list renders. Forwarding them would
+#: hand the browser peer-authored text no local code path has a use for, and a
+#: peer on a build with extra fields could put content into a row through a key
+#: this gateway has never heard of. The row's latest line (``last_message``) is
+#: message text, so it is not in this table: ``_clean_peer_slot`` adds it on its
+#: own narrower terms. Timestamps are clamped short because they are PARSED as
+#: ISO-8601 instants, never shown as prose.
 _PEER_SLOT_STR_FIELDS: dict[str, int] = {
     "key": _PEER_FIELD_MAX_CHARS,
     "title": _CAP_MAX_STR,
@@ -651,6 +657,12 @@ _PEER_SLOT_STR_FIELDS: dict[str, int] = {
     # the way it leaves local ones out. An opaque id, matched, never shown.
     "crew_root": _PEER_FIELD_MAX_CHARS,
 }
+
+
+#: The longest latest line a peer row carries: this gateway's own sidebar preview
+#: length plus its "…" (``kiro_crew.dashboard.state_parts.slot_transcript``), so a
+#: peer row's line is never longer than a local row's.
+_PEER_SLOT_LINE_MAX_CHARS = _LAST_MESSAGE_PREVIEW_CHARS + 1
 
 
 #: The booleans the sidebar reads, coerced with ``is True`` rather than
@@ -699,7 +711,7 @@ def _clean_peer_parent(value: object) -> dict[str, str] | None:
     return out or None
 
 
-def _clean_peer_slot(row: object) -> dict[str, object] | None:
+def _clean_peer_slot(row: object, *, with_line: bool = False) -> dict[str, object] | None:
     """Re-shape one untrusted peer slot: allowlist keys, redact, clamp, coerce.
 
     What ``_clean`` does for a peer's SEARCH row, applied to a peer's LIVE row.
@@ -715,6 +727,13 @@ def _clean_peer_slot(row: object) -> dict[str, object] | None:
     stay absent so the row falls back to its placeholder instead of rendering a
     blank label.
 
+    ``with_line`` says whether the reader may see message text. Only then does the
+    row carry the chat's latest line (``last_message``), and only for a chat the
+    peer marks ``memory_mode: "persistent"``: an incognito or temporary chat, and a
+    missing, misspelt or non-string mode, give no line. The line runs the same
+    redact-then-clamp sink as the title, clamped to ``_PEER_SLOT_LINE_MAX_CHARS``.
+    The default is no line, so a caller that does not ask gets none.
+
     Returns ``None`` only for a non-dict, which is not a row at all. A row whose
     ``key`` is missing or unusable is still returned, shaped — the hook drops it
     on its own ``typeof s.key !== 'string'`` guard.
@@ -728,6 +747,10 @@ def _clean_peer_slot(row: object) -> dict[str, object] | None:
             out[field] = value
     for field in _PEER_SLOT_BOOL_FIELDS:
         out[field] = row.get(field) is True
+    if with_line and row.get("memory_mode") == "persistent":
+        line = _cap_str(row.get("last_message"), _PEER_SLOT_LINE_MAX_CHARS)
+        if line:
+            out["last_message"] = line
     # Both OMITTED when absent, the distinction the local payload keeps: a row with
     # no citation carries no ``parent`` (the lane reads absence and ``None`` alike),
     # and ``lineage_pending`` appears only on the frame whose citations are still
@@ -956,6 +979,10 @@ async def api_instances_chat_slots(request: web.Request) -> web.Response:
     is field selection and redaction, neither of which the browser can do for
     itself once the bytes have already arrived.
 
+    A row carries the chat's latest line (``last_message``) only when the reader is
+    the machine owner (``is_host_owner_dashboard_request``) and the peer marks the
+    chat persistent. Every other reader gets the same rows without it.
+
     The reply is bounded twice, in BYTES before decoding and in ROWS before
     shaping, because the two bound different costs — see each bound's own note
     below. An interrupted read is refused with its own code rather than decoded
@@ -992,8 +1019,14 @@ async def api_instances_chat_slots(request: web.Request) -> web.Response:
         _audit("chat_slots", e.outcome, request_id=instance_id, error=e.audit_detail)
         return web.json_response({"error": e.message, "code": e.code}, status=e.status)
 
+    # Message text is the machine owner's alone. ``is_owner_dashboard_request`` also
+    # answers yes for a Shared Crew teammate on the routes a teammate shares, so the
+    # line asks the narrower question and stays the owner's whatever those routes are.
+    with_line = is_host_owner_dashboard_request(request)
     shaped = [
-        cleaned for cleaned in (_clean_peer_slot(row) for row in peer.rows) if cleaned is not None
+        cleaned
+        for cleaned in (_clean_peer_slot(row, with_line=with_line) for row in peer.rows)
+        if cleaned is not None
     ]
     # Stamp the row identity HERE, so the server is the only author of it.
     # After the allowlist, so a peer's own `row_identity` cannot reach the browser:

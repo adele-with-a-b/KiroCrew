@@ -263,8 +263,9 @@ class TestPeerTextIsRedactedAndAllowlisted:
     async def test_only_the_fields_the_sidebar_reads_are_forwarded(self, monkeypatch):
         """An allowlist, not a passthrough.
 
-        Previews, tool input, links, todo and MCP payloads are never rendered for a
+        Tool input, options, links, todo and MCP payloads are never rendered for a
         peer row, so forwarding them only hands the browser peer-authored text.
+        The row names no ``memory_mode``, so its latest line stays out as well.
         """
         _enable_instances(monkeypatch)
         row = {
@@ -277,9 +278,10 @@ class TestPeerTextIsRedactedAndAllowlisted:
             "last_ts": "2026-01-01T00:00:01Z",
             "created": "2025-12-31T00:00:00Z",
             "folder_id": "f-1",
+            # A line with no `memory_mode` beside it: no line crosses.
+            "last_message": "here is the token I found",
             # Everything below is real `slot_projection` output the sidebar never
             # reads off a PEER row.
-            "last_message": "here is the token I found",
             "pending_approval_info": {"tool_input": "cat ~/.aws/credentials"},
             "options": ["yes", "no"],
             "workspace": "/Users/someone/secret-project",
@@ -772,9 +774,9 @@ class TestTheRowCountIsBoundedNotOnlyTheByteCount:
         seen: list[object] = []
         real = hi._clean_peer_slot
 
-        def _spy(row):
+        def _spy(row, **kw):
             seen.append(row)
-            return real(row)
+            return real(row, **kw)
 
         monkeypatch.setattr(hi, "_clean_peer_slot", _spy)
         mgr = _manager(body=_rows(*[f"peer-{i}" for i in range(50)]))
@@ -921,6 +923,177 @@ class TestAuthorization:
         await hi.api_instances_chat_slots(_request(_state(mgr)))
 
         assert mgr.calls == []
+
+
+def _line_rows(**row) -> bytes:
+    """One persistent peer chat with a latest line, overridden by *row*."""
+    base = {
+        "key": "p1",
+        "title": "Release notes",
+        "memory_mode": "persistent",
+        "last_message": "The build is green on both machines.",
+    }
+    base.update(row)
+    return json.dumps([{k: v for k, v in base.items() if v is not _ABSENT}]).encode()
+
+
+#: Leaves a key out of ``_line_rows`` entirely, which ``None`` cannot do.
+_ABSENT = object()
+
+
+@pytest.mark.asyncio
+class TestLatestLine:
+    """A peer row's latest line: the machine owner's alone, for a persistent chat."""
+
+    async def test_the_owner_gets_a_persistent_chats_line(self, monkeypatch):
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows())
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert data[0]["last_message"] == "The build is green on both machines."
+
+    async def test_another_caller_past_the_gate_gets_no_line(self, monkeypatch):
+        """The gate also admits a Shared Crew teammate on the routes they share.
+
+        With the gate open to a reader who is not the machine owner, the rows still
+        arrive and not one of them carries message text.
+        """
+        _enable_instances(monkeypatch)
+        monkeypatch.setattr(
+            "kiro_crew.dashboard.handlers_instances.is_owner_dashboard_request",
+            lambda _r: True,
+        )
+        monkeypatch.setattr(
+            "kiro_crew.dashboard.handlers_instances.is_host_owner_dashboard_request",
+            lambda _r: False,
+        )
+        mgr = _manager(body=_line_rows())
+
+        resp = await hi.api_instances_chat_slots(_request(_state(mgr), user="teammate-1"))
+        data = await _body(resp)
+
+        assert resp.status == 200
+        assert [row["title"] for row in data] == ["Release notes"]
+        assert all("last_message" not in row for row in data)
+
+    async def test_a_teammate_is_refused_and_never_reaches_the_peer(self, monkeypatch):
+        _enable_instances(monkeypatch)
+        monkeypatch.setattr(
+            "kiro_crew.shared_crew.teammate_access.is_shared_crew_teammate", lambda _r: True
+        )
+        mgr = _manager(body=_line_rows())
+        request = _Req(
+            _state(mgr), "nobita", {"user": "teammate-1", "app": "", "is_dashboard_user": True}
+        )
+        request.path = "/api/instances/nobita/chat-slots"
+        request.method = "GET"
+
+        resp = await hi.api_instances_chat_slots(request)
+
+        assert resp.status in (401, 403)
+        assert mgr.calls == []
+
+    @pytest.mark.parametrize(
+        "identity",
+        [
+            pytest.param({"user": "local-app", "app": "some-app"}, id="app-token"),
+            pytest.param({"user": "", "app": ""}, id="signed-out"),
+        ],
+    )
+    async def test_an_app_or_signed_out_caller_is_refused_before_the_peer(
+        self, monkeypatch, identity
+    ):
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows())
+
+        resp = await hi.api_instances_chat_slots(_Req(_state(mgr), "nobita", identity))
+
+        assert resp.status in (401, 403)
+        assert b"The build is green" not in resp.body
+        assert mgr.calls == []
+
+    async def test_a_slack_caller_is_refused_before_the_peer(self, monkeypatch):
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows())
+        request = _request(_state(mgr))
+        request.headers["X-Session-Key"] = "slack:C123"
+
+        resp = await hi.api_instances_chat_slots(request)
+
+        assert resp.status == 403
+        assert mgr.calls == []
+
+    @pytest.mark.parametrize(
+        "mode",
+        ["incognito", "temporary", _ABSENT, None, ["persistent"], "PERSISTENT", ""],
+        ids=["incognito", "temporary", "missing", "null", "list", "misspelt", "empty"],
+    )
+    async def test_a_chat_that_is_not_marked_persistent_gives_no_line(self, monkeypatch, mode):
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows(memory_mode=mode))
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert data[0]["title"] == "Release notes"
+        assert "last_message" not in data[0]
+
+    @pytest.mark.parametrize(
+        "line",
+        [123, ["The build is green"], {"text": "The build is green"}, None, "", _ABSENT],
+        ids=["number", "list", "object", "null", "empty", "missing"],
+    )
+    async def test_a_line_that_is_not_a_string_gives_no_line(self, monkeypatch, line):
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows(last_message=line))
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert "last_message" not in data[0]
+
+    async def test_a_credential_in_the_line_never_reaches_the_browser(self, monkeypatch):
+        _enable_instances(monkeypatch)
+        secret = github_classic(seed=611)
+        mgr = _manager(body=_line_rows(last_message=f"use {secret} now"))
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert secret not in data[0]["last_message"]
+
+    async def test_the_line_is_redacted_before_the_clamp(self, monkeypatch):
+        """The credential straddles the 81-character clamp.
+
+        Clamp-first would leave a fragment too short for the redactor to match, so
+        its first half would reach the browser.
+        """
+        _enable_instances(monkeypatch)
+        secret = github_classic(seed=611)
+        line = "x" * (81 - len(secret) // 2) + secret
+        mgr = _manager(body=_line_rows(last_message=line))
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert secret[: len(secret) // 2] not in data[0]["last_message"]
+        assert len(data[0]["last_message"]) <= 81
+
+    async def test_the_line_is_never_longer_than_81_characters(self, monkeypatch):
+        """The local preview length plus its ellipsis, whatever the peer sends."""
+        _enable_instances(monkeypatch)
+        mgr = _manager(body=_line_rows(last_message="a" * 500))
+
+        data = await _body(await hi.api_instances_chat_slots(_request(_state(mgr))))
+
+        assert len(data[0]["last_message"]) == 81
+
+
+def test_the_shaper_gives_no_line_unless_its_caller_asks():
+    """A caller of ``_clean_peer_slot`` that does not ask for text gets none."""
+    row = json.loads(_line_rows())[0]
+
+    assert "last_message" not in hi._clean_peer_slot(row)
+    assert hi._clean_peer_slot(row, with_line=True)["last_message"] == (
+        "The build is green on both machines."
+    )
 
 
 class TestRouteRegistration:
