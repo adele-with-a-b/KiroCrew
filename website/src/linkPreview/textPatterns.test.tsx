@@ -15,6 +15,7 @@ import {
   setTextPatternsOff,
   textPatternGeneration,
   textPatternHits,
+  whenTextPatternsAnswered,
 } from './textPatterns'
 import { scanTexts, MAX_SCAN_SUBJECT, type FromWorker, type ToWorker } from './textPatternScan'
 import { resolveLinkPreviews } from './linkPreviewRegistry'
@@ -292,6 +293,31 @@ describe('textPatterns: the runtime budget', () => {
     const { container } = render(<MarkdownRenderer textPreviews content="TK-1234" />)
     await settle()
     expect(spans(container)).toEqual([])
+  })
+
+  it('a text no message drew is told of once the worker has answered for it, a label or not', async () => {
+    use([TICKET])
+    const told: Array<{ owner: string } | null> = []
+    whenTextPatternsAnswered('TK-1234', () => told.push(resolveTextPreview('TK-1234')))
+    expect(told).toEqual([])
+    await settle()
+    expect(told).toEqual([OWNER])
+    // An answered text is told of in the call.
+    whenTextPatternsAnswered('TK-1234', () => told.push(resolveTextPreview('TK-1234')))
+    expect(told).toEqual([OWNER, OWNER])
+    whenTextPatternsAnswered('see', () => told.push(resolveTextPreview('see')))
+    await settle()
+    expect(told).toEqual([OWNER, OWNER, null])
+  })
+
+  it('without a Worker, a text no message drew is told of with no owner, never left waiting', async () => {
+    setTextPatternWorkerFactoryForTest(() => null)
+    use([TICKET])
+    let told = 0
+    whenTextPatternsAnswered('TK-1234', () => { told += 1 })
+    await settle()
+    expect(told).toBe(1)
+    expect(resolveTextPreview('TK-1234')).toBeNull()
   })
 })
 

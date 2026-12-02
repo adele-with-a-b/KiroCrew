@@ -27,7 +27,7 @@ import { resolveLinkPreviews, providerFor, setServedLinkPreviews, type ResolvedL
 import { withoutQuery } from '../appFrame/hosts'
 import { currentTheme } from '../appFrame/sandboxFrame'
 import { FrameHost, mintFrame, READY_TIMEOUT_MS, type FailureCause, type FrameHostOptions, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
-import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff } from './textPatterns'
+import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff, whenTextPatternsAnswered } from './textPatterns'
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
 import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe, setShowCardHandler, type ShowCardAsk, type ShowCardOutcome } from './linkPreviewNav'
 import { findStepLabel, runStep, wholeInView } from './linkPreviewStep'
@@ -382,6 +382,8 @@ export default function LinkPreviewLayer() {
     // still on its way: one at a time. A newer one, the person's own click or tap
     // on a label, Escape or the page losing focus replaces it.
     let asked: { stop: () => void; done: (o: ShowCardOutcome) => void } | null = null
+    // These listeners are gone: an ask still waiting on the worker is answered, not run.
+    let closed = false
     const endAsked = (o: ShowCardOutcome) => {
       const was = asked
       if (!was) return
@@ -390,16 +392,20 @@ export default function LinkPreviewLayer() {
       if (o !== true) was.stop()
       was.done(o)
     }
+    /** `ask`'s label's provider, when the worker's answers say it is the asking app's. */
+    const ownerOf = (ask: ShowCardAsk) => {
+      const owner = resolveTextPreview(ask.text)?.owner
+      return owner ? providersRef.current.find((x) => x.key === owner && x.appName === ask.appName) : undefined
+    }
     /** A session control of `ask.appName` asks for its own app's card at a label
      *  of its chat. Refusals in this order, cheapest first: the person's act is
      *  spent last, so a refused call costs them nothing. Then the label is brought
      *  into view the way a card's step brings it (`runStep`), and shown through
      *  the click's own path (`begin`). */
-    const showCard = (ask: ShowCardAsk) => {
+    const showKnown = (ask: ShowCardAsk) => {
       // Another app's label and no app's label read the same as a label that is
       // not there, so a call learns nothing about another app's labels.
-      const owner = resolveTextPreview(ask.text)?.owner
-      const p = owner ? providersRef.current.find((x) => x.key === owner && x.appName === ask.appName) : undefined
+      const p = ownerOf(ask)
       if (!p) { ask.done('not_found'); return }
       // The same test as `begin`'s `approved`: the owner approved the chat for it.
       if (!p.sessionKey) { ask.done('not_granted'); return }
@@ -430,6 +436,17 @@ export default function LinkPreviewLayer() {
       })
       // Already answered here when the label was in view or the chat refused at once.
       if (asked === mine) mine.stop = stop
+    }
+    /** The handler for that ask. A label out of view may be in no drawn message
+     *  (older history, a row the list does not hold), so nothing has asked the
+     *  worker whose it is: ask it first, then test the refusals. Only for an app
+     *  that has text patterns, and never for a label known as its own. */
+    const showCard = (ask: ShowCardAsk) => {
+      if (ownerOf(ask) || !providersRef.current.some((x) => x.appName === ask.appName && x.textPatterns.length > 0)) { showKnown(ask); return }
+      whenTextPatternsAnswered(ask.text, () => {
+        if (closed) ask.done('replaced')
+        else showKnown(ask)
+      })
     }
     // Touch: a tap on a matched span opens its card now, and the card stays until
     // the next tap (on it again, or anywhere else in this document). A link keeps
@@ -628,6 +645,7 @@ export default function LinkPreviewLayer() {
     doc.documentElement.setAttribute(LISTENING_ATTR, '')
     const unshow = setShowCardHandler(showCard)
     return () => {
+      closed = true
       unshow()
       endAsked('replaced')
       doc.documentElement.removeAttribute(LISTENING_ATTR)
