@@ -1,9 +1,12 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import type { ToFrame } from '../linkPreviewProtocol'
+import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest } from '../textPatterns'
+import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'
 import { AnsweringMode } from './answeringMode'
-import { setAnswersPage, type AnswersSend } from './answersPage'
+import type { AnsweringSetup } from './answeringProtocol'
+import { setAnswersPage, type AnswersSend, type AnswersSendOutcome } from './answersPage'
 import AnsweringBar from './AnsweringBar'
 
 // Script-made events stand in for the person's own presses here, except where a
@@ -228,5 +231,98 @@ describe('AnsweringBar', () => {
     await press(document.body, { key: 'Enter', shiftKey: true })
     expect(sends).toEqual([{ text: 'Q1a go', count: 1, app: 'Answer Cards' }])
     expect(box.value).toBe('remind me about the seeds')
+  })
+})
+
+describe('AnsweringBar mode line and preview line', () => {
+  function enterWith(keys: AnsweringSetup['keys']) {
+    act(() => {
+      mode.onFrameMessage(frame, { type: 'answering', op: 'enter', invocation: 1, setup: { ...setup, keys } }, { slot: 'chat-7', messages: true }, () => {})
+    })
+  }
+  const cardKeys = () => screen.getByTestId('answering-card-keys')
+  const modeLine = () => screen.getByTestId('answering-mode-line')
+  const kbds = (el: Element) => [...el.querySelectorAll('kbd')].map((k) => k.textContent)
+
+  it('writes the card’s keys in its order: one ↑↓ for two arrows with one label, ⌃ and a lower-case letter for Ctrl', () => {
+    enterWith([
+      { key: 'ArrowUp', label: 'move' }, { key: 'ArrowDown', label: 'move' }, { key: 'Tab', label: 'go' },
+      { key: 'Ctrl+L', label: 'later' }, { key: 'Ctrl+Shift+O', label: '' },
+    ])
+    expect(cardKeys().textContent).toBe('↑↓move⇥go⌃llater')
+    expect(modeLine().textContent).toContain('↑↓move⇥go⌃llater↵next⇧↵sendescleave')
+  })
+
+  it('keeps two arrows apart when their labels differ, and puts a joined pair where its first arrow is', () => {
+    enterWith([{ key: 'ArrowUp', label: 'previous' }, { key: 'ArrowDown', label: 'next' }, { key: 'Ctrl+Alt+R', label: 'read' }])
+    expect(kbds(cardKeys())).toEqual(['↑', '↓', '⌃⌥r'])
+    act(() => { mode.onFrameMessage(frame, { type: 'answering', op: 'leave', invocation: 1 }, null, () => {}) })
+    enterWith([{ key: 'Tab', label: 'go' }, { key: 'ArrowDown', label: 'move' }, { key: 'ArrowUp', label: 'move' }])
+    expect(kbds(cardKeys())).toEqual(['⇥', '↑↓'])
+  })
+
+  it('puts only the card’s keys in the group that drops whole keys from its end; Crew’s own never shrink', () => {
+    enterWith([{ key: 'Tab', label: 'go' }, { key: 'Ctrl+L', label: 'later' }])
+    const group = cardKeys()
+    // One line high and wrapping, with what wraps hidden: a key that does not fit
+    // goes whole. The empty first item lets the first key go too. Hidden on a phone.
+    expect(group.className.split(' ')).toEqual(expect.arrayContaining(['h-5', 'flex-wrap', 'overflow-hidden', 'min-w-0', 'hidden', 'sm:flex']))
+    expect(group.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+    expect(group.firstElementChild?.textContent).toBe('')
+    expect(kbds(group)).toEqual(['⇥', '⌃l'])
+    const crew = [...modeLine().querySelectorAll('kbd')].filter((k) => !group.contains(k))
+    expect(crew.map((k) => k.textContent)).toEqual(['↵', '⇧↵', 'esc'])
+    for (const k of crew) expect(k.parentElement?.className.split(' ')).toContain('shrink-0')
+  })
+
+  it('while sending, a spinner beside "Sending…" and no key at all, not even esc', async () => {
+    let answer: (o: AnswersSendOutcome) => void = () => {}
+    clearPage()
+    clearPage = setAnswersPage({ slot: 'chat-7', chatTitle: 'garden-log', send: (req) => { sends.push(req); return new Promise<AnswersSendOutcome>((r) => { answer = r }) } })
+    enterWith([{ key: 'Tab', label: 'go' }])
+    hand('Q1a go', 1)
+    await press(line(), { key: 'Enter', shiftKey: true })
+    expect(mode.state?.status).toBe('sending')
+    expect(modeLine().textContent).toContain('Sending…')
+    expect(kbds(modeLine())).toEqual([])
+    expect(modeLine().textContent).not.toContain('leave')
+    const spins = (el: Element) => [...el.querySelectorAll('svg')].filter((svg) => svg.classList.contains('motion-safe:animate-spin'))
+    expect(spins(modeLine())).toHaveLength(1)
+    expect(spins(screen.getByTestId('answering-keep'))).toHaveLength(1)
+    await act(async () => { answer({ kind: 'sent' }) })
+    expect(screen.queryByTestId('answering-mode-line')).toBeNull()
+  })
+
+  it('tags Crew’s preview line "Crew"', () => {
+    enterWith([])
+    expect(within(screen.getByTestId('answering-preview')).getByText('Crew').tagName).toBe('SPAN')
+  })
+
+  it('lights the labels in the words its own app’s patterns match, in their tones, and links nothing', async () => {
+    // An in-thread stand-in for the scan worker (vitest has no `Worker`).
+    setTextPatternWorkerFactoryForTest(() => {
+      const w = {
+        onmessage: null as ((e: MessageEvent<FromWorker>) => void) | null,
+        terminate() {},
+        postMessage(msg: ToWorker) {
+          const hits = scanTexts(msg.patterns, msg.texts)
+          queueMicrotask(() => w.onmessage?.({ data: { type: 'done', batch: msg.batch, hits } } as MessageEvent<FromWorker>))
+        },
+      }
+      return w
+    })
+    onTestFinished(() => { resetTextPatternsForTest(); setTextPatternWorkerFactoryForTest() })
+    setLinkPreviewTextPatterns([
+      { key: KEY, appName: 'cards-app', textPatterns: [{ pattern: 'Q\\d+[a-z]', tone: 'warn' }] },
+      { key: 'tickets-app:tickets', appName: 'tickets-app', textPatterns: [{ pattern: 'TK-\\d+', tone: 'danger' }] },
+    ])
+    const text = 'Q1a go, but TK-1234 first. Q6a go.'
+    enterWith([])
+    hand(text, 2)
+    const shown = screen.getByTestId('answering-preview-text')
+    await waitFor(() => expect([...shown.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['Q1a', 'Q6a']))
+    expect([...shown.querySelectorAll('span')].every((s) => s.className === 'text-warn')).toBe(true)
+    expect(shown.textContent).toBe(text)
+    expect(shown.querySelector('a, [data-link-preview-text]')).toBeNull()
   })
 })

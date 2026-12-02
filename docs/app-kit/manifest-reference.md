@@ -1788,8 +1788,12 @@ answer kept so far in one press:
   while the mode holds the keys: `Tab`, `ArrowUp`, `ArrowDown` (each with `Shift+`
   or not), or a letter or digit with `Ctrl+` and/or `Alt+` (and `Shift+` or not),
   written `Ctrl+Alt+Shift+K` in that order; Enter, Shift+Enter, Escape and Meta are
-  Crew's. A `label` shows the key in the mode line. One mode at a time: another
-  card's `enter` is answered `busy`.
+  Crew's. A `label` shows the key in the mode line, in your order; `ArrowUp` and
+  `ArrowDown` with the same label show once, as `↑↓ <label>`, and `Ctrl+L` shows
+  as `⌃l`. When the line is short, your keys drop whole from the end of the list,
+  so put the most used first and keep labels to a word; Crew's own `↵ next`,
+  `⇧↵ send` and `esc leave` always show. One mode at a time: another card's
+  `enter` is answered `busy`.
 - What the person types in Crew's line reaches the card as `{ kind: 'draft', text,
   rev }`; Enter keeps it (`{ kind: 'kept', text, rev }`, and the line empties). The
   card keeps its own answers, builds the message they make, and calls

@@ -6234,7 +6234,7 @@
         "keep_next": "keep, next",
         "bar_label": "Answering for {{app}}",
         "line_label": "Your answer",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_one": "{{count}} answer to {{chat}}",
         "answers_to_other": "{{count}} answers to {{chat}}",
         "open_whole": "Show the whole message",

@@ -7647,7 +7647,7 @@
         "keep_next": "보관, 다음",
         "bar_label": "{{app}} 답변",
         "line_label": "내 답변",
-        "crew_tag": "{{productName}}",
+        "crew_tag": "Crew",
         "answers_to_other": "{{chat}}에 보낼 답변 {{count}}개",
         "open_whole": "메시지 전체 보기",
         "nothing_kept": "아직 보관한 답변이 없습니다",
