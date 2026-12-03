@@ -57,6 +57,9 @@ What counts, and what clears it:
   started the turn and while a turn runs. The newest reply's own labels count
   only for the one reply the store has not read yet. A chat the store does not
   know, and every chat when there is no store, reads as above.
+* With ``dashboard.needs_you_count_labelled`` off (:func:`counts_labelled`) no
+  ``labelled`` ask counts on either road; an options line then counts as in a
+  reply with no label, and the other kinds are unchanged.
 
 Nothing is stored: the field is derived on each projection from the
 transcript and the in-memory approval and question state the row already
@@ -264,6 +267,20 @@ def label_ask_id(label: str, nth: int = 1) -> str:
     return f"label:{label}" if nth == 1 else f"label:{label}#{nth}"
 
 
+def counts_labelled() -> bool:
+    """Whether a labelled question counts: the ``dashboard.needs_you_count_labelled`` switch.
+
+    Read from the config snapshot in memory, never a file. No snapshot yet, or
+    one without the key, counts, the key's default. The two roads a labelled
+    question takes (:func:`store_view`, :func:`reply_asks`) ask here and no
+    other code asks the key, so every reader of the value follows one answer.
+    """
+    from kiro_crew.config import live
+
+    dashboard = getattr(live.snapshot(), "dashboard", None)
+    return getattr(dashboard, "needs_you_count_labelled", True) is not False
+
+
 def _approval_id(request_id: Any, redact: Callable[[str], str]) -> str:
     # Redacted as the approval card's ``request_id`` is, so the two name it alike.
     return f"approval:{redact(str(request_id or ''))}"
@@ -410,16 +427,24 @@ def reply_asks(
     """
     if reply is None or not open_now:
         return []
+    # With the switch off the reply's labels count nowhere, and its options line
+    # is an ask of its own, as in a reply with no label.
+    labels = reply.labels if counts_labelled() else ()
+    if not labels and not reply.options:
+        return []
     ts = ask_epoch(reply.ts)
     if ts is None or not started_by_person(rows, reply, is_system_notice):
         return []
     kinds = tuple(
         kind
-        for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(reply.labels)))
+        for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(labels)))
         if present
     )
     # Each label is one ask; an options line is one when no label is there to answer.
-    ids = tuple(label_ask_id(label) for label in reply.labels) or (OPTIONS_ASK_ID,)
+    ids = tuple(label_ask_id(label) for label in labels) or (OPTIONS_ASK_ID,)
+    # shortcut: the summary keeps one line of words, its first label's, so an
+    # options ask whose labels do not count is shown by that line; keep the
+    # options line's own words in ``ReplyAsk`` if that line ever matters.
     return [Ask(kinds, ids, ts, reply.words, reply.row_id)]
 
 
@@ -588,8 +613,12 @@ def store_view(
 
     A lit question's id is numbered among the counting questions of its label,
     quiet ones included, so setting one aside or bringing it back moves no id.
+
+    With the labelled-question switch off (:func:`counts_labelled`) the store's
+    questions count nowhere: ``None``, so the reply's options line counts as in
+    a chat no store knows, and :func:`reply_asks` drops the reply's labels.
     """
-    if chat is None:
+    if chat is None or not counts_labelled():
         return None
     newest = ask_epoch(newest_reply_ts)
     # Unread AND old by the clock: the gap between two replies says nothing about

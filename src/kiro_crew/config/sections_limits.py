@@ -298,7 +298,11 @@ NEEDS_YOU_HELP: dict[str, str] = {
         "How a session card's unread dot is drawn: 'quiet' or 'bright'. To hide the "
         "dot, set dashboard.show_unread_dot to false."
     ),
-    "needs_you_count_labelled": ("Show words beside the Needs you count, not the number alone."),
+    "needs_you_count_labelled": (
+        "Count a labelled question (a line that opens with a label in brackets, like "
+        "[Q7a]) as waiting on you. When off, a labelled question counts nowhere: not on "
+        "its session, in the Needs you group, in the tab title or as a note."
+    ),
     "needs_you_note": "Add a bell note when a session starts to wait on you.",
     "needs_you_banner": "Show a desktop banner when a session starts to wait on you.",
     "needs_you_push": ("Send a push to your paired phone when a session starts to wait on you."),

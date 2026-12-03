@@ -225,6 +225,22 @@ options line counts its labels, since the choices answer them. They count only
 while no turn runs, the last turn was not interrupted, no goal-loop cycle ran
 past the reply, and the reply is inside `OPTIONS_WAITING_MAX_AGE_SECS`.
 
+**The labelled-question switch** (`dashboard.needs_you_count_labelled`, default
+on; [config](config.md), "Needs you keys"). `needs_you.counts_labelled` reads it
+from the config snapshot in memory, and only the two roads a labelled question
+takes ask it: `store_view` answers `None` while it is off, so an app's store
+counts nothing and the chat reads by the newest-reply rule, and `reply_asks`
+drops the newest reply's labels. Off, a labelled question adds no kind, id or
+count, so the sessions list, the Needs you group, the tab title and the note
+all leave it out; a chat whose only asks are labelled ones has no value. An
+approval, a question card and an options line count as before, and a reply
+with labels and an options line counts the options line as one ask
+(`options`), as a reply with no label does; its words stay the first label's
+line, the one line of words the summary keeps. A set-aside mark stays on the
+chat and applies again when the switch is back on. A change of the key pushes
+the slot list, so every open chat follows it at once. Tests:
+`test/test_needs_you_labelled_switch.py`.
+
 **Asked of the owner.** A reply ask counts only when a person started the turn
 that wrote it: walking back from the reply, the first `user` row must carry
 `meta.human` (`history.HUMAN_TURN_META_KEY`, the allowlist marker the send
@@ -391,9 +407,15 @@ shown in the note and recorded as told, with no alert. A labelled question
 Crew reads from a reply itself, a question card and an approval keep the rules
 above.
 
-**Quiet cases.** The first pass after the gateway starts, and the first after
-`dashboard.needs_you_note` is turned on, publish every waiting chat's note
-quiet and record its asks as told. With no config snapshot in memory yet the
+**Quiet cases.** The first pass after the gateway starts, the first after
+`dashboard.needs_you_note` is turned on, and the first after
+`dashboard.needs_you_count_labelled` flips either way (the producer keeps the
+switch as its last pass with rows read it), publish every waiting chat's note
+quiet and record its asks as told. So a flip never rings: turned off, a chat
+that waited only on labelled questions settles ("No longer waiting"), and one
+whose reply also has an options line keeps its note, now for the `options` ask,
+quietly; turned back on, the labelled asks count again and their notes come
+back with no banner and no push, also for a question asked while it was off. With no config snapshot in memory yet the
 pass does nothing and is not counted as that first pass. A chat the owner muted
 from its row (`muted`) gets a `passive` note. A Crew Mode worker's row
 (`crew_root`), a row whose key is not a local slot and a chat that runs on
