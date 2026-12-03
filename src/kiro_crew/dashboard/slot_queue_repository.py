@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.dashboard import peer_note_receipts, queue_age
+from kiro_crew.dashboard.answers_meta import ANSWERS_META_KEY
 from kiro_crew.dashboard.channel_prompt import PROMPT_ON_CHANNEL_META_KEY
 from kiro_crew.dashboard.chat_paste_meta import PASTES_META_KEY
 from kiro_crew.tracing import steps as trace_steps
@@ -1376,8 +1377,11 @@ class SlotQueueRepository:
                 meta.pop(AUTOMATION_STEER_META, None)
                 meta.pop("relay", None)
                 # The label summarized the old text; an edited row shows its own.
+                # So did the "N answers sent" fold: the edited words are no
+                # longer the card's answers, and the row is drawn whole.
                 if previous != item["content"]:
                     meta.pop("banner", None)
+                    meta.pop(ANSWERS_META_KEY, None)
             if item["content"] != previous and isinstance(item.get("meta"), dict):
                 # A code channel's Slack sender names whose words these are;
                 # replacement text is the editor's, so the name goes.

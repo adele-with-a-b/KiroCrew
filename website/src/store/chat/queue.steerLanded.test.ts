@@ -48,6 +48,20 @@ describe('queue_pop of a requeued steer marks the rebuilt row', () => {
   })
 })
 
+describe('queue_pop of an answering send keeps its "N answers sent" fold', () => {
+  const answers = { count: 2, app: 'Answer Cards' }
+
+  it('folds the rebuilt row of a requeued steer, and keeps a row without the fold whole', () => {
+    expect(drain([steerRow('Q1a go.', 'requeued')], 'Q1a go.', { answers }).meta?.answers).toEqual(answers)
+    expect(drain([steerRow('go north', 'requeued')], 'go north').meta?.answers).toBeUndefined()
+  })
+
+  it('folds the rebuilt row of a send queued behind the turn, and drops a malformed fold', () => {
+    expect(drain([], 'Q1a go.', { answers }, {}).meta?.answers).toEqual(answers)
+    expect(drain([], 'Q1a go.', { answers: { count: 0, app: 'Answer Cards' } }, {}).meta?.answers).toBeUndefined()
+  })
+})
+
 describe('queue_pop with no requeued steer to answer leaves the row unmarked', () => {
   it('when the steer text differs', () => {
     expect(drain([steerRow('go north', 'requeued')], 'go south').meta?.landedFromSteer).toBeUndefined()

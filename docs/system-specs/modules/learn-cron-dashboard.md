@@ -4209,6 +4209,19 @@ longer matches the mark, or that has none, shows the whole text. The mark has it
 own key because the drain copies entry meta onto the user row, and a row's
 `meta.knowledge` draws the knowledge chip from the full record.
 
+**An answering send keeps its fold on every road.** The "N answers sent" fold
+(`meta.answers`, app-kit-platform.md "The fold") is read through one gate,
+`answers_meta.answers_of`, wherever a send's row is written from a reduced meta: the
+steered row, its `steer_push` frame and its requeue map (`steer_into_running_turn`,
+kept only when `user_origin` and not `channel_origin`, so a peer's, an app's, a
+channel's or an automation's steer never folds), the entry `queue_for_next_turn`
+writes (`answers_from`, kept on a human entry only), a held entry, a steer taken back
+to the queue, and the owner's steer delivered again. The drain keeps it on a row that
+stands for one human entry and on that entry's `queue_pop` frame, which the page's
+rebuild reads (`queueEntryAnswers`), as the live steer echo does. An entry carrying it
+drains alone, as a banner's does, and a queue edit that changes the words drops it.
+The text the turn receives is the same with or without it.
+
 **Discard all queued messages.** With two or more cards, the collapsed
 `QueueStack` shows a Discard all button beside the "N queued" count. The button
 shows the ListX icon and a visible "Discard all…" label, which is also its
