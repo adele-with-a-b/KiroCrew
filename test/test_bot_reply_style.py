@@ -174,7 +174,7 @@ class TestTheLevel:
         def _boom(config, execution):
             raise RuntimeError("unreadable")
 
-        monkeypatch.setattr("kiro_crew.dashboard.crewmate_approval.crewmate_name_for", _boom)
+        monkeypatch.setattr("kiro_crew.mate_worker.crewmate_name_for", _boom)
         cfg = _cfg(Briar=("briar", "concise"))
         assert reply_level_for(cfg, _bot_chat()) == "answer_only"
 
@@ -193,15 +193,15 @@ def bot_record(monkeypatch):
     agent files, so here a plain record is named after the Bot by the matcher
     alone; :class:`TestTheLevel` holds the matcher on real Bot records.
     """
-    from kiro_crew.dashboard import crewmate_approval
+    from kiro_crew import mate_worker
 
     names: dict[ExecutionContext, str] = {}
-    real = crewmate_approval.crewmate_name_for
+    real = mate_worker.crewmate_name_for
 
     def _name_for(config, execution):
         return names.get(execution) or real(config, execution)
 
-    monkeypatch.setattr(crewmate_approval, "crewmate_name_for", _name_for)
+    monkeypatch.setattr(mate_worker, "crewmate_name_for", _name_for)
 
     def _make(bot: str = "Briar", template: str = "") -> ExecutionContext:
         record = _template_chat(template or f"{bot.lower()}-session")

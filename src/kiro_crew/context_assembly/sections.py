@@ -25,7 +25,7 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.context_assembly.reply_style import reply_level_for
+from kiro_crew.context_assembly import reply_style as _reply_style
 
 if TYPE_CHECKING:
     from kiro_crew.config.loader import KiroCrewConfig
@@ -402,7 +402,7 @@ def _build_response_preferences_section(cfg: "KiroCrewConfig", execution: Any = 
     preferred language is set.
     """
     dashboard = getattr(cfg, "dashboard", None)
-    level = reply_level_for(cfg, execution)
+    level = _reply_style.reply_level_for(cfg, execution)
     rules = _reply_style_rules(level if isinstance(level, str) else "default")
     language = _reply_language_rule(getattr(dashboard, "preferred_language", ""))
     rules = "\n\n".join(part for part in (rules, language) if part)

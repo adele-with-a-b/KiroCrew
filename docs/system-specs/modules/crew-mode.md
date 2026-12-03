@@ -2676,7 +2676,7 @@ file writes or carries it. The load reads a missing key or a value that is not a
 level as `""` (`coerce_member_verbosity`), so junk never means "no rules", and
 `GET /api/members` carries it on each row. The level reaches the Bot's own chats
 and the chats of its own workers, the same sessions its Permissions reach
-(`crewmate_approval.crewmate_name_for`); every other chat keeps
+(`mate_worker.crewmate_name_for`); every other chat keeps
 `dashboard.verbosity`. How the reply-style frame reads it is
 [config § Response verbosity reaches every agent](config.md#response-verbosity-reaches-every-agent).
 The permission PUT is compare-and-set: the profile sends

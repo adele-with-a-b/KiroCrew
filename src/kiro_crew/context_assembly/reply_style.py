@@ -4,7 +4,7 @@
 (``agents.<name>.verbosity``, ``""`` = Inherited). The pick reaches the sessions
 the Bot's Permissions reach -- its own chat and the chats of its own workers --
 because the Bot is read off the session's attested execution record
-(``crewmate_approval.crewmate_name_for``), never off a slot's agent name, which a
+(``mate_worker.crewmate_name_for``), never off a slot's agent name, which a
 later write can change. Every other session, a Bot on Inherited, a record that
 names no Bot and a call with no record at all read ``dashboard.verbosity``, so
 their frame is the one they always had.
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from kiro_crew.config.loader import KiroCrewConfig
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("kiro_crew.context")
 
 
 def reply_level_for(cfg: KiroCrewConfig, execution: Any = None) -> object:
@@ -40,7 +40,7 @@ def reply_level_for(cfg: KiroCrewConfig, execution: Any = None) -> object:
     if execution is None:
         return crew_level
     from kiro_crew.config.sections import coerce_member_verbosity
-    from kiro_crew.dashboard.crewmate_approval import crewmate_name_for
+    from kiro_crew.mate_worker import crewmate_name_for
 
     try:
         name = crewmate_name_for(cfg, execution)
