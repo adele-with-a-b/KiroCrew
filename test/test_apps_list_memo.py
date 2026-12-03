@@ -41,8 +41,7 @@ from kiro_crew.apps.manager import (
     uninstall_app,
 )
 from kiro_crew.config.loader import config_dir
-
-DEADLINE_SECS = 10
+from kiro_crew.testing.wait import default_timeout
 
 
 @pytest.fixture(autouse=True)
@@ -219,10 +218,10 @@ async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_p
     asyncio.get_running_loop().set_default_executor(pool)
     release, started = threading.Event(), threading.Event()
     pool.submit(lambda: (started.set(), release.wait()))
-    assert started.wait(DEADLINE_SECS)
+    assert started.wait(default_timeout())
     try:
         task = asyncio.ensure_future(_get())
-        done, _pending = await asyncio.wait({task}, timeout=DEADLINE_SECS)
+        done, _pending = await asyncio.wait({task}, timeout=default_timeout())
         if task not in done:
             task.cancel()
         assert task in done, "the list is still queued behind the default executor"
@@ -788,7 +787,7 @@ def test_two_callers_at_once_build_once() -> None:
 
     def build() -> tuple[list[dict[str, Any]], bool]:
         builds.append(1)
-        assert second_asked.wait(DEADLINE_SECS)
+        assert second_asked.wait(default_timeout())
         return [{"name": "alpha"}], True
 
     def second() -> list[dict[str, Any]]:
@@ -798,7 +797,7 @@ def test_two_callers_at_once_build_once() -> None:
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(list_memo.rows, "key", build)
         other = pool.submit(second)
-        answers = [first.result(DEADLINE_SECS), other.result(DEADLINE_SECS)]
+        answers = [first.result(default_timeout()), other.result(default_timeout())]
 
     assert answers == [[{"name": "alpha"}], [{"name": "alpha"}]]
     assert builds == [1]
