@@ -1714,7 +1714,9 @@ click, and nothing in the chat moves. On an older dashboard the card must be
 showing, so call `card.open()` first there: an open with the card not shown is
 refused `not_shown`. The first open of either kind that
 reaches the dashboard uses the allowance up whether it opens anything or not;
-so do `leave`, `hide`, pinning the card, your own `card.close()` and the next show.
+so do `leave`, `hide`, pinning the card and the next show. Your own `card.close()`
+keeps it, but an open with that card closed and not showing is refused `not_shown`
+and uses it up; call `card.open()` again first.
 A hover show has no allowance, and `jumpTo`, `step` and links in the card always
 need a click (or a key) in the card. The one other press that counts, for `jumpTo`
 and `step` only, is the one Crew tells the card about while its answering mode is

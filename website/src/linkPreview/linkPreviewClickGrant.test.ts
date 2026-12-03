@@ -271,6 +271,48 @@ describe('FrameHost: the click grant opens one target, a tab or a session contro
     expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE], ['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
   })
 
+  // The card's own close keeps the click's grant; only an open with that show
+  // closed and off screen is refused, and it spends the grant.
+  it('closed by the card, an open off screen is not_shown and spends the click, as the base answers', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    askControl(frame, 1)
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    askControl(frame, 2)
+    expect(answers(frame).map((m) => m.reason)).toEqual(['not_shown', 'no_click'])
+    expect(opened).toEqual([])
+  })
+
+  it('open, close, open again: the click still opens once, as the base answers', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    askControl(frame, 1)
+    askControl(frame, 2)
+    expect(answers(frame)).toEqual([
+      expect.objectContaining({ request: 1, ok: true }),
+      expect.objectContaining({ request: 2, ok: false, reason: 'no_click' }),
+    ])
+    expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
+  })
+
+  it('after a closed show, the next click show opens once with its card never shown (the base: not_shown both times)', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    askControl(frame, 1)
+    askControl(frame, 2)
+    expect(frame.visible).toBe(false)
+    expect(answers(frame)).toEqual([
+      expect.objectContaining({ request: 1, ok: true }),
+      expect.objectContaining({ request: 2, ok: false, reason: 'not_shown' }),
+    ])
+    expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
+  })
+
   it('a control payload over 4 KB is refused too_large and leaves the click its open', async () => {
     const frame = await readyFrame()
     await showOpen(frame, 'click')

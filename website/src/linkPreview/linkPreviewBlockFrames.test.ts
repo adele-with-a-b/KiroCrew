@@ -356,3 +356,30 @@ describe('FrameHost: a block with no card to show, and a block let go of its pin
     expect(frame.visible).toBe(true)
   })
 })
+
+describe('FrameHost: the floating frame a block parked cannot show itself', () => {
+  it('with the block pinned, its open leaves it hidden, and Escape ends what it ended before', async () => {
+    const floating = await readyFloating()
+    const frame = await openBlock()
+    host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned: true })
+    host.handle(floating, { type: 'open', invocation: floating.invocation })
+    expect(floating.visible).toBe(false)
+    host.hideUnpinned('escape')
+    expect(floating.visible).toBe(false)
+    // A pinned block stands through Escape, as it did.
+    expect(frame.visible).toBe(true)
+    host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned: false })
+    expect(frame.visible).toBe(false)
+    expect(closed()).toBe(true)
+  })
+
+  it('with the block in the slot, its open leaves it hidden too', async () => {
+    const floating = await readyFloating()
+    const frame = await openBlock()
+    host.handle(floating, { type: 'open', invocation: floating.invocation })
+    expect(floating.visible).toBe(false)
+    host.hideUnpinned('escape')
+    expect(frame.visible).toBe(false)
+    expect(floating.visible).toBe(false)
+  })
+})

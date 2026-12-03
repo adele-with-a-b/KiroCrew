@@ -5756,8 +5756,9 @@ The boundary:
   nothing to show opens the app's box with no card shown, so nothing in the chat
   moves; any open without the grant still needs the frame visible). That show's first open of either kind spends it
   whatever it asks (one from an earlier show leaves it); `leave`, dismissal and
-  the next show clear it (`cancelShow`), and so do the card's own `close` and `pin { pinned: true }`,
-  which takes the frame out of their reach. A card pinned while that grant still
+  the next show clear it (`cancelShow`), and so does `pin { pinned: true }`,
+  which takes the frame out of their reach. The card's own `close` keeps it and records that show
+  (`closedShow`): an open for it with the frame not visible is refused `not_shown` and spends it. A card pinned while that grant still
   names its show, which then asks `answering` `enter` while pinned, is the mode's
   pin (`clickPins`): when the app unpins it, with no `leave`, dismissal or hover
   show of its provider since and no newer hover frame of that provider, it goes back to the

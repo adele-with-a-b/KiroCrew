@@ -123,6 +123,10 @@ export interface PreviewFrame {
   /** The latest show was the host's own click or tap on the link: that show may
    *  open its app's tab once, until `CLICK_GRANT_MS` after `at` (`performance.now()`). */
   clickGrant: { invocation: number; at: number } | null
+  /** The show the card last closed itself (its own `close`). The click's grant
+   *  outlives that close, but opens such a show only while it is on screen
+   *  (`openScope`); a new show has a new invocation, so this is never cleared. */
+  closedShow: number | null
   /** The latest show was one the host made for the person's act on the app's own
    *  session control (`show`'s `byAct`): that show's card may ask for the
    *  answering mode once without a press in the card, until `CLICK_GRANT_MS`
@@ -592,7 +596,7 @@ export class FrameHost {
       key, appName, el, state: 'loading', ready, visible: false, pinned: false, moved: false, dock: null,
       left: 0, top: 0, width: DEFAULT_SIZE.width, height: DEFAULT_SIZE.height, anchor: null,
       overlay: false, regions: [], invocation: 0, scopes: new Map(), rate: freshRate(),
-      below: 0, placement: null, toldPlacement: null, clickGrant: null, enterGrant: null, clickPendingUntil: 0,
+      below: 0, placement: null, toldPlacement: null, clickGrant: null, closedShow: null, enterGrant: null, clickPendingUntil: 0,
     }
     if (box) this.boxes.set(frame, box)
     const fail = (why: string, cause: FailureCause) => {
@@ -813,9 +817,10 @@ export class FrameHost {
   /** `scopeOf` for an open, approved for `sessionKey`, or why not, so the card
    *  can be told. The click's grant, for the latest show (`takeClickGrant`), also
    *  opens with the card not on screen: a label with nothing to show opens the
-   *  app's box without a card shown first, so nothing in the chat moves. */
+   *  app's box without a card shown first, so nothing in the chat moves. Not for
+   *  a show the card closed itself (`closedShow`): that one opens only shown. */
   private openScope(frame: PreviewFrame, invocation: number, granted: boolean): ShowScope | OpenRefusal {
-    if (!frame.visible && !granted) return 'not_shown'
+    if (!frame.visible && (!granted || frame.closedShow === invocation)) return 'not_shown'
     if (!(granted || hasGesture(frame.el))) return 'no_click'
     const scope = frame.visible ? this.scopeOf(frame, invocation, granted) : frame.scopes.get(invocation)
     if (!scope) return 'not_shown'
@@ -1024,12 +1029,13 @@ export class FrameHost {
     const block = this.boxes.has(frame)
     switch (msg.type) {
       case 'open':
+        // A parked floating frame is in no list a dismissal walks: it stays hidden.
+        if (this.parked.get(frame.key) === frame) return
         this.place(frame)
         this.setVisible(frame, true)
         return
       case 'close':
-        // A card that closed itself opens nothing more for its click.
-        frame.clickGrant = null
+        frame.closedShow = frame.invocation
         if (block) this.endBlock(frame)
         else if (this.detached.includes(frame)) this.destroy(frame)
         else {
