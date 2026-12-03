@@ -4867,6 +4867,40 @@ approval (`needs-approval`). The eight permits bound concurrent reads, hashes an
 checked buffers; the file-count cap bounds per-entry map validation
 ([security](security.md), *App startup-module approvals*).
 
+**The app list is kept between requests.** `GET /api/apps` decides when an app's tab,
+the rail's app rows, link previews and the composer's app actions can draw, so
+`handle_list_apps` makes ONE hop, on `executors.apps_list_executor()` (two
+`mc-appslist` threads, never the default executor), and `apps.list_memo` answers from
+the last build while nothing that build read has changed. What "nothing changed"
+means, per input:
+
+| Input | What brings a new row |
+|---|---|
+| Any file the build opened, present or missing (records, manifests, the owner's records, the catalog, registry and manifest caches, the dev-mode grants, agent specs) | Its stat, taken BEFORE the read by an audit hook that is idle outside a build; a sibling created later moves the noted stat of its folder |
+| Any folder the build listed (each `ui/` folder of an app with a startup approval, the agents folder) | Each entry's stat, which is also what covers a file opened beside a pinned folder descriptor |
+| The apps folder and the files directly inside each app's folder; every `member-records/app-*` folder (the owner's disable mark is read with a stat only) | Named by the build itself (`list_memo.watch`): each entry's stat |
+| The config (read through `config.load_memo`, which keeps its own copy) | `load_memo.config_signature()`, asked again on every request (`list_memo.depends_on`) |
+| A gateway write: `_write_installed` (install, update, enable, disable, register, dev mode), `invalidate_orphan_cache` (uninstall, adoption, built-in cleanup), and the protected store's grant, startup-approval and disable writers | `list_memo.clear()`, so the next request rebuilds even where no stat moved; a build that a clear overtook is returned but never kept |
+
+Stats are the link's own and its target's: mode, device, inode, size, modification
+time and change time. Program files (the standard library, installed packages, this
+package) are not watched. `shortcut:` a write that leaves all six as they were shows
+only when another watched path changes or a writer clears; `debug` logs name the path
+that caused each rebuild. A list with a registry install recorded before `sourceUrl`
+existed is built on every request, as before: its trust repository comes from a
+catalog lookup that may fetch and whose answer ages with the catalog's own cache.
+
+The kept rows are display rows, held as JSON text in the gateway process only. Three
+things stay outside them. Who asks: the Session Manager refusal runs before the
+lookup, and the kept rows hold the OWNER's startup state, which
+`startup_modules.owner_only` turns into `denied` on the request's own copy for every
+other caller. What runs now: backend status, restart exhaustion, hook health and
+unavailable built-ins are read from memory per request. What an app may do: the
+static route above checks every served file against the approval whatever the list
+said, an install resolves its source from a fresh catalog fetch, and an app token is
+checked against the record on disk. Every other caller of `list_apps` reads fresh.
+Pinned by `test/test_apps_list_memo.py`.
+
 **Text files go gzip-encoded.** A `_GZIP_EXTENSIONS` file (`.mjs`/`.js`/`.css`/`.json`/
 `.svg`/`.map`) of at least `_GZIP_MIN_BYTES` is sent `Content-Encoding: gzip` when
 `Accept-Encoding` admits gzip with a non-zero weight (`_accepts_gzip`): an explicit

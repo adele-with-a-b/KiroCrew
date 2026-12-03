@@ -50,6 +50,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from kiro_crew import member_records
+from kiro_crew.apps import list_memo
 from kiro_crew.apps.execution import APP_NAME_RE
 from kiro_crew.atomic_write import atomic_write
 from kiro_crew.owner_only_files import mkdirs_owner_only
@@ -156,9 +157,10 @@ def write_grants_text_locked(app_name: str, text: str | None) -> None:
     path = grants_path(app_name)
     if text is None:
         path.unlink(missing_ok=True)
-        return
-    mkdirs_owner_only(path.parent)
-    atomic_write(path, text)
+    else:
+        mkdirs_owner_only(path.parent)
+        atomic_write(path, text)
+    list_memo.clear()  # a grant approved or revoked shows on the next app list
 
 
 def read_grants_text(app_name: str) -> str | None:
@@ -174,9 +176,10 @@ def write_startup_text(app_name: str, text: str | None) -> None:
     path = _record_path(APP_STARTUP_KIND, app_name, ".json")
     if text is None:
         path.unlink(missing_ok=True)
-        return
-    mkdirs_owner_only(path.parent)
-    atomic_write(path, text)
+    else:
+        mkdirs_owner_only(path.parent)
+        atomic_write(path, text)
+    list_memo.clear()  # a startup module admitted or refused shows on the next app list
 
 
 def read_startup_text(app_name: str) -> str | None:
@@ -218,6 +221,7 @@ def set_owner_disabled(app_name: str, disabled: bool) -> None:
         atomic_write(path, "1\n")
     else:
         path.unlink(missing_ok=True)
+    list_memo.clear()  # the app list reads this mark with a stat only
     from kiro_crew.apps.hidden_sessions import request_hiding_refresh
 
     request_hiding_refresh()
