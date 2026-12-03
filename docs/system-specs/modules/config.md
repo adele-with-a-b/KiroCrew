@@ -4088,7 +4088,7 @@ class DashboardConfig:
     needs_you_group: bool = True   # Needs you keys: see "Needs you keys" below. Gather the sessions that wait on the person into one group at the top of the list
     tab_title_count: str = "needs_you"  # "needs_you" | "unread" | "off": what the tab title's number counts
     unread_dot_style: str = "quiet"     # "quiet" | "bright"; hiding the dot stays show_unread_dot = false
-    needs_you_count_labelled: bool = True   # words beside the Needs you count, not the number alone
+    needs_you_count_labelled: bool = True   # whether a labelled question ([Q7a]) counts as waiting on the person; off, it counts nowhere
     needs_you_note: bool = True    # a bell note when a session starts to wait on the person
     needs_you_banner: bool = True  # a desktop banner, the same moment
     needs_you_push: bool = True    # a phone push, the same moment
@@ -4962,12 +4962,18 @@ build without `active-then-date` reads it as `date-desc`.
 Eight `dashboard` keys hold the person's choices for Settings › Notifications ›
 Needs you: `needs_you_group`, `tab_title_count`, `unread_dot_style`,
 `needs_you_count_labelled`, `needs_you_note`, `needs_you_banner`, `needs_you_push`
-and `needs_you_push_hide_words` (defaults in the Schema block above). Three have
+and `needs_you_push_hide_words` (defaults in the Schema block above). Four have
 a reader: `needs_you_note`, `needs_you_banner` and `needs_you_push` switch the
 note a waiting chat raises (`dashboard/needs_you_notes.py`, which reads them
 from the config snapshot in memory on each slots pass;
-[session](session.md), "The note a waiting chat raises"). The other five are
-stored only: no reader, no behaviour and nothing drawn follows them yet. The
+[session](session.md), "The note a waiting chat raises"), and
+`needs_you_count_labelled` decides whether a labelled question counts at all
+(`needs_you.counts_labelled`, the same snapshot read, asked once on each of the
+two roads a labelled question takes; [session](session.md), "Needs you: what a
+chat waits on its owner for"). Off, a labelled question counts nowhere: not in a
+row's `needs_you`, and so not in the sessions list, the Needs you group, the
+tab title or a note. The other four are stored only: no reader, no behaviour
+and nothing drawn follows them yet. The
 eight paths, the two closed lists (`TAB_TITLE_COUNT_MODES`, `UNREAD_DOT_STYLES`),
 their help text and the two list readers live in `config/sections_limits.py`, so
 the dashboard DTO stays under its line budget; the DTO declares each field with
@@ -4990,7 +4996,11 @@ its list as `enum`.
   gives each key its write path.
 - **Live.** `server_runtime/config_watch.py` subscribes `NEEDS_YOU_KEYS` to one
   applier, `dashboard.needs_you`, which pushes a `config` refresh frame; none of
-  them carries `restart=True`.
+  them carries `restart=True`. A change of `needs_you_count_labelled` also
+  pushes the slot list (`push_slots_update`), so every open chat's `needs_you`
+  follows the flip at once rather than at its own next message; the note
+  producer reads the flip and makes the next pass a quiet one, so no ask that
+  was already waiting rings.
 
 ### Interactive model picker visibility
 

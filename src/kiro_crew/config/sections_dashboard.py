@@ -1237,7 +1237,7 @@ class DashboardConfig:
             "are not affected.",
         ),
     )
-    # Settings > Notifications > Needs you. Stored only: nothing reads them yet.
+    # Settings > Notifications > Needs you; each key's reader: config.md, "Needs you keys".
     needs_you_group: bool = field(
         default=True, metadata=_meta("Needs You Group", NEEDS_YOU_HELP["needs_you_group"])
     )
@@ -1257,7 +1257,7 @@ class DashboardConfig:
     )
     needs_you_count_labelled: bool = field(
         default=True,
-        metadata=_meta("Label the Needs You Count", NEEDS_YOU_HELP["needs_you_count_labelled"]),
+        metadata=_meta("Count Labelled Questions", NEEDS_YOU_HELP["needs_you_count_labelled"]),
     )
     needs_you_note: bool = field(
         default=True, metadata=_meta("Needs You Bell Note", NEEDS_YOU_HELP["needs_you_note"])
