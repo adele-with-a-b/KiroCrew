@@ -27,6 +27,10 @@ slots:app:<name>        Slots owned by ``<name>`` — requires ``<name>`` to
                         declare this app in its ``exposeToApps`` list
 slots:all               All slots (broad -- see the note on self-declaration below)
 
+``history_deleted`` ({key, session_key, at}) follows the same rule for a chat whose
+history was deleted for good, judged from the owner app and origin the delete read
+before the unlink (``history_deleted_frame``). Revoked apps never receive it.
+
 The same scope also controls which slot-scoped subagent events are visible.
 The ``subagent:*`` declarations are an independent, additive dimension:
 
@@ -100,6 +104,11 @@ from typing import TYPE_CHECKING, Any
 # broadcast_ws, and ws.py imports us before apps.manager). Kept top-level per
 # the top-level-imports guideline.
 from kiro_crew.apps.manager import get_app_manifest, is_app_enabled, staged_app_grants
+from kiro_crew.dashboard.history_deleted_frame import (
+    HISTORY_DELETED_EVENT,
+    DeletedChat,
+    deleted_chat_of,
+)
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.state import DashboardState, _ChatSlot
@@ -764,6 +773,15 @@ def _decide_ws_event(
     if event_type in _SUBAGENT_BATCH_EVENTS:
         return True
 
+    # A deleted chat has no slot left to look up: the slot rule judges the owner
+    # and origin the delete read, which ride beside the payload.
+    if event_type == HISTORY_DELETED_EVENT:
+        chat = deleted_chat_of(data)
+        if chat is not None and _slot_visible(chat, app, allowed_events, state):
+            return True
+        _audit_deny(app, event_type, "slot_scope_denied")
+        return False
+
     # Tier 1: slot-scoped events
     slot_key: str | None = data.get("slot")
     # ``slot_title`` and ``session_summary`` use ``key`` for the slot
@@ -904,7 +922,7 @@ def _decide_ws_event(
 
 
 def _slot_visible(
-    slot: _ChatSlot,
+    slot: _ChatSlot | DeletedChat,
     app: str,
     allowed_events: frozenset[str],
     state: DashboardState,

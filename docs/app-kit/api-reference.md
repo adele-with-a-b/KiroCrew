@@ -2220,6 +2220,20 @@ with a new `instance`; no `approval_resolved` frame retires the request it
 replaced. A decide that names the old `instance` is refused, so a card kept for
 the replaced request cannot decide the new one.
 
+A `history_deleted` frame says a chat's history was deleted for good. A close and a
+delete both drop the chat from `slots`; only a delete sends this, once per chat, to
+the sockets that could see that chat's slot (your own chats, and what your `slots:*`
+declarations admit; never to a disabled app). Its `data` carries:
+
+- `key`: the history key the delete took, as the session list names it.
+- `session_key`: the chat's session key, the exact string its processes get as
+  `KIROCREW_SESSION_KEY`.
+- `at`: epoch seconds of the delete. Drop what you keep for `session_key` from
+  before `at`: a later chat can reuse the key.
+
+`client.on("history_deleted", cb)` receives it. A closed channel or cron chat that
+never saved a link to its session sends no frame. The frame rides the WebSocket only.
+
 The app `slots` event (`mc:app:slots`) fires after the dashboard applies each
 `slots` or `slot_patch` frame. Its `detail` is `null`: the event says the slot
 list changed, not what it now holds. Re-read slots through your own scoped
@@ -3665,6 +3679,11 @@ the gateway stops counting your store until your declaration changes or the gate
 restarts. When you hold a waiting question for the chat asked after
 `shown_through`, change nothing and answer
 `{"ok": false, "error": {"code": "not_waiting"}}`. The whole call has 2 seconds.
+
+**A deleted chat.** When a chat your app could see is deleted for good, your socket
+gets one `history_deleted` frame ([WebSocket Events](#websocket-events)). Its
+`session_key` is the `key` of your rows: drop that chat's rows asked before its `at`.
+A close sends no such frame, so keep a closed chat's rows.
 
 ### Context Injection
 

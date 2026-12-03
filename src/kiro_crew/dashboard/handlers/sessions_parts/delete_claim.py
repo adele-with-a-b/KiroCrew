@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Collection
+from typing import TYPE_CHECKING, Any, Callable, Collection
 
 from aiohttp import web
 
@@ -32,6 +32,9 @@ from kiro_crew.history import (
     transcript_stems,
 )
 from kiro_crew.messaging.link import canonical_key
+
+if TYPE_CHECKING:
+    from kiro_crew.dashboard.history_deleted_frame import DeletedChat
 
 # The family logs under the facade's name, which log filters and caplog assertions key on.
 logger = logging.getLogger("kiro_crew.dashboard.handlers.sessions")
@@ -419,6 +422,46 @@ class _HistoryDeleteClaim:
     #: captured here for the same reason every other field is: after the
     #: teardown there is nothing left to ask.
     acp_session_id: str | None = None
+    #: The ``history_deleted`` frame's record, set only once the unlink removed the
+    #: transcript. Its owner app and origin are read before the unlink, like every
+    #: other field here.
+    deleted_chat: DeletedChat | None = None
+
+
+def _deleted_chat_facts(
+    log: Any, key: str, claim: _HistoryDeleteClaim, linked: str
+) -> tuple[str, str, str] | None:
+    """``(session key, owner app, origin)`` of the chat *key* names, or None.
+
+    A proved live slot answers for itself, as it does for the app delete check. A
+    closed chat answers from its metadata line: the link it carries, or the
+    dashboard key's own session key. A closed channel or cron row with no link
+    names no session key that can be proved, so it answers None and sends nothing.
+    """
+
+    def text(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    slot = claim.slot
+    if slot is not None and claim.complete and claim.path_match_verified and claim.session_key:
+        return (
+            claim.session_key,
+            text(getattr(slot, "_app", "")),
+            text(getattr(slot, "_origin", "")),
+        )
+    if not linked and not key.startswith(("dashboard:", "dashboard_")):
+        return None
+    # Call-time: a module-level import would make the sessions facade serve it.
+    from kiro_crew.dashboard.chat_utils import session_key_for
+
+    try:
+        meta = log.get_metadata(key)
+    except Exception:
+        # The frame is not worth refusing the delete over: this row sends none.
+        logger.warning("History delete: metadata read failed for %s", key, exc_info=True)
+        return None
+    meta = meta if isinstance(meta, dict) else {}
+    return linked or session_key_for(key), text(meta.get("app")), text(meta.get("origin"))
 
 
 def _history_delete_candidate_keys(key: str) -> tuple[str, ...]:
@@ -784,10 +827,16 @@ def _delete_history_session(
                     ledger_excluded_units=frozenset(recorded.added),
                     ledger_carry_tombstoned=recorded.carry_tombstoned,
                 )
+            facts = _deleted_chat_facts(log, key, resolved_claim, linked)
             if skip_pinned:
                 result = log.delete_session(key, skip_pinned=True)
             else:
                 result = log.delete_session(key)
+            if result and facts is not None:
+                # Call-time, as in _deleted_chat_facts.
+                from kiro_crew.dashboard.history_deleted_frame import deleted_chat
+
+                resolved_claim = replace(resolved_claim, deleted_chat=deleted_chat(key, *facts))
     except HistoryLockTimeout:
         logger.warning("delete_session: lock timeout, not deleting key=%s", key)
         return False, claim
