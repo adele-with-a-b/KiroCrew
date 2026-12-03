@@ -30,6 +30,10 @@ its DM thread and its workers (:func:`crewmate_claude_options`). Every Bot's
 session gets ``strictMcpConfig``, and one whose file names no
 ``autoMemoryDirectory`` gets Claude Code's auto-memory turned off, so no Bot
 reads the home folder's memory index or the user's own MCP servers (fork only).
+
+The owner's ``agent.claude_chat_tools`` map narrows ONE chat's built-ins the same
+way, keyed on the chat rather than its spec (:func:`apply_chat_claude_options`):
+its list is intersected with whatever the session already keeps.
 """
 
 from __future__ import annotations
@@ -145,6 +149,50 @@ def apply_crewmate_claude_options(options: dict[str, Any], session_key: str | No
     return "autoMemoryDirectory" not in extra
 
 
+def chat_claude_tools(session_key: str | None) -> list[str] | None:
+    """The built-ins ``agent.claude_chat_tools`` keeps for *session_key*'s chat, or ``None``.
+
+    A key matches with or without its dashboard prefix (``ledger_key``), so the map
+    can name a chat as the dashboard shows it. Read from the live watcher's snapshot,
+    else the config file, as ``claude_conductor_window`` reads its setting. An
+    unreadable config narrows nothing: the session still starts.
+    """
+    if not session_key:
+        return None
+    try:
+        from kiro_crew.config import live
+
+        config = live.snapshot()
+        if config is None:
+            from kiro_crew.config.loader import KiroCrewConfig
+
+            config = KiroCrewConfig.load()
+        mapping = config.agent.claude_chat_tools
+    except Exception:  # noqa: BLE001 - an unreadable config narrows nothing
+        logger.warning("could not read agent.claude_chat_tools", exc_info=True)
+        return None
+    if not isinstance(mapping, dict) or not mapping:
+        return None
+    from kiro_crew.session_ledger_layout import ledger_key
+
+    chat = ledger_key(session_key)
+    kept: list[str] | None = None
+    for key, keep in mapping.items():
+        if not (isinstance(key, str) and ledger_key(key) == chat and isinstance(keep, list)):
+            continue
+        if all(isinstance(t, str) for t in keep):
+            # Two spellings of one chat narrow together.
+            kept = list(keep) if kept is None else [t for t in kept if t in keep]
+    return kept
+
+
+def apply_chat_claude_options(options: dict[str, Any], session_key: str | None) -> None:
+    """Narrow *options*' built-ins to the chat's ``agent.claude_chat_tools`` entry, if any."""
+    keep = chat_claude_tools(session_key)
+    if keep is not None:
+        _merge(options, {"tools": keep})
+
+
 def _merge(options: dict[str, Any], extra: dict[str, Any]) -> None:
     if not extra:
         return
@@ -163,8 +211,10 @@ def _merge(options: dict[str, Any], extra: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "apply_chat_claude_options",
     "apply_crewmate_claude_options",
     "apply_spec_claude_options",
+    "chat_claude_tools",
     "crewmate_claude_options",
     "spec_claude_options",
 ]

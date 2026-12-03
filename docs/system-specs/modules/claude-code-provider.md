@@ -1749,6 +1749,55 @@ the user's own config, the project's `.mcp.json` and plugins. An adapter older t
 Conductor on its own crew, and a chat opened on a second computer with no work
 item, keep the adapter's default, as ordinary and member chats do.
 
+### One chat's built-in tools
+
+The owner's `agent.claude_chat_tools` narrows the built-ins of ONE claude chat,
+named by its key, where a spec's `claudeCode.tools` would narrow every chat on the
+spec. It maps a chat key, with or without its dashboard prefix
+(`session_ledger_layout.ledger_key`), to the built-ins that chat keeps, in the form
+`claudeCode.tools` takes: `{"chat-101-202": ["Read", "Grep", "Glob", "Bash"]}` leaves
+that chat without `Write`, `Edit`, `MultiEdit` and `NotebookEdit` and changes no
+other chat.
+
+- **One place applies it.** `acp/claude_agent_options.apply_chat_claude_options` is
+  the last narrowing `_claude_session_meta` runs, after the tool-less spec, a Bot's
+  worker or a named agent's list, a Side Chat, the spec's own block and a Bot's own
+  file. It goes through the same `_merge`, so the entry is intersected with the
+  `tools` the session already keeps, and sets it only when none was set (the whole
+  preset). It never adds a tool. The options it builds ride `session/new`,
+  `session/load`, a model-substitution retry and a session on a shared claude
+  process (`ClaudeHarness.session_meta`), which all build the envelope there.
+- **Read at each start.** `chat_claude_tools` reads the watcher's snapshot, else the
+  stat-keyed `KiroCrewConfig.load()`, as `configured_conductor_window` does in the
+  same function. A config that cannot be read narrows nothing and logs a warning;
+  the chat still starts. No restart mark and no applier: a change reaches the next
+  `session/new` or `session/load` of that chat.
+- **A bad entry is dropped at load.** `coerce_claude_chat_tools` keeps an entry whose
+  key is non-empty text and whose value is a list of non-empty tool names (`[]`
+  keeps none), and drops every other one with a warning naming its key, as
+  `agent.model_context_tokens` drops one. A map that is not an object is ignored.
+  A dropped entry narrows nothing, so it never stops a chat from starting.
+- **When it takes effect, both ways.** A chat opened after the change gets it on its
+  `session/new`. A chat that exists gets it, set or unset, at its next start of a
+  session: a gateway restart with no chat keeper loads it again with `session/load`
+  on its next turn, Reload session (`dashboard/chat_api/session_relaunch.py`) ends the kept
+  process and loads the same conversation, and a conversation reset starts a new
+  one. A chat a chat keeper kept alive through a restart is adopted
+  (`client_start._initialize_session` returns early), so it keeps the tools it
+  started with; so does a live model switch or a compaction. Reload session is the
+  lightest step that applies a change to a kept chat without losing its
+  conversation.
+- **Only the owner writes it.** No `_EDITABLE_CONFIG` rule names it, so the
+  dashboard's config PATCH refuses it, no change card can propose it, and Settings
+  → Advanced lists no row for a map. It is set with `kirocrew config set` or a hand
+  edit of `config.json`.
+- **Not counted by the options floor.** As for a spec's `claudeCode` block,
+  `_claude_needs_options_besides_held` does not count the entry, so on an adapter
+  older than 0.84.0, which may ignore the session options, the chat starts with the
+  tools it would have had.
+- **Claude only.** It is read only in the claude session's own builder; every other
+  backend ignores it.
+
 ### An incognito or temporary chat
 
 Claude Code's auto-memory reads `<config dir>/projects/<project key>/memory/MEMORY.md`
