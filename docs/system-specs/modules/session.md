@@ -5525,7 +5525,9 @@ teardown queues it at the front as the owner's own turn
 `arm_owner_cut` only after the steer reports steered): the machine owner's own
 dashboard request (`is_host_owner_dashboard_request`: never a Shared Crew teammate,
 whose message steers as before and cuts nothing, never a loopback caller or an
-app; the send path's `sent` word keeps out an agent-origin send and a card reply),
+app; the send path's `sent` word keeps out an agent-origin send and a card reply;
+these request clauses are `responsive_chat.owner_typed`, the one test a seat's
+front asks too, see [session-control](session-control.md), the owner's front chat),
 into a live local chat that the one Conductor rule names
 (`conductor_step.is_conductor_slot`), not a Bot's DM (its own road above), not an
 app-owned, linked, remote, closing or replaced slot. **What may be cut**: a turn

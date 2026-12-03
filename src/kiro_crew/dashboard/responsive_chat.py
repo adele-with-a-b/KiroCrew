@@ -887,6 +887,22 @@ async def _grace(
     await _claim_cancel(state, slot, turn, owner, key, stop_generation)
 
 
+def owner_typed(request: web.Request, sent: bool = True) -> bool:
+    """Whether this send is the owner's own typed message, as the owner's cut reads it.
+
+    *sent* is the send path's own word that the owner typed it (no card reply). Only
+    the owner's own dashboard request: never a loopback caller, an app or a channel,
+    and never a Shared Crew teammate. The one test :func:`owner_cut_claim` and the
+    front's delivery (``seat_front_delivery``) both ask.
+    """
+    return bool(
+        sent
+        and request.get("internal_auth") is not True
+        # The machine owner alone: a Shared Crew teammate's message cuts nothing.
+        and is_host_owner_dashboard_request(request)
+    )
+
+
 def owner_cut_claim(
     request: web.Request, slot: Any, sent: bool = True
 ) -> tuple[Any, str, int] | None:
@@ -906,10 +922,7 @@ def owner_cut_claim(
     turn = turn_state(slot)
     owner = turn.owner
     if (
-        not sent
-        or request.get("internal_auth") is True
-        # The machine owner alone: a Shared Crew teammate's message cuts nothing.
-        or not is_host_owner_dashboard_request(request)
+        not owner_typed(request, sent)
         or slot.mode == members.DM_SLOT_MODE
         or slot._app
         or slot.linked_session_key

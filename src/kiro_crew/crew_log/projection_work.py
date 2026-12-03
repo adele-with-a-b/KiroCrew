@@ -26,6 +26,7 @@ from kiro_crew.work_vocab import (
     WorkBoardView,
     coerce_ask,
     coerce_discussion,
+    coerce_orders,
     coerce_retired_bindings,
 )
 
@@ -161,6 +162,9 @@ def _work_start() -> dict[str, Any]:
         "parent_item": None,
         "created_at": "",
         "releases": [],
+        # The owner's orders, oldest first (``coerce_orders``). Replaced whole by each
+        # order entry, never edited in place, so the step's copy shares the list.
+        "orders": [],
         "items": {},
         "order": [],
         "parked": {},
@@ -356,6 +360,10 @@ def _work_step(state: dict[str, Any], entry: Entry) -> None:
         _work_apply_header(state, data)
         return
     item_id = _as_id(data.get("item_id"))
+    if not item_id and action == "steer" and data.get("actor") == "person":
+        # A person's steer that names no item is the owner's order to the board.
+        _work_add_order(state, data, entry.time)
+        return
     if not item_id:
         state["omitted"] += 1
         return
@@ -723,6 +731,25 @@ def _work_apply_event(
     )
 
 
+def _work_add_order(state: dict[str, Any], data: Mapping[str, Any], stamp_ms: int) -> None:
+    """One order entry onto the board: the list after it, newest kept.
+
+    The entry carries the order in the fields a steer's event uses (``event``,
+    ``event_id``, ``event_ts``) and the chat it was typed in under
+    ``artifacts.front``. An entry without an id, or one the board already holds,
+    adds nothing, so a log folded twice holds each order once.
+    """
+    pointers = data.get("artifacts")
+    front = pointers.get("front") if isinstance(pointers, Mapping) else ""
+    row = {
+        "id": _as_str(data.get("event_id")),
+        "ts": _work_stamp(data.get("event_ts"), stamp_ms),
+        "front": _as_str(front),
+        "text": _as_str(data.get("event"))[:WORK_EVENT_TEXT_LIMIT],
+    }
+    state["orders"] = coerce_orders([*state["orders"], row])
+
+
 def _work_reason(value: Any) -> str | None:
     """A report's ``reason`` when it is one of the closed vocabulary, else unset."""
     return value if isinstance(value, str) and value in WORK_BLOCKED_REASONS else None
@@ -865,6 +892,8 @@ def _work_render(state: dict[str, Any]) -> WorkBoardView:
             # ``releases`` key for an empty list, so a rebuild from this view keeps an
             # unplanned header byte-identical.
             "releases": list(state["releases"]),
+            # As ``releases``: always present, and the store writes no key for none.
+            "orders": [dict(order) for order in state["orders"]],
         },
         "items": items,
         "omitted": state["omitted"] + sum(len(p) for p in state["parked"].values()),
