@@ -10,9 +10,6 @@
  *
  * The toggle's cycle and the localStorage migration are here too, because both are
  * promises to a user who already had a lane preference before this existed.
- *
- * The tree is pinned with the owner's "Needs you" group off (`dashboard.needs_you_group`
- * false), so a waiting worker stays in its place; one case turns it on.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, fireEvent, render, within } from '@testing-library/react'
@@ -98,7 +95,7 @@ vi.mock('../api/client', () => ({
     get: (_t, p: string) => {
       if (p === 'chatFolders') return vi.fn().mockImplementation(() => Promise.resolve(mocks.folders))
       if (p === 'chatSlots') return mocks.chatSlots
-      if (p === 'kirocrewConfig') return vi.fn().mockImplementation(() => Promise.resolve({ dashboard: mocks.dashboard }))
+      if (p === 'kirocrewConfig') return vi.fn().mockImplementation(() => Promise.resolve({ dashboard: mocks.dashboard })) // the group off: the tree pins each row in place; the group is ChatSidebar.needsYouSettings
       // The root row's summary reads the server's groups (the worker list API).
       if (p === 'crewWorkers' && mocks.crewWorkersFail) return vi.fn().mockRejectedValue(new Error('down'))
       if (p === 'crewWorkers' && mocks.crewWorkersNotServed) return vi.fn().mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
@@ -981,20 +978,6 @@ describe('chat sidebar — conductor lane', () => {
     expect(getByTestId('needs-you-off-chip')).toHaveTextContent('1')
     expect(laneRows(getByTestId('conductor-view-lane'))).toEqual(['k-conductor'])
     expect(getByTestId('conductor-needs-you-k-conductor').textContent).toBe('1')
-  })
-
-  it('with the owner\'s group on, a waiting worker is drawn once, in the group, and its collapsed conductor counts no second wait', () => {
-    mocks.dashboard = {}
-    localStorage.setItem('mc-sidebar-lane', 'conductor')
-    openAllBut('k-conductor')
-    const { getByTestId, queryByTestId } = renderSidebar()
-    const lane = getByTestId('conductor-view-lane')
-    expect(needsGroupRows(lane)).toEqual(['k-deep'])
-    expect(getByTestId('needs-you-group-header')).toHaveTextContent('Needs you1')
-    expect(laneRows(lane)).toEqual(['k-conductor'])
-    expect(lane.querySelectorAll('[data-slot-key="k-deep"]')).toHaveLength(1)
-    expect(queryByTestId('conductor-needs-you-k-conductor')).toBeNull()
-    expect(getByTestId('conductor-running-k-conductor').textContent).toBe('1')
   })
 
   it('a conductor mode worker raises no needs-your-answer count on its conductor (S3)', () => {

@@ -270,6 +270,39 @@ describe('the Needs you group with folders', () => {
   })
 })
 
+describe('the Needs you group in the Conductor lane', () => {
+  // A collapsed conductor with a running worker and a worker that waits on the owner.
+  const crew = [
+    { ...quiet('k-conductor', 'Conductor', 40), modified: 4000 },
+    { ...quiet('k-worker-a', 'Worker A', 30), running: true, modified: 3000, parent: { slot: 'k-conductor', key: 'k-conductor' } },
+    { ...asks('k-waits', 'Waiting worker', 20, 'Q3a Merge it?'), modified: 2000, parent: { slot: 'k-conductor', key: 'k-conductor' } },
+  ] as unknown as ChatSlot[]
+  const laneKeys = (c: HTMLElement) => [...c.querySelectorAll('[data-testid="conductor-view-lane"] [data-slot-key]')]
+    .filter(n => !n.closest('[data-testid="needs-you-group"]')).map(n => n.getAttribute('data-slot-key'))
+
+  beforeEach(() => {
+    localStorage.setItem('mc-sidebar-lane', 'conductor')
+    localStorage.setItem('mc-sidebar-conductor-expanded', JSON.stringify([]))
+  })
+
+  it('draws a waiting worker once, in the group, and its collapsed conductor counts no second wait', async () => {
+    const { container, getByTestId, queryByTestId } = renderSidebar(crew, { unread: [] })
+    await waitFor(() => expect(groupKeys(container)).toEqual(['k-waits']))
+    expect(getByTestId('needs-you-group-header').textContent).toBe('Needs you1Oldest first')
+    expect(laneKeys(container)).toEqual(['k-conductor'])
+    expect(container.querySelectorAll('[data-slot-key="k-waits"]')).toHaveLength(1)
+    expect(queryByTestId('conductor-needs-you-k-conductor')).toBeNull()
+    expect(getByTestId('conductor-running-k-conductor').textContent).toBe('1')
+  })
+
+  it('with the group off, the collapsed conductor carries the wait, as today', async () => {
+    const { container, getByTestId } = renderSidebar(crew, { unread: [], dashboard: { needs_you_group: false } })
+    await waitFor(() => expect(getByTestId('conductor-needs-you-k-conductor').textContent).toBe('1'))
+    expect(container.querySelector('[data-testid="needs-you-group"]')).toBeNull()
+    expect(laneKeys(container)).toEqual(['k-conductor'])
+  })
+})
+
 describe('the unread dot follows the owner\'s look', () => {
   const dotOf = (c: HTMLElement, key: string) => rowOf(c, key)[0]?.querySelector<HTMLElement>('[data-testid="session-unread-dot"]') ?? null
 
