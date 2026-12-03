@@ -457,6 +457,23 @@ def _has_legacy_slots_audience(self: DashboardState) -> bool:
     )
 
 
+def _after_slots_pass(self: DashboardState, rows: list[dict[str, Any]] | None = None) -> None:
+    """What follows every slots pass: the member-slot log, then the needs-you notes.
+
+    *rows* is the bare list the pass built. A pass that built none (every
+    consumer already had the patch, a removed slot) hands none, and the notes
+    then only drop those of chats that are gone.
+    """
+    self._emit_member_slot_transitions()
+    try:
+        # Imported here: the module is needed only once a pass has run.
+        from kiro_crew.dashboard.needs_you_notes import after_broadcast
+    except Exception:  # noqa: BLE001 -- a note must never surface into the broadcast
+        logger.warning("needs-you notes not loaded", exc_info=True)
+        return
+    after_broadcast(self, rows)
+
+
 def _do_slots_broadcast(self: DashboardState) -> None:
     """Serialize and broadcast the slot list. Bypasses coalescing."""
     from kiro_crew.dashboard.handlers.source_providers import (
@@ -482,7 +499,7 @@ def _do_slots_broadcast(self: DashboardState) -> None:
     if legacy_only and not self._has_legacy_slots_audience():
         # Every consumer already applied the patch this broadcast was owed
         # for, so serializing the whole list would reach nobody.
-        self._emit_member_slot_transitions()
+        _after_slots_pass(self)
         return
 
     yolo_active = self.is_yolo_active()  # expire first if needed
@@ -671,7 +688,7 @@ def _do_slots_broadcast(self: DashboardState) -> None:
         with lock:
             self._slots_broadcast_interval = _slots_broadcast_interval_for(frame_len)
 
-    self._emit_member_slot_transitions()
+    _after_slots_pass(self, slots_data)
 
 
 def answer_slots_resync(self: DashboardState, ws: web.WebSocketResponse) -> None:
@@ -970,7 +987,7 @@ def push_slot_removed(self: DashboardState, key: str) -> None:
             and not row.get("lineage_pending")
         ]
         self._send_slot_patch({"slots": restated, "removed": [key]})
-    self._emit_member_slot_transitions()
+    _after_slots_pass(self)
 
 
 #: A row outside every Crew Mode tree: no root to name, not a root itself.

@@ -8476,6 +8476,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Atualização",
+        "kind_needs_you": "Precisa de você",
         "kind_webhook": "Webhook",
         "this_week": "Esta semana",
         "today": "Hoje",
@@ -12123,7 +12124,8 @@
       "previous_terminal": "Terminal anterior",
       "next_terminal": "Próximo terminal",
       "clear_terminal": "Limpar o terminal",
-      "toggle_dictation_mute": "Silenciar ou ativar o ditado"
+      "toggle_dictation_mute": "Silenciar ou ativar o ditado",
+      "toggle_own_turns": "Alternar “Só minhas mensagens”"
     },
     "useNativeNotification": {
       "new_notifications_many": "{{count}} novas notificações",
@@ -15116,6 +15118,19 @@
       },
       "thinkingTip": {
         "load_failed": "Não foi possível carregar a dica. Verifique a conexão com o gateway e tente novamente."
+      },
+      "ownTurns": {
+        "label": "Só minhas mensagens",
+        "label_shortcut": "Só minhas mensagens ({{shortcut}})",
+        "tip_fold": "Recolher os turnos que você não iniciou",
+        "tip_fold_shortcut": "Recolher os turnos que você não iniciou ({{shortcut}})",
+        "tip_show_every_turn": "Mostrar todos os turnos",
+        "tip_show_every_turn_shortcut": "Mostrar todos os turnos ({{shortcut}})",
+        "fold_count_one": "{{count}} turno que você não iniciou",
+        "fold_count_many": "{{count}} turnos que você não iniciou",
+        "fold_count_other": "{{count}} turnos que você não iniciou",
+        "fold_show": "Mostrar",
+        "fold_hide": "Ocultar"
       }
     },
     "chatPage": {
@@ -21541,7 +21556,9 @@
         "channel_tip_terminal": "Quando o shell de uma aba de terminal sai com erro ou é encerrado à força. A aba fecha, então o código de saída fica guardado aqui.",
         "channel_memory": "Falhas repetidas",
         "channel_tip_memory": "Uma vez por semana, quando uma falha de ferramenta do agente continuou voltando. Só se você ativou o aviso semanal em Memória.",
-        "channel_tip_relay": "Uma vez por crew, quando uma Crew compartilhada que você pode abrir pelo relay aparece pela primeira vez na sua lista."
+        "channel_tip_relay": "Uma vez por crew, quando uma Crew compartilhada que você pode abrir pelo relay aparece pela primeira vez na sua lista.",
+        "channel_needs_you": "Precisa de você",
+        "channel_tip_needs_you": "Um aviso por chat que começa a esperar por você: uma pergunta, um cartão de pergunta ou uma aprovação de ferramenta."
       },
       "privacyPanel": {
         "recordMetricsLabel": "Registrar métricas",

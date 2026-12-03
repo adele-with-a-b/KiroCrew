@@ -3366,6 +3366,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Update",
+        "kind_needs_you": "Needs you",
         "kind_webhook": "Webhook"
       },
       "systemNote": {
@@ -5568,7 +5569,8 @@
       "previous_terminal": "Previous terminal",
       "next_terminal": "Next terminal",
       "clear_terminal": "Clear terminal",
-      "toggle_dictation_mute": "Mute or unmute dictation"
+      "toggle_dictation_mute": "Mute or unmute dictation",
+      "toggle_own_turns": "Toggle only my messages"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} new notification",
@@ -7240,6 +7242,18 @@
       },
       "thinkingTip": {
         "load_failed": "The tip couldn't load. Check the connection to the gateway, then try again."
+      },
+      "ownTurns": {
+        "label": "Only my messages",
+        "label_shortcut": "Only my messages ({{shortcut}})",
+        "tip_fold": "Fold the turns you didn't start",
+        "tip_fold_shortcut": "Fold the turns you didn't start ({{shortcut}})",
+        "tip_show_every_turn": "Show every turn",
+        "tip_show_every_turn_shortcut": "Show every turn ({{shortcut}})",
+        "fold_count_one": "{{count}} turn you didn't start",
+        "fold_count_other": "{{count}} turns you didn't start",
+        "fold_show": "Show",
+        "fold_hide": "Hide"
       }
     },
     "chatPage": {
@@ -10519,7 +10533,9 @@
         "channel_tip_turn": "When a chat stops with an error you need to act on, such as a provider outage or rate limit, a refused reply, or a lost connection. Chats an app runs are not included.",
         "channel_memory": "Repeated failures",
         "channel_tip_memory": "Once a week, when an agent tool failure kept coming back. Only if you turned on the weekly note in Memory.",
-        "channel_tip_relay": "Once per Crew, when a Shared Crew you can open through the relay first shows up in your list."
+        "channel_tip_relay": "Once per Crew, when a Shared Crew you can open through the relay first shows up in your list.",
+        "channel_needs_you": "Needs you",
+        "channel_tip_needs_you": "One note per chat that starts to wait on you: a question, a question card or a tool approval."
       },
       "securityPanel": {
         "configPending": {

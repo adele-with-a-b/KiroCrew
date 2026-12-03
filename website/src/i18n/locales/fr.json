@@ -8476,6 +8476,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Mise à jour",
+        "kind_needs_you": "T’attend",
         "kind_webhook": "Webhook",
         "this_week": "Cette semaine",
         "today": "Aujourd’hui",
@@ -12123,7 +12124,8 @@
       "previous_terminal": "Terminal précédent",
       "next_terminal": "Terminal suivant",
       "clear_terminal": "Effacer le terminal",
-      "toggle_dictation_mute": "Couper ou réactiver le micro de la dictée"
+      "toggle_dictation_mute": "Couper ou réactiver le micro de la dictée",
+      "toggle_own_turns": "Activer/désactiver « Mes messages uniquement »"
     },
     "useNativeNotification": {
       "new_notifications_many": "{{count}} nouvelles notifications",
@@ -15116,6 +15118,19 @@
       },
       "thinkingTip": {
         "load_failed": "L’astuce n’a pas pu se charger. Vérifie la connexion à la passerelle, puis réessaie."
+      },
+      "ownTurns": {
+        "label": "Mes messages uniquement",
+        "label_shortcut": "Mes messages uniquement ({{shortcut}})",
+        "tip_fold": "Replier les tours que tu n’as pas lancés",
+        "tip_fold_shortcut": "Replier les tours que tu n’as pas lancés ({{shortcut}})",
+        "tip_show_every_turn": "Afficher tous les tours",
+        "tip_show_every_turn_shortcut": "Afficher tous les tours ({{shortcut}})",
+        "fold_count_one": "{{count}} tour que tu n’as pas lancé",
+        "fold_count_many": "{{count}} tours que tu n’as pas lancés",
+        "fold_count_other": "{{count}} tours que tu n’as pas lancés",
+        "fold_show": "Afficher",
+        "fold_hide": "Masquer"
       }
     },
     "chatPage": {
@@ -21541,7 +21556,9 @@
         "channel_tip_terminal": "Quand le shell d'un onglet de terminal se termine avec une erreur ou est tué. L'onglet se ferme, donc le code de sortie est conservé ici.",
         "channel_memory": "Échecs répétés",
         "channel_tip_memory": "Une fois par semaine, quand un échec d’outil de l’agent est revenu sans cesse. Seulement si tu as activé la note hebdomadaire dans Mémoire.",
-        "channel_tip_relay": "Une fois par crew, quand une Crew partagée que tu peux ouvrir via le relais apparaît pour la première fois dans ta liste."
+        "channel_tip_relay": "Une fois par crew, quand une Crew partagée que tu peux ouvrir via le relais apparaît pour la première fois dans ta liste.",
+        "channel_needs_you": "T’attend",
+        "channel_tip_needs_you": "Une note par chat qui commence à t’attendre : une question, une carte de question ou une approbation d’outil."
       },
       "privacyPanel": {
         "recordMetricsDescription": "Enregistrer les métriques de performance sur cette machine uniquement.",

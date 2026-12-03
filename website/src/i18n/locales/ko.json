@@ -8064,6 +8064,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "터미널",
         "kind_update": "업데이트",
+        "kind_needs_you": "응답 필요",
         "kind_webhook": "웹훅",
         "this_week": "이번 주",
         "today": "오늘",
@@ -11565,7 +11566,8 @@
       "previous_terminal": "이전 터미널",
       "next_terminal": "다음 터미널",
       "clear_terminal": "터미널 지우기",
-      "toggle_dictation_mute": "받아쓰기 음소거 전환"
+      "toggle_dictation_mute": "받아쓰기 음소거 전환",
+      "toggle_own_turns": "‘내 메시지만’ 전환"
     },
     "useNativeNotification": {
       "new_notifications_other": "새 알림 {{count}}개"
@@ -14376,6 +14378,17 @@
       },
       "thinkingTip": {
         "load_failed": "팁을 불러오지 못했습니다. 게이트웨이 연결을 확인한 뒤 다시 시도하세요."
+      },
+      "ownTurns": {
+        "label": "내 메시지만",
+        "label_shortcut": "내 메시지만 ({{shortcut}})",
+        "tip_fold": "내가 시작하지 않은 턴 접기",
+        "tip_fold_shortcut": "내가 시작하지 않은 턴 접기 ({{shortcut}})",
+        "tip_show_every_turn": "모든 턴 표시",
+        "tip_show_every_turn_shortcut": "모든 턴 표시 ({{shortcut}})",
+        "fold_count_other": "내가 시작하지 않은 턴 {{count}}개",
+        "fold_show": "표시",
+        "fold_hide": "숨기기"
       }
     },
     "chatPage": {
@@ -20435,7 +20448,9 @@
         "channel_tip_terminal": "터미널 탭의 셸이 오류로 종료되거나 강제 종료되면 알립니다. 탭이 닫히므로 종료 코드는 여기에 남습니다.",
         "channel_memory": "반복된 실패",
         "channel_tip_memory": "에이전트의 도구 실패가 계속 반복되었을 때 일주일에 한 번. 메모리에서 주 1회 알림을 켠 경우에만.",
-        "channel_tip_relay": "릴레이로 열 수 있는 공유 Crew가 목록에 처음 나타날 때, 크루마다 한 번."
+        "channel_tip_relay": "릴레이로 열 수 있는 공유 Crew가 목록에 처음 나타날 때, 크루마다 한 번.",
+        "channel_needs_you": "응답 필요",
+        "channel_tip_needs_you": "사용자를 기다리기 시작한 채팅마다 알림 하나: 질문, 질문 카드 또는 도구 승인."
       },
       "postureDisclosure": {
         "filter": "{{label}} 필터",

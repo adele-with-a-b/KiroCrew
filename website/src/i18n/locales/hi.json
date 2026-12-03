@@ -8270,6 +8270,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "टर्मिनल",
         "kind_update": "अपडेट",
+        "kind_needs_you": "तुम्हारी ज़रूरत",
         "kind_webhook": "वेबहुक",
         "this_week": "इस हफ़्ते",
         "today": "आज",
@@ -11844,7 +11845,8 @@
       "previous_terminal": "पिछला टर्मिनल",
       "next_terminal": "अगला टर्मिनल",
       "clear_terminal": "टर्मिनल साफ़ करो",
-      "toggle_dictation_mute": "डिक्टेशन म्यूट या अनम्यूट करो"
+      "toggle_dictation_mute": "डिक्टेशन म्यूट या अनम्यूट करो",
+      "toggle_own_turns": "“सिर्फ़ मेरे संदेश” टॉगल करो"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} नई सूचना",
@@ -14746,6 +14748,18 @@
       },
       "thinkingTip": {
         "load_failed": "टिप लोड नहीं हो सकी। गेटवे से कनेक्शन जाँचो, फिर दोबारा कोशिश करो।"
+      },
+      "ownTurns": {
+        "label": "सिर्फ़ मेरे संदेश",
+        "label_shortcut": "सिर्फ़ मेरे संदेश ({{shortcut}})",
+        "tip_fold": "वे टर्न समेटो जो तुमने शुरू नहीं किए",
+        "tip_fold_shortcut": "वे टर्न समेटो जो तुमने शुरू नहीं किए ({{shortcut}})",
+        "tip_show_every_turn": "सभी टर्न दिखाओ",
+        "tip_show_every_turn_shortcut": "सभी टर्न दिखाओ ({{shortcut}})",
+        "fold_count_one": "{{count}} टर्न जो तुमने शुरू नहीं किया",
+        "fold_count_other": "{{count}} टर्न जो तुमने शुरू नहीं किए",
+        "fold_show": "दिखाओ",
+        "fold_hide": "छिपाओ"
       }
     },
     "chatPage": {
@@ -20978,7 +20992,9 @@
         "channel_tip_terminal": "जब किसी टर्मिनल टैब का शेल त्रुटि के साथ बाहर निकलता है या ज़बरदस्ती बंद किया जाता है। टैब बंद हो जाता है, इसलिए एग्ज़िट कोड यहाँ रखा जाता है।",
         "channel_memory": "दोहराई गई विफलताएँ",
         "channel_tip_memory": "हफ़्ते में एक बार, जब एजेंट की कोई टूल विफलता बार-बार लौटी। केवल तभी जब तुमने मेमोरी में साप्ताहिक सूचना चालू की हो।",
-        "channel_tip_relay": "हर क्रू के लिए एक बार, जब कोई साझा Crew जिसे तुम रिले से खोल सकते हो, पहली बार तुम्हारी सूची में दिखे।"
+        "channel_tip_relay": "हर क्रू के लिए एक बार, जब कोई साझा Crew जिसे तुम रिले से खोल सकते हो, पहली बार तुम्हारी सूची में दिखे।",
+        "channel_needs_you": "तुम्हारी ज़रूरत",
+        "channel_tip_needs_you": "तुम्हारा इंतज़ार करने लगी हर चैट के लिए एक सूचना: कोई सवाल, कोई सवाल कार्ड या कोई टूल मंज़ूरी।"
       },
       "privacyPanel": {
         "recordMetricsDescription": "प्रदर्शन मेट्रिक्स सिर्फ़ इसी मशीन पर रिकॉर्ड करो।",

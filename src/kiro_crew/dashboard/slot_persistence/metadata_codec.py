@@ -840,6 +840,12 @@ def _read_needs_you_set_aside(r: _Read) -> None:
         r.slot._needs_you_set_aside = row_id
 
 
+def _read_needs_you_told(r: _Read) -> None:
+    from kiro_crew.dashboard.needs_you_notes import clean_told
+
+    r.slot._needs_you_told = clean_told(r.meta.get("needs_you_told"))
+
+
 def _read_deferred_notes(r: _Read) -> None:
     # Sanitized and bounded by the DURABLE CEILING; entries whose delivered row
     # is already committed are dropped by ``settle``, against the loaded rows.
@@ -1500,6 +1506,16 @@ FIELDS: tuple[Field, ...] = (
         merge=_or_cleared(lambda s: s._needs_you_set_aside, ""),
         read=_read_needs_you_set_aside,
     ),
+    # Which waiting asks the person was already told of (``dashboard.needs_you_notes``).
+    # Slot-owned: an empty record writes no key, and the merge writes ``None`` to clear it.
+    Field(
+        "needs_you_told",
+        _ALL,
+        attr="_needs_you_told",
+        line=_truthy(lambda s: s._needs_you_told),
+        merge=_or_cleared(lambda s: s._needs_you_told, None),
+        read=_read_needs_you_told,
+    ),
     Field(
         "last_user_at",
         frozenset(),
@@ -1691,6 +1707,7 @@ LINE_ORDER: tuple[str, ...] = (
     "project_hook_files_notice_shown",
     "session_notice_marks",
     "needs_you_set_aside",
+    "needs_you_told",
     "last_user_at",
     "deferred_notes",
     "queued_prompts",
@@ -1758,6 +1775,7 @@ MERGE_ORDER: tuple[str, ...] = (
     "project_hook_files_notice_shown",
     "session_notice_marks",
     "needs_you_set_aside",
+    "needs_you_told",
     "channel_folder_filed",
     "closed",
     "closed_at",

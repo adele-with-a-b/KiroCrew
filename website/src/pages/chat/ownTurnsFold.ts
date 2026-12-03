@@ -1,0 +1,214 @@
+/**
+ * The "Only my messages" view of a transcript: every run of consecutive turns
+ * nobody typed becomes ONE fold line; the person's messages and the reply to
+ * each stay as they are.
+ *
+ * Pure, and applied to the display rows AFTER grouping, so with the switch off
+ * the caller never calls it and the rows are the ones the grouper made.
+ *
+ * What never goes into a fold, whoever started the turn:
+ * - the newest turn, and everything after it. A turn nobody typed folds when
+ *   the NEXT turn starts, so a running turn is never folded and nothing folds
+ *   under the reader's eyes while it is written;
+ * - a turn that holds an approval or a form still waiting for an answer;
+ * - a turn that ended in an error no recovery followed;
+ * - a row whose owner cannot be told (`turnOwner.ts`).
+ *
+ * A question that waits on the person inside a folded run is named on the
+ * line. Which question waits, and its words, come from the caller (the same
+ * record the sessions list draws its "Needs you" from): this module reads no
+ * message text and counts nothing of its own. The record names the row of the
+ * oldest ask only, so when more than one ask waits every run from that row on
+ * stays open, and when it names no row, or one that is not loaded, every run
+ * stays open: a wait is never inside a closed line that does not name it.
+ *
+ * @module pages/chat/ownTurnsFold
+ */
+import { msgIdentityKey } from '../../chat-core/transcript/rowKeys'
+import type { ChatMessage } from '../../types'
+import { isRecoveryInjection, opensRunTurn } from './groupDisplayItems'
+import { turnOpenerOwner, turnStretches } from './turnOwner'
+import type { DisplayItem, OwnTurnsFold, TurnItem } from './types'
+
+/** Row-key namespace of a fold line. No message key spells it. */
+const FOLD_KEY_PREFIX = 'own-fold:'
+
+/** The wait the sessions list shows for this chat, as the fold needs it. */
+export interface FoldNeeds {
+  /** `meta.mid` of the row that holds the oldest ask, or null when the record
+   *  names no row (a question card, an approval held elsewhere, a form). */
+  rowId: string | null
+  /** The ask's label and first words, as the sessions list shows them. */
+  words: string
+  /** How many asks wait; only the oldest one's row is named. */
+  count: number
+}
+
+export interface FoldOptions {
+  /** Ids of turns whose fold line the reader opened (`OwnTurnsFold.members`). */
+  openIds: ReadonlySet<string>
+  /** The transcript's per-message identity (`useStableRowKeys`). */
+  msgKey: (m: ChatMessage) => string
+  /** What waits on the person in this chat, or null. */
+  needs: FoldNeeds | null
+}
+
+/** Whether a row is an approval or a form that still waits for an answer. */
+function waitsForAnAnswer(m: ChatMessage): boolean {
+  return (m.role === 'permission' || m.role === 'elicitation') && !m.meta?.resolved
+}
+
+/**
+ * Which messages may sit inside a fold, and which of them is the prompt of a
+ * turn nobody typed (one per turn, so their number is the line's count).
+ */
+export function foldableRows(messages: readonly ChatMessage[]): { foldable: boolean[]; turnStarts: boolean[] } {
+  const foldable: boolean[] = new Array(messages.length).fill(false)
+  const turnStarts: boolean[] = new Array(messages.length).fill(false)
+  let newestTurn = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (opensRunTurn(messages[i])) { newestTurn = i; break }
+  }
+  for (const stretch of turnStretches(messages)) {
+    if (stretch.owner !== 'other') continue
+    // The newest turn and what follows it: it may still be running, and a
+    // finished one folds only once the next turn starts.
+    if (stretch.end > newestTurn) continue
+    let waits = false
+    let unrecoveredError = false
+    for (let i = stretch.start; i < stretch.end && !waits; i++) {
+      const m = messages[i]
+      if (waitsForAnAnswer(m)) waits = true
+      else if (m.role === 'error') unrecoveredError = true
+      else if (isRecoveryInjection(m)) unrecoveredError = false
+    }
+    if (waits || unrecoveredError) continue
+    foldable.fill(true, stretch.start, stretch.end)
+    turnStarts[stretch.start] = true
+  }
+  return { foldable, turnStarts }
+}
+
+/** Calls `visit` with the index of every message `item` draws. */
+function eachMessageIndex(item: DisplayItem, visit: (idx: number) => void): void {
+  const ofTurnItem = (t: TurnItem) => {
+    if (t.kind === 'single') visit(t.idx)
+    else for (let k = 0; k < t.msgs.length; k++) visit(t.startIdx + k)
+  }
+  if (item.kind === 'turn') item.items.forEach(ofTurnItem)
+  else ofTurnItem(item)
+}
+
+function flatten(run: readonly DisplayItem[]): TurnItem[] {
+  const items: TurnItem[] = []
+  for (const d of run) {
+    if (d.kind === 'turn') items.push(...d.items)
+    else items.push(d)
+  }
+  return items
+}
+
+function sameFold(a: OwnTurnsFold, b: OwnTurnsFold): boolean {
+  return a.id === b.id && a.count === b.count && a.open === b.open && a.needs === b.needs &&
+    a.members.length === b.members.length && a.members.every((m, i) => m === b.members[i])
+}
+
+/** Whether any loaded turn is one nobody typed: what the switch needs to have
+ *  something to fold, now or once the next turn starts. */
+export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
+  // Every prompt nobody typed opens a stretch of its own, so the first one
+  // found answers, without cutting the whole transcript into stretches.
+  return messages.some(m => turnOpenerOwner(m) === 'other')
+}
+
+/** The row key of a fold line, or undefined for any other row. Named by the
+ *  run's FIRST turn: a turn that joins the run at its end (every new turn does,
+ *  once the next one starts) leaves the key, and so the mounted line, alone. */
+export function ownFoldKey(item: DisplayItem): string | undefined {
+  return item.kind === 'turn' && item.ownFold ? item.ownFold.id : undefined
+}
+
+/** A fold line's second identity, named by the run's LAST turn: the end that
+ *  holds when an older page of history lands and feeds the run's head. */
+export function ownFoldTailKey(item: DisplayItem): string | undefined {
+  if (item.kind !== 'turn' || !item.ownFold) return undefined
+  const members = item.ownFold.members
+  return members.length ? FOLD_KEY_PREFIX + members[members.length - 1] : item.ownFold.id
+}
+
+/**
+ * A folder for one transcript. It keeps the lines it made last time and hands
+ * the same object back for a run that did not change, so a streaming flush
+ * re-renders no settled fold line.
+ *
+ * Returns `items` itself when nothing folds.
+ */
+export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonly ChatMessage[], options: FoldOptions) => DisplayItem[] {
+  let prev = new Map<string, DisplayItem & { kind: 'turn' }>()
+  return (items, messages, { openIds, msgKey, needs }) => {
+    const { foldable, turnStarts } = foldableRows(messages)
+    const runs: { from: number; to: number }[] = []
+    let from = -1
+    let askAt = -1
+    for (let i = 0; i < items.length; i++) {
+      let draws = false
+      let all = true
+      eachMessageIndex(items[i], (idx) => {
+        draws = true
+        if (!foldable[idx]) all = false
+        if (askAt < 0 && needs?.rowId && messages[idx].meta?.mid === needs.rowId) askAt = i
+      })
+      const folds = draws && all
+      if (folds && from < 0) from = i
+      if (!folds && from >= 0) { runs.push({ from, to: i }); from = -1 }
+    }
+    if (from >= 0) runs.push({ from, to: items.length })
+    // A line names one ask: the oldest, by its row. Asks after it, or an ask
+    // whose row is unknown or not loaded, could sit in any later run, so those
+    // runs stay open rather than hide them.
+    if (needs && (needs.count > 1 || askAt < 0)) {
+      const keep = askAt < 0 ? 0 : runs.findIndex(run => run.to > askAt)
+      if (keep >= 0) runs.length = keep
+    }
+    if (runs.length === 0) { prev = new Map(); return items }
+
+    const next = new Map<string, DisplayItem & { kind: 'turn' }>()
+    const out: DisplayItem[] = []
+    let at = 0
+    for (const run of runs) {
+      for (; at < run.from; at++) out.push(items[at])
+      const rows = items.slice(run.from, run.to)
+      const members: string[] = []
+      let holdsAsk = false
+      for (const row of rows) {
+        eachMessageIndex(row, (idx) => {
+          const m = messages[idx]
+          if (turnStarts[idx]) members.push(msgIdentityKey(m, msgKey))
+          if (needs?.rowId && m.meta?.mid === needs.rowId) holdsAsk = true
+        })
+      }
+      // A run always holds the prompt of its first turn; the fallback keeps a
+      // line drawable if a row kind this module does not know breaks that.
+      const lead = members[0] ?? `${run.from}`
+      const fold: OwnTurnsFold = {
+        id: FOLD_KEY_PREFIX + lead,
+        members,
+        count: Math.max(1, members.length),
+        open: members.some(id => openIds.has(id)),
+        needs: holdsAsk && needs ? needs.words : null,
+      }
+      const held = fold.open ? [] : flatten(rows)
+      const was = prev.get(fold.id)
+      const same = was && was.ownFold && sameFold(was.ownFold, fold) &&
+        was.items.length === held.length && was.items.every((t, i) => t === held[i])
+      const line = same ? was : { kind: 'turn' as const, items: held, complete: true, ownFold: fold }
+      next.set(fold.id, line)
+      out.push(line)
+      if (fold.open) out.push(...rows)
+      at = run.to
+    }
+    for (; at < items.length; at++) out.push(items[at])
+    prev = next
+    return out
+  }
+}

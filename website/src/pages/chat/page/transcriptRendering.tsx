@@ -43,6 +43,7 @@ import type { ChatConfig } from '../ChatSettings'
 import type { ParsedSubagentCompletion } from '../../../lib/subagentCompletion'
 import type { PrivateForkMemoryMode } from '../../../utils/forkMemoryModes'
 import TurnBlock from '../TurnBlock'
+import OwnTurnsFoldLine from '../OwnTurnsFoldLine'
 import { i18nT } from '../../../i18n/t'
 import { fmtMessageTime, fmtMessageTimeFull } from '../messageTime'
 import { quoteMarkRef } from '../quotedReply'
@@ -662,6 +663,7 @@ export function useTranscriptRendering({
   const buildFarmItem = useCallback((i: number): React.ReactNode => {
     const item = renderedDisplayItems[i]
     if (!item) return null
+    if (item.kind === 'turn' && item.ownFold) return <OwnTurnsFoldLine fold={item.ownFold} />
     if (item.kind === 'turn') {
       return <TurnBlock turn={item} renderItem={renderTurnItem} collapseAll={chatConfig.collapseAllSteps} appToolCallIds={appToolCallIds} disclosure={undefined} disclosureKey={`farm-${i}`} onDisclosureChange={() => {}} browserLiveSessionKey={activeSlot ?? undefined} />
     }

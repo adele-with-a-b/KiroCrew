@@ -108,6 +108,9 @@ SLOT_OWNED_META_KEYS: frozenset[str] = frozenset(
         # Same reason: "Bring back" on a reply ask set aside with "Not now"
         # writes no key (``dashboard.needs_you_aside``).
         "needs_you_set_aside",
+        # Same reason: a chat with nothing told writes no key
+        # (``dashboard.needs_you_notes``).
+        "needs_you_told",
         "color_index",
         "color_hex",
         "color_theme",
