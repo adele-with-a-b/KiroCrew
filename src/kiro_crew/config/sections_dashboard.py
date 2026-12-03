@@ -12,6 +12,9 @@ from kiro_crew.config.fields import _meta
 from kiro_crew.config.sections_limits import (
     CHAT_ENTRY_CACHE_BYTES_DEFAULT,
     CHAT_ENTRY_CACHE_ENTRIES_DEFAULT,
+    NEEDS_YOU_HELP,
+    TAB_TITLE_COUNT_MODES,
+    UNREAD_DOT_STYLES,
     WARM_TASK_BRIEF_AWAY_MINUTES_DEFAULT,
 )
 from kiro_crew.config.sections_shared_crew import SharedCrewConfig
@@ -1221,6 +1224,43 @@ class DashboardConfig:
             "Show the unread dot on a sidebar session card when the agent finished "
             "and you have not read the result. Folder and aggregate unread counts "
             "are not affected.",
+        ),
+    )
+    # Settings > Notifications > Needs you. Stored only: nothing reads them yet.
+    needs_you_group: bool = field(
+        default=True, metadata=_meta("Needs You Group", NEEDS_YOU_HELP["needs_you_group"])
+    )
+    tab_title_count: str = field(
+        default="needs_you",
+        metadata=_meta(
+            "Tab Title Count",
+            NEEDS_YOU_HELP["tab_title_count"],
+            enum=list(TAB_TITLE_COUNT_MODES),
+        ),
+    )
+    unread_dot_style: str = field(
+        default="quiet",
+        metadata=_meta(
+            "Unread Dot Style", NEEDS_YOU_HELP["unread_dot_style"], enum=list(UNREAD_DOT_STYLES)
+        ),
+    )
+    needs_you_count_labelled: bool = field(
+        default=True,
+        metadata=_meta("Label the Needs You Count", NEEDS_YOU_HELP["needs_you_count_labelled"]),
+    )
+    needs_you_note: bool = field(
+        default=True, metadata=_meta("Needs You Bell Note", NEEDS_YOU_HELP["needs_you_note"])
+    )
+    needs_you_banner: bool = field(
+        default=True, metadata=_meta("Needs You Banner", NEEDS_YOU_HELP["needs_you_banner"])
+    )
+    needs_you_push: bool = field(
+        default=True, metadata=_meta("Needs You Phone Push", NEEDS_YOU_HELP["needs_you_push"])
+    )
+    needs_you_push_hide_words: bool = field(
+        default=False,
+        metadata=_meta(
+            "Hide Words in Needs You Pushes", NEEDS_YOU_HELP["needs_you_push_hide_words"]
         ),
     )
     expand_linked_items: bool = field(
