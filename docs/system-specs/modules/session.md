@@ -130,6 +130,18 @@ Missing or unparseable activity sorts last. Legacy naive timestamps resolve in
 the viewer's timezone; a viewer in another zone cannot recover the writer's
 timezone from this payload.
 
+The chat page creates a chat by itself only for a dashboard opened with no chat
+or for this window's own close of its last chat
+(`website/src/pages/chat/useChatPageSessionController.ts`, the auto-select
+effect). A last chat closed outside the window (an agent's `session_close`, a
+worker closing itself, a hub's close, the idle sweep, another window) leaves the
+list empty and the page on its empty state. The signal is
+`website/src/pages/chat/closedOutsideHere.ts`: the chat the window last showed is
+unlisted, confirmed gone by the server's `removed` patch, and was not closed by
+this window or through a chat it was dispatched from. With other chats left the
+page still moves to one; in a Crew other people use it stays put and shows the
+closed-session notice instead.
+
 The dashboard holds every open session's chat state in one Redux slice, `chat`.
 `website/src/store/chatSlice.ts` is its only `createSlice` call and the one path
 consumers import it through: every action creator, thunk, selector, constant and

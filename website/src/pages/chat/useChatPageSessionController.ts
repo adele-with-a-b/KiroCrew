@@ -1463,12 +1463,14 @@ export function useChatPageSessionController({
       }
       return
     }
-    // In a Crew other people use, a tab whose chat was closed outside it stays
-    // put and says so, rather than opening a chat nobody here picked. A
-    // personal Crew, and this window's own close (a conductor's workers
-    // included), keep the usual landing.
-    if (!popout && hadActiveSlotRef.current && sharedCrewInUse(queryClient)
-      && closedOutsideHere(lastShownSlotRef.current, listed, closingSlotsRef.current, closedHereRef, durablyRemoved, lastShownLineageRef.current)) {
+    // A tab whose chat was closed outside it (an agent, a worker, a hub, the idle
+    // sweep, another window) never opens a chat nobody here picked. In a Crew
+    // other people use it stays put and says so; in a personal Crew it still
+    // moves to another chat, and with none left it stays empty. This window's
+    // own close (a conductor's workers included) keeps the usual landing.
+    const closedElsewhere = !popout && hadActiveSlotRef.current
+      && closedOutsideHere(lastShownSlotRef.current, listed, closingSlotsRef.current, closedHereRef, durablyRemoved, lastShownLineageRef.current)
+    if (closedElsewhere && sharedCrewInUse(queryClient)) {
       setOwnChatClosedElsewhere(lastShownSlotRef.current)
       return
     }
@@ -1501,7 +1503,7 @@ export function useChatPageSessionController({
         : hintable ? hint
         : recent ?? (saved && eligibleKeys.has(saved) ? saved : eligible[0].key)
       dispatch(switchSlot({ key: target, automatic: true }))
-    } else if (connected && slotsLoaded && !autoCreatedRef.current) {
+    } else if (connected && slotsLoaded && !autoCreatedRef.current && !closedElsewhere) {
       // Connected, slots fetched, and truly empty — auto-create one
       autoCreatedRef.current = true
       // Agent-less: the server stamps the default custom agent (a template),

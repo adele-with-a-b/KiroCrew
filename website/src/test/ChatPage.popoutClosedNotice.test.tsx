@@ -412,4 +412,48 @@ describe("a tab whose chat was closed outside it", () => {
     await waitFor(() => expect(store.getState().chat.activeSlot).toBe('chat-1-100'))
     expect(tabNotice()).toBeNull()
   })
+
+  /** A tab on its only chat, then the server's `removed` patch for it: what an
+   *  agent's close, a worker closing itself or the idle sweep sends. */
+  async function lastChatClosedOutside(crewMode?: 'personal') {
+    const only = [slot('chat-2-200', 'Worker')]
+    const view = renderChatPage({ route: '/chat?sid=chat-2-200', activeSlot: 'chat-2-200', slots: only, crewMode })
+    await waitFor(() => expect(view.store.getState().chat.activeSlot).toBe('chat-2-200'))
+    await act(async () => { view.store.dispatch(sseSlotPatch({ slots: [], removed: ['chat-2-200'] })) })
+    await act(async () => {})
+    return view
+  }
+
+  it('in a personal Crew, an agent closing the last chat opens no new one', async () => {
+    const { store } = await lastChatClosedOutside('personal')
+    expect(api.createChatSlot).not.toHaveBeenCalled()
+    expect(store.getState().chat.activeSlot).toBeNull()
+    expect(tabNotice()).toBeNull()
+    expect(screen.getByText(i18nT('pages.chatPage.what_can_i_do_for_you'))).toBeTruthy()
+  })
+
+  it('with no Crew mode known, an agent closing the last chat opens no new one', async () => {
+    const { store } = await lastChatClosedOutside()
+    expect(api.createChatSlot).not.toHaveBeenCalled()
+    expect(store.getState().chat.activeSlot).toBeNull()
+    expect(tabNotice()).toBeNull()
+    expect(screen.getByText(i18nT('pages.chatPage.what_can_i_do_for_you'))).toBeTruthy()
+  })
+
+  it("in a personal Crew, the tab's own close of its last chat still opens a new one", async () => {
+    const only = [slot('chat-2-200', 'Fix login bug')]
+    vi.mocked(api.createChatSlot).mockResolvedValueOnce({ key: 'chat-5-500', title: 'chat-5-500', messages: 0, running: false } as ChatSlot)
+    const { store } = renderChatPage({ route: '/chat?sid=chat-2-200', activeSlot: 'chat-2-200', slots: only, crewMode: 'personal' })
+    await waitFor(() => expect(store.getState().chat.activeSlot).toBe('chat-2-200'))
+    await act(async () => { await store.dispatch(deleteSlot('chat-2-200')) })
+    await act(async () => { store.dispatch(sseSlotPatch({ slots: [], removed: ['chat-2-200'] })) })
+    await waitFor(() => expect(api.createChatSlot).toHaveBeenCalledTimes(1))
+    expect(tabNotice()).toBeNull()
+  })
+
+  it('a dashboard opened with no chat still opens one', async () => {
+    vi.mocked(api.createChatSlot).mockResolvedValueOnce({ key: 'chat-5-500', title: 'chat-5-500', messages: 0, running: false } as ChatSlot)
+    renderChatPage({ route: '/chat', slots: [], slotsLoaded: true, crewMode: 'personal' })
+    await waitFor(() => expect(api.createChatSlot).toHaveBeenCalledTimes(1))
+  })
 })
