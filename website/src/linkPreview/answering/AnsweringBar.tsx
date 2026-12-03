@@ -15,7 +15,9 @@
  * Keys: in Crew's line and on the page (but never in the message box or any
  * other text field, which keep their own keys), Enter keeps, Shift+Enter sends,
  * Escape leaves, and the card's declared keys go to the card. A send happens only
- * on the person's own press (`isPersonPress`), once, never on key repeat.
+ * on the person's own press (`isPersonPress`), once, never on key repeat. Where
+ * the card says it is at the last open question, Enter and the button read
+ * "send N answers" and that Enter, once kept, sends them all (`enterSends`).
  *
  * @module linkPreview/answering/AnsweringBar
  */
@@ -25,7 +27,7 @@ import { i18nT } from '../../i18n/t'
 import { isEditableTarget } from '../../utils/editableTarget'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
-import type { AnsweringMode, ModeState } from './answeringMode'
+import { enterSends, type AnsweringMode, type ModeState } from './answeringMode'
 import { keyName, type DeclaredKey } from './answeringProtocol'
 import { isPersonPress } from './personPress'
 
@@ -150,9 +152,13 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
 
   const sending = s.status === 'sending'
   const h = s.handed && s.handed.count > 0 && s.handed.text ? s.handed : null
+  // At the last open question their Enter sends: the button says so, with the count.
+  const enterCount = enterSends(s)
   const keepLabel = sending
     ? i18nT('components.linkPreview.answering.sending')
-    : s.shift ? i18nT('components.linkPreview.answering.send_prompt') : i18nT('components.linkPreview.answering.keep_next')
+    : s.shift ? i18nT('components.linkPreview.answering.send_prompt')
+      : enterCount ? i18nT('components.linkPreview.answering.send_answers', { count: enterCount })
+        : i18nT('components.linkPreview.answering.keep_next')
   const keepButton = s.setup.keepAt === null ? null : (
     <button
       key="keep"
@@ -231,6 +237,7 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
               <span data-testid="answering-nothing" className={s.note === 'nothing' ? 'text-warn' : ''}>{i18nT('components.linkPreview.answering.nothing_kept')}</span>
             )}
             {s.note === 'updating' ? <span role="status" className="shrink-0 text-warn">{i18nT('components.linkPreview.answering.updating')}</span> : null}
+            {s.note === 'kept' ? <span role="status" className="shrink-0 text-warn">{i18nT('components.linkPreview.answering.kept_not_sent')}</span> : null}
             {s.note === 'refused' ? <span role="status" className="shrink-0 text-warn" title={s.refusal}>{i18nT('components.linkPreview.answering.not_sent')}</span> : null}
           </div>
           {h && s.full ? (
@@ -249,8 +256,10 @@ function ModeLine({ s, box }: { s: ModeState; box: Box | null }) {
   // While a send is in flight every key is refused (Escape too: the end waits for
   // the send's answer), so none is drawn.
   const cardKeys = sending ? [] : helpKeys(s.setup.keys)
+  // Enter reads "send N answers" exactly where it sends (`enterSends`).
+  const enterCount = enterSends(s)
   const crewKeys = sending ? [] : [
-    { k: '↵', what: i18nT('components.linkPreview.answering.help_next') },
+    { k: '↵', what: enterCount ? i18nT('components.linkPreview.answering.send_answers', { count: enterCount }) : i18nT('components.linkPreview.answering.help_next') },
     { k: '⇧↵', what: i18nT('components.linkPreview.answering.help_send') },
     { k: 'esc', what: i18nT('components.linkPreview.answering.help_leave') },
   ]

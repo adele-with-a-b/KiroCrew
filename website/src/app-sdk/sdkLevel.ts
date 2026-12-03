@@ -80,9 +80,10 @@
  * question it is at: Crew keeps the words the person kept in its line under that
  * key, and the words they typed there and had not kept, and shows them in the
  * line again when the card comes back to it.
- * Level 35 adds `useSessionControlShowCard`: on the person's act on it, a session
- * control shows its own app's link-preview card at one of its labels in its chat,
- * as a click on that label shows it, and that card may ask for the answering
- * mode once.
+ * Level 36 adds the answering setup's `last` and a hand's `left`: the card says
+ * when the question it is at is the last open one, and with each handed message
+ * how many waiting questions are still open. The person's own Enter there keeps
+ * the answer and sends every kept answer as one message; no message of the card
+ * sends. Level 35 is not this seam's: another open change holds that number.
  */
-export const APP_SDK_LEVEL = 35
+export const APP_SDK_LEVEL = 36

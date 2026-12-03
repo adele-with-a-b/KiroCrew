@@ -7660,6 +7660,8 @@
         "say_entered": "回答模式。Enter 保留回答，Shift+Enter 发送，Escape 退出。",
         "say_ended": "回答模式已结束。",
         "answers_sent_other": "已发送 {{count}} 条回答",
+        "send_answers_other": "发送 {{count}} 条回答",
+        "kept_not_sent": "已保留，未发送。按 ⇧↵ 发送。",
         "grant_staged": "其置顶卡片可开启回答模式：按下 Shift+Enter 时，回答即作为你的消息发出。"
       },
       "copied": "已复制",
