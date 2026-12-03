@@ -49,17 +49,18 @@ import { BoardSections } from '../../../components/board/BoardSection'
 import { RadioChipGroup, radioChip } from '../../../components/RadioChipGroup'
 
 /** How each stretch is drawn, in the Board's tones: the project's own colour while a
- *  worker has it, the person's yellow where it waits on them, quiet grey otherwise:
- *  the theme's muted grey for a wait on its Conductor, the Board's muted tone where
- *  nobody is on it, two colours rather than one grey at two opacities.
+ *  worker has it, the person's yellow where it waits on them, grey otherwise, in two
+ *  colours rather than one grey at two opacities: a wait on its Conductor is owed a
+ *  move, so it takes the louder, the theme's strongest text colour; nobody on it
+ *  takes the quieter, the Board's quiet tone (`crew-tone-quiet`).
  *  Red has ONE meaning, late (`spanLook`): a stuck stretch is an empty outline, not
  *  a second red, since nobody is left on it. `bg-current` fills from the tone. */
 const SPAN_LOOK: Record<SpanKind, string> = {
   working: 'bg-current crew-tone-aim',
-  conductor: 'bg-current text-muted',
+  conductor: 'bg-current text-text-strong',
   person: 'bg-current crew-tone-warn',
   stuck: 'border border-current crew-tone-muted',
-  idle: 'bg-current crew-tone-muted',
+  idle: 'bg-current crew-tone-quiet',
 }
 
 /** The legend, in the order the lanes are most likely to show them. The late rule

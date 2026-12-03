@@ -239,7 +239,7 @@ describe('Board Timeline', () => {
     expect(legend.querySelector('[data-span="stuck"]')?.className).not.toMatch(/\bbg-current\b/)
   })
 
-  it('tells a wait on its Conductor from nobody on it by colour, not by opacity', async () => {
+  it('tells a wait on its Conductor from nobody on it by colour, not by opacity, the owed wait the louder', async () => {
     // Its lane waits on its Conductor, then has nobody on it.
     await renderTimeline([JUDGED], { ...TIMELINE, events: { it_owed: JUDGED_LINES } })
     expect(spansOf('it_owed')).toEqual([
@@ -254,6 +254,10 @@ describe('Board Timeline', () => {
       expect(tone(nobody)).not.toEqual([])
       expect(tone(nobody)).not.toEqual(tone(owed))
       expect(nobody?.className).not.toMatch(/(^|\s)opacity-/)
+      // The owed wait is the louder: the theme's strongest text colour, which no grey
+      // outranks; nobody on it takes the Board's quiet tone, a step toward the groove.
+      expect(tone(owed)).toEqual(['text-text-strong'])
+      expect(tone(nobody)).toEqual(['crew-tone-quiet'])
     }
   })
 
