@@ -109,11 +109,14 @@ describe('DisplayPanel → Sidebar unread dot pointer', () => {
     expect(screen.queryByRole('switch', { name: LABEL })).toBeNull()
   })
 
-  it('links to the Unread dot row on Notifications › Needs you', async () => {
+  it('names Notifications › Needs you as a link to the Unread dot row', async () => {
     renderWithProviders(<DisplayPanel />, { route: ROUTE })
     const row = await screen.findByTestId('display-unread-dot-pointer')
     const link = within(row).getByRole('link')
-    expect(link.getAttribute('href')).toBe('/settings/notifications/needs-you?highlight=key%3Adashboard.show_unread_dot')
+    expect(link.getAttribute('href')).toBe('/settings/notifications/needs-you?highlight=notifications.unread-dot')
+    // Where the control lives, in words: the tab's name and the block's title, no config key.
+    expect(link).toHaveTextContent('Notifications › Needs you')
+    expect(row).not.toHaveTextContent('dashboard.show_unread_dot')
   })
 
   it('writes nothing', async () => {

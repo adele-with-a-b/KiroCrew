@@ -10548,7 +10548,7 @@
         "needs_you_unread_dot_help": "Unread still works in its filter. It just stops shouting.",
         "needs_you_unread_dot_quiet": "Quiet",
         "needs_you_unread_dot_off": "Off",
-        "needs_you_unread_dot_bright": "Bright (today)",
+        "needs_you_unread_dot_bright": "Bright",
         "needs_you_labelled_label": "Count labelled questions like [Q7a]",
         "needs_you_labelled_help": "A line in the last reply that starts with a label in brackets.",
         "needs_you_note_label": "Bell note when a chat starts to need you",

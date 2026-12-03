@@ -20443,7 +20443,7 @@
         "needs_you_unread_dot_help": "未读筛选照常可用，只是圆点不再那么扎眼。",
         "needs_you_unread_dot_quiet": "低调",
         "needs_you_unread_dot_off": "关闭",
-        "needs_you_unread_dot_bright": "醒目（当前）",
+        "needs_you_unread_dot_bright": "醒目",
         "needs_you_labelled_label": "计入 [Q7a] 这样带标签的问题",
         "needs_you_labelled_help": "上一条回复中以方括号标签开头的一行。",
         "needs_you_note_label": "聊天开始需要你时发出铃铛提醒",

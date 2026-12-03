@@ -21571,7 +21571,7 @@
         "needs_you_unread_dot_help": "Le filtre des non-lus marche toujours. Le point arrête juste de crier.",
         "needs_you_unread_dot_quiet": "Discret",
         "needs_you_unread_dot_off": "Désactivé",
-        "needs_you_unread_dot_bright": "Vif (aujourd’hui)",
+        "needs_you_unread_dot_bright": "Vif",
         "needs_you_labelled_label": "Compter les questions étiquetées comme [Q7a]",
         "needs_you_labelled_help": "Une ligne de la dernière réponse qui commence par une étiquette entre crochets.",
         "needs_you_note_label": "Note dans la cloche quand un chat commence à t’attendre",

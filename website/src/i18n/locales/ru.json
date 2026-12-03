@@ -22135,7 +22135,7 @@
         "needs_you_unread_dot_help": "Фильтр непрочитанного работает как прежде. Точка просто перестаёт кричать.",
         "needs_you_unread_dot_quiet": "Тихая",
         "needs_you_unread_dot_off": "Выкл.",
-        "needs_you_unread_dot_bright": "Яркая (сейчас)",
+        "needs_you_unread_dot_bright": "Яркая",
         "needs_you_labelled_label": "Считать вопросы с меткой вроде [Q7a]",
         "needs_you_labelled_help": "Строка последнего ответа, которая начинается с метки в квадратных скобках.",
         "needs_you_note_label": "Заметка в колокольчике, когда чат начинает ждать тебя",

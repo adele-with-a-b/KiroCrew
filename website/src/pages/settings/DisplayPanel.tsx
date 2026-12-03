@@ -48,7 +48,7 @@ import { TaskRunnerSetting } from './TaskRunnerSetting'
 import { ThemeScheduleMethodSetting } from './ThemeScheduleMethodSetting'
 import { ChannelsSetting } from './ChannelsSetting'
 import ErrorNotice from '../../components/ErrorNotice'
-import { SettingRef } from '../../components/settingRef/SettingRef'
+import { SettingsLink } from '../../components/SettingsLink'
 import { REMOTE_EDITORS } from '../../utils/remoteEditorUrl'
 import { useImeGuard } from '../../hooks/useImeGuard'
 import { isLatitude, isLongitude, type ThemeSchedule } from '../../utils/themeSchedule'
@@ -1572,10 +1572,13 @@ export function DisplayPanel({ basePath }: { basePath?: string } = {}) {
               share this panel and the navigation would unmount them. */}
           <ErrorNotice message={tintError} variant="inline" />
           {/* The unread dot is set in Notifications › Needs you, its one control;
-              this row only links there. */}
-          <div className="flex items-center justify-between gap-4 py-1.5" data-testid="display-unread-dot-pointer">
+              this row only names that place, in the tab's and the block's own
+              words, as a link to the dot's row. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 py-1.5" data-testid="display-unread-dot-pointer">
             <span className="min-w-0 text-[13px] font-semibold text-text">{i18nT('pages.settings.displayPanel.show_unread_dot')}</span>
-            <SettingRef configKey="dashboard.show_unread_dot" />
+            <SettingsLink tab="notifications" sub="needs-you" highlight="notifications.unread-dot" className="text-[13px] text-accent hover:underline">
+              {i18nT('components.instanceTabBar.chain_via', { via: i18nT('settings.tabs.notifications.label'), name: i18nT('pages.settings.notificationsPanel.needs_you_title') })}
+            </SettingsLink>
           </div>
           {/* Color swatches use raw buttons — circular color dots don't fit SettingsButtonGroup's text-button pattern */}
           <div className="flex flex-col gap-1.5 py-1.5" data-setting-label={i18nT('pages.settings.displayPanel.default_for_new_sessions')}>

@@ -1499,7 +1499,7 @@
     "pages.settings.notificationsPanel.needs_you_unread_dot_help": "'It just stops shouting': the dot becomes less eye-catching; the Unread filter is unchanged.",
     "pages.settings.notificationsPanel.needs_you_unread_dot_quiet": "Choice of the unread dot: small and muted.",
     "pages.settings.notificationsPanel.needs_you_unread_dot_off": "Choice of the unread dot: not drawn.",
-    "pages.settings.notificationsPanel.needs_you_unread_dot_bright": "Choice of the unread dot: the loud look. '(today)' marks it as the earlier look.",
+    "pages.settings.notificationsPanel.needs_you_unread_dot_bright": "Choice of the unread dot: the loud look.",
     "pages.settings.notificationsPanel.needs_you_labelled_label": "[Q7a] is a literal example label; keep it as is.",
     "pages.settings.notificationsPanel.needs_you_note_label": "'Bell note': one notification in the bell (notification feed).",
     "pages.settings.notificationsPanel.needs_you_note_help": "'Settles': the note dims on its own once the user has answered.",

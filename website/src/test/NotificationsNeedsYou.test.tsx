@@ -115,7 +115,7 @@ describe('Notifications › Needs you', () => {
     expect(await sw(SWITCHES.hideWords)).toHaveAttribute('aria-checked', 'true')
     expect(await sw(SWITCHES.turnDone)).toHaveAttribute('aria-checked', 'true')
     await waitFor(async () => expect(await chosen('Tab title count')).toEqual(['Unread chats']))
-    expect(await chosen('Unread dot')).toEqual(['Bright (today)'])
+    expect(await chosen('Unread dot')).toEqual(['Bright'])
   })
 
   it('reads a hidden dot as Off whatever its style', async () => {
@@ -160,12 +160,57 @@ describe('Notifications › Needs you', () => {
     seed({ show_unread_dot: false })
     renderWithProviders(<NotificationsPanel />, { route: ROUTE })
     await waitFor(async () => expect(await chosen('Unread dot')).toEqual(['Off']))
-    fireEvent.click(await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Bright (today)' })))
+    fireEvent.click(await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Bright' })))
     await waitFor(() => expect(patchConfigMock).toHaveBeenCalledTimes(2))
     expect(patchConfigMock.mock.calls).toEqual([
       ['dashboard.unread_dot_style', 'bright'],
       ['dashboard.show_unread_dot', true],
     ])
+  })
+
+  it('the dot: Quiet to Bright while the dot is shown writes the style only', async () => {
+    seed({ show_unread_dot: true })
+    renderWithProviders(<NotificationsPanel />, { route: ROUTE })
+    await waitFor(async () => expect(await chosen('Unread dot')).toEqual(['Quiet']))
+    fireEvent.click(await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Bright' })))
+    await waitFor(() => expect(patchConfigMock).toHaveBeenCalledWith('dashboard.unread_dot_style', 'bright'))
+    // The save has settled once the choices take presses again.
+    await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Off' }))
+    expect(patchConfigMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('the dot: Quiet from Off writes the style, then shows the dot', async () => {
+    seed({ show_unread_dot: false })
+    renderWithProviders(<NotificationsPanel />, { route: ROUTE })
+    await waitFor(async () => expect(await chosen('Unread dot')).toEqual(['Off']))
+    fireEvent.click(await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Quiet' })))
+    await waitFor(() => expect(patchConfigMock).toHaveBeenCalledTimes(2))
+    expect(patchConfigMock.mock.calls).toEqual([
+      ['dashboard.unread_dot_style', 'quiet'],
+      ['dashboard.show_unread_dot', true],
+    ])
+  })
+
+  it('the dot: when the second write fails, the row reads what is stored', async () => {
+    // A config that keeps what each accepted write stored, as the route does.
+    const stored: Record<string, unknown> = { show_unread_dot: false }
+    kirocrewConfigMock.mockImplementation(() => Promise.resolve({ dashboard: { ...stored } }))
+    patchConfigMock.mockImplementation((path: string, value: unknown) => {
+      if (path === 'dashboard.show_unread_dot') return Promise.reject(new Error('boom'))
+      stored[path.replace('dashboard.', '')] = value
+      return Promise.resolve({})
+    })
+    renderWithProviders(<NotificationsPanel />, { route: ROUTE })
+    await waitFor(async () => expect(await chosen('Unread dot')).toEqual(['Off']))
+    fireEvent.click(await ready(within(await group('Unread dot')).getByRole('radio', { name: 'Bright' })))
+    await waitFor(() => expect(screen.getByText(SAVE_FAILED)).toBeInTheDocument())
+    expect(patchConfigMock.mock.calls).toEqual([
+      ['dashboard.unread_dot_style', 'bright'],
+      ['dashboard.show_unread_dot', true],
+    ])
+    // The dot is still hidden on the server, so the row reads Off.
+    await waitFor(async () => expect(await chosen('Unread dot')).toEqual(['Off']))
+    expect(stored).toEqual({ show_unread_dot: false, unread_dot_style: 'bright' })
   })
 
   it('a failed save shows the error notice and the switch stays where it was', async () => {

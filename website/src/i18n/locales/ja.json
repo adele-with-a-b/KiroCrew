@@ -20443,7 +20443,7 @@
         "needs_you_unread_dot_help": "未読フィルターはそのまま使えます。ドットが目立ちすぎなくなるだけです。",
         "needs_you_unread_dot_quiet": "控えめ",
         "needs_you_unread_dot_off": "オフ",
-        "needs_you_unread_dot_bright": "目立つ（現在）",
+        "needs_you_unread_dot_bright": "目立つ",
         "needs_you_labelled_label": "[Q7a] のようなラベル付きの質問を数える",
         "needs_you_labelled_help": "最後の返信のうち、角かっこのラベルで始まる行。",
         "needs_you_note_label": "チャットがあなた待ちになったらベルにお知らせ",

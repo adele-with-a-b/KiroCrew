@@ -21571,7 +21571,7 @@
         "needs_you_unread_dot_help": "El filtro de no leídos sigue funcionando. Solo deja de gritar.",
         "needs_you_unread_dot_quiet": "Discreto",
         "needs_you_unread_dot_off": "Desactivado",
-        "needs_you_unread_dot_bright": "Llamativo (hoy)",
+        "needs_you_unread_dot_bright": "Llamativo",
         "needs_you_labelled_label": "Contar preguntas con etiqueta como [Q7a]",
         "needs_you_labelled_help": "Una línea de la última respuesta que empieza con una etiqueta entre corchetes.",
         "needs_you_note_label": "Aviso en la campana cuando un chat empieza a necesitarte",

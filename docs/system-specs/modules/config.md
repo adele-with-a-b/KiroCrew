@@ -4991,9 +4991,9 @@ its list as `enum`.
   else a 400. Without a curated row the change-card catalog does not classify them
   and `change_cards_settings.resolve_setting` refuses a card for them
   (`setting_not_editable`); `loosening_provenance.py` does not list them either.
-  A Settings control that names one of them with a registry `configKey` makes the
-  generic rule refuse it (`_blocked`), so the change that draws the block also
-  gives each key its write path.
+  So the block's controls name none of them as a `configKey`: a registry key makes
+  the generic rule refuse every save of it (`_blocked`). Its one `configKey` is the
+  dot row's `dashboard.show_unread_dot`, the key with its own curated row.
 - **Live.** `server_runtime/config_watch.py` subscribes `NEEDS_YOU_KEYS` to one
   applier, `dashboard.needs_you`, which pushes a `config` refresh frame; none of
   them carries `restart=True`. A change of `needs_you_count_labelled` also
