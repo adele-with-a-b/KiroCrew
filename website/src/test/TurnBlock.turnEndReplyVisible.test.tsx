@@ -233,6 +233,8 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
  */
 const EMPTY_END_NOTICE = 'ℹ️ The turn ended without a closing reply — continuing once from what already ran.'
 const CONTINUE = '[Empty response — automatic recovery]\nYour previous turn did work — it streamed text, called tools, or reasoned — but ended without a closing reply, so the request looks unanswered. Everything above already happened and its results are in the conversation: answer now from what is there. Do NOT restart the request, and do NOT re-run any tool or step that already completed.'
+// 50 or more visible characters: that is what makes the wrap-up the block's
+// conclusion, so without the pin the answer above it folds in cases (a) to (c).
 const WRAP_UP = 'Checked once more: the PR is still green and nothing else is waiting on me.'
 
 /** The tool rows after the answer, then the runner's notice, its continuation and the wrap-up. */
@@ -293,6 +295,71 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
     const { container } = render(<TurnBlock turn={blockWith(msgs, WRAP_UP)} renderItem={renderItem} collapseAll />)
     expect(folded(container, STEP_NOTE)).toBe(true)
     expect(folded(container, WRAP_UP)).toBe(false)
+  })
+
+  it('keeps the answer open past a row with no visible text before the tool call', () => {
+    const steerOnly = '[STEERING steer-a1b2: also check the docs]'
+    const msgs = [...askedTurn({}), row('assistant', steerOnly), ...emptyEnd(tool('gh pr checks'))]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, '🔧 Running: gh pr checks')).toBe(true)
+  })
+
+  it('keeps the narration the walk reaches open, and folds the answer above it', () => {
+    // Known limit: the walk keeps the agent text it reaches first, here the narration, not the answer.
+    const narration = 'The checks are still running, so I will read the PR page once more before answering.'
+    const msgs = [...askedTurn({}), tool('gh pr checks'), row('assistant', narration), ...emptyEnd(tool('gh pr view'))]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, narration)).toBe(false)
+    expect(folded(container, ANSWER)).toBe(true)
+    expect(folded(container, WRAP_UP)).toBe(false)
+  })
+
+  it('reads an older notice row with no token by its text', () => {
+    const msgs = [
+      ...askedTurn({}), tool('gh pr checks'),
+      row('notice', EMPTY_END_NOTICE),
+      row('inject', CONTINUE, { injectKind: 'recovery' }),
+      row('assistant', WRAP_UP, STATS),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
+    expect(folded(container, CONTINUE)).toBe(true)
+  })
+
+  it('reads the counted notice written when more than one continuation is allowed', () => {
+    const counted = 'ℹ️ The turn ended without a closing reply — continuing from what already ran (recovery 2 of 3).'
+    const msgs = [
+      ...askedTurn({}), tool('gh pr checks'),
+      row('notice', counted, { kind: 'empty_turn', notice: 'empty_turn_continuing_after_work', notice_args: { n: 2, max: 3 } }),
+      row('inject', CONTINUE, { injectKind: 'recovery' }),
+      row('assistant', WRAP_UP, STATS),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, counted)).toBe(true)
+    expect(folded(container, CONTINUE)).toBe(true)
+  })
+
+  it('keeps the answer as the conclusion when the wrap-up has under 50 visible characters', () => {
+    const short = 'Done; nothing else to do.'
+    const msgs = [
+      ...askedTurn({}), tool('gh pr checks'),
+      row('notice', EMPTY_END_NOTICE, { kind: 'empty_turn', notice: 'empty_turn_continuing_after_work' }),
+      row('inject', CONTINUE, { injectKind: 'recovery' }),
+      row('assistant', short, STATS),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, short)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
   })
 })
 
