@@ -423,6 +423,8 @@ async def _finish_queue_cycle(
         _launch_synthesis(state, slot)
         return
 
+    from kiro_crew.dashboard import seat_front_answer
+
     owner = slot.task
     stop_pending = slot._stop_state != "idle"
     stop_session_key = effective_session_key(slot)
@@ -431,6 +433,8 @@ async def _finish_queue_cycle(
     while True:
         queued = [entry.get("id") for entry in slot._queue]
         payload = await chat_done_payload(state, slot, queue_held=not drain)
+        # A seat whose turn's answer went to its front: the frame names it.
+        await seat_front_answer.name_front(slot, payload)
         if [entry.get("id") for entry in slot._queue] == queued:
             break
         # The queue moved during the read: a send that arrived queued behind the

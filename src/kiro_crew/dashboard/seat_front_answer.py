@@ -59,6 +59,12 @@ delivery id on its row (``frontSend``, kept on the durable queue entry); it is o
 again only when the record names that front for this seat and the front holds the
 gateway's own row for the same id. A queued re-run is not kept across a restart,
 so a line that waited for one is not copied.
+
+**The seat's own frame.** The copies a turn makes at its retirement that ring the
+front (an answer, or the error line) are counted for that turn of the seat. The
+seat's turn-end ``chat_done`` waits for them to be written and then names the
+front in :data:`FRAME_FRONT` when one was (:func:`name_front`), so the page rings
+once, in the front. What a turn rang is forgotten at the seat's next admission.
 """
 
 from __future__ import annotations
@@ -106,6 +112,12 @@ _POINTERS = {
 #: Roles whose row another sender opened: the stretch of an owed line stops there.
 _OTHER_SENDER_ROLES = frozenset({"nudge", "subagent", "inject"})
 
+#: The field of a seat's turn-end ``chat_done`` that names the front its answer rang.
+FRAME_FRONT = "answered_in_front"
+#: The longest that frame waits for the turn's copies to be written.
+#: shortcut: a fixed bound; a copy written later leaves the seat's frame as before it.
+FRAME_WAIT_SECS = 5.0
+
 
 @dataclass
 class _Owed:
@@ -130,6 +142,20 @@ class _Owed:
 
 
 @dataclass
+class _Rang:
+    """The copies one turn of a seat made that ring its front, read by that turn's frame."""
+
+    seat: Any
+    turn: int
+    #: Copies of the turn not yet written or given up.
+    left: int
+    #: Done once ``left`` is 0.
+    written: asyncio.Future[None]
+    #: The front a copy of the turn rang, ``""`` while none did.
+    front_key: str = ""
+
+
+@dataclass
 class _Copy:
     """What one write puts into a front: the rows' text and, at most, one pointer."""
 
@@ -143,6 +169,9 @@ class _Copy:
     blocking: bool = True
     card_id: str = ""
     words: str = ""
+    #: The copy ends the seat's turn that made it and rings the front.
+    rings: bool = False
+    rang: _Rang | None = None
 
 
 #: Seat slot (by identity, held so the identity cannot be reused) -> its owed lines
@@ -157,6 +186,9 @@ _STATE: Any = None
 _QUEUED: list[tuple[Any, Any, "_Copy"]] = []
 #: The writer while it runs, held so the loop does not drop it.
 _WRITES: "set[asyncio.Future[Any]]" = set()
+#: Seat slot id -> what its last retired turn rang, until its next admission.
+#: shortcut: a seat closed before its next turn keeps its entry until the process ends.
+_RANG: dict[int, _Rang] = {}
 
 
 # ── the owed list ─────────────────────────────────────────────────────────
@@ -191,6 +223,7 @@ def reset() -> None:
     _QUEUED_BEFORE.clear()
     _QUEUED.clear()
     _WRITES.clear()
+    _RANG.clear()
 
 
 def forget(seat: Any, delivery: str) -> None:
@@ -365,6 +398,8 @@ async def _admitted(slot: Any, row: "dict[str, Any] | None") -> None:
     from kiro_crew.dashboard.chat_runner import _RECOVERY_TURN_META_KEY
     from kiro_crew.dashboard.seat_front_delivery import FRONT_CHAT_META, FRONT_SEND_META
 
+    # What the previous turn rang is that turn's: no later frame names it.
+    _RANG.pop(id(slot), None)
     queued = _QUEUED_BEFORE[id(slot)] = _reruns(slot)
     owed = _owed_of(slot)
     mid = _mid(row)
@@ -436,6 +471,7 @@ def _retired(slot: Any) -> None:
         copy = _copy_of(slot, entry, stretch)
         if any(row.get("role") == "error" for row in stretch):
             copy.waits = WAITS_ERROR
+        copy.rings = bool(copy.parts) or copy.waits == WAITS_ERROR
         copies.append(copy)
         owed.pop(entry.delivery, None)
     if not owed:
@@ -502,6 +538,17 @@ def _start(slot: Any, copies: list[_Copy]) -> None:
     copies = [copy for copy in copies if copy.parts or copy.waits]
     if not copies or _STATE is None:
         return
+    ringing = [copy for copy in copies if copy.rings]
+    if ringing:
+        rang = _Rang(
+            slot,
+            int(getattr(slot, "_turn_generation", 0)),
+            len(ringing),
+            asyncio.get_running_loop().create_future(),
+        )
+        _RANG[id(slot)] = rang
+        for copy in ringing:
+            copy.rang = rang
     _QUEUED.extend((_STATE, slot, copy) for copy in copies)
     if any(not task.done() and task.get_loop() is asyncio.get_running_loop() for task in _WRITES):
         return
@@ -517,6 +564,33 @@ async def _write_queued() -> None:
             await _write(state, seat, copy)
         except Exception:  # noqa: BLE001 - the answer is in the seat; the next copy still goes
             logger.warning("seat front: answer of %s not copied", seat.key, exc_info=True)
+        finally:
+            rang = copy.rang
+            if rang is not None:
+                rang.left -= 1
+                if rang.left <= 0 and not rang.written.done():
+                    rang.written.set_result(None)
+
+
+async def name_front(seat: Any, frame: dict[str, Any]) -> None:
+    """Name the front in *seat*'s turn-end *frame* when that turn's copy rang it. Never raises.
+
+    Only the frame that ends the turn the copies were made for (its ``turn``). It
+    waits, at most :data:`FRAME_WAIT_SECS`, for them to be written; nothing else
+    of the frame is read or changed.
+    """
+    try:
+        rang = _RANG.get(id(seat))
+        if rang is None or rang.seat is not seat or rang.turn != frame.get("turn"):
+            return
+        if not rang.written.done():
+            await asyncio.wait_for(asyncio.shield(rang.written), FRAME_WAIT_SECS)
+        if rang.front_key:
+            frame[FRAME_FRONT] = rang.front_key
+    except Exception:  # noqa: BLE001 - the frame goes out as it was
+        logger.warning(
+            "seat front: frame of %s names no front", getattr(seat, "key", ""), exc_info=True
+        )
 
 
 def _front_row(front: Any, seat_key: str, delivery: str) -> str | None:
@@ -598,4 +672,6 @@ async def _write(state: Any, seat: Any, copy: _Copy) -> None:
     frame = await chat_utils.chat_done_payload(state, front)
     frame["continuing"] = copy.waits == WAITS_RETRY
     frame["needs_input"] = bool(copy.waits) and copy.waits != WAITS_RETRY
+    if copy.rang is not None:
+        copy.rang.front_key = front.key
     state.broadcast_ws("chat_done", frame)

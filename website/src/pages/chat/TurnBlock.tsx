@@ -130,12 +130,19 @@ const isConclusion = (it: TurnItem) => it.kind === 'single' && (it.msg.role === 
  * restart_receipt: a chat kept running across a restart lands it mid-turn. It is
  * the counterpart of the "interrupted" error row a cut chat gets, which never
  * folds by its role, so it does not fold either.
+ * seat_answer / seat_pointer: a linked chat's answer, and the line saying that
+ * chat waits on a card, an approval or an error, copied here by the gateway as
+ * a `notice`. They are what the person reads in this chat, and the line is
+ * something waiting on them, so neither folds with the rows around it. Matched
+ * with the role too: a sender's own row (a user row) can carry any meta kind,
+ * and only the gateway writes these as notices.
  */
 const isAlwaysVisible = (it: TurnItem) => it.kind === 'single' && (
   it.msg.role === 'mcp_oauth' || it.msg.role === 'error' || it.msg.role === 'card' ||
   it.msg.meta?.kind === 'crew_dispatch_notice' || it.msg.meta?.kind === 'crew_paused_notice' ||
   it.msg.meta?.kind === 'agent_welcome' || it.msg.meta?.kind === 'agent_no_tools' ||
   it.msg.meta?.kind === 'mcp_sign_in_unsupported' || it.msg.meta?.kind === 'mcp_servers_left_out' || it.msg.meta?.kind === 'restart_receipt' ||
+  (it.msg.role === 'notice' && (it.msg.meta?.kind === 'seat_answer' || it.msg.meta?.kind === 'seat_pointer')) ||
   (it.msg.role === 'inject' && it.msg.meta?.injectKind === 'mcp_app')
 )
 

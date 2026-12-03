@@ -104,12 +104,18 @@ export function useTurnCompletion({ dispatch, queryClient, reconnectingRef }: Tu
         // paused on a question or errored has stopped, and until the conductor's
         // own routing lands nothing else would say so, so those still sound.
         const crewWorkerQuiet = !!crewRootOf(soundSlot) && !completionNeedsInput && !turnErrored
+        // A seat's turn whose answer the gateway copied into the linked front,
+        // whose own frame already rang for it (`answered_in_front`, the front's
+        // key): no chime, toast or banner here, whatever the turn paused on. A
+        // pending card or approval alerts on its own path. Any other value
+        // counts as absent, so a frame that cannot say rings as before.
+        const answeredInFront = typeof data.answered_in_front === 'string' && data.answered_in_front !== ''
         completionNeedsAttention = shouldChimeOnTurnDone({
           slot: data.slot,
           reconnecting: reconnectingRef.current,
           continuing,
           needsInput: completionNeedsInput,
-        }) && !muteSuppresses && !crewWorkerQuiet
+        }) && !muteSuppresses && !crewWorkerQuiet && !answeredInFront
         // A live question card already requested audio. Keep its named
         // desktop toast eligible, but do not request a second chime.
         if (completionNeedsAttention && !questionPending) dispatchMcNotification(TURN_DONE_KIND)
