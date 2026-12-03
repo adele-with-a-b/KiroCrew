@@ -3220,8 +3220,11 @@ person's act on it, a session control shows its own app's card at one of its lab
 it, and that card may ask for the answering mode once), and level 36
 adds the answering setup's `last` and a hand's `left` (the card says when it is at the last open
 question, and the person's own Enter there keeps the answer and sends every kept answer, [manifest reference](manifest-reference.md)), and level 37
-adds a hand's `answers` (each kept answer's label and words: Crew draws "kept", "Sending…" and, once sent, "You: <words>" after the label, [manifest reference](manifest-reference.md)).
-Levels 21 to 37 are this fork's; each level includes every level below it. Several seams
+adds a hand's `answers` (each kept answer's label and words: Crew draws "kept", "Sending…" and, once sent, "You: <words>" after the label, [manifest reference](manifest-reference.md)),
+and level 38 adds a link-preview provider's `block` (a clicked card stands in the chat, under its
+label's block of text and in the chat's own scroll, instead of floating over it: `show` then says
+`placement: 'block'` and the `width` Crew set, [manifest reference](manifest-reference.md)).
+Levels 21 to 38 are this fork's; each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it

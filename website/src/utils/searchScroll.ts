@@ -1,4 +1,5 @@
 import { getCurrentSearchRange } from './domHighlight'
+import { editableEventTarget } from './editableTarget'
 
 /** Threshold (ms) below which consecutive search-nav steps are treated as
  * "rapid stepping" and snap instantly instead of smooth-scrolling. */
@@ -286,6 +287,20 @@ const SCROLLING_KEYS = new Set([
   'PageUp', 'PageDown', 'Home', 'End', ' ', 'Spacebar',
 ])
 
+/** Whether the scrolling key `key`, pressed at `e`'s target, is that target's
+ *  own: a space or an arrow in a field that takes text or steps through its own
+ *  values (a typed character, the caret, a list's choice). Such a key scrolls
+ *  nothing. Home, End and the page keys are never the field's here: on a Mac
+ *  they scroll the page a one-line field stands in. A checkbox or a button is
+ *  no such field: an arrow pressed there scrolls. */
+function keptByField(key: string, e: Event): boolean {
+  if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') return false
+  const el = editableEventTarget(e)
+  if (!el) return false
+  const type = el.tagName === 'INPUT' ? (el as HTMLInputElement).type : ''
+  return type !== 'checkbox' && type !== 'button' && type !== 'submit' && type !== 'reset' && type !== 'file' && type !== 'image' && type !== 'color'
+}
+
 // Direction of one scrolling key, for callers that need the input's own
 // direction. Comparisons against `KeyboardEvent.key` protocol values, never
 // rendered; horizontal arrows scroll neither way, and Space pages down.
@@ -321,6 +336,8 @@ export function attachUserScrollIntent(
     const key = (e as KeyboardEvent).key
     // A bare modifier press is not scroll intent; an unknown key is not either.
     if (typeof key !== 'string' || !SCROLLING_KEYS.has(key)) return
+    // A key the focused field keeps for itself scrolls nothing: not the reader's scroll.
+    if (keptByField(key, e)) return
     onUser(scrollKeyDirection(key))
   }
   const onWheel = (e: Event) => {

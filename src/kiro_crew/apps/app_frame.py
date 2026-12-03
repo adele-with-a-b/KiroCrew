@@ -1067,6 +1067,8 @@ const POINT = {
         }
         if (m.trigger === 'hover' || m.trigger === 'click' || m.trigger === 'tap' || m.trigger === 'step') link.trigger = m.trigger;
         if (m.placement === 'above' || m.placement === 'below') link.placement = m.placement;
+        // A card that stands as a block in the chat: Crew sets its width, the card reports its height.
+        if (m.placement === 'block' && Number.isFinite(m.width) && m.width > 0) { link.placement = 'block'; link.width = m.width; }
         if (m.modifiers && typeof m.modifiers === 'object') {
           const k = m.modifiers;
           link.modifiers = { alt: k.alt === true, shift: k.shift === true, ctrl: k.ctrl === true, meta: k.meta === true };

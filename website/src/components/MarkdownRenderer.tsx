@@ -17,6 +17,7 @@ import type { Components, ExtraProps } from 'react-markdown'
 import remarkAutolinkRules from '../utils/remarkAutolinkRules'
 import remarkLinkPreviewText from '../linkPreview/remarkLinkPreviewText'
 import { subscribeTextPatterns, textPatternGeneration } from '../linkPreview/textPatterns'
+import { useBlockGaps } from '../linkPreview/linkPreviewGaps'
 import { remarkLatexDelimiters } from '../utils/remarkLatexDelimiters'
 import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
@@ -1433,6 +1434,9 @@ export default memo(function MarkdownRenderer({ content, streaming = false, onFi
   // `ids` remembers each heading's [own slug, id written here]: an id that still
   // equals what we wrote keeps its slug; anything else is React's fresh slug.
   const rootRef = useRef<HTMLDivElement>(null)
+  // The room a card standing in the chat takes under its label's text is a mark
+  // on that block, written again after each commit (a row back in the list's window is a new node).
+  useBlockGaps()
   const ids = useRef(new WeakMap<Element, [string, string]>())
   useLayoutEffect(() => {
     const seen = new Map<string, number>()

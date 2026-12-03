@@ -577,6 +577,69 @@ describe('attachUserScrollIntent', () => {
     detach()
   })
 
+  // A text field inside the scroller (an answering line under a card that
+  // stands in the chat) takes a space and the arrows for itself: they scroll
+  // nothing, and read as the reader paging they dropped the bottom follow.
+  describe('a key pressed in a field inside the target', () => {
+    function withField(tag: 'input' | 'textarea' | 'select', type?: string) {
+      const h = harness()
+      const field = document.createElement(tag)
+      if (type) field.setAttribute('type', type)
+      h.el.append(field)
+      const key = (k: string) => field.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+      return { ...h, field, key }
+    }
+
+    it.each(['input', 'textarea', 'select'] as const)('a space or an arrow in a %s is the field\'s own, not scroll intent', (tag) => {
+      const { onUser, key, detach } = withField(tag)
+      for (const k of [' ', 'Spacebar', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) key(k)
+      expect(onUser).not.toHaveBeenCalled()
+      detach()
+    })
+
+    it('the same holds in an editable region', () => {
+      const h = harness()
+      const region = document.createElement('div')
+      Object.defineProperty(region, 'isContentEditable', { configurable: true, value: true })
+      h.el.append(region)
+      for (const k of [' ', 'ArrowDown']) region.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+      expect(h.onUser).not.toHaveBeenCalled()
+      h.detach()
+    })
+
+    it('Home, End and the page keys still count from a field: they scroll the page it stands in', () => {
+      const { onUser, key, detach } = withField('input')
+      key('Home')
+      expect(onUser).toHaveBeenLastCalledWith('up')
+      key('End')
+      expect(onUser).toHaveBeenLastCalledWith('down')
+      key('PageUp')
+      expect(onUser).toHaveBeenLastCalledWith('up')
+      key('PageDown')
+      expect(onUser).toHaveBeenLastCalledWith('down')
+      expect(onUser).toHaveBeenCalledTimes(4)
+      detach()
+    })
+
+    it.each(['checkbox', 'button', 'submit'])('an arrow on a %s input scrolls the page, so it still counts', (type) => {
+      const { onUser, key, detach } = withField('input', type)
+      key('ArrowDown')
+      expect(onUser).toHaveBeenLastCalledWith('down')
+      detach()
+    })
+
+    it('a key pressed on the target itself or on plain content still counts', () => {
+      const h = harness()
+      const para = document.createElement('p')
+      h.el.append(para)
+      para.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+      expect(h.onUser).toHaveBeenLastCalledWith('down')
+      h.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
+      expect(h.onUser).toHaveBeenLastCalledWith('up')
+      h.detach()
+    })
+  })
+
   describe('a pointer on the scrollbar band is a grab', () => {
     // `clientWidth` excludes the scrollbar; the box includes it. The band
     // between the two is the only place a pointerdown means "a scroll is about

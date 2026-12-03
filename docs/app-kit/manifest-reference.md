@@ -1522,6 +1522,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
+| `block` | boolean | Optional, needs `sessionKey: true` (level 38). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1581,7 +1582,11 @@ export function activate(ctx: {
     // Card mode: which side of the link the dashboard put the card on, from the
     // card's size at the time of the show; `placement` below says when the card's
     // own size moves it to the other side. Absent in overlay mode.
-    placement?: 'above' | 'below'
+    // 'block' (level 38, a provider that declares `block`): the card stands in
+    // the chat under its label's text, `width` px wide.
+    placement?: 'above' | 'below' | 'block'
+    // Only with `placement: 'block'`: the width Crew gives the card's frame.
+    width?: number
     rect: { left: number; top: number; width: number; height: number }
     modifiers?: { alt: boolean; shift: boolean; ctrl: boolean; meta: boolean }
     // Card mode: the controls for THIS show's card, placed next to its link.
@@ -1919,6 +1924,35 @@ failed frame and loads a new one for the same link, and a close button; Escape
 closes it too. Without Retry, the next hover at least 30 seconds later tries
 again. When the app is disabled the host sends `hide('disabled')`
 and `dispose`, then removes the frame.
+
+**A card as a block in the chat** (level 38, `block: true` with an approved
+`sessionKey`). A floating card covers the text it is about. With `block: true` the
+card a person asks for with a click or a tap on one of your labels, and the card a
+session control shows there, stands in the chat instead: under the paragraph, list
+item, quote, heading or table its label is in, as wide as the message, and the text
+after it moves down. It scrolls with the chat, and a scroll does not close it.
+Escape, a click elsewhere, your `card.close()` and an unpin close it. A hover card
+still floats. What your card does differently:
+
+- `show` says `link.placement === 'block'` and `link.width`, the width in px Crew
+  gives your frame. Lay out at the full width of your document (`width: 100%`), with
+  no fixed width of your own, no height limit and no sticky area: the chat scrolls,
+  not your card.
+- Report your height with `card.resize({ width, height })`, at the show and again
+  whenever your content's height changes (also on your window's `resize`: the row
+  can get narrower). Crew takes the height (24 to 800 px; above that your own
+  document scrolls) and ignores the width. Then `card.open()`, as before: the room
+  under the label opens only then, at the height you reported.
+- `card.pin`, `card.step` and `card.answering` work as on a floating card. A step
+  moves the block under the next label. In the answering mode Crew draws its bar in
+  the same block, under your card and as wide. `card.dragBy` and `card.dock` do
+  nothing.
+- Where the card cannot stand in the chat (a transcript embedded in another page, a
+  popped-out one, a label the chat has not laid out) the show has no
+  `placement: 'block'` and your card floats: keep the floating layout.
+
+`block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
+floats.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
 sends no cookie, so a proxy in front of the dashboard that signs every request in by

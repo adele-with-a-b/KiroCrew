@@ -61,7 +61,7 @@ backend SDK's ``verified_download`` and ``VerifiedDownloadError`` in a spawned b
 One https file, pinned by its sha256 and exact size, into the app's own data
 directory, with one fetch per destination folder at a time.
 
-Levels 21 to 37 are this build's own seams, numbered after the ones above.
+Levels 21 to 38 are this build's own seams, numbered after the ones above.
 Level 21 adds ``POST /api/apps/<app>/status-changed`` and
 the SDK's ``useAppStatusRefresh``: an app has the owner's windows re-read its own
 status routes at once. Level 22 adds the session-control open: a link-preview card's
@@ -108,6 +108,9 @@ Level 37 adds a hand's ``answers``: each kept answer's label and words, from whi
 Crew draws a small mark after the label, "kept", "Sending…", and the label dimmed
 with "You: <words>" once sent. Crew keeps only the entries whose words the message
 to be sent holds; an older Crew ignores the field.
+Level 38 adds a link-preview provider's ``block``: its clicked card stands in the
+chat under its label's text (``show`` says ``placement: 'block'`` and ``width``),
+the text after it moves down, and Crew's answering bar is drawn in the same block.
 """
 
-APP_SDK_LEVEL = 37
+APP_SDK_LEVEL = 38
