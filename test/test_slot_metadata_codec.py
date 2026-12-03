@@ -93,6 +93,7 @@ _POPULATED: dict = {
     "_project_hook_files_notice_shown": "fedcba9876543210",
     "_session_notice_marks": ["0123456789abcdef", "fedcba9876543210"],
     "_needs_you_set_aside": "m-set-aside",
+    "_needs_you_told": {"ids": {"label:Q1a": 100.0}, "note": True, "person": 100.0},
     "forked_from": "parent-slot",
     "forked_from_created_at": "2026-01-01T00:00:00",
     "linked_session_key": "slack:C1:1.2",

@@ -119,6 +119,8 @@ class Ask(NamedTuple):
     ts: float
     words: str
     row_id: str | None
+    #: When each id's ask began, in the order of ``ids``; empty when all began at ``ts``.
+    since: tuple[float, ...] = ()
 
 
 class ReplyAsk(NamedTuple):
@@ -454,6 +456,7 @@ class StoreView(NamedTuple):
                 _or(oldest.asked_at, fallback_ts),
                 clean_words(store_line_words(oldest), redact),
                 oldest.crew_mid,
+                tuple(_or(row.asked_at, fallback_ts) for row in self.lit),
             )
         ]
 
@@ -659,6 +662,47 @@ def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
         "kinds": [kind for kind in KINDS if any(kind in ask.kinds for ask in asks)],
         "ask_ids": ask_ids,
     }
+
+
+#: The row field beside :data:`FIELD` that :func:`person_facts` fills.
+PERSON_FIELD = "needs_you_person"
+#: The slot attribute holding what the person was already told of
+#: (``dashboard/needs_you_notes.py``), and its key on the metadata line.
+TOLD_ATTR = "_needs_you_told"
+TOLD_META_KEY = "needs_you_told"
+
+
+def note_is_up(slot: Any) -> bool:
+    """Whether the chat's told record says its waiting note is up."""
+    told = getattr(slot, TOLD_ATTR, None)
+    return isinstance(told, dict) and told.get("note") is True
+
+
+def person_facts(asks: Sequence[Ask], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """When the person last wrote in the chat, and which of *asks* were waiting by then.
+
+    ``{person_ts, standing_ids}``: the stamp of the newest row a person sent,
+    within :data:`STARTER_SCAN_ROWS` rows of the end (``0.0`` when there is
+    none), and the sorted ids of the asks that began at or before it. An ask
+    that is not standing began after the person's newest message. The note
+    producer (``dashboard/needs_you_notes.py``) reads the two to tell a new
+    ask under an id used before from the ask it already told the person of.
+    """
+    # Imported here for the reason ``started_by_person`` gives.
+    from kiro_crew.memory_origin_gate import TURN_HUMAN, classify_turn
+
+    person_ts = 0.0
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        if classify_turn(rows[index]) == TURN_HUMAN:
+            person_ts = _or(ask_epoch(rows[index].get("ts")), 0.0)
+            break
+    standing = sorted(
+        ask_id
+        for ask in asks
+        for ask_id, began in zip(ask.ids, ask.since or (ask.ts,) * len(ask.ids))
+        if began <= person_ts
+    )
+    return {"person_ts": person_ts, "standing_ids": standing}
 
 
 def _asks_of_value(value: Any) -> list[Ask]:

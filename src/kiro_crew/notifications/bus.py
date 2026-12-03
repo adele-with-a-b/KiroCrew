@@ -104,6 +104,11 @@ SYSTEM_CHANNELS: dict[str, str] = {
     # (relay_viewer/crew_notices.py), once per Crew. Its own channel so muting
     # it leaves system.agent alone. Default priority: it blocks nothing.
     "system.relay": _DEFAULT_PRIORITY,
+    # A chat that starts to wait on the owner (dashboard/needs_you_notes.py):
+    # one note per chat. Its own channel so the owner can mute it or change its
+    # priority without touching system.agent. Default priority: an approval,
+    # the one ask that blocks a turn, keeps its own critical channel.
+    "system.needs_you": _DEFAULT_PRIORITY,
 }
 
 # The channel the gateway's monitor-loop stop/finish notices use. Their legacy

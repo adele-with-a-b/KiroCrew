@@ -579,6 +579,7 @@ _BASE_SLOT_DEFAULTS: dict[str, tuple[str, str | None]] = {
     "_native_subagent_output": ("value", "{}"),
     "_native_subagent_tracker": ("value", "{}"),
     "_needs_you_set_aside": ("value", "''"),
+    "_needs_you_told": ("value", "None"),
     "_on_card_event": ("value", "None"),
     "_on_message": ("value", "None"),
     "_on_question_retired": ("value", "None"),

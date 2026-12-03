@@ -44,6 +44,13 @@ BRIDGE_TRANSPORTS: tuple[str, ...] = ("slack", "discord", "telegram", "webex", "
 #: ``deliver_min_priority`` values, tightest first. ``all`` also routes passive notes.
 DELIVER_MIN_PRIORITIES: tuple[str, ...] = ("critical", "default", "all")
 
+#: The channel of the one note a chat that waits on the owner has
+#: (``dashboard/needs_you_notes.py``), and the note field its producer sets on
+#: every publish that must alert nowhere: an update in place, a settled note, a
+#: muted chat's note. Read for this channel only (:meth:`BridgeDispatcher.routes`).
+NEEDS_YOU_CHANNEL = "system.needs_you"
+NEEDS_YOU_QUIET_FIELD = "needs_you_quiet"
+
 #: The floor a route gets when ``deliver_to`` is set without one.
 DEFAULT_DELIVER_MIN_PRIORITY = "critical"
 
@@ -189,6 +196,10 @@ class BridgeDispatcher:
         # A quiet keyed replacement updates a note already shown: it plays no sound,
         # shows no banner and skips Web Push, so it posts no new chat message either.
         if note.get("silenced") or note.get("quiet"):
+            return ()
+        # The needs-you producer's own quiet publishes (an update in place, a
+        # settled note, a muted chat's note) alert nowhere, whatever the floor.
+        if note.get("channel") == NEEDS_YOU_CHANNEL and note.get(NEEDS_YOU_QUIET_FIELD):
             return ()
         rule = self.rule_for(note.get("channel"))
         if not rule.transports or not rule.admits(note.get("priority")):
