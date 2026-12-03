@@ -40,6 +40,14 @@ owner's queued message there.
 Anything that reaches a front any other way is the front's own message: an agent's
 send or note, an app, a cron, a queued copy run later, a card. None of them passes
 ``owner_typed``, and nothing else calls :func:`deliver`.
+
+Each delivery has one id, minted here (``frontSend``). The seat owes the front its
+answer to that id, and ``seat_front_answer`` copies it into the front as rows no
+model reads.
+
+"Seat" and "front" are this module's words. No line the owner reads uses them, the
+command aside: each names the linked chat by its title and its key and calls the
+chat it is read in "this chat" (:func:`_names`).
 """
 
 from __future__ import annotations
@@ -70,11 +78,21 @@ COMMAND_OFF = "off"
 FRONT_CHAT_META = "frontChat"
 #: Row meta on the front's own row for a message handed to a seat: the seat's key.
 SENT_TO_SEAT_META = "sentToSeat"
+#: Row meta naming one delivery, minted by the gateway: on the front's own row, on
+#: the seat's row or queued entry, and on the durable copies in between. The copy of
+#: the seat's answer is tied to it (``seat_front_answer``). No send can set it, nor
+#: the two keys above (``chat_handlers.RESERVED_ROW_META_KEYS``).
+FRONT_SEND_META = "frontSend"
 
 #: Request key set while the send handler runs again for the seat, so the gate lets
 #: that second pass through. Holds the front's key.
 _DELIVERING = "kirocrew_seat_front_delivering"
 
+
+# What the owner reads. Every line names the linked chat by its title and its key
+# (:func:`_names`) and calls the chat it is read in "this chat". ``{seat}`` and
+# ``{front}`` name the two chats, ``{seat_it}`` and ``{front_it}`` name them again
+# once the sentence has said which chat it means.
 
 # How the seat took a message, and what the front's notice says for each.
 TAKEN_CUT = "cut"
@@ -85,27 +103,28 @@ TAKEN_STOPPED = "stopped"
 TAKEN_HELD = "held"
 TAKEN_NOT_SENT = "not_sent"
 _NOTICES = {
-    TAKEN_CUT: "Sent to the seat. It goes first there: the running work is stopped for it.",
-    TAKEN_JOINED: "Sent to the seat. It joined the turn running there.",
-    TAKEN_STARTED: "Sent to the seat. A turn started there for it.",
-    TAKEN_QUEUED: "Sent to the seat. It waits there as the owner's next turn.",
-    TAKEN_STOPPED: "Sent to the seat, where a Stop ended it before it ran.",
+    TAKEN_CUT: "Sent to {seat}. It goes first there: the running work is stopped for it.",
+    TAKEN_JOINED: "Sent to {seat}. It joined the turn running there.",
+    TAKEN_STARTED: "Sent to {seat}. A turn started there for it.",
+    TAKEN_QUEUED: "Sent to {seat}. It waits there as the owner's next turn.",
+    TAKEN_STOPPED: "Sent to {seat}, where a Stop ended it before it ran.",
     TAKEN_HELD: (
-        "Not delivered to the seat yet: {why}. It is kept for the seat as the owner's "
+        "Not delivered to {seat} yet: {why}. It is kept for that chat as the owner's "
         "queued message and runs there at the next chance."
     ),
 }
-_NO_ORDER = " The seat's board holds no record of it: {why}."
+_NOT_TAKEN = "that chat could not take it"
+_NO_ORDER = " That chat's board holds no record of it: {why}."
 #: The order write's own reasons (``handlers.seat_front_order``), in plain words.
 _NO_ORDER_WHY = {
     "crew_log_off": "the crew log is switched off",
-    "crew_log_unit_unknown": "the crew log has no open record for the seat",
-    "no_board": "the seat has no board",
+    "crew_log_unit_unknown": "the crew log has no open record for that chat",
+    "no_board": "that chat has no board",
     "order_too_large": "the line is too long for one board record",
 }
 _NO_ORDER_OTHER = "the write did not finish"
 _LATE_NO_ORDER = (
-    "A line sent from here was delivered to the seat, but the seat's board holds no "
+    "A line sent from here was delivered to {seat}, but that chat's board holds no "
     "record of it: {why}."
 )
 
@@ -123,59 +142,83 @@ NOT_SENT_SEAT_CLOSED = "seat_front_seat_closed"
 NOT_SENT_FRONT_CLOSED = "seat_front_front_closed"
 NOT_SENT_STALE = "seat_front_stale"
 NOT_SENT_CLOSED_MEANWHILE = "seat_front_seat_closed_meanwhile"
+NOT_SENT_FILES = "seat_front_files_only"
 _UNLINK = "Type /front off here to remove the link."
 _REOPEN = (
-    "Open the seat from History and type the line again, or type /front off here to "
+    "Open that chat from History and type the line again, or type /front off here to "
     "make this an ordinary chat."
 )
 _NOT_SENT_WHY = {
-    NOT_SENT_SEAT_CLOSED: ("the seat's chat is not open", _REOPEN),
-    NOT_SENT_FRONT_CLOSED: ("the front's chat is not open", _UNLINK),
+    NOT_SENT_SEAT_CLOSED: ("{seat_it} is not open", _REOPEN),
+    NOT_SENT_FRONT_CLOSED: ("{front_it} is not open", _UNLINK),
     NOT_SENT_STALE: (
         "the link was set for a chat that has since been replaced",
-        "Type /front off here, then link again from the seat with /front and this chat's key.",
+        "Type /front off here. Then type /front and this chat's key in {seat}.",
     ),
     NOT_SENT_CLOSED_MEANWHILE: (
-        "the seat's chat closed before it took the line",
-        "Open the seat from History. If the line is not waiting there, type it again.",
+        "{seat_it} closed before it took the line",
+        "Open that chat from History. If the line is not waiting there, type it again.",
     ),
     "seat_front_not_a_seat": (
-        "the seat is no longer a persistent conductor mode chat that owns a board",
+        "{seat_it} is no longer a persistent conductor mode chat that owns a board",
         _UNLINK,
     ),
-    "seat_front_owns_board": ("the front now owns a board of its own", _UNLINK),
-    "seat_front_is_worker": ("the front is now bound to a work item", _UNLINK),
-    "seat_front_not_owners_own": ("the front is now run for another caller", _UNLINK),
-    "seat_front_has_check_in": ("the front has a check-in armed", _UNLINK),
+    "seat_front_owns_board": ("{front_it} now owns a board of its own", _UNLINK),
+    "seat_front_is_worker": ("{front_it} is now bound to a work item", _UNLINK),
+    "seat_front_not_owners_own": ("{front_it} is now run for another caller", _UNLINK),
+    "seat_front_has_check_in": ("{front_it} has a check-in armed", _UNLINK),
 }
-_NOT_SENT_OTHER = ("the front does not meet the conditions of a front", _UNLINK)
-_NOT_SENT = "This line did not reach the seat: {why}. No turn ran for it here. {then}"
+_NOT_SENT_OTHER = ("{front_it} no longer meets the conditions the link was set under", _UNLINK)
+_NOT_SENT = "This line did not reach {seat}: {why}. No turn ran for it here. {then}"
 _COMMAND_NOT_SENT = (
-    "A line that starts with / is not passed on to the seat, and this one did nothing "
-    "here. If it is a command, type it in the seat's own chat; if not, start the line "
-    "with another word. Only /front works in a front."
+    "A line that starts with / is not passed on to {seat}, and this one did nothing "
+    "here. If it is a command, type it in that chat; if not, start the line with "
+    "another word. Only /front works here."
 )
+_FILES_NOT_SENT = (
+    "Files alone are not passed on to {seat}, and no turn ran for them here. Type a "
+    "line with the files, or add them in that chat."
+)
+_LINKED = (
+    "{front} is now linked to this chat. What the owner types there reaches this chat "
+    "as if typed here, except slash commands."
+)
+_UNLINKED = (
+    "The link between {seat} and {front} is removed. Messages typed in {front} stay "
+    "in it from now on."
+)
+_LINK_LINE = "Lines the owner types in {front} reach {seat}."
+_LINK_BROKEN = " Right now they do not: {why}. Type /front off to remove the link."
 
-# The link command's refusals: code -> the plain line the owner reads.
+# The link command's refusals: code -> the plain line the owner reads. ``{linked}``
+# names the chat a link already holds.
 REFUSALS = {
     "seat_front_not_a_seat": (
-        "Only a persistent conductor mode chat that owns a board can have a front. "
-        "This chat is not one."
+        "Only a persistent conductor mode chat that owns a board can have a second "
+        "chat linked to it with /front. This chat is not one."
     ),
     "seat_front_not_found": "No open chat has that key or that exact title.",
     "seat_front_ambiguous": "More than one open chat has that title. Use the chat's key.",
-    "seat_front_is_seat": "A seat cannot be its own front.",
-    "seat_front_owns_board": "That chat owns a board of its own, so it cannot be a front.",
-    "seat_front_is_worker": "That chat is bound to a work item, so it cannot be a front.",
+    "seat_front_is_seat": "A chat cannot be linked to itself.",
+    "seat_front_owns_board": (
+        "That chat owns a board of its own, so it cannot be linked to this chat."
+    ),
+    "seat_front_is_worker": (
+        "That chat is bound to a work item, so it cannot be linked to this chat."
+    ),
     "seat_front_not_owners_own": (
-        "That chat was opened for another caller, not by the owner, so it cannot be a front."
+        "That chat was opened for another caller, not by the owner, so it cannot be "
+        "linked to this chat."
     ),
-    "seat_front_seat_taken": ("This seat already has a front. Remove it first with /front off."),
-    "seat_front_front_taken": "That chat is already the front of another seat.",
+    "seat_front_seat_taken": (
+        "This chat already has {linked} linked to it. Remove that link first with /front off."
+    ),
+    "seat_front_front_taken": "That chat is already linked to {linked}.",
     "seat_front_has_check_in": (
-        "That chat has a check-in armed. Stop it first: a front gets no check-in."
+        "That chat has a check-in armed. Stop it first: no check-in runs in a chat "
+        "linked with /front."
     ),
-    "seat_front_none": "No front is linked to this chat.",
+    "seat_front_none": "No chat is linked to this chat with /front.",
     "seat_front_not_written": "The link could not be written. Nothing changed.",
 }
 
@@ -198,6 +241,7 @@ async def seat_gate(
     if not key:
         return None
     state = request.app["state"]
+    _watch_turns(state)
     refused = await chat_handlers._loading_refusal(request, state, key)
     if refused:
         return refused
@@ -207,11 +251,15 @@ async def seat_gate(
     if not responsive_chat.owner_typed(request, typed):
         return None
     message = body.get("message")
-    if not isinstance(message, str) or not message.strip():
+    slot = state._slots.get(key)
+    if not isinstance(message, str) or slot is None:
         return None
     message = message.strip()
-    slot = state._slots.get(key)
-    if slot is None:
+    if not message:
+        # Files with no words: the handler refuses a send with no text, and in a
+        # recorded front the owner is told why nothing went anywhere.
+        if seat_front.is_front(key) and _files_of(body):
+            return await _not_sent(state, slot, "", body, NOT_SENT_FILES)
         return None
     if message == COMMAND or message.startswith(COMMAND + " "):
         return await link_command(request, state, slot, message, body)
@@ -227,7 +275,25 @@ async def seat_gate(
     return await deliver(request, state, slot, seat, message, body)
 
 
+def _watch_turns(state: Any) -> None:
+    """Have the answer's copier observe this process's turns. Never raises."""
+    try:
+        from kiro_crew.dashboard import seat_front_answer
+
+        seat_front_answer.watch(state)
+    except Exception:  # noqa: BLE001 - a send is never refused over the copier
+        logger.warning("seat front: the turn observer is not registered", exc_info=True)
+
+
 # ── rows ──────────────────────────────────────────────────────────────────
+
+
+def _files_of(body: dict[str, Any]) -> dict[str, list[str]]:
+    """The attachment lists a send carries in its ``meta``."""
+    from kiro_crew.dashboard.chat_attachment_meta import attachment_meta
+
+    meta = body.get("meta")
+    return attachment_meta(meta if isinstance(meta, dict) else None)
 
 
 def _send_id(body: dict[str, Any]) -> str | None:
@@ -273,15 +339,17 @@ async def _turn_over(state: Any, slot: Any) -> None:
     frame names the chat, and reads no "not running" from a slot list meanwhile.
     The answer to the send is the ordinary accepted one (``ok``, ``slot``,
     ``mid``), so the page confirms its row; this frame, the one a turn refused at
-    its entry sends after its row, then frees the box. Not sent while a turn of
-    the chat's own runs: that turn's end sends its own. Never raises.
+    its entry sends after its row, then frees the box. It says ``continuing``:
+    nothing finished here, so no chime, toast or banner rings for it. Not sent
+    while a turn of the chat's own runs: that turn's end sends its own. Never raises.
     """
     if getattr(slot, "turn_running", False) or getattr(slot, "running", False):
         return
     from kiro_crew.dashboard import chat_utils
 
     try:
-        state.broadcast_ws("chat_done", await chat_utils.chat_done_payload(state, slot))
+        frame = await chat_utils.chat_done_payload(state, slot, continuing=True)
+        state.broadcast_ws("chat_done", frame)
     except Exception:  # noqa: BLE001 - the rows are written; a slot refresh settles the page
         logger.warning("seat front: turn-over frame not sent for %s", slot.key, exc_info=True)
 
@@ -444,20 +512,57 @@ def _named(state: Any, key: str) -> str:
     return f'"{title}", key {key}' if title and title != key else f"with the key {key}"
 
 
+def _names(state: Any, here: str, seat_key: str, front_key: str) -> dict[str, str]:
+    """How a line read in the chat *here* names the two linked chats.
+
+    The chat it is read in is "this chat"; the other one is named by its title and
+    its key, then "that chat".
+    """
+    if here == seat_key:
+        other = f"the chat {_named(state, front_key)}"
+        return {
+            "seat": "this chat",
+            "seat_it": "this chat",
+            "front": other,
+            "front_it": "that chat",
+        }
+    other = f"the chat {_named(state, seat_key)}"
+    return {"seat": other, "seat_it": "that chat", "front": "this chat", "front_it": "this chat"}
+
+
+def _say(line: str, names: dict[str, str], **words: str) -> str:
+    """*line* with the chats named, as a sentence. *words* are put in as they are."""
+    text = line.format(**names, **words)
+    return text[:1].upper() + text[1:]
+
+
+def taken_notice(state: Any, front_key: str, seat_key: str, taken: str, why: str = "") -> str:
+    """What the front's notice says for a line the seat took as *taken*."""
+    names = _names(state, front_key, seat_key, front_key)
+    # The reason is the other chat's own sentence or ours; the line ends it once.
+    return _say(_NOTICES[taken], names, why=(why or _NOT_TAKEN).rstrip("."))
+
+
+def not_sent_notice(state: Any, front_key: str, seat_key: str, code: str) -> str:
+    """What the front's notice says for a line that went to no chat, for *code*."""
+    names = _names(state, front_key, seat_key, front_key)
+    if code == NOT_SENT_COMMAND:
+        return _say(_COMMAND_NOT_SENT, names)
+    if code == NOT_SENT_FILES:
+        return _say(_FILES_NOT_SENT, names)
+    why, then = _NOT_SENT_WHY.get(code, _NOT_SENT_OTHER)
+    return _say(_NOT_SENT, names, why=why.format(**names), then=then.format(**names))
+
+
 async def _link_line(state: Any, slot: Any, front_key: str, seat_key: str) -> str:
     """What bare ``/front`` answers in *slot*: the link, and whether lines pass over it."""
-    if front_key:
-        line = f"This seat's front is the chat {_named(state, front_key)}."
-    else:
-        line = f"This chat is the front of the seat {_named(state, seat_key)}."
+    names = _names(state, slot.key, seat_key or slot.key, front_key or slot.key)
+    line = _say(_LINK_LINE, names)
     _seat, code = await _link_state(state, front_key or slot.key)
     if not code:
         return line
     why = _NOT_SENT_WHY.get(code, _NOT_SENT_OTHER)[0]
-    return (
-        f"{line} Lines typed in the front do not reach the seat: {why}. "
-        "Type /front off to remove the link."
-    )
+    return line + _LINK_BROKEN.format(why=why.format(**names))
 
 
 async def _not_sent(
@@ -469,13 +574,10 @@ async def _not_sent(
     runs for it, in the front or in the seat, no order is written, and nothing is
     queued on any chat.
     """
-    mid = _owner_row(state, front, message, body)
+    files = _files_of(body) if code == NOT_SENT_FILES else {}
+    mid = _owner_row(state, front, message, body, **files)
     seat_key = seat_front.recorded_seat(front.key)
-    if code == NOT_SENT_COMMAND:
-        text = _COMMAND_NOT_SENT
-    else:
-        why, then = _NOT_SENT_WHY.get(code, _NOT_SENT_OTHER)
-        text = _NOT_SENT.format(why=why, then=then)
+    text = not_sent_notice(state, front.key, seat_key, code)
     _audit(front.key, "seat_front.deliver", "denied", resources=seat_key, error=code)
     _notice(state, front, text)
     await _turn_over(state, front)
@@ -492,7 +594,7 @@ async def link_command(
     """
     mid = _owner_row(state, slot, message, body)
     named = message[len(COMMAND) :].strip()
-    code, told = "", ""
+    code, told, linked = "", "", ""
     async with seat_front.LINK_LOCK:
         if not named:
             front = seat_front.recorded_front(slot.key)
@@ -507,9 +609,10 @@ async def link_command(
             if not seat_key:
                 code = "seat_front_none"
             else:
+                names = _names(state, slot.key, seat_key, seat_front.recorded_front(seat_key))
                 try:
                     await seat_front.unlink(seat_key)
-                    told = "The front is removed. Messages typed there stay there from now on."
+                    told = _say(_UNLINKED, names)
                 except Exception:  # noqa: BLE001 - the notice says so
                     logger.warning("seat front: unlink of %s failed", seat_key, exc_info=True)
                     code = "seat_front_not_written"
@@ -521,18 +624,19 @@ async def link_command(
             if not code and front_slot is not None:
                 try:
                     await seat_front.link(slot, front_slot)
-                    told = (
-                        f"The chat {_named(state, front_slot.key)} is now this seat's "
-                        "front. What the owner types there reaches this chat as if typed "
-                        "here, except slash commands."
-                    )
+                    told = _say(_LINKED, _names(state, slot.key, slot.key, front_slot.key))
                 except Exception:  # noqa: BLE001 - the notice says so
                     logger.warning("seat front: link of %s failed", slot.key, exc_info=True)
                     code = "seat_front_not_written"
+            if code == "seat_front_seat_taken":
+                linked = seat_front.recorded_front(slot.key)
+            elif code == "seat_front_front_taken" and front_slot is not None:
+                linked = seat_front.recorded_seat(front_slot.key)
     _audit(
         slot.key, "seat_front.link", "denied" if code else "allowed", resources=named, error=code
     )
-    _notice(state, slot, REFUSALS[code] if code else told)
+    refusal = REFUSALS[code].format(linked=f"the chat {_named(state, linked)}") if code else ""
+    _notice(state, slot, refusal or told)
     await _turn_over(state, slot)
     return _answer(slot, mid, command=True, refused=code or None)
 
@@ -560,7 +664,7 @@ def _how_taken(resp: Any, running: str) -> tuple[str, str]:
             receipt = None
     if status >= 400:
         why = receipt.get("error") if isinstance(receipt, dict) else None
-        return "", str(why or f"the seat answered {status}")
+        return "", str(why or f"that chat answered {status}")
     if isinstance(receipt, dict):
         if receipt.get("stopped"):
             return TAKEN_STOPPED, ""
@@ -590,15 +694,17 @@ def _stamp_front(seat: Any, message: str, send_id: str, front_key: str) -> None:
 
     A steer the turn has not read yet has no row of its own to mark: its label
     rides the meta the steer seam keeps for it, which the row written when it is
-    read, requeued or restored is built from.
+    read, requeued or restored is built from. The delivery's id goes with the
+    label, so a row a restart hands back still names its delivery.
     """
+    stamp = {FRONT_CHAT_META: front_key, FRONT_SEND_META: send_id}
     if message in (getattr(seat, "_pending_steers", None) or ()):
-        seat._steer_attachment_meta.setdefault(message, {})[FRONT_CHAT_META] = front_key
+        seat._steer_attachment_meta.setdefault(message, {}).update(stamp)
     for holder in (getattr(seat, "_queue", None) or (), getattr(seat, "messages", None) or ()):
         for entry in reversed(list(holder)):
             meta = entry.get("meta") if isinstance(entry, dict) else None
             if isinstance(meta, dict) and meta.get("sendId") == send_id:
-                meta[FRONT_CHAT_META] = front_key
+                meta.update(stamp)
                 return
 
 
@@ -623,7 +729,9 @@ def _queue_owed(state: Any, seat: Any, message: str, send_id: str, front_key: st
         return False
     for item in seat._queue:
         if item.get("id") == qid:
-            item.setdefault("meta", {})[FRONT_CHAT_META] = front_key
+            item.setdefault("meta", {}).update(
+                {FRONT_CHAT_META: front_key, FRONT_SEND_META: send_id}
+            )
     return True
 
 
@@ -661,7 +769,9 @@ async def _write_order(
         return None, "not_recorded"
 
 
-def _order_settled_late(state: Any, front: Any, write: "asyncio.Future[Any]") -> None:
+def _order_settled_late(
+    state: Any, front: Any, seat_key: str, write: "asyncio.Future[Any]"
+) -> None:
     """An order write that outlasted the delivery's wait has ended.
 
     The line was delivered without waiting for it. A write that landed needs no
@@ -669,7 +779,9 @@ def _order_settled_late(state: Any, front: Any, write: "asyncio.Future[Any]") ->
     """
     order, why = (None, "") if write.cancelled() else write.result()
     if order is None and state._slots.get(front.key) is front:
-        _notice(state, front, _LATE_NO_ORDER.format(why=_NO_ORDER_WHY.get(why, _NO_ORDER_OTHER)))
+        names = _names(state, front.key, seat_key, front.key)
+        why = _NO_ORDER_WHY.get(why, _NO_ORDER_OTHER)
+        _notice(state, front, _say(_LATE_NO_ORDER, names, why=why))
 
 
 def _release(state: Any, seat: Any, message: str) -> None:
@@ -694,8 +806,15 @@ async def deliver(
     seat; one order on the seat's board, waited for :data:`ORDER_WAIT_S` at most;
     the seat's own send path; the notice in the front saying how the seat took it.
     """
-    mid = _owner_row(state, front, message, body, **{SENT_TO_SEAT_META: seat.key})
+    from kiro_crew.dashboard import seat_front_answer
+
+    # Minted here and nowhere else: the one name of this line in both chats. The
+    # seat owes the front its answer to it from now on.
     delivery = "front-" + secrets.token_hex(8)
+    mid = _owner_row(
+        state, front, message, body, **{SENT_TO_SEAT_META: seat.key, FRONT_SEND_META: delivery}
+    )
+    seat_front_answer.owe(state, seat, delivery, front.key)
     meta = dict(body["meta"]) if isinstance(body.get("meta"), dict) else {}
     meta["sendId"] = delivery
     # Only the words and what rides with them travel. Everything else in the body
@@ -703,11 +822,13 @@ async def deliver(
     # send is based on. The seat's copy always asks for a steer, so it is never
     # left behind running work that could take it.
     seat_body = {"slot": seat.key, "steer": True, "message": message, "meta": meta}
-    owner_steer.hold_front_message(state, seat, message, {FRONT_CHAT_META: front.key})
+    owner_steer.hold_front_message(
+        state, seat, message, {FRONT_CHAT_META: front.key, FRONT_SEND_META: delivery}
+    )
     write = asyncio.ensure_future(_write_order(state, seat, front, message, delivery))
     _ORDER_WRITES.add(write)
     write.add_done_callback(_ORDER_WRITES.discard)
-    taken, why, closed = "", "the seat's chat could not take it", False
+    taken, why, closed = "", "", False
     try:
         # The hold covers the wait: a line whose order is still being written is
         # already owed to the seat, on disk.
@@ -729,11 +850,13 @@ async def deliver(
             _release(state, seat, message)
     order, no_order = None, ""
     if not write.done():
-        write.add_done_callback(functools.partial(_order_settled_late, state, front))
+        write.add_done_callback(functools.partial(_order_settled_late, state, front, seat.key))
     elif not write.cancelled():
         order, no_order = write.result()
+    if closed or taken == TAKEN_STOPPED:
+        # No turn of the seat will run for it: no answer is owed.
+        seat_front_answer.forget(seat, delivery)
     if closed:
-        why, then = _NOT_SENT_WHY[NOT_SENT_CLOSED_MEANWHILE]
         _audit(
             front.key,
             "seat_front.deliver",
@@ -741,7 +864,9 @@ async def deliver(
             resources=seat.key,
             error=NOT_SENT_CLOSED_MEANWHILE,
         )
-        _notice(state, front, _NOT_SENT.format(why=why, then=then))
+        _notice(
+            state, front, not_sent_notice(state, front.key, seat.key, NOT_SENT_CLOSED_MEANWHILE)
+        )
         await _turn_over(state, front)
         return _answer(
             front,
@@ -752,7 +877,7 @@ async def deliver(
             order=order["id"] if order else None,
         )
     _stamp_front(seat, message, delivery, front.key)
-    text = _NOTICES[taken or TAKEN_HELD].format(why=why)
+    text = taken_notice(state, front.key, seat.key, taken or TAKEN_HELD, why)
     if order is None and no_order:
         text += _NO_ORDER.format(why=_NO_ORDER_WHY.get(no_order, _NO_ORDER_OTHER))
     _audit(

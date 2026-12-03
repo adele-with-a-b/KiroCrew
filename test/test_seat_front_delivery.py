@@ -45,6 +45,7 @@ from kiro_crew.dashboard import card_send, chat_delivery
 from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import responsive_chat as rc
 from kiro_crew.dashboard import seat_front
+from kiro_crew.dashboard import seat_front_answer as answer
 from kiro_crew.dashboard import seat_front_delivery as delivery
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard import session_deliver, session_managers
@@ -77,6 +78,7 @@ class _Seat(_Cut):
     def __init__(self, tmp_path, monkeypatch, *, linked: bool = True, board: bool = True) -> None:
         super().__init__(tmp_path, monkeypatch)
         seat_front.reset_cache()
+        answer.reset()
         self.monkeypatch = monkeypatch
         self.front = self.state.get_or_create_slot("chat-2")
         self.front._titled = True
@@ -141,10 +143,31 @@ class _Seat(_Cut):
     def rows(self, slot, role: str) -> list[dict]:
         return [m for m in slot.messages if m.get("role") == role]
 
+    def names(self) -> dict[str, str]:
+        """How a notice read in the front names the two chats."""
+        return delivery._names(self.state, self.front.key, self.slot.key, self.front.key)
+
+    def told(self, taken: str, why: str = "") -> str:
+        """The front's notice for a line the seat took as *taken*."""
+        return delivery.taken_notice(self.state, self.front.key, self.slot.key, taken, why)
+
+    def not_sent(self, code: str) -> str:
+        """The front's notice for a line that went to no chat."""
+        return delivery.not_sent_notice(self.state, self.front.key, self.slot.key, code)
+
+
+async def _answered() -> None:
+    """Every copy of a seat's answer that is being written into a front has landed."""
+    # Only writers still running: one that has ended stays listed until the loop
+    # runs its callback, and waiting on it again would never let the loop do that.
+    while writing := [task for task in answer._WRITES if not task.done()]:
+        await asyncio.wait_for(asyncio.gather(*writing), BOUND)
+
 
 async def _settled(slot) -> None:
     while slot.task is not None and not slot.task.done():
         await asyncio.wait_for(asyncio.shield(slot.task), BOUND)
+    await _answered()
 
 
 # ── B2: the seat takes it as a message typed in the seat ─────────────────────
@@ -168,6 +191,7 @@ async def test_a_typed_message_in_the_front_cuts_the_seats_crew_started_turn_and
     live.state.sessions.cancel_owned_turn.assert_awaited_once()
     assert live.state.sessions.cancel_owned_turn.await_args.args[1] is owner_task
     await live.finish()
+    await _answered()
 
     # The owner's message runs next in the seat, once, with the owner's mark: the
     # real crew= gate admits its call. Then the cut turn's opener, once.
@@ -178,12 +202,14 @@ async def test_a_typed_message_in_the_front_cuts_the_seats_crew_started_turn_and
     # The seat's row is the owner's own and names the front it was typed in.
     typed = [m for m in live.rows(live.slot, "user") if m.get("content") == GO]
     assert typed and typed[-1]["meta"].get(delivery.FRONT_CHAT_META) == live.front.key
-    # No agent turn ran in the front: the owner's row, then the gateway's notice.
+    # No agent turn ran in the front: the owner's row, then the gateway's notice,
+    # then the gateway's copy of the seat's answer.
     assert live.front.task is None and not live.front.turn_running
-    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    assert [m["role"] for m in live.front.messages] == ["user", "notice", "notice"]
+    assert live.front.messages[2]["meta"]["kind"] == answer.ANSWER_KIND
     assert live.front.messages[0]["content"] == GO
     assert live.front.messages[0]["meta"][delivery.SENT_TO_SEAT_META] == live.slot.key
-    assert live.front.messages[1]["content"] == delivery._NOTICES[delivery.TAKEN_CUT]
+    assert live.front.messages[1]["content"] == live.told(delivery.TAKEN_CUT)
 
 
 @pytest.mark.asyncio
@@ -199,7 +225,8 @@ async def test_an_idle_seat_starts_a_turn_that_is_the_owners_own(tmp_path, monke
         (True, True, "")
     ], "one turn, in the seat, with the owner's mark"
     assert live.front.task is None
-    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    assert [m["role"] for m in live.front.messages] == ["user", "notice", "notice"]
+    assert live.front.messages[2]["meta"]["kind"] == answer.ANSWER_KIND
 
 
 @pytest.mark.asyncio
@@ -249,9 +276,9 @@ async def test_the_fronts_two_rows_read_the_same_live_and_after_a_reload(
         ]
 
     before = shown(live.front)
-    assert [row[0] for row in before] == ["user", "notice"]
+    assert [row[0] for row in before] == ["user", "notice", "notice"]
     assert before[0][1] == TEXT and before[0][3:] == (live.slot.key, True)
-    assert before[1][1] == delivery._NOTICES[delivery.TAKEN_STARTED]
+    assert before[1][1] == live.told(delivery.TAKEN_STARTED)
 
     live.front.drain()
     _save_slot_to_history(live.state, live.front, closed=False)
@@ -287,7 +314,9 @@ async def test_the_fronts_page_gets_the_accepted_answer_and_then_the_turn_over_f
     assert receipt["mid"] == live.front.messages[0]["meta"]["mid"]
     assert "queued" not in receipt and "steered" not in receipt and "stopped" not in receipt
     done = [data for kind, data in frames if kind == "chat_done" and data["slot"] == "chat-2"]
-    assert len(done) == 1, "one turn-over frame for the front"
+    # One turn-over frame for the front, which rings nothing. A delivered line gets
+    # one more when the seat's answer lands; a command gets none.
+    assert [frame["continuing"] for frame in done] == ([True, False] if typed == TEXT else [True])
     assert live.front.task is None and not live.front.turn_running
 
 
@@ -369,7 +398,7 @@ async def test_an_order_the_log_did_not_take_is_undone_and_the_message_still_goe
 
     assert receipt["seat_front"]["order"] is None and live.orders() == []
     assert receipt["seat_front"]["taken"] == delivery.TAKEN_STARTED
-    assert "holds no record of it" in live.front.messages[-1]["content"]
+    assert "holds no record of it" in live.front.messages[1]["content"]
 
 
 @pytest.mark.asyncio
@@ -474,15 +503,15 @@ async def test_a_line_that_cannot_reach_the_seat_runs_no_turn_and_the_owner_is_t
     receipt = await live.type_in(live.front, TEXT)
 
     notice = _nothing_ran_and_the_owner_was_told(live, receipt, TEXT, code)
-    reason, then = delivery._NOT_SENT_WHY[code]
-    assert notice == delivery._NOT_SENT.format(why=reason, then=then)
-    assert "did not reach the seat" in notice and "/front off" in notice
+    reason = delivery._NOT_SENT_WHY[code][0].format(**live.names())
+    assert notice == live.not_sent(code)
+    assert "did not reach the chat" in notice and reason in notice and "/front off" in notice
     assert live.slot._queue == [], "queued on no chat that is not open"
 
     # Bare /front says the link is recorded and that lines do not pass over it.
     await live.type_in(live.front, "/front")
     shown = live.front.messages[-1]["content"]
-    assert live.slot.key in shown and "do not reach the seat" in shown and reason in shown
+    assert live.slot.key in shown and "Right now they do not" in shown and reason in shown
 
 
 @pytest.mark.asyncio
@@ -506,7 +535,7 @@ async def test_a_seat_that_closes_during_the_delivery_is_queued_nothing(
     assert owner_steer.front_messages_held(live.slot) == {}
     assert [m["role"] for m in live.front.messages] == ["user", "notice"]
     notice = live.front.messages[1]["content"]
-    assert "closed before it took the line" in notice and "kept for the seat" not in notice
+    assert "closed before it took the line" in notice and "kept for that chat" not in notice
     assert live.front.task is None and live.turns == []
 
 
@@ -555,7 +584,8 @@ async def test_a_chat_that_stopped_meeting_the_conditions_forwards_nothing(
     assert [m["role"] for m in live.front.messages] == ["user", "notice"]
     assert not live.in_seat(TEXT) and live.entries == []
     notice = live.front.messages[1]["content"]
-    assert delivery._NOT_SENT_WHY[code][0] in notice and "/front off" in notice
+    reason = delivery._NOT_SENT_WHY[code][0].format(**live.names())
+    assert reason in notice and "/front off" in notice
     assert "(" not in notice and code not in notice
 
 
@@ -590,7 +620,7 @@ async def test_a_command_typed_in_a_front_acts_on_neither_chat(
     assert live.front.task is None and live.turns == turns
     assert [m["role"] for m in live.front.messages] == ["user", "notice"]
     assert live.front.messages[0]["content"] == command
-    assert live.front.messages[1]["content"] == delivery._COMMAND_NOT_SENT
+    assert live.front.messages[1]["content"] == live.not_sent(delivery.NOT_SENT_COMMAND)
     assert live.orders() == [] and live.entries == []
     live.release.set()
     await live.finish()
@@ -620,7 +650,7 @@ async def test_a_held_board_lock_does_not_hold_up_the_delivery(
         assert receipt["seat_front"]["order"] is None and live.orders() == []
         assert _a_restart_hands_back(live.slot) != [], "owed on disk meanwhile"
         assert [m["content"] for m in live.rows(live.front, "notice")] == [
-            delivery._NOTICES[delivery.TAKEN_CUT]
+            live.told(delivery.TAKEN_CUT)
         ]
         (pending,) = delivery._ORDER_WRITES
 
@@ -631,7 +661,9 @@ async def test_a_held_board_lock_does_not_hold_up_the_delivery(
         assert [o["text"] for o in live.orders()] == [GO] and len(notices) == 1
     else:
         assert live.orders() == []
-        assert notices[1:] == [delivery._LATE_NO_ORDER.format(why=delivery._NO_ORDER_OTHER)]
+        assert notices[1:] == [
+            delivery._say(delivery._LATE_NO_ORDER, live.names(), why=delivery._NO_ORDER_OTHER)
+        ]
     assert not delivery._ORDER_WRITES
     live.slot._pending_steers.clear()
     await live.finish()
@@ -699,20 +731,21 @@ async def test_the_notice_says_why_the_board_holds_no_record_in_plain_words(
     await live.type_in(live.front, TEXT)
     await _settled(live.slot)
 
-    notice = live.front.messages[-1]["content"]
+    notice = live.front.messages[1]["content"]
     assert code not in notice and "(" not in notice and "_" not in notice
     words = delivery._NO_ORDER_WHY.get(code, delivery._NO_ORDER_OTHER)
-    assert notice == delivery._NOTICES[delivery.TAKEN_STARTED] + delivery._NO_ORDER.format(
-        why=words
-    )
+    assert notice == live.told(delivery.TAKEN_STARTED) + delivery._NO_ORDER.format(why=words)
     if code != routes.STEER_NOT_RECORDED:
         assert code in delivery._NO_ORDER_WHY, "each stated refusal has words of its own"
 
 
 def test_every_reason_a_line_is_not_sent_has_plain_words() -> None:
-    lines = [delivery._COMMAND_NOT_SENT, delivery._LATE_NO_ORDER, *delivery._NOTICES.values()]
-    for why, then in (*delivery._NOT_SENT_WHY.values(), delivery._NOT_SENT_OTHER):
-        lines.append(delivery._NOT_SENT.format(why=why, then=then))
+    state, front, seat = SimpleNamespace(_slots={}), "chat-2", "chat-1"
+    names = delivery._names(state, front, seat, front)
+    lines = [delivery._say(delivery._LATE_NO_ORDER, names, why=delivery._NO_ORDER_OTHER)]
+    lines += [delivery.taken_notice(state, front, seat, taken) for taken in delivery._NOTICES]
+    for code in (delivery.NOT_SENT_COMMAND, *delivery._NOT_SENT_WHY, "seat_front_any_other"):
+        lines.append(delivery.not_sent_notice(state, front, seat, code))
     for line in lines:
         assert "(" not in line and "seat_front" not in line and line.rstrip().endswith(".")
 
@@ -910,7 +943,7 @@ async def test_a_send_the_seat_does_not_take_becomes_the_owners_queued_message_t
     assert entry["meta"][delivery.FRONT_CHAT_META] == live.front.key
     assert [e["content"] for e in _a_restart_hands_back(live.slot)] == [GO], "on disk once"
     notice = live.front.messages[-1]["content"]
-    assert notice.startswith("Not delivered to the seat yet")
+    assert notice.startswith(f"Not delivered to the chat with the key {live.slot.key} yet")
     if failure == "refused":
         assert "This crew is paused." in notice
     # At the wake's end it runs in the seat as the owner's own turn.

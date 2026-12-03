@@ -48,8 +48,8 @@ FILENAME = "seat_fronts.json"
 #: The refusal for a patrol or an auto-nudge asked for on a recorded front
 #: (``autonudge_service.mutations.add``, the one seam every arm goes through).
 NO_CHECK_IN = (
-    "this chat is a seat's front: the owner's typed messages go from it to the seat, "
-    "and no check-in is armed on it"
+    "this chat is linked to another with /front: the owner's typed messages go from "
+    "it to the linked chat, and no check-in is armed on it"
 )
 
 _lock = threading.Lock()
