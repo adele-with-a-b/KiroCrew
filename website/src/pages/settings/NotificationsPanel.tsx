@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Lock, Check, RadioTower, Bell, Volume2, ListMusic, Music } from 'lucide-react'
+import { Lock, Check, Hand, RadioTower, Bell, Volume2, ListMusic, Music } from 'lucide-react'
 import { SettingsSection, SettingsCard, SettingsToggle, SettingsSelect } from '../../components/settings'
 import { SettingsSubNav, type SubNavItem } from '../../components/SettingsSubNav'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../components/ui/select'
@@ -19,6 +19,7 @@ import {
 import { putSoundFile, getSoundFile, deleteSoundFile, newSoundFileKey } from '../../hooks/customSoundFiles'
 import { CustomSoundsSection, type UndoResult } from './CustomSoundsSection'
 import { PushSection } from './NotificationsPushSection'
+import { NeedsYouSection } from './NotificationsNeedsYouSection'
 import { AppSessionMuteSection } from './AppSessionMuteSection'
 import { DeliverToControl, type BridgePatch } from './NotificationsBridgeRoute'
 import { saveChatCompleteMinSeconds, saveChatCompleteNotify, useChatCompleteMinSeconds, useChatCompleteNotify } from '../../hooks/chatCompleteNotify'
@@ -920,6 +921,7 @@ export function NotificationsPanel({ basePath }: { basePath?: string } = {}) {
   ) : null
 
   const railItems: SubNavItem[] = [
+    { key: 'needs-you', label: i18nT('pages.settings.notificationsPanel.needs_you_title'), icon: <Hand size={16} /> },
     { key: 'sources', label: i18nT('pages.settings.notificationsPanel.sources'), icon: <RadioTower size={16} /> },
     { key: 'alerts', label: i18nT('pages.settings.notificationsPanel.desktop_alerts'), icon: <Bell size={16} /> },
     { key: 'sound', label: i18nT('pages.settings.notificationsPanel.sound'), icon: <Volume2 size={16} /> },
@@ -938,6 +940,9 @@ export function NotificationsPanel({ basePath }: { basePath?: string } = {}) {
     >
       {(active, select) => {
         switch (active) {
+
+        case 'needs-you':
+          return <NeedsYouSection />
 
         case 'sources':
           return (

@@ -105,7 +105,12 @@ describe('NotificationsPanel channels section', () => {
       { channel: 'system.cron', source: 'system', registered: true, default_priority: 'default', protected: false, settings: {} },
     ] })
     renderPanel()
-    const label = await screen.findByText('Needs you')
+    // The rail's "Needs you" page item carries the same words; the channel row is the one outside the rail.
+    const label = await waitFor(() => {
+      const el = screen.getAllByText('Needs you').find(e => !e.closest('[role="option"]'))
+      expect(el).toBeTruthy()
+      return el as HTMLElement
+    })
     expect(screen.queryByText('needs_you')).toBeNull()
     const row = label.closest('div') as HTMLElement
     expect(within(row).getByRole('button', { name: 'More information' }).getAttribute('title'))

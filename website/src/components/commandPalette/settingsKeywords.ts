@@ -343,7 +343,6 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'display.show-task-runner': ['hide task runner', 'task runner in left rail', 'turn off task runner'],
   'display.show-tray-icon': ['tray icon', 'menu bar icon', 'hide tray icon', 'system tray icon'],
   'display.show-linked-items-expanded-on-session-cards': ['session cards', 'linked pull requests', 'pr chips', 'expand links'],
-  'display.show-unread-dot-on-session-cards': ['unread badge', 'unread indicator', 'blue dot'],
   'display.sounds': ['theme sounds', 'ui sounds', 'click sounds'],
   'display.ssh-host': ['remote ssh host', 'ssh config host', 'dev box name'],
   'display.switch-at': ['sunrise and sunset', 'follow the sun', 'dark at sunset', 'light at sunrise', 'theme schedule'],
@@ -364,14 +363,21 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'kiro-account.kiro-sign-in': ['log out', 'logout', 'log-out', 'signout', 'sign-out', 'account', 'change account', 'another account', 'login', 'log in', 'credits', 'balance', 'usage', 'plan', 'not signed in to kiro'],
 
   // Notifications
+  'notifications.also-tell-me-when-an-ordinary-turn-finishes': ['note for an ordinary finished turn', 'notes for ordinary finished turns'],
+  'notifications.bell-note-when-a-chat-starts-to-need-you': ['bell note', 'one note per waiting chat'],
+  'notifications.count-labelled-questions-like-q7a': ['labelled question line', 'labelled questions'],
+  'notifications.desktop-banner': ['the desktop banner', 'window is in the background'],
+  'notifications.hide-question-words-on-the-lock-screen': ['words on the lock screen', 'never send your words'],
   'notifications.mark-sessions-unread-only-when-they-need-you': ['unread only when needed', 'fewer unread chats', 'unread badge rules'],
   'notifications.mute-sounds': ['silence all sounds', 'no sounds', 'turn off sounds'],
   'notifications.notify-me-even-when-kiro-crew-is-closed': ['push notifications', 'notifications when closed', 'background notifications'],
   'notifications.notify-when-a-background-chat-finishes': ['chat done notification', 'tell me when a chat finishes', 'background chat alert'],
   'notifications.only-notify-for-longer-turns': ['skip quick turn alerts', 'notify only for long turns', 'fewer notifications'],
+  'notifications.phone-push': ['the phone push', 'the push names the chat'],
   'notifications.play-sound-on-new-notifications': ['alert', 'audio', 'mute', 'silent', 'notification sound', 'ding', 'turn off notification sound', 'beep'],
   'notifications.play-sounds-only-during-set-hours': ['quiet hours', 'do not disturb', 'night mode for sounds', 'sound schedule'],
   'notifications.show-a-banner-while-this-window-is-open': ['in-app banner', 'toast', 'popup notification'],
+  'notifications.show-needs-you-at-the-top-of-sessions': ['needs you group at the top', 'chats waiting on you'],
   'notifications.sound-category-agent': ['agent message sound', 'proactive message sound'],
   'notifications.sound-category-all': ['default notification sound', 'fallback sound'],
   'notifications.sound-category-approval': ['approval sound', 'question sound', 'needs approval sound'],
@@ -386,6 +392,8 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   // The lasting way to silence a kind of notification (the keep-or-mute prompt
   // under a new channel's first notification is one-time).
   'notifications.sources': ['mute', 'priority', 'channel', 'per-app', 'silence', 'turn off notifications', 'turn off these notifications', 'mute a notification source', 'stop getting notifications', 'alert on every session close'],
+  'notifications.tab-title-count': ['tab title', 'chats that wait on you'],
+  'notifications.unread-dot': ['unread badge', 'unread indicator', 'blue dot'],
   'notifications.volume': ['loudness', 'sound level', 'quieter', 'louder'],
 
   // Privacy
