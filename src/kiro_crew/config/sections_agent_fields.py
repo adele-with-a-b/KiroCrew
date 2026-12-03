@@ -86,6 +86,22 @@ CLAUDE_GUARDS_HELP = (
     "again. Other backends ignore it. Off by default."
 )
 
+CLAUDE_CHAT_TOOLS_HELP = (
+    "Narrow the Claude Code built-in tools of single claude chats, named by "
+    'chat key: {"chat-123-456": ["Read", "Grep", "Glob", "Bash", "ToolSearch"]}. '
+    "Each list names EVERY built-in that chat keeps, never the tools to remove, "
+    "so that example also takes away WebFetch, Agent, Skill and the rest; keep "
+    "ToolSearch, which loads the MCP tools Claude Code defers. The list takes "
+    "the form a spec's claudeCode.tools takes, and is intersected with what the "
+    "chat would have had anyway, so it never adds a tool. A chat it does not "
+    "name is unchanged. An entry whose "
+    "key is not text or whose value is not a list of tool names is ignored with "
+    "a warning. Applies to chats started or resumed after the change; an open "
+    "chat, including one Chat Keeper keeps running across a restart, keeps its "
+    "tools until its agent starts again, as Reload session does. Other backends "
+    "ignore it. Empty by default."
+)
+
 #: ``agent.kas_auth``: who gives the bundled engine its credential. ``acp-callback``
 #: asks Crew over ACP, which answers from its own sign-in. ``machine`` has the
 #: engine read a token file the host issues (``kiro_crew.agent_sdk.kas_machine``), and is
@@ -277,6 +293,32 @@ def coerce_model_context_tokens(raw: object) -> dict[str, int]:
             )
         else:
             out[key] = value
+    return out
+
+
+def coerce_claude_chat_tools(raw: object) -> dict[str, list[str]]:
+    """Normalize ``agent.claude_chat_tools``: chat key -> the built-ins that chat keeps.
+
+    An entry survives when its key is non-empty text and its value is a list of
+    non-empty tool names, kept in order without repeats (``[]`` keeps none). Every
+    other entry is dropped with a warning naming its key, as
+    :func:`coerce_model_context_tokens` drops one.
+    """
+    if not isinstance(raw, dict):
+        if raw is not None:
+            logger.warning("agent.claude_chat_tools is not a mapping; ignoring it")
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, tools in raw.items():
+        if not (isinstance(key, str) and key):
+            logger.warning("agent.claude_chat_tools: ignoring %.80r, a key must be a chat key", key)
+        elif not (isinstance(tools, list) and all(isinstance(t, str) and t for t in tools)):
+            logger.warning(
+                "agent.claude_chat_tools: ignoring %.80r, its value must be a list of tool names",
+                key,
+            )
+        else:
+            out[key] = list(dict.fromkeys(tools))
     return out
 
 

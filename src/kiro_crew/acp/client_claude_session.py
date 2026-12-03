@@ -34,6 +34,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.acp.claude_agent_options import (
+    apply_chat_claude_options,
     apply_crewmate_claude_options,
     apply_spec_claude_options,
 )
@@ -793,7 +794,8 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
     ``strictMcpConfig`` too, so a worker runs only the servers its spec grants.
     One whose crewmate file excludes a native tool, and a named agent whose spec
     ``tools`` list leaves out a built-in, gets ``tools`` limited to the built-ins
-    of the native tools it keeps (``SessionProjection.builtin_tools``).
+    of the native tools it keeps (``SessionProjection.builtin_tools``). A chat the
+    owner's ``agent.claude_chat_tools`` names keeps at most that entry's built-ins.
 
     A ``spawn_run`` sub-agent (session key ``subagent:<id>``) gets ``strictMcpConfig``
     too, for the same reason, and so does a worker a hub's Conductor dispatched to
@@ -988,6 +990,8 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
     # A Bot's own block (its file under mates/agents), for its DM thread and its
     # workers; a Bot whose file names no memory folder has auto-memory off (fork only).
     bot_without_memory = apply_crewmate_claude_options(options, getattr(self, "_session_key", None))
+    # The owner's per-chat list (``agent.claude_chat_tools``), last of the narrowings.
+    apply_chat_claude_options(options, getattr(self, "_session_key", None))
     if (
         self.memory_mode != "persistent"
         or not getattr(self, "_include_memory", True)

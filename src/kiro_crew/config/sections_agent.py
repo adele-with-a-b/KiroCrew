@@ -22,6 +22,7 @@ from kiro_crew.config.sections_agent_fields import (
     _VALID_JAIL_MODES,
     _YOLO_DURATION_SECS,
     CHAT_KEEPER_HELP,
+    CLAUDE_CHAT_TOOLS_HELP,
     CLAUDE_GUARDS_HELP,
     DEFAULT_CWD_ALLOWED_ROOTS,
     JAIL_MODE_AUTO,
@@ -1022,6 +1023,9 @@ class AgentConfig:
     chat_keeper: bool = field(default=False, metadata=_meta("Chat Keeper", CHAT_KEEPER_HELP))
     claude_guards: bool = field(
         default=False, metadata=_meta("Guard Claude Code Chats", CLAUDE_GUARDS_HELP)
+    )
+    claude_chat_tools: dict[str, list[str]] = field(
+        default_factory=dict, metadata=_meta("Claude Chat Built-in Tools", CLAUDE_CHAT_TOOLS_HELP)
     )
     max_subagents: int = field(
         default=0,
