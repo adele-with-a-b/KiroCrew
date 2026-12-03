@@ -285,6 +285,7 @@ from kiro_crew.config.sections_dashboard import (  # noqa: F401
     DashboardConfig,
     JiraAuthEntry,
     LinkPatternRule,
+    coerce_member_verbosity,
     normalize_verbosity,
 )
 from kiro_crew.config.sections_dashboard_hosts import (  # noqa: F401

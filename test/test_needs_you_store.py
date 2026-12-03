@@ -89,6 +89,7 @@ Q7A = {
     "first_words": "Q7a Ship tonight? I would.",
     "row_id": "m-ask",
     "kinds": ["labelled"],
+    "ask_ids": ["label:Q7a"],
 }
 
 
@@ -130,6 +131,7 @@ def test_the_quiet_mark_clears_it_and_a_later_question_lights_it_again(store: St
         "first_words": "Q8a Tag it too?",
         "row_id": "m-later",
         "kinds": ["labelled"],
+        "ask_ids": ["label:Q8a"],
     }
 
 
@@ -205,6 +207,7 @@ _TODAY = {
     "first_words": "Q4a Ship 0.13.2 tonight? I would.",
     "row_id": "m-reply",
     "kinds": ["labelled"],
+    "ask_ids": ["label:Q4a", "label:Q4b"],
 }
 
 
@@ -441,6 +444,7 @@ def test_a_long_gap_between_two_replies_does_not_make_the_store_behind(store: St
         "first_words": "Q7a Ship tonight? I would.",
         "row_id": "m-ask",
         "kinds": ["labelled"],
+        "ask_ids": ["label:Q7a"],
     }
     # Answered meanwhile: a newest reply that names the label keeps the chat dark.
     store.set_status(KEY, "Q7a", "answered")

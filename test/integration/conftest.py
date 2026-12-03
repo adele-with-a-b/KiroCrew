@@ -137,6 +137,11 @@ cross-home flake three tests later.
      every app manifest the boot's spawns read, keyed on the home's paths.
    * ``apps.manager_records._recorded_names_cache`` -- the apps folder's
      recorded entry names that a boot's listings reuse, keyed on its path.
+   * ``apps.list_memo._entry`` -- the app list's kept rows, read from the home's
+     apps and records. A ``restart()`` in the same home has the same key, so the
+     next boot would answer its first ``GET /api/apps`` with them; a fresh
+     process starts with none. Dropped through ``list_memo.clear()``, which also
+     keeps none from a build still running.
    * ``apps.routes_proxy`` app-secret cache and its invalidation counts -- the
      secret the reverse proxy signs each app's requests with, keyed by app name
      only. A later home with an app of the same name would have its requests
@@ -334,6 +339,7 @@ from kiro_crew.apps import (
     credential_masks,
     execution,
     hidden_sessions,
+    list_memo,
     manager_records,
     routes_proxy,
 )
@@ -861,6 +867,7 @@ def _reset_home_bound_globals() -> None:
     sandbox._SHIM_ARGV_CACHE.clear()
     credential_masks.clear_cache()
     manager_records._recorded_names_cache.clear()
+    list_memo.clear()
     with routes_proxy._app_secret_lock:
         routes_proxy._app_secret_cache.clear()
         routes_proxy._app_secret_generation.clear()
@@ -964,6 +971,7 @@ def home_bound_globals_are_clear() -> bool:
         and revocation_gen._gen is None
         and not token_auth._app_perms_cache
         and not routes_proxy._app_secret_cache
+        and list_memo._entry is None
         and crash_guard._CRASH_LOG is None
         and autonudge._INSTANCE is None
         and platform_context._ACTIVE is None

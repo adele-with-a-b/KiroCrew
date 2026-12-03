@@ -438,3 +438,56 @@ describe('AnsweringBar at the last open question', () => {
     expect(sends).toEqual([SENT])
   })
 })
+
+describe('AnsweringBar: where the cursor goes when the mode ends', () => {
+  /** The message box of the chat page, as the composer marks it. */
+  function box() {
+    const el = document.createElement('textarea')
+    el.setAttribute('data-composer-input', '')
+    document.body.appendChild(el)
+    return el
+  }
+  /** The focus is moved on the next frame, once Crew's line is gone. */
+  const frames = () => act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => r())) })
+
+  it('after esc the cursor is in the message box, and the draft is untouched', async () => {
+    const message = box()
+    message.value = 'remind me about the seeds'
+    enter()
+    expect(document.activeElement).toBe(line())
+    await press(line(), { key: 'Escape' })
+    await frames()
+    expect(document.activeElement).toBe(message)
+    expect(message.value).toBe('remind me about the seeds')
+  })
+
+  it('after the send, and after the card’s leave, the cursor goes there from the card itself', async () => {
+    const message = box()
+    enter()
+    hand('Q1a go', 1)
+    frame.el.focus()
+    await press(document.body, { key: 'Enter', shiftKey: true })
+    await frames()
+    expect(sends.length).toBe(1)
+    expect(document.activeElement).toBe(message)
+    // The card's own leave, with the focus nowhere.
+    enter()
+    message.blur()
+    act(() => { mode.onFrameMessage(frame, { type: 'answering', op: 'leave', invocation: 1 }, null, () => {}) })
+    await frames()
+    expect(document.activeElement).toBe(message)
+  })
+
+  it('an end nobody asked for, with the focus elsewhere, leaves it there', async () => {
+    const message = box()
+    const elsewhere = document.createElement('button')
+    document.body.appendChild(elsewhere)
+    enter()
+    elsewhere.focus()
+    // The card closed or went: the person was reading, not answering.
+    act(() => { mode.cardGone(frame) })
+    await frames()
+    expect(document.activeElement).toBe(elsewhere)
+    expect(document.activeElement).not.toBe(message)
+  })
+})

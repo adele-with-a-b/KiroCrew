@@ -26,6 +26,18 @@ describe('useAnswersPage', () => {
     })
   })
 
+  it('carries the labels the send answers on the row, and lends the mode the chat’s rows', async () => {
+    const messages = [{ role: 'user', content: 'Q1a go', ts: 't1', meta: { mid: 'm1' } }]
+    const { send } = mount({ messages })
+    expect(answersPage()?.rows?.()).toBe(messages)
+    const items = [{ message: { ts: 't1', id: 'm1' }, text: '[Q1a]', words: 'go' }]
+    await answersPage()?.send({ text: 'Q1a go', count: 1, app: 'Answer Cards', items })
+    expect(send.mock.calls[0][8]).toEqual({ answers: { count: 1, app: 'Answer Cards', items } })
+    // None to name: the row's fold is what it was.
+    await answersPage()?.send({ text: 'Q1a go', count: 1, app: 'Answer Cards', items: [] })
+    expect(send.mock.calls[1][8]).toEqual({ answers: { count: 1, app: 'Answer Cards' } })
+  })
+
   it('refuses where nothing can go out, and says when the answer was lost', async () => {
     const { send } = mount({ canSend: () => false })
     expect(await answersPage()?.send({ text: 'x', count: 1, app: 'A' })).toEqual({ kind: 'refused' })

@@ -690,7 +690,8 @@ class SlotProjection:
             # A change card, guide offer or browser ask: ChatEmbed cannot draw them.
             "needs_full_chat": bool(needs_full_chat),
             # ``None``, or what waits on the owner: ``count``, ``oldest_ts``,
-            # ``first_words``, ``row_id``, ``kinds`` (see ``dashboard/needs_you.py``).
+            # ``first_words``, ``row_id``, ``kinds``, ``ask_ids`` (see
+            # ``dashboard/needs_you.py``).
             "needs_you": needs_you,
             # ``None``, or the newest reply's own ask: ``row_id``, ``first_words``,
             # ``set_aside`` (see ``dashboard/needs_you_aside.py``).

@@ -231,6 +231,7 @@
     "host_offline_reconnects": "ターミナルで {{command}} を実行して起動してください。起動すると、このページは自動で再接続します。",
     "host_offline_sessions_kept": "セッションは保持されています。",
     "gateway_offline_session_expired_see_banner_above": "ゲートウェイがオフライン — セッションの有効期限が切れました。上のバナーを参照してください",
+    "signed_out_sign_in_again_to_send": "サインアウト状態 — セッションの有効期限が切れました。送信するには再度サインインしてください。",
     "gateway_restarting_reconnecting": "ゲートウェイを再起動中 — 再接続中…",
     "hide_full_changelog": "▾ チェンジログ全文を非表示",
     "i_d_like_to_request_a_feature": "機能をリクエストしたいです！",
@@ -7662,6 +7663,9 @@
         "answers_sent_other": "回答 {{count}} 件を送信しました",
         "send_answers_other": "回答 {{count}} 件を送信",
         "kept_not_sent": "保持しましたが、送信されていません。⇧↵ で送信してください。",
+        "mark_kept": "保持：{{words}}",
+        "mark_sent": "あなた：{{words}}",
+        "mark_sent_said": "送信済み。あなた：{{words}}",
         "grant_staged": "このアプリのピン留めカードは回答モードを開始できます。Shift+Enter を押すと、回答があなたのメッセージとして送信されます。"
       },
       "copied": "コピー済み",

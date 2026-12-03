@@ -49,23 +49,26 @@ import { BoardSections } from '../../../components/board/BoardSection'
 import { RadioChipGroup, radioChip } from '../../../components/RadioChipGroup'
 
 /** How each stretch is drawn, in the Board's tones: the project's own colour while a
- *  worker has it, the person's yellow where it waits on them, quiet grey otherwise.
+ *  worker has it, the person's yellow where it waits on them, grey otherwise, in two
+ *  colours rather than one grey at two opacities: a wait on its Conductor is owed a
+ *  move, so it takes the louder, the theme's strongest text colour; nobody on it
+ *  takes the quieter, the Board's quiet tone (`crew-tone-quiet`).
  *  Red has ONE meaning, late (`spanLook`): a stuck stretch is an empty outline, not
  *  a second red, since nobody is left on it. `bg-current` fills from the tone. */
 const SPAN_LOOK: Record<SpanKind, string> = {
   working: 'bg-current crew-tone-aim',
-  conductor: 'bg-current text-muted',
+  conductor: 'bg-current text-text-strong',
   person: 'bg-current crew-tone-warn',
   stuck: 'border border-current crew-tone-muted',
-  idle: 'bg-current text-muted opacity-50',
+  idle: 'bg-current crew-tone-quiet',
 }
 
-/** The legend, in the order the lanes are most likely to show them. */
-const LEGEND: ReadonlyArray<{ kind: SpanKind; late?: boolean; key: string }> = [
+/** The legend, in the order the lanes are most likely to show them. The late rule
+ *  is not in it: the head says it once, beside the red. */
+const LEGEND: ReadonlyArray<{ kind: SpanKind; key: string }> = [
   { kind: 'working', key: 'components.crewMode.board_timeline_legend_working' },
   { kind: 'conductor', key: 'components.crewMode.board_timeline_legend_conductor' },
   { kind: 'person', key: 'components.crewMode.board_timeline_legend_person' },
-  { kind: 'conductor', late: true, key: 'components.crewMode.board_timeline_late_rule' },
   { kind: 'stuck', key: 'components.crewMode.board_timeline_legend_stuck' },
   { kind: 'idle', key: 'components.crewMode.board_timeline_legend_idle' },
 ]
@@ -183,11 +186,10 @@ function ConductorLane({ events, since, until, owed }: {
 function Legend() {
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted" data-testid="board-timeline-legend">
-      {LEGEND.map(({ kind, late, key }) => (
+      {LEGEND.map(({ kind, key }) => (
         <li key={key} className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" data-span={kind} data-late={late || undefined}
-            className={`w-5 h-1.5 rounded-full ${spanLook(kind, !!late)}`} />
-          {i18nT(key, { age: fmtMinutes(LATE_MINUTES) })}
+          <span aria-hidden="true" data-span={kind} className={`w-5 h-1.5 rounded-full ${SPAN_LOOK[kind]}`} />
+          {i18nT(key)}
         </li>
       ))}
       <li className="inline-flex items-center gap-1.5">

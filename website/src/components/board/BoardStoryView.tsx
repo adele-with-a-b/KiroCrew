@@ -40,13 +40,14 @@ import { landSteps, storyHeld, storyMinutes, type LandStepState, type StoryHeld 
 const pct = (value: number) => `calc(${value} * 1%)`
 
 /** Each stretch in the Timeline's own tones: the project's colour while a worker has
- *  it, the person's yellow, quiet grey for the rest, and red only for late. */
+ *  it, the person's yellow, the louder grey for a wait on its Conductor and the
+ *  quieter where nobody is on it, and red only for late. */
 const SPAN_TONE: Record<SpanKind, string> = {
   working: 'bg-current crew-tone-aim',
-  conductor: 'bg-current text-muted',
+  conductor: 'bg-current text-text-strong',
   person: 'bg-current crew-tone-warn',
   stuck: 'border border-current crew-tone-muted',
-  idle: 'bg-current text-muted opacity-50',
+  idle: 'bg-current crew-tone-quiet',
 }
 
 const spanTone = (span: Pick<TimelineSpan, 'kind' | 'late'>) => (span.late ? 'bg-current crew-tone-danger' : SPAN_TONE[span.kind])

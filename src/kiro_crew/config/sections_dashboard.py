@@ -236,6 +236,17 @@ def normalize_verbosity(raw: object) -> object:
     return raw
 
 
+def coerce_member_verbosity(raw: object) -> str:
+    """Normalize ``agents.<name>.verbosity``: a known level, else ``""`` (Inherited).
+
+    ``""`` means the Bot follows ``dashboard.verbosity``. Junk in the hand-editable
+    file reads as Inherited rather than as a level, so a bad value can never mean
+    "no reply-style rules" for that Bot. A retired level is read as its replacement.
+    """
+    level = normalize_verbosity(raw)
+    return level if isinstance(level, str) and level in VERBOSITY_LEVELS else ""
+
+
 @dataclass
 class DashboardConfig:
     url: str = field(

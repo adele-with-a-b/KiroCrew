@@ -41,11 +41,18 @@
  * chat on screen changes, and when the card closes, unpins or goes. While a send
  * is in flight nothing changes the text and the mode ends once it is answered.
  *
+ * The marks after the labels (`answerMarksStore.ts`): a `hand` that carries `answers`
+ * sets the app's kept marks to the entries `keptMarks` keeps; the send takes the
+ * ones its text holds to "Sending…" and carries them on the row; its answer
+ * settles them. The marks outlive the mode, until the chat is left.
+ *
  * @module linkPreview/answering/answeringMode
  */
 import { readOfferedText } from '../../composerActions/literalInsert'
 import type { PreviewFrame, ShowScope } from '../linkPreviewFrames'
 import type { StepRefusal, ToFrame } from '../linkPreviewProtocol'
+import { resolveTextPreview } from '../textPatterns'
+import { followChat, keepMarks, keptMarks, pruneMarks, readAnswerItems, sendingMarks, settleMarks } from './answerMarksStore'
 import { answersPage, onAnswersPageChange } from './answersPage'
 import {
   MAX_ANSWERS,
@@ -158,6 +165,8 @@ export class AnsweringMode {
   private readonly drafts = new Map<string, string>()
   /** The card has named a question in this mode (`showLine`'s first naming). */
   private named = false
+  /** Why the latest mode ended, until another is entered. */
+  private ended: EndReason | null = null
 
   constructor(private readonly deps: ModeDeps) {}
 
@@ -172,14 +181,23 @@ export class AnsweringMode {
       if (!page || page.slot !== s.slot) this.end('chat')
       else if (page.chatTitle !== s.chatTitle) this.patch({ chatTitle: page.chatTitle })
     })
+    // The marks after the labels go with their chat.
+    const unmark = followChat()
     return () => {
       unwatch()
+      unmark()
       this.end('closed')
     }
   }
 
   get state(): ModeState | null {
     return this.s
+  }
+
+  /** Why the latest mode ended (`AnsweringBar` reads it as the bar goes); null
+   *  while one is on or none has been. */
+  get lastEnd(): EndReason | null {
+    return this.ended
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -250,6 +268,7 @@ export class AnsweringMode {
           line: '', lineRev: s ? s.lineRev + 1 : 0, handed: null, status: 'on', note: null, shift: false, full: false,
         }
         this.pendingEnd = null
+        this.ended = null
         this.forget()
         this.named = Boolean(msg.setup.question)
         reply(true)
@@ -280,6 +299,7 @@ export class AnsweringMode {
         const left = typeof msg.left === 'number' ? { left: msg.left } : {}
         if (count === 0) {
           this.patch({ handed: { text: '', count: 0, rev: msg.rev, ...left }, note: armed ? 'kept' : null, full: false })
+          this.markHand(s, '', 0, msg)
           reply(true)
           return
         }
@@ -295,6 +315,7 @@ export class AnsweringMode {
         const age = armed ? this.now() - armed.at : -1
         const send = armed !== null && age >= 0 && age <= RELAYED_PRESS_MS && msg.left === 0 && read.text.includes(armed.words)
         this.patch({ handed: { text: read.text, count, rev: msg.rev, ...left }, note: armed && !send ? 'kept' : null })
+        this.markHand(s, read.text, count, msg)
         reply(true)
         if (send) void this.pressSend()
         return
@@ -308,6 +329,17 @@ export class AnsweringMode {
   /** The card that started the mode stopped standing where it was. */
   cardGone(frame: PreviewFrame): void {
     if (this.s?.frame === frame) this.end('closed')
+  }
+
+  /** The marks an accepted `hand` asks for. With `answers`, the entries
+   *  `keptMarks` keeps (rows of the mode's chat only) replace this app's kept
+   *  marks; without, only kept marks whose words left `text` go. */
+  private markHand(s: ModeState, text: string, count: number, msg: { answers?: unknown }): void {
+    if (!('answers' in msg)) { pruneMarks(s.slot, s.key, text); return }
+    const page = answersPage()
+    const rows = page && page.slot === s.slot ? page.rows?.() ?? [] : []
+    const ownerOf = (label: string) => resolveTextPreview(label)?.owner ?? null
+    keepMarks(s.slot, s.key, keptMarks(readAnswerItems(msg.answers), { owner: s.key, text, count, rows, ownerOf }))
   }
 
   // -- Crew's own line, buttons and keys. Called only from the person's events
@@ -431,13 +463,16 @@ export class AnsweringMode {
     const page = answersPage()
     if (!page || page.slot !== s.slot) { this.end('chat'); return }
     this.pendingEnd = null
+    // The kept marks this text holds go "Sending…", and ride on the sent row.
+    const items = sendingMarks(s.slot, s.key, h.text)
     this.patch({ status: 'sending', note: null, refusal: undefined })
     let outcome
     try {
-      outcome = await page.send({ text: h.text, count: h.count, app: s.appTitle })
+      outcome = await page.send({ text: h.text, count: h.count, app: s.appTitle, ...(items.length ? { items } : {}) })
     } catch {
       outcome = { kind: 'unconfirmed' as const }
     }
+    settleMarks(s.slot, s.key, outcome.kind)
     if (this.s?.token !== s.token) return
     if (outcome.kind === 'refused') {
       const pending = this.pendingEnd
@@ -457,6 +492,7 @@ export class AnsweringMode {
     if (s.status === 'sending') { this.pendingEnd = this.pendingEnd ?? why; return }
     this.s = null
     this.pendingEnd = null
+    this.ended = why
     this.forget()
     this.tell(s, { kind: 'ended', why })
     this.emit()

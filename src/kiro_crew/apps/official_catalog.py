@@ -163,6 +163,11 @@ def _write_cache(doc: dict[str, Any]) -> None:
         atomic_write(path, json.dumps(doc))
     except OSError:
         logger.debug("could not cache the official catalog", exc_info=True)
+    from kiro_crew.apps import list_memo
+
+    # The app list's update field reads this file, and a list built while it was
+    # missing never opened it, so no stat of the list's can see it appear.
+    list_memo.clear()
 
 
 def _write_failure() -> None:

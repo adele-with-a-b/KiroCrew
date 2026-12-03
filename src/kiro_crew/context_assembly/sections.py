@@ -8,6 +8,9 @@ turn needs, the widget pointer an agent prompt's ``{{WIDGET_BLOCK}}`` resolves t
 the section its ``{{COMPUTER_USE_BLOCK}}`` resolves to and what its marked Browser
 section becomes. Each takes its inputs as arguments and reads no transcript, store or
 file, so a render is a pure function of config and the trusted dispatcher metadata.
+The one lookup beside them is the reply-style level's: it matches the session's
+attested record to a Bot (``reply_style.reply_level_for``), which may consult the
+materialized-agents snapshot.
 
 The critical-rules contract and the UI-language renderers live in
 :mod:`kiro_crew.context_assembly.output_contract`, the output contract a session
@@ -20,7 +23,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from kiro_crew.context_assembly import reply_style as _reply_style
 
 if TYPE_CHECKING:
     from kiro_crew.config.loader import KiroCrewConfig
@@ -365,9 +370,16 @@ def _response_preferences_apply(session_key: str, runtime_source: str | None = N
     return _resolve_runtime_source(session_key or "", runtime_source) != "subagent"
 
 
-def _build_response_preferences_section(cfg: "KiroCrewConfig") -> str:
+def _build_response_preferences_section(cfg: "KiroCrewConfig", execution: Any = None) -> str:
     """Build the [RESPONSE PREFERENCES] block from ``dashboard.verbosity`` and
     ``dashboard.preferred_language``.
+
+    *execution* is the session's attested record. When it is a Bot's chat or one
+    of that Bot's own workers and the Bot picked its own level
+    (``agents.<name>.verbosity``), that level replaces ``dashboard.verbosity``
+    (``reply_style.reply_level_for``). ``None``, a record of any other session
+    and a Bot on Inherited all read ``dashboard.verbosity``, so their frame is
+    byte-equal to the Crew's. The language half is the Crew's either way.
 
     The setting describes how the PERSON wants replies to read, so it is
     chrome for every person-facing agent — built-in, custom, and cron — rather
@@ -390,7 +402,7 @@ def _build_response_preferences_section(cfg: "KiroCrewConfig") -> str:
     preferred language is set.
     """
     dashboard = getattr(cfg, "dashboard", None)
-    level = getattr(dashboard, "verbosity", "default")
+    level = _reply_style.reply_level_for(cfg, execution)
     rules = _reply_style_rules(level if isinstance(level, str) else "default")
     language = _reply_language_rule(getattr(dashboard, "preferred_language", ""))
     rules = "\n\n".join(part for part in (rules, language) if part)

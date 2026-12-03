@@ -205,6 +205,7 @@ def test_options_reply_to_a_person_waits_on_the_owner():
         "first_words": "Drop the old page, or keep a redirect? I would drop it.",
         "row_id": "m-reply",
         "kinds": ["options"],
+        "ask_ids": ["options"],
     }
 
 
@@ -222,6 +223,7 @@ def test_each_distinct_label_is_one_ask():
         "first_words": "Q4a Ship 0.13.2 tonight? I would.",
         "row_id": "m-reply",
         "kinds": ["labelled"],
+        "ask_ids": ["label:Q4a", "label:Q4b"],
     }
 
 
@@ -387,6 +389,7 @@ def test_pending_approvals_count_and_name_the_oldest(loop: asyncio.AbstractEvent
         "first_words": "Bash · run shard 4 in a test home",
         "row_id": "m-r1",
         "kinds": ["approval"],
+        "ask_ids": ["approval:r1", "approval:r2"],
     }
 
 
@@ -417,6 +420,7 @@ def test_coordinator_approval_and_question_card(loop: asyncio.AbstractEventLoop)
         "first_words": "Which date format should the export use?",
         "row_id": None,
         "kinds": ["approval", "question"],
+        "ask_ids": ["approval:spawn:1", "question:card-1"],
     }
     slot._question_pending = {}
     slot._coordinator_approvals = lambda key: []
@@ -462,6 +466,7 @@ def test_a_workers_approval_moves_onto_its_listed_conductor(loop: asyncio.Abstra
         "first_words": "Bash",
         "row_id": None,
         "kinds": ["approval", "labelled"],
+        "ask_ids": ["approval:r1", "label:Q9a"],
     }
 
 
