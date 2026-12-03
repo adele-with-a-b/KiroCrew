@@ -11565,7 +11565,8 @@
       "previous_terminal": "이전 터미널",
       "next_terminal": "다음 터미널",
       "clear_terminal": "터미널 지우기",
-      "toggle_dictation_mute": "받아쓰기 음소거 전환"
+      "toggle_dictation_mute": "받아쓰기 음소거 전환",
+      "toggle_own_turns": "‘내 메시지만’ 전환"
     },
     "useNativeNotification": {
       "new_notifications_other": "새 알림 {{count}}개"
@@ -14376,6 +14377,17 @@
       },
       "thinkingTip": {
         "load_failed": "팁을 불러오지 못했습니다. 게이트웨이 연결을 확인한 뒤 다시 시도하세요."
+      },
+      "ownTurns": {
+        "label": "내 메시지만",
+        "label_shortcut": "내 메시지만 ({{shortcut}})",
+        "tip_fold": "내가 시작하지 않은 턴 접기",
+        "tip_fold_shortcut": "내가 시작하지 않은 턴 접기 ({{shortcut}})",
+        "tip_show_every_turn": "모든 턴 표시",
+        "tip_show_every_turn_shortcut": "모든 턴 표시 ({{shortcut}})",
+        "fold_count_other": "내가 시작하지 않은 턴 {{count}}개",
+        "fold_show": "표시",
+        "fold_hide": "숨기기"
       }
     },
     "chatPage": {

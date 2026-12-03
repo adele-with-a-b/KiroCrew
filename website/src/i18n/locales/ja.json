@@ -11565,7 +11565,8 @@
       "previous_terminal": "前のターミナル",
       "next_terminal": "次のターミナル",
       "clear_terminal": "ターミナルをクリア",
-      "toggle_dictation_mute": "音声入力のミュートを切り替え"
+      "toggle_dictation_mute": "音声入力のミュートを切り替え",
+      "toggle_own_turns": "「自分のメッセージのみ」を切り替え"
     },
     "useNativeNotification": {
       "new_notifications_other": "{{count}} 件の新しい通知"
@@ -14376,6 +14377,17 @@
       },
       "thinkingTip": {
         "load_failed": "ヒントを読み込めませんでした。ゲートウェイへの接続を確認して、もう一度お試しください。"
+      },
+      "ownTurns": {
+        "label": "自分のメッセージのみ",
+        "label_shortcut": "自分のメッセージのみ ({{shortcut}})",
+        "tip_fold": "自分が始めていないターンを折りたたむ",
+        "tip_fold_shortcut": "自分が始めていないターンを折りたたむ ({{shortcut}})",
+        "tip_show_every_turn": "すべてのターンを表示",
+        "tip_show_every_turn_shortcut": "すべてのターンを表示 ({{shortcut}})",
+        "fold_count_other": "自分が始めていないターン {{count}} 件",
+        "fold_show": "表示",
+        "fold_hide": "非表示"
       }
     },
     "chatPage": {

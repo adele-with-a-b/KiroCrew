@@ -57,6 +57,7 @@ import { useComposerChips } from './chat/page/composerChips'
 import { useTurnRecovery } from './chat/page/turnRecovery'
 import { useComposerAboveBand } from './chat/page/composerDock'
 import { useStableRowKeys, useTranscriptRows } from './chat/page/transcriptRows'
+import { useOwnTurnsPlaceHold, useOwnTurnsView } from './chat/page/useOwnTurnsView'
 import { useBusyTurnControls } from './chat/page/busyTurnControls'
 import { useSignedLinkAnchor, useForkSession, useOpenFollowupSession, useOpenSideChatForPane } from './useChatPageSlotSwitches'
 import ChatPageFrame from './chat/page/ChatPageFrame'
@@ -971,9 +972,11 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     embedChatFrame: embedMode === 'chat' && (popout || location.pathname.startsWith('/embed/')),
   })
 
+  // "Only my messages": the per-chat switch, where the title row draws it.
+  const ownTurns = useOwnTurnsView({ activeSlot, messages, shown: !titleInTopbar && !workerBreadcrumb, slot: currentSlot })
   // The rows the virtualizer draws (see transcriptRows).
   const { renderedTranscript, renderedDisplayItems } = useTranscriptRows({
-    messages, transcriptLoaded: !slotLoading && slotSwitchTarget !== activeSlot, slotRunning, activeSlot, appToolCallIds, displayItemsRef, scrollerRef,
+    messages, transcriptLoaded: !slotLoading && slotSwitchTarget !== activeSlot, slotRunning, activeSlot, appToolCallIds, displayItemsRef, scrollerRef, ownTurns: ownTurns.rows,
   })
   // The rows draw the deferred snapshot, which trails the live list while a
   // landed page waits to render: in that window a loaded message can have no
@@ -1010,6 +1013,8 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     walkLastInputAtRef, vScrollToBottomRef, vFarmIsMeasuredRef, earlierBarInViewRef, mountIndexRef, estimateRowTopRef, displayItemsRef, setPinExpanded, setPinned, updatePinnedPrompt, isStreaming,
     setRefusedPress, renderedDisplayItems, anchorAltId, prefetchStartIndex, stableAnchorId, virtualKey,
   })
+  // After the virtual list, so its own place-keeping has run when this holds the reader's row.
+  useOwnTurnsPlaceHold({ view: ownTurns, scrollerRef, displayItemsRef, estimateRowTopRef, renderedDisplayItems, rowKey: virtualKey })
   // A busy turn: steer into it, answer its question card, stop it, and the queued-message cards.
   const {
     queuedMessages, systemDeliveryCount, steer, stopTurn, keepQuestionAnswer, answerQuestionCard,
@@ -1321,7 +1326,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
               setEditingTitleSlot={setEditingTitleSlot} setSidebarPinned={setSidebarPinned} sidebarAutoHidden={sidebarAutoHidden} sidebarPinned={sidebarPinned} sidePanelDock={sidePanelDock}
               splitAnchorForActive={splitAnchorForActive} toggleAct={toggleAct} openSidebar={openSidebar} sidebarOnScreen={sidebarOnScreen} sidebarOpen={sidebarOpen}
               sidePanelWantsMount={sidePanelWantsMount} mobileNewSessionItem={mobileNewSessionItem} mobileSessionsToggle={mobileSessionsToggle}
-              onPromote={promote} promoting={promoting} onOpenSearch={search.open}
+              onPromote={promote} promoting={promoting} onOpenSearch={search.open} ownTurns={ownTurns.chip}
             />
             <ChatDropOverlay active={dragOver} />
             <ChatTranscriptView
@@ -1337,7 +1342,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
               liveFoot={<EngineSubagentLiveCard slot={activeSlot} running={slotRunning} turnMark={`${currentSlot?.turn_gen ?? ''}:${currentSlot?.turn ?? ''}`} />}
               toggleAct={toggleAct} renderedDisplayItems={renderedDisplayItems} stableMsgKey={stableMsgKey} virtualKey={virtualKey} handleLoadEarlier={handleLoadEarlier}
               spinnerNearTop={spinnerNearTop} virt={virt} visibleDisplayItems={visibleDisplayItems} chatNav={chatNav} navigateToTurn={navigateToTurn} turnStepAnnouncement={turnStepAnnouncement} announcement={announcement}
-              renderFarmItem={renderFarmItem} renderMessage={renderMessage} renderTurnItem={renderTurnItem}
+              renderFarmItem={renderFarmItem} renderMessage={renderMessage} renderTurnItem={renderTurnItem} onToggleOwnFold={ownTurns.toggleFold}
             />
             <ConductorModeEffect />
             <ComposerDockView

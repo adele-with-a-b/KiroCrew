@@ -11565,7 +11565,8 @@
       "previous_terminal": "上一个终端",
       "next_terminal": "下一个终端",
       "clear_terminal": "清空终端",
-      "toggle_dictation_mute": "切换听写静音"
+      "toggle_dictation_mute": "切换听写静音",
+      "toggle_own_turns": "切换“只看我的消息”"
     },
     "useNativeNotification": {
       "new_notifications_other": "{{count}} 条新通知"
@@ -14376,6 +14377,17 @@
       },
       "thinkingTip": {
         "load_failed": "提示加载失败。请检查与网关的连接，然后重试。"
+      },
+      "ownTurns": {
+        "label": "只看我的消息",
+        "label_shortcut": "只看我的消息 ({{shortcut}})",
+        "tip_fold": "折叠不是你发起的轮次",
+        "tip_fold_shortcut": "折叠不是你发起的轮次 ({{shortcut}})",
+        "tip_show_every_turn": "显示所有轮次",
+        "tip_show_every_turn_shortcut": "显示所有轮次 ({{shortcut}})",
+        "fold_count_other": "{{count}} 个不是你发起的轮次",
+        "fold_show": "显示",
+        "fold_hide": "隐藏"
       }
     },
     "chatPage": {

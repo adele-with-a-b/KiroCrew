@@ -153,9 +153,13 @@ describe('pages/chat/page owners', () => {
       'usePageSelectionActions',
       'useOpenSideChatForPane',
       'useMessageActions',
+      // Before the rows: the switch decides which of them fold.
+      'useOwnTurnsView',
       'useTranscriptRows',
       'useStableRowKeys',
       'useTranscriptPaging',
+      // After the virtual list: its own place-keeping has run when this holds the reader's row.
+      'useOwnTurnsPlaceHold',
       'useBusyTurnControls',
       'useJumpMark',
       'useTranscriptPins',

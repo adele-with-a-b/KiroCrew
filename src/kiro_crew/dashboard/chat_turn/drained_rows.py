@@ -14,6 +14,7 @@ from kiro_crew.dashboard.chat_delivery import (
     EXPANSIONS_OFF_META_KEY,
     MIRROR_REPLY_ONLY_META_KEY,
     START_BACKGROUND_META_KEY,
+    TURN_ACTOR_META_KEY,
     attachment_meta,
     banner_meta,
     queue_entry_is_user_origin,
@@ -195,6 +196,13 @@ def _write_drained_row(
         _pop_send_id = normalize_send_id((item.get("meta") or {}).get("sendId"))
         if _pop_send_id:
             _pop_meta["sendId"] = _pop_send_id
+        # The sender the entry was stamped with (an app, a script's cron, another
+        # agent) rides the pop as the stored row carries it: the client rebuilds
+        # the row from this frame alone, and a reader that tells a person's turn
+        # from an automated one must get the same answer before and after a reload.
+        _pop_actor = (item.get("meta") or {}).get(TURN_ACTOR_META_KEY)
+        if isinstance(_pop_actor, str) and _pop_actor:
+            _pop_meta[TURN_ACTOR_META_KEY] = _pop_actor
         # The entry's server-stamped Shared Crew author, so the rebuilt row
         # names its sender as the stored row and a `chat_message` echo do.
         # Without it a teammate's queued send shows no byline on an open tab

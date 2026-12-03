@@ -17,6 +17,7 @@ import { PinnedPrompt } from '..'
 import { pinCandidateKey } from '../usePinnedPrompt'
 import SessionTitleControl from '../SessionTitleControl'
 import StatusGoBackCrumb from './StatusGoBackCrumb'
+import OwnTurnsChip from './OwnTurnsChip'
 import { EdgeFade } from '../../../app-sdk/ChatScrollChrome'
 import { SidePanelGlyph } from '../../../components/SidePanelGlyph'
 import Clickable from '../../../components/Clickable'
@@ -76,6 +77,8 @@ interface ChatTitleOverlayProps {
   promoting: boolean
   /** Opens this chat's history search (`useMessageSearch`). */
   onOpenSearch: () => void
+  /** The "Only my messages" switch; null in a chat with nothing to fold. */
+  ownTurns?: { on: boolean; onToggle: () => void } | null
 }
 
 /**
@@ -108,7 +111,7 @@ export default function ChatTitleOverlay({
   embedMode, popout, activeSlot, dispatch, filteredSlots, isMobile, titleInTopbar, activityOpen, setActionError, showActionError, onPinCollapsedHeight, pinCardRef, pinExpanded, pinFoldRef, pinned,
   scrollToPinnedPrompt, scrollTranscriptBy, setPinExpanded, activePoppedOut, focusActivePopout, openActivePopout, returnSelfToMain, splitFeatureEnabled, currentSlot, headerColorStyle, effectiveMode, title,
   activeIsSplitAnchor, editingTitle, enterSplit, setEditingTitleSlot, setSidebarPinned, sidebarAutoHidden, sidebarPinned, sidePanelDock, splitAnchorForActive, toggleAct, openSidebar, sidebarOnScreen,
-  sidebarOpen, sidePanelWantsMount, mobileNewSessionItem, mobileSessionsToggle, onPromote, promoting, onOpenSearch,
+  sidebarOpen, sidePanelWantsMount, mobileNewSessionItem, mobileSessionsToggle, onPromote, promoting, onOpenSearch, ownTurns,
 }: ChatTitleOverlayProps) {
   const currentCrewRoot = crewRootOf(currentSlot)
   // A crewmate's session, which its Bot's Sessions tab lists: the same
@@ -254,6 +257,7 @@ export default function ChatTitleOverlay({
             panel is at that edge instead and carries the reserve itself, so
             reserving here too would indent these controls for nothing. */}
         <div className={`ml-auto flex shrink-0 items-center gap-1.5 pointer-events-none${!sidePanelWantsMount || sidePanelDock === 'bottom' ? ' focus-caption-reserve' : ''}`}>
+        {ownTurns && <OwnTurnsChip on={ownTurns.on} onToggle={ownTurns.onToggle} />}
         {/* Pop-out control, promoted to the title bar (menu items remain for
             sidebar parity). Mirrors the split-view pattern to its left: a
             dimmed icon to act, an accent chip when the state is active.

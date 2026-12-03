@@ -250,6 +250,11 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = [
   // default is a chord of its own, which Alt+Shift+Q does not match.
   { id: 'toggle-dictation-mute', group: 'actions', dispatch: 'registry',
     defaults: mac({ key: 'm', ctrl: true, shift: true }, { key: 'q', alt: true, shift: true }) },
+  // Fold or unfold the turns nobody typed in the chat on screen
+  // (lib/ownTurnsToggle): the keyboard twin of the title row's "Only my
+  // messages" chip. Option+O composes no accent on macOS, so the chord can
+  // fire from inside the composer.
+  { id: 'toggle-own-turns', group: 'actions', dispatch: 'registry', defaults: both({ key: 'o', alt: true, shift: true }) },
   // Go where the status bar's first item with a go points (an app's
   // `contributes.statusItems` answer: "the oldest question", say). See
   // STATUS_GO_CHORD for the key.
