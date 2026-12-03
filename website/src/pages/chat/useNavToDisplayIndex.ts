@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import { attachUserScrollIntent, drawnClock, glideOnceStep, pollRowSettled } from '../../utils/searchScroll'
 import { leadMessage, rowOfMessage as rowOfMessageIn } from '../../chat-core/transcript/rowKeys'
 import { useStableMessageKey } from '../../chat-core/transcript/useStableMessageKey'
-import type { DisplayItem } from './types'
+import type { DisplayItem, OwnTurnsFold } from './types'
 import type { ChatMessage } from '../../types'
 
 export type NavToDisplayIndexOptions = { behavior?: ScrollBehavior; align?: ScrollLogicalPosition; offset?: number }
@@ -18,6 +18,9 @@ interface UseNavToDisplayIndexOptions {
   mountIndex: (index: number, opts?: { unionOnly?: boolean }) => boolean
   /** Scrolls to a mounted row; false while the row is not in the DOM yet. */
   scrollToDisplayIndex: (index: number, opts?: NavToDisplayIndexOptions) => boolean
+  /** Opens a closed "Only my messages" fold line, holding no place
+   *  (`useOwnTurnsView`'s `revealFold`); unset where nothing folds. */
+  openFoldRef?: RefObject<((fold: OwnTurnsFold) => void) | null>
 }
 
 /**
@@ -36,7 +39,7 @@ interface UseNavToDisplayIndexOptions {
  * `navScrollRafRef` / `navPollCancelRef` are returned so another jump on the
  * same scroller (the pinned-prompt glide) can cancel and own the same handles.
  */
-export function useNavToDisplayIndex({ scrollerRef, displayItemsRef, mountIndex, scrollToDisplayIndex }: UseNavToDisplayIndexOptions) {
+export function useNavToDisplayIndex({ scrollerRef, displayItemsRef, mountIndex, scrollToDisplayIndex, openFoldRef }: UseNavToDisplayIndexOptions) {
   // The row identity rule the transcript keys its rows by.
   const msgKey = useStableMessageKey()
   /** The display index of the row on screen that draws `m`, or -1. */
@@ -63,6 +66,10 @@ export function useNavToDisplayIndex({ scrollerRef, displayItemsRef, mountIndex,
   ): boolean => {
     const first = rowOf(target)
     if (first < 0) return false
+    // Every jump opens the fold line the message is folded into and lands on the
+    // message itself: the poll below finds its own row once the line is open.
+    const line = displayItemsRef.current?.[first]
+    if (line?.kind === 'turn' && line.ownFold && !line.ownFold.open) openFoldRef?.current?.(line.ownFold)
     cancelAnimationFrame(navScrollRafRef.current)
     // Signal WidgetFrames that a jump is starting so the span of widgets
     // mountIndex is about to union doesn't all build their iframes in one
@@ -138,7 +145,7 @@ export function useNavToDisplayIndex({ scrollerRef, displayItemsRef, mountIndex,
       onEnd: () => { detachUserScroll(); navPollCancelRef.current = null },
     })
     return true
-  }, [scrollToDisplayIndex, scrollerRef, mountIndex, rowOf])
+  }, [scrollToDisplayIndex, scrollerRef, mountIndex, rowOf, displayItemsRef, openFoldRef])
   /** Scroll to display row `idx` of the rows on screen: the jump aims at the
    *  first message that row draws. */
   const navToDisplayIndex = useCallback((idx: number, opts?: NavToDisplayIndexOptions) => {

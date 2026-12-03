@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { renderHook } from '@testing-library/react'
 
 import type { ChatMessage } from '../../../types'
-import type { FoldNeeds } from '../ownTurnsFold'
+import type { FoldNeeds, KeptReply } from '../ownTurnsFold'
 import type { DisplayItem } from '../types'
 import { useStableRowKeys, useTranscriptRows } from './transcriptRows'
 
@@ -18,7 +18,7 @@ const msg = (role: string, content: string, ts: string, meta?: Record<string, un
 const NO_APPS: ReadonlySet<string> = new Set()
 const NONE: ReadonlySet<string> = new Set()
 
-type OwnTurns = { on: boolean; openIds: ReadonlySet<string>; needs: FoldNeeds | null }
+type OwnTurns = { on: boolean; openIds: ReadonlySet<string>; needs: FoldNeeds | null; keep?: readonly KeptReply[] }
 
 const chat = [
   msg('user', 'first question', 't0', { human: true }), msg('assistant', 'first answer', 't1'),
@@ -89,6 +89,13 @@ describe('switch on', () => {
     expect((one[2] as DisplayItem & { kind: 'turn' }).ownFold?.needs).toBe('Q3a · Should I restart the job?')
     const two = mount(asked, { on: true, openIds: NONE, needs: needs(2) }).result.current.items
     expect(two.some(isFold)).toBe(false)
+  })
+
+  it('a reply with a card block open keeps its run as it is drawn off, and the run folds once the block closes', () => {
+    const view = mount(chat, { on: true, openIds: NONE, needs: null, keep: [{ ts: 't3' }] })
+    expect(view.result.current.items).toBe(view.result.current.before)
+    view.rerender({ messages: chat, ownTurns: { on: true, openIds: NONE, needs: null, keep: [] } })
+    expect(view.result.current.items.map(isFold)).toEqual([false, false, true, false, false])
   })
 
   it('hands back the very rows of a chat with nothing to fold', () => {

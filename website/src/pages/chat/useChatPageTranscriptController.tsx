@@ -8,6 +8,7 @@ import { useNavToDisplayIndex } from './useNavToDisplayIndex'
 import { leadMessage } from '../../chat-core/transcript/rowKeys'
 import { glideDurationMs, runConvergingGlide } from '../../utils/convergingGlide'
 import { releaseReadingPosition } from '../../utils/panelSlide'
+import type { OwnTurnsFold } from './types'
 
 export interface UseChatPageTranscriptEarlyControllerOptions {
   activeTip: unknown
@@ -179,6 +180,8 @@ export function useChatPageTranscriptEarlyController({
     (index: number, opts?: { unionOnly?: boolean }) => mountIndexRef.current(index, opts),
     [mountIndexRef],
   )
+  // Filled by the "Only my messages" view, which is made after this hook.
+  const openOwnFoldRef = useRef<((fold: OwnTurnsFold) => void) | null>(null)
   const {
     navToMessage, navToDisplayIndex, rowOfMessage, cancelNavScroll, navScrollRafRef, navPollCancelRef,
   } = useNavToDisplayIndex({
@@ -186,6 +189,7 @@ export function useChatPageTranscriptEarlyController({
     displayItemsRef,
     mountIndex,
     scrollToDisplayIndex,
+    openFoldRef: openOwnFoldRef,
   })
   /** Jump the transcript back to the pinned prompt, landing it just below the
    *  banner so the prompt is read in context — which also un-pins the banner,
@@ -309,6 +313,7 @@ export function useChatPageTranscriptEarlyController({
     navToDisplayIndex,
     rowOfMessage,
     cancelNavScroll,
+    openOwnFoldRef,
     displayItemsRef,
     pinFoldRef,
     pinCardRef,

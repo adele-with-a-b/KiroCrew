@@ -10,6 +10,8 @@ import { requestOwnTurnsToggle } from '../../../lib/ownTurnsToggle'
 import type { ChatMessage } from '../../../types'
 import type { DisplayItem, OwnTurnsFold } from '../types'
 import { useOwnTurnsPlaceHold, useOwnTurnsView, type OwnTurnsView } from './useOwnTurnsView'
+import { saveScrollAnchor } from '../../../hooks/virtualizer/ScrollAnchorCache'
+import { clearGap, setGap } from '../../../linkPreview/linkPreviewGaps'
 
 const msg = (role: string, ts: string, meta?: Record<string, unknown>) =>
   ({ role, content: ts, ts, cls: '', ...(meta ? { meta } : {}) }) as ChatMessage
@@ -121,6 +123,80 @@ describe('fold lines', () => {
     localStorage.setItem(KEY('chat-b'), '1')
     view.rerender({ activeSlot: 'chat-b', messages: withCheckIn, shown: true, slot: null })
     expect([...view.result.current.rows!.openIds]).toEqual([])
+  })
+})
+
+describe('a jump to a row inside a closed line', () => {
+  it('opens the line by every turn of its run, holding no reading place, and leaves the switch on', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    const view = mount()
+    const hold = vi.fn()
+    view.result.current.beforeChangeRef.current = hold
+    act(() => view.result.current.revealFold({ id: 'own-fold:t2', members: ['t2', 't6'], count: 2, open: false, needs: null }))
+    expect([...view.result.current.rows!.openIds].sort()).toEqual(['t2', 't6'])
+    expect(view.result.current.chip?.on).toBe(true)
+    expect(hold).not.toHaveBeenCalled()
+  })
+
+  it('fills the page\'s opener, and empties it on unmount', () => {
+    const revealRef = { current: null as ((fold: OwnTurnsFold) => void) | null }
+    const view = renderHook(() => useOwnTurnsView({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null, revealRef }))
+    expect(revealRef.current).toBe(view.result.current.revealFold)
+    view.unmount()
+    expect(revealRef.current).toBeNull()
+  })
+})
+
+describe('the reading place a chat is entered at', () => {
+  it('on: a row inside a fold line opens that line from the first rows drawn', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40, alt: 'l-t3' })
+    const view = mount()
+    expect([...view.result.current.rows!.openIds]).toEqual(['t2'])
+  })
+
+  it('waits for the chat\'s rows when they are not loaded yet', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40 })
+    const view = mount({ messages: [] })
+    view.rerender({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null })
+    expect([...view.result.current.rows!.openIds]).toEqual(['t2'])
+  })
+
+  it('off: opens nothing, and the place is not read', () => {
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40 })
+    const read = vi.spyOn(Storage.prototype, 'getItem')
+    const view = mount()
+    expect(read.mock.calls.map(([k]) => k)).not.toContain('vc_anchor3_chat-a')
+    act(() => view.result.current.chip!.onToggle())
+    expect([...view.result.current.rows!.openIds]).toEqual([])
+  })
+})
+
+describe('a label\'s card block open on a reply', () => {
+  const target = (ts: string, id?: string) => ({ slot: 'chat-a', message: id ? { ts, id } : { ts }, text: 'Q2a', nth: 0 })
+  afterEach(() => { clearGap('test-a'); clearGap('test-b') })
+
+  it('on: the rows keep the reply it stands under, until it closes', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    const view = mount()
+    expect(view.result.current.rows!.keep).toEqual([])
+    act(() => setGap('test-a', target('t3', 'm-3'), 120))
+    expect(view.result.current.rows!.keep).toEqual([{ ts: 't3', id: 'm-3' }])
+    // A block of another chat is not this chat's.
+    act(() => setGap('test-b', { ...target('t9'), slot: 'chat-b' }, 80))
+    expect(view.result.current.rows!.keep).toEqual([{ ts: 't3', id: 'm-3' }])
+    act(() => clearGap('test-a'))
+    expect(view.result.current.rows!.keep).toEqual([])
+  })
+
+  it('off: a block opening and closing draws nothing again', () => {
+    let renders = 0
+    renderHook(() => { renders += 1; return useOwnTurnsView({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null }) })
+    const before = renders
+    act(() => setGap('test-a', target('t3'), 120))
+    act(() => clearGap('test-a'))
+    expect(renders).toBe(before)
   })
 })
 

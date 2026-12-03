@@ -535,6 +535,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     navToMessage,
     rowOfMessage,
     cancelNavScroll,
+    openOwnFoldRef,
     displayItemsRef,
     pinFoldRef,
     pinCardRef,
@@ -973,7 +974,9 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   })
 
   // "Only my messages": the per-chat switch, where the title row draws it.
-  const ownTurns = useOwnTurnsView({ activeSlot, messages, shown: !titleInTopbar && !workerBreadcrumb, slot: currentSlot })
+  // The switch is drawn in the title row, or on a phone in the top bar's More actions menu.
+  const ownTurnsShown = (titleInTopbar ? !!topbarTrailSlot && !embedMode : true) && !workerBreadcrumb
+  const ownTurns = useOwnTurnsView({ activeSlot, messages, shown: ownTurnsShown, slot: currentSlot, revealRef: openOwnFoldRef })
   // The rows the virtualizer draws (see transcriptRows).
   const { renderedTranscript, renderedDisplayItems } = useTranscriptRows({
     messages, transcriptLoaded: !slotLoading && slotSwitchTarget !== activeSlot, slotRunning, activeSlot, appToolCallIds, displayItemsRef, scrollerRef, ownTurns: ownTurns.rows,
@@ -1085,7 +1088,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   } = useTranscriptPins({
     embedded, dispatch, isMobile, activeSlot, messages, messagesRef, slotRunning, splitMode, crewWindow, slotHasMore, slotOldestIndex, cursorIsForActiveSlot, loadingOlder, activeViewIsBoundedPage,
     isWelcomeState, activeSlotRemoteBound, scrollerRef, search, navToDisplayIndex, navToMessage, pinnedJumpChrome, scrollToPinnedPrompt, markStep, markJump, splitFeatureEnabled, regenerating, setEditLast, editSeqRef,
-    renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer: insertDashboardReply,
+    renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer: insertDashboardReply, personTurnsOnly: !!ownTurns.rows,
   })
   // The approval bar's "Show in chat", ?msg= deep links, Search all chats, and a
   // link-preview card's jump with its Back pill.
@@ -1251,7 +1254,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
         drawerX={drawerX} expandFrom={expandFrom} expandSidebar={expandSidebar} flyout={flyout} flyoutEligible={flyoutEligible} flyoutSurfaceRef={flyoutSurfaceRef} flyoutTriggerRef={flyoutTriggerRef}
         openSidebar={openSidebar} revealSourceLink={revealSourceLink} sidebarOnScreen={sidebarOnScreen} sidebarOpen={sidebarOpen} flyoutSwitch={flyoutSwitch} flyoutNew={flyoutNew}
         mobileNewSessionItem={mobileNewSessionItem} topbarSessionsToggle={topbarSessionsToggle}
-        onPromote={promote} promoting={promoting} onOpenSearch={search.open}
+        onPromote={promote} promoting={promoting} onOpenSearch={search.open} ownTurns={ownTurns.chip}
         // A crew window covers the panes, so they take no drop under it.
         showSessionInPane={splitMode && splitFeatureEnabled && !crewWindow && !isMobile ? showSessionInPane : undefined}
       />

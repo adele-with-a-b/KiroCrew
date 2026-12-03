@@ -253,11 +253,12 @@ export function SessionQueuedMarker({ slotKey, crowded = false }: { slotKey?: st
  *  row is seen without opening the menu: warning-toned while a cut is in force,
  *  error-toned once a read is reported failed (the hook withholds the cut then,
  *  so the two never show together). Decorative: the live region names a cut,
- *  and the menu row names the failure. */
-export function ConcurrencyCutDot() {
+ *  and the menu row names the failure. `fallback` is the dot drawn while
+ *  neither is due (another row's state); this one wins over it. */
+export function ConcurrencyCutDot({ fallback = null }: { fallback?: ReactNode } = {}) {
   const { view, error } = useThrottleView()
   const tone = error != null ? 'error' : throttleChipKey(view) ? 'cut' : null
-  if (!tone) return null
+  if (!tone) return <>{fallback}</>
   return (
     <span
       aria-hidden

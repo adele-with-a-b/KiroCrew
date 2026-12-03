@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../../types'
 import { createTurnGrouper, groupDisplayItems } from './groupDisplayItems'
-import { createOwnTurnsFolder, foldableRows, hasTurnNobodyTyped, ownFoldKey, ownFoldTailKey, type FoldNeeds } from './ownTurnsFold'
+import { createOwnTurnsFolder, foldableRows, foldMemberOf, hasTurnNobodyTyped, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from './ownTurnsFold'
 import type { DisplayItem, OwnTurnsFold } from './types'
 
 let clock = 0
@@ -22,10 +22,10 @@ const workingCheckIn = () => [checkIn(), reply('looking'), row('tool', 'ran'), r
 const msgKey = (m: ChatMessage) => m.ts as string
 const NONE: ReadonlySet<string> = new Set()
 
-function fold(messages: ChatMessage[], options: { open?: Iterable<string>; needs?: FoldNeeds | null; folder?: ReturnType<typeof createOwnTurnsFolder>; group?: typeof groupDisplayItems } = {}) {
+function fold(messages: ChatMessage[], options: { open?: Iterable<string>; needs?: FoldNeeds | null; folder?: ReturnType<typeof createOwnTurnsFolder>; group?: typeof groupDisplayItems; keep?: KeptReply[] } = {}) {
   const items = (options.group ?? groupDisplayItems)(messages).turns
   const folder = options.folder ?? createOwnTurnsFolder()
-  const out = folder(items, messages, { openIds: options.open ? new Set(options.open) : NONE, msgKey, needs: options.needs ?? null })
+  const out = folder(items, messages, { openIds: options.open ? new Set(options.open) : NONE, msgKey, needs: options.needs ?? null, keep: options.keep })
   return { items, out, lines: out.map(lineOf).filter((l): l is OwnTurnsFold => l !== null) }
 }
 const lineOf = (item: DisplayItem): OwnTurnsFold | null => (item.kind === 'turn' && item.ownFold) || null
@@ -171,6 +171,34 @@ describe('a question that waits on the person', () => {
     expect(shown(out)).toEqual(all.slice(2))
   })
 
+  // The named row as the FIRST row of its run (a note from another chat that
+  // asks) and as a row in the MIDDLE of it: while two wait, the whole run stays
+  // open, the turns before the ask included; with one left it folds again and
+  // its line names the ask.
+  for (const [where, build] of [
+    ['first', () => {
+      const asks = note('[Q3a] Should I restart the job?')
+      asks.meta = { ...asks.meta, mid: 'm-ask' }
+      return { run: [asks, reply('ok'), checkIn('c'), reply('c')], asks }
+    }],
+    ['middle', () => {
+      const asks = ask()
+      return { run: [checkIn('a'), reply('a'), checkIn('b'), asks, checkIn('c'), reply('c')], asks }
+    }],
+  ] as const) {
+    it(`more than one waiting, the named row ${where} in its run: the whole run stays open; one left, it folds and names it`, () => {
+      const { run, asks } = build()
+      const all = [typed(), reply(), ...run, typed('later'), reply()]
+      const two = fold(all, { needs: { rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count: 2 } })
+      expect(two.lines).toEqual([])
+      expect(shown(two.out)).toEqual(all)
+      const left = fold(all, { needs: one('m-ask') })
+      expect(left.lines.map(l => [l.count, l.needs])).toEqual([[run.filter(m => m.role !== 'assistant').length, 'Q3a · Should I restart the job?']])
+      expect(shown(left.out)).not.toContain(asks)
+      expect(shown(left.out)).toEqual([all[0], all[1], ...all.slice(-2)])
+    })
+  }
+
   it('the oldest ask\'s row is not loaded: every run stays open', () => {
     const all = messages()
     const { out, lines } = fold(all, { needs: one('m-on-an-older-page') })
@@ -269,5 +297,52 @@ describe('a line\'s identity', () => {
     const second = fold([...settled, row('streaming', 'answer')], { folder, group })
     expect(second.out).not.toBe(first.out)
     expect(second.out.find(lineOf)).toBe(first.out.find(lineOf))
+  })
+})
+
+describe('a reply with a label\'s card block open on it', () => {
+  it('keeps its whole run open while the block is open, and folds it once the block closes', () => {
+    const card = row('assistant', 'Pick one: [Q2a] staging or [Q2b] prod', { mid: 'm-card' })
+    const run = [checkIn('a'), reply('a'), checkIn('b'), card]
+    const all = [typed(), reply(), ...run, typed('next'), reply()]
+    const open = fold(all, { keep: [{ ts: card.ts as string, id: 'm-card' }] })
+    expect(open.lines).toEqual([])
+    expect(open.out).toBe(open.items)
+    const closed = fold(all)
+    expect(closed.lines.map(l => l.count)).toEqual([2])
+    expect(shown(closed.out)).not.toContain(card)
+  })
+
+  it('names the reply by its time and, when the block knows it, its id; another run folds as before', () => {
+    const card = row('assistant', 'Pick one', { mid: 'm-card' })
+    const all = [checkIn('a'), reply('a'), typed(), reply(), checkIn('b'), card, typed('next'), reply()]
+    const byTime = fold(all, { keep: [{ ts: card.ts as string }] })
+    expect(byTime.lines.map(l => l.count)).toEqual([1])
+    expect(shown(byTime.out)).toContain(card)
+    const otherId = fold(all, { keep: [{ ts: card.ts as string, id: 'm-other' }] })
+    expect(otherId.lines.map(l => l.count)).toEqual([1, 1])
+  })
+})
+
+describe('the reading place a chat is restored to', () => {
+  const ids = (m: ChatMessage) => ({ key: `a-${msgKey(m)}`, alt: `l-${msgKey(m)}` })
+
+  it('inside a turn nobody typed: names that turn\'s member, by the row\'s last or first message', () => {
+    const prompt = checkIn('a')
+    const answer = reply('a')
+    const all = [typed(), reply(), prompt, answer, typed('next'), reply()]
+    expect(foldMemberOf(all, { key: ids(answer).key }, msgKey)).toBe(msgKey(prompt))
+    expect(foldMemberOf(all, { key: 'a-gone', alt: ids(prompt).alt }, msgKey)).toBe(msgKey(prompt))
+    // The member is the one the fold line opens by.
+    const { lines } = fold(all)
+    expect(lines[0].members).toEqual([msgKey(prompt)])
+  })
+
+  it('on the person\'s own row, a fold line\'s own name or a row not loaded: names nothing', () => {
+    const own = typed()
+    const all = [own, reply(), checkIn(), reply(), typed('next'), reply()]
+    expect(foldMemberOf(all, ids(own), msgKey)).toBeNull()
+    expect(foldMemberOf(all, { key: 'a-own-fold:t1', alt: 'l-own-fold:t1' }, msgKey)).toBeNull()
+    expect(foldMemberOf(all, { key: 'a-older-page' }, msgKey)).toBeNull()
   })
 })

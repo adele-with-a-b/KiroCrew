@@ -51,7 +51,15 @@ export interface FoldOptions {
   msgKey: (m: ChatMessage) => string
   /** What waits on the person in this chat, or null. */
   needs: FoldNeeds | null
+  /** Replies that hold a label's open card block: their run stays open. */
+  keep?: readonly KeptReply[]
 }
+
+/** A reply as a label's card block names it: its `ts`, and its `meta.mid` when known. */
+export interface KeptReply { ts: string; id?: string }
+
+const keeps = (m: ChatMessage, keep: readonly KeptReply[]) =>
+  keep.some(k => k.ts === m.ts && (!k.id || !m.meta?.mid || k.id === m.meta.mid))
 
 /** Whether a row is an approval or a form that still waits for an answer. */
 function waitsForAnAnswer(m: ChatMessage): boolean {
@@ -121,6 +129,19 @@ export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
   return messages.some(m => turnOpenerOwner(m) === 'other')
 }
 
+/** The fold member (`OwnTurnsFold.members`) of the turn that holds the row a
+ *  saved reading place names (`ScrollAnchor`: the row's last message, or its
+ *  first), when that turn is one nobody typed; else null. */
+export function foldMemberOf(messages: readonly ChatMessage[], anchor: { key: string; alt?: string }, msgKey: (m: ChatMessage) => string): string | null {
+  const at = messages.findIndex(m => {
+    const id = msgIdentityKey(m, msgKey)
+    return `a-${id}` === anchor.key || `l-${id}` === anchor.alt
+  })
+  if (at < 0) return null
+  const stretch = turnStretches(messages).find(s => s.start <= at && at < s.end)
+  return stretch && stretch.owner === 'other' ? msgIdentityKey(messages[stretch.start], msgKey) : null
+}
+
 /** The row key of a fold line, or undefined for any other row. Named by the
  *  run's FIRST turn: a turn that joins the run at its end (every new turn does,
  *  once the next one starts) leaves the key, and so the mounted line, alone. */
@@ -145,11 +166,12 @@ export function ownFoldTailKey(item: DisplayItem): string | undefined {
  */
 export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonly ChatMessage[], options: FoldOptions) => DisplayItem[] {
   let prev = new Map<string, DisplayItem & { kind: 'turn' }>()
-  return (items, messages, { openIds, msgKey, needs }) => {
+  return (items, messages, { openIds, msgKey, needs, keep: keepReplies = [] }) => {
     const { foldable, turnStarts } = foldableRows(messages)
-    const runs: { from: number; to: number }[] = []
+    let runs: { from: number; to: number }[] = []
     let from = -1
     let askAt = -1
+    const kept: number[] = []
     for (let i = 0; i < items.length; i++) {
       let draws = false
       let all = true
@@ -157,12 +179,16 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
         draws = true
         if (!foldable[idx]) all = false
         if (askAt < 0 && needs?.rowId && messages[idx].meta?.mid === needs.rowId) askAt = i
+        if (keepReplies.length && keeps(messages[idx], keepReplies)) kept.push(i)
       })
       const folds = draws && all
       if (folds && from < 0) from = i
       if (!folds && from >= 0) { runs.push({ from, to: i }); from = -1 }
     }
     if (from >= 0) runs.push({ from, to: items.length })
+    // A card block open on a reply stands in the chat: its whole run stays as
+    // it is drawn with the switch off until the block closes.
+    if (kept.length) runs = runs.filter(run => !kept.some(i => i >= run.from && i < run.to))
     // A line names one ask: the oldest, by its row. Asks after it, or an ask
     // whose row is unknown or not loaded, could sit in any later run, so those
     // runs stay open rather than hide them.
