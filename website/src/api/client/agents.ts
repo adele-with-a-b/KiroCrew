@@ -117,6 +117,10 @@ export interface MemberRosterRow {
   /** The crewmate's "Auto-compact at", in percent; 0 inherits the global
    *  `session.autocompact_pct`. A thread's own override still wins. */
   autocompact_pct?: number
+  /** The Bot's own reply style: '' (Inherited, the Crew's `dashboard.verbosity`),
+   *  'default', 'concise' or 'answer_only'. Only the owner sets it, through
+   *  `PUT /api/agents/{name}`. Absent on an older gateway: read it as Inherited. */
+  verbosity?: string
   /** The per-crewmate Dynamic capabilities preview (default off). */
   dynamic_capabilities?: boolean
   /** Workers can conduct (default off): each worker this Bot's thread opens may
