@@ -40,12 +40,15 @@ the seat rows it took, so no row is copied twice.
 **A turn that ends with its own re-run queued settles nothing.** Every recovery
 queues the re-run as an entry that names the turn it repeats, and the turn retires
 before the queue is drained. A retry queued since the turn was admitted is that
-turn's: its lines stay owed, what the agent already said is kept for the copy, and
-the front gets one quiet line per owed line saying the turn runs again. The re-run
-is the turn whose opening ``inject`` row names the same turn; the line is anchored
-there, through as many retries as the recovery makes. Until then the line is in no
-other turn's stretch. A re-run that left the queue without running is told as the
-error it was.
+turn's. One line waits for it: the newest owed line of the turn, whose stretch runs
+to the turn's last row. It stays owed, what the agent already said to it is kept
+for the copy, and the front gets one quiet line saying the turn runs again. An
+older line of that turn, whose stretch the next line's read row ended, is answered
+at once. So one turn names at most one waiting line, and no seat row is kept or
+copied for two. The re-run is the turn whose opening ``inject`` row names the same
+turn; the line is anchored there, through as many retries as the recovery makes.
+Until then the line is in no other turn's stretch. A re-run that left the queue
+without running is told as the error it was.
 
 **Before each write** the link is asked again (``seat_front_delivery._link_state``):
 both chats open, the record naming their tab ids, every condition the link was set
@@ -96,8 +99,7 @@ _POINTERS = {
     ),
     (WAITS_ERROR, True): "The turn in {seat} ended in an error. Open that chat to see it.",
     (WAITS_RETRY, True): (
-        "{seat} hit an error and is running the turn again by itself. Its answer shows "
-        "here when it is done."
+        "{seat} is running the turn again by itself. Its answer shows here when it is done."
     ),
 }
 
@@ -402,7 +404,8 @@ async def _admitted(slot: Any, row: "dict[str, Any] | None") -> None:
 def _retired(slot: Any) -> None:
     """A turn of *slot* retired: every owed line it held is answered now, once.
 
-    Unless the turn queued its own re-run: then the line stays owed and waits for it.
+    Unless the turn queued its own re-run: then its newest line stays owed and waits
+    for it, and only that one, so the re-run's rows answer one line.
     """
     before = _QUEUED_BEFORE.pop(id(slot), set())
     owed = _owed_of(slot)
@@ -412,11 +415,14 @@ def _retired(slot: Any) -> None:
     rerun = next(iter(sorted(queued - before)), "")
     rows = list(slot.messages)
     copies = _never_ran(slot, owed, queued)
+    # The newest line of the turn: its stretch runs to the turn's last row, so the
+    # re-run is its alone. An older line's stretch ended where the next was read.
+    newest = [entry for entry in owed.values() if _stretch(rows, entry) is not None][-1:]
     for entry in list(owed.values()):
         stretch = _stretch(rows, entry)
         if stretch is None:
             continue
-        if rerun:
+        if rerun and entry is newest[0]:
             entry.rerun = rerun
             entry.carried += [row for row in stretch if _spoken(row)]
             if not entry.told:

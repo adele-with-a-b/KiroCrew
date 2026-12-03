@@ -738,8 +738,8 @@ _THROTTLE_FRAME = {
     },
 }
 RUNS_AGAIN = (
-    'The chat "Release board", key chat-1 hit an error and is running the turn again '
-    "by itself. Its answer shows here when it is done."
+    'The chat "Release board", key chat-1 is running the turn again by itself. '
+    "Its answer shows here when it is done."
 )
 ENDED_IN_ERROR = (
     'The turn in the chat "Release board", key chat-1 ended in an error. '
@@ -815,6 +815,59 @@ async def test_a_retried_turns_answer_is_copied_once_and_no_error_is_told(
     rings = _rings(live)
     assert rings[-1] == (False, False) and [r for r in rings if not r[0]] == [(False, False)]
     assert not answer._owed_of(live.slot), "nothing is owed any more"
+
+
+SECOND = "and what about the deploy?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retries", [1, 2])
+@pytest.mark.parametrize("said_first", [[], [REPORT]])
+async def test_two_lines_in_a_retried_turn_get_the_re_runs_answer_once_under_the_newest(
+    tmp_path, monkeypatch, retries: int, said_first: list[str]
+) -> None:
+    """The first line opens the turn, the second is read in it, then the turn is run
+    again. Only the second line waits: the first settles at once with what the seat
+    said before the second was read, as it does in a turn that is not run again."""
+    live = _Answers(tmp_path, monkeypatch)
+    _retries_at_once(live, monkeypatch)
+    steps: list = [ANSWER]
+    for _ in range(retries):
+        steps = [next_time(TEXT, steps), throttled()]
+    live.script[TEXT] = steps
+
+    await live.type_in(live.front, TEXT)
+    await asyncio.wait_for(live.entered.wait(), BOUND)
+    for text in said_first:
+        live.slot.append("assistant", text, "msg msg-a")
+    receipt = await live.type_in(live.front, SECOND)
+    live.read(SECOND)
+    await live.ends()
+
+    assert receipt["seat_front"]["taken"] == delivery.TAKEN_JOINED
+    assert len(_retry_rows(live)[1]) == retries and len(live.turns) == retries + 1
+    first_row, second_row = [m for m in live.front.messages if m["role"] == "user"]
+    first, second = first_row["meta"]["mid"], second_row["meta"]["mid"]
+    assert live.texts_copied() == [*said_first, ANSWER], "the re-run's answer, once"
+    assert [c["meta"]["answers"] for c in live.copies()] == [first, second][-len(live.copies()) :]
+    (pointer,) = live.pointers()
+    assert pointer["content"] == RUNS_AGAIN and pointer["meta"]["answers"] == second
+    written = [m["meta"] for m in live.front.messages if m["meta"].get("seat")]
+    assert [(m["kind"], m["answers"]) for m in written] == [
+        *[(answer.ANSWER_KIND, first) for _ in said_first],
+        (answer.POINTER_KIND, second),
+        (answer.ANSWER_KIND, second),
+    ], "the first line is settled before the second one waits"
+    # One ring per answer: the first line's when the seat spoke to it, and the re-run's.
+    rings = [r for r in _rings(live) if not r[0]]
+    assert rings == [(False, False)] * (len(said_first) + 1) and _rings(live)[-1] == (False, False)
+    assert not answer._owed_of(live.slot)
+
+
+def test_the_running_again_line_names_no_error() -> None:
+    line = answer._POINTERS[(answer.WAITS_RETRY, True)]
+    assert line.format(seat='The chat "Release board", key chat-1') == RUNS_AGAIN
+    assert "error" not in line
 
 
 @pytest.mark.asyncio

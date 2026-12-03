@@ -3870,15 +3870,20 @@ fallback) queues the re-run through `chat_turn/turn_ledgers._queue_recovery`: an
 entry of the recovery kind whose `meta.recoveryTurnId` names the turn it repeats.
 The turn retires before the queue is drained, so at retirement the entry is
 still queued. The copier notes at admission which re-runs are queued already; one
-queued since is the retiring turn's own. Then, for every line whose stretch is in
-that turn:
+queued since is the retiring turn's own. One line waits for it: the newest owed
+line whose stretch is in that turn, the one whose stretch runs to the turn's last
+row. An older line of that turn, whose stretch the next line's read row ended, is
+answered at once, as in a turn that queued no re-run. So one turn id names at most
+one waiting line, at its retirement, at the re-run's admission and at its end, and
+no seat row is kept or copied for two lines. For the line that waits:
 
 - nothing is copied, no error row is written and nothing rings; the line stays
   owed and what the agent said to it so far is kept;
-- once per owed line the front gets one pointer row with `waits: "retry"`: "<the
-  linked chat> hit an error and is running the turn again by itself. Its answer
-  shows here when it is done." Its frame says `continuing` true, so it does not
-  ring;
+- once, the front gets one pointer row with `waits: "retry"`: "<the linked chat>
+  is running the turn again by itself. Its answer shows here when it is done."
+  A re-run is also queued where nothing failed (a reply that ended on a promise
+  to act, a compaction, a first empty reply), so the line names no error. Its
+  frame says `continuing` true, so it does not ring;
 - the re-run is the turn whose opening row is an `inject` row of kind `recovery`
   or `user_replay` that carries the same `recoveryTurnId` (the drain writes the
   entry's meta onto the row). The line is anchored at that turn's admission, as a
