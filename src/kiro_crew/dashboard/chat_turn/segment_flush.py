@@ -1107,9 +1107,9 @@ async def _turn_settle_answer(turn: _ChatTurn) -> None:
         # the runner's — the turn still ends cleanly and recovery stays
         # off (re-arming it would turn a quiet end into a notice card),
         # so this is reported once and nowhere else. Late text was held at
-        # arrival (see _on_text_chunk in stream_chunks); what no person's
-        # steer was pending for is kept here as its folded notice row. Counts
-        # only, by contract: no text, no tool names.
+        # arrival (see _on_text_chunk in stream_chunks); what is still held
+        # here, for no steer or for one this turn never read, is kept as its
+        # folded notice row. Counts only, by contract: no text, no tool names.
         _keep_text_after_quiet_end(turn)
         logger.warning(
             "Turn-end contract violation for slot %s: %d model event(s) "

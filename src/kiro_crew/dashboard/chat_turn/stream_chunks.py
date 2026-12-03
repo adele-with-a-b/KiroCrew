@@ -160,8 +160,9 @@ async def _on_text_chunk(
         # after each later quiet end. Holding on the structured
         # signal, not the placeholder's wording, covers that and every
         # other late text alike. The text is held, not dropped: with no
-        # person's steer pending it is kept as one folded notice row
-        # (_keep_text_after_quiet_end), so a real answer is never lost.
+        # person's steer pending, or one the turn ends without reading, it is
+        # kept as one folded notice row (_keep_text_after_quiet_end), so a
+        # real answer is never lost.
         _activity_after_terminal += 1
         turn._activity_after_terminal = _activity_after_terminal
         steer_pending = bool(getattr(slot, "_pending_steers", None))
@@ -368,20 +369,24 @@ _ALTERNATION_PLACEHOLDER = re.compile(r"\A(?:\s*\(No assistant response was reco
 
 
 def _keep_text_after_quiet_end(turn: _ChatTurn) -> None:
-    """Save the text held after a quiet end, when no steer was pending for it, as a notice row.
+    """Save the text held after a quiet end as a notice row.
 
     Called where the held run ends: a person's steer becoming pending, the next
-    tool call, the steer's echo, the turn's end. The chunks are joined and go
+    tool call, the steer's echo, the turn's end. While the turn runs, text held
+    for a person's steer is :func:`_release_held_text`'s, which never hands it
+    here. At the turn's end that steer was not read: it goes back on the queue
+    and runs as its own turn, so the text held for it answers no one and is kept
+    here too, before that turn's rows. The chunks are joined and go
     through the segment's redaction as ONE text, so a credential cut across two
     chunks is whole when the redactor reads it. The backend's placeholder is
     taken out first (``_ALTERNATION_PLACEHOLDER``): a run that is only that keeps
     no row, and the turn-end WARNING still counts it. The row is a ``notice``,
     never an assistant row: it is not the turn's reply, so the quiet end stays
     quiet (no Bot report, no mirror post, no reply text), and its marker badges no
-    unread. Text held for a person's steer is left to :func:`_release_held_text`.
+    unread.
     """
     held = turn._held_after_terminal
-    if not held or turn._held_for_steer:
+    if not held:
         return
     text = _ALTERNATION_PLACEHOLDER.sub("", "".join(ev.text or "" for ev in held), count=1).strip()
     held.clear()
