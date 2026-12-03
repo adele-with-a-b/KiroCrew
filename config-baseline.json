@@ -13204,8 +13204,8 @@
       "deprecated": false,
       "sensitive": false,
       "tags": [],
-      "label": "Label the Needs You Count",
-      "help": "Show words beside the Needs you count, not the number alone.",
+      "label": "Count Labelled Questions",
+      "help": "Count a labelled question (a line that opens with a label in brackets, like [Q7a]) as waiting on you. When off, a labelled question counts nowhere: not on its session, in the Needs you group, in the tab title or as a note.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": true

@@ -63,10 +63,11 @@ stays told. A question card's id leaves the record with the card, which is
 never out of sight. Where the rows cannot tell an ended ask from a hidden one,
 the note stays quiet.
 
-Quiet cases: the first pass after the gateway starts, and the first after the
-note setting is turned on, publish every waiting chat's note quiet and record
-its asks as told. A chat the owner muted from its row, and a chat whose only
-waiting kind is an approval, get a ``passive`` note.
+Quiet cases: the first pass after the gateway starts, the first after the
+note setting is turned on, and the first after the labelled-question switch
+(``needs_you.counts_labelled``) flips either way, publish every waiting chat's
+note quiet and record its asks as told. A chat the owner muted from its row,
+and a chat whose only waiting kind is an approval, get a ``passive`` note.
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
-from kiro_crew.dashboard.needs_you import FIELD, PERSON_FIELD, TOLD_ATTR
+from kiro_crew.dashboard.needs_you import FIELD, PERSON_FIELD, TOLD_ATTR, counts_labelled
 from kiro_crew.notifications.bridge import NEEDS_YOU_CHANNEL, NEEDS_YOU_QUIET_FIELD
 from kiro_crew.notifications.bus import NotificationPayload, NotificationValidationError
 
@@ -127,6 +128,8 @@ class _Memory:
 
     #: Whether a pass with rows ran since the start or since the note setting came on.
     started: bool = False
+    #: The labelled-question switch as the last pass with rows read it; ``None`` before one.
+    labelled: bool | None = None
     held: dict[str, _Held] = field(default_factory=dict)
     #: The last queued publish or dismissal; the next one runs after it.
     tail: asyncio.Task[None] | None = None
@@ -254,6 +257,11 @@ def _pass(state: Any, rows: list[dict[str, Any]] | None) -> None:
     # circular import: crew_mode loads the dashboard state facade.
     from kiro_crew.crew_mode import WORKER_FIELD
 
+    labelled = counts_labelled()
+    if labelled is not memory.labelled:
+        # A flip changes which asks count in every chat at once, asks that were
+        # already waiting among them: the pass after it is quiet, as a start's is.
+        memory.labelled, memory.started = labelled, False
     cold = not memory.started
     noted: set[str] = set()
     for row in rows:

@@ -32,6 +32,7 @@ const mockApi = vi.hoisted(() => ({
   harnessModels: vi.fn(),
   memberDashboard: vi.fn(),
   kirocrewConfig: vi.fn(),
+  dashboardConfig: vi.fn(),
 }))
 vi.mock('../../api/client', () => ({ api: mockApi }))
 const modelsState = vi.hoisted(() => ({ isDegraded: false }))
@@ -107,6 +108,7 @@ beforeEach(() => {
   mockApi.chatSlotAutocompact.mockResolvedValue({ pct: null, global_pct: 70, min: 5, max: 90 })
   mockApi.agentResolvedModel.mockResolvedValue({ model: 'claude-opus-5' })
   mockApi.kirocrewConfig.mockResolvedValue({ dashboard: {} })
+  mockApi.dashboardConfig.mockResolvedValue({ verbosity: 'concise' })
   mockApi.harnessModels.mockResolvedValue([{ model_name: 'auto' }, { model_name: 'sonnet-cc' }])
 })
 afterEach(() => { cleanup(); hosts?.forEach((h) => h.remove()) })
@@ -1208,5 +1210,108 @@ describe('CrewProfileSettings workers at once', () => {
     expect(rowValue('max_workers')).toHaveTextContent('5')
     open('max_workers')
     expect(checked('max_workers')).toHaveAccessibleName('5')
+  })
+})
+
+describe('CrewProfileSettings reply style', () => {
+  /** The line under an option on the Reply style page. */
+  const optionLine = (option: string | RegExp) =>
+    within(within(page('verbosity')).getByRole('radio', { name: option })).getAllByText(/./).at(-1)
+
+  it('reads Inherited for a roster row without the field, on the row and on its page', () => {
+    setup(member())
+    expect(rowValue('verbosity')).toHaveTextContent('Inherited')
+    const p = open('verbosity')
+    expect(push.open).toHaveBeenLastCalledWith('Reply style', expect.any(Function), 1)
+    expect(within(p).getByRole('radiogroup', { name: 'Reply style' })).toBeInTheDocument()
+    expect(checked('verbosity')).toHaveAccessibleName(/^Inherited/)
+    expect(within(p).getAllByRole('radio').map((r) => r.querySelector('.font-semibold')?.textContent))
+      .toEqual(['Inherited', 'Default', 'Concise', 'Answer only'])
+    expect(p).toHaveTextContent(
+      "How oncall writes replies in its own chats and in its workers' chats. " +
+      'Every other chat keeps the style set in Settings → Chat. ' +
+      "A change reaches oncall's next chat, and an open chat once it summarizes old messages.",
+    )
+  })
+
+  it('sends only the pick, as on the rows beside it, and keeps the page open', async () => {
+    setup(member())
+    pick('verbosity', /^Concise/)
+    await waitFor(() => expect(checked('verbosity')).toHaveAccessibleName(/^Concise/))
+    expect(mockApi.updateKirocrewAgent).toHaveBeenCalledTimes(1)
+    expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', { verbosity: 'concise' })
+    expect(mockApi.chatSlotModel).not.toHaveBeenCalled()
+    expect(mockApi.chatSlotReasoningEffort).not.toHaveBeenCalled()
+    expect(mockApi.chatMode).not.toHaveBeenCalled()
+    expect(push.close).not.toHaveBeenCalled()
+    expect(rowValue('verbosity')).toHaveTextContent('Concise')
+    expect(lastQc.getQueryData<MemberRosterRow[]>(MEMBERS_ROSTER_QUERY_KEY)?.[0].verbosity).toBe('concise')
+  })
+
+  it('sends Inherited as the empty string', async () => {
+    setup(member({ verbosity: 'answer_only' }))
+    pick('verbosity', /^Inherited/)
+    await waitFor(() => expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', { verbosity: '' }))
+  })
+
+  it("names the Crew's level under Inherited, and reads a stored ultra as Answer only", async () => {
+    setup(member({ verbosity: 'ultra' }))
+    expect(rowValue('verbosity')).toHaveTextContent('Answer only')
+    open('verbosity')
+    expect(checked('verbosity')).toHaveAccessibleName(/^Answer only/)
+    await waitFor(() => expect(optionLine(/^Inherited/)).toHaveTextContent(/^Follows Settings → Chat, now Concise$/))
+    expect(optionLine(/^Default/)).toHaveTextContent("Normal length. oncall's own instructions set the tone.")
+    expect(optionLine(/^Concise/)).toHaveTextContent('Trims filler and narration.')
+    expect(optionLine(/^Answer only/)).toHaveTextContent('Just the answer, in the plainest words. Details when you ask.')
+  })
+
+  it("drops the level from the Inherited line when the Crew's setting cannot be read, and still renders", async () => {
+    mockApi.dashboardConfig.mockRejectedValue(new Error('offline'))
+    setup(member({ verbosity: 'concise' }))
+    open('verbosity')
+    await waitFor(() => expect(lastQc.getQueryState(['dashboardConfig'])?.status).toBe('error'))
+    expect(optionLine(/^Inherited/)).toHaveTextContent(/^Follows Settings → Chat$/)
+    expect(within(page('verbosity')).getAllByRole('radio')).toHaveLength(4)
+    expect(checked('verbosity')).toHaveAccessibleName(/^Concise/)
+  })
+
+  it('drops the level again when the re-read on opening the page fails', async () => {
+    mockApi.dashboardConfig.mockResolvedValueOnce({ verbosity: 'answer_only' })
+    setup(member())
+    await waitFor(() => expect(lastQc.getQueryState(['dashboardConfig'])?.status).toBe('success'))
+    mockApi.dashboardConfig.mockRejectedValue(new Error('offline'))
+    open('verbosity')
+    await waitFor(() => expect(lastQc.getQueryState(['dashboardConfig'])?.status).toBe('error'))
+    expect(optionLine(/^Inherited/)).toHaveTextContent(/^Follows Settings → Chat$/)
+  })
+
+  it('shows the error notice when a pick cannot be saved, and keeps the check on what is stored', async () => {
+    mockApi.updateKirocrewAgent.mockRejectedValueOnce(new Error('disk full'))
+    setup(member({ verbosity: 'default' }))
+    pick('verbosity', /^Answer only/)
+    await waitFor(() => expect(within(page('verbosity')).getByTestId('crew-profile-settings-error')).toHaveTextContent('disk full'))
+    expect(checked('verbosity')).toHaveAccessibleName(/^Default/)
+    expect(rowValue('verbosity')).toHaveTextContent('Default')
+  })
+
+  it.each([['loud'], [3], [{}]])('reads a stored value that is not a level (%j) as Inherited', (stored) => {
+    setup(member({ verbosity: stored as unknown as string }))
+    expect(rowValue('verbosity')).toHaveTextContent('Inherited')
+    open('verbosity')
+    expect(checked('verbosity')).toHaveAccessibleName(/^Inherited/)
+  })
+
+  it('is the last row of the group, under the rows that keep their order', () => {
+    setup(member({ model: 'claude-opus-5', reasoning_effort: 'high' }))
+    const rows = Array.from(group().querySelectorAll('[data-testid^="crew-profile-setting-"]'))
+      .map((el) => el.getAttribute('data-testid'))
+      .filter((id) => !id?.endsWith('-value'))
+    expect(rows).toEqual([
+      'approval_mode', 'acp_backend', 'model', 'reasoning_effort', 'worker_model',
+      'worker_reasoning_effort', 'max_workers', 'autocompact_pct', 'verbosity',
+    ].map((k) => `crew-profile-setting-${k}`))
+    expect(row('verbosity').parentElement).toBe(row('autocompact_pct').parentElement)
+    expect(row('verbosity').parentElement?.lastElementChild).toBe(row('verbosity'))
+    expect(row('verbosity')).toHaveTextContent('Reply style')
   })
 })
