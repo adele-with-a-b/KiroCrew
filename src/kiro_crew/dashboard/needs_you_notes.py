@@ -416,7 +416,7 @@ def _link(row: dict[str, Any]) -> str:
     value = row.get(FIELD)
     mid = value.get("row_id") if isinstance(value, dict) else None
     began = value.get("oldest_ts") if isinstance(value, dict) else None
-    if not (isinstance(mid, str) and mid and _is_stamp(began)):
+    if not (isinstance(mid, str) and mid and began is not None and _is_stamp(began)):
         return link
     try:
         stamp = datetime.fromtimestamp(began, timezone.utc).isoformat(timespec="milliseconds")
