@@ -639,7 +639,7 @@ async def steer_into_running_turn(
     knowledge = knowledge_meta(attachments)
     # The "N answers sent" fold of the person's own composer send, never a peer's,
     # an app's, a channel's or an automation's: their row stays a plain message.
-    answers = answers_of(attachments, person_send=user_origin and not channel_origin)
+    answers = answers_of(attachments, person_send=user_origin and not channel_origin, text=message)
     attachments = attachment_meta(attachments)
     # Display attribution for an app-authored steer, kept separate from the
     # attachment-list reduction above (which allowlists only the file/paste
@@ -1611,7 +1611,11 @@ def queue_for_next_turn(
     if pastes:
         meta[PASTES_META_KEY] = pastes
     meta.update(
-        answers_of(answers_from, person_send=directive_user_origin and not directive_channel_origin)
+        answers_of(
+            answers_from,
+            person_send=directive_user_origin and not directive_channel_origin,
+            text=message,
+        )
     )
     channels: dict[str, Any] = {"source_channels": source_channels} if source_channels else {}
     qid = slot.queue_append(

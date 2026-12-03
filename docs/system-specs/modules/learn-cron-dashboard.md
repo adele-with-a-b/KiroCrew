@@ -4220,6 +4220,9 @@ to the queue, and the owner's steer delivered again. The drain keeps it on a row
 stands for one human entry and on that entry's `queue_pop` frame, which the page's
 rebuild reads (`queueEntryAnswers`), as the live steer echo does. An entry carrying it
 drains alone, as a banner's does, and a queue edit that changes the words drops it.
+The gate takes the text of what it writes on (`text`): the steer's or the entry's own
+message, the drained row's `next_msg`, the `queue_pop` frame's `content`. So the fold's
+`items` stay on each road only where that text holds their words, as on the plain send.
 The text the turn receives is the same with or without it.
 
 **Discard all queued messages.** With two or more cards, the collapsed
