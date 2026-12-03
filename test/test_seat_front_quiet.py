@@ -212,6 +212,28 @@ async def test_a_turn_whose_copy_could_not_be_written_names_no_front(
 
 
 @pytest.mark.asyncio
+async def test_a_front_running_a_turn_of_its_own_gets_the_copy_and_the_seat_names_no_front(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Answers(tmp_path, monkeypatch)
+
+    def _front_busy(at: _Answers) -> None:
+        # A turn of the front's own holds it when the copy lands: an agent's send, an
+        # app or a cron run reaching the front. The owner's typing never does.
+        at.monkeypatch.setattr(at.front, "_turn_admission_reserved", True)
+
+    live.script[TEXT] = [_front_busy, ANSWER]
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    assert live.texts_copied() == [ANSWER], "the copy is written"
+    assert _front_rang(live) == 0, "the front rings at its own turn's end, not now"
+    (frame,) = _seat_frames(live)
+    assert FIELD not in frame, "the seat rings for this turn as before"
+    _as_before(live, frame)
+
+
+@pytest.mark.asyncio
 async def test_a_chat_with_no_link_gets_the_frame_it_always_got(tmp_path, monkeypatch) -> None:
     live = _Answers(tmp_path, monkeypatch, linked=False)
     live.script[IN_SEAT] = [ANSWER]

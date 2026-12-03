@@ -151,7 +151,7 @@ class _Rang:
     left: int
     #: Done once ``left`` is 0.
     written: asyncio.Future[None]
-    #: The front a copy of the turn was written into, ``""`` while none was.
+    #: The front a copy of the turn rang, ``""`` while none did.
     front_key: str = ""
 
 
@@ -659,8 +659,6 @@ async def _write(state: Any, seat: Any, copy: _Copy) -> None:
         append_and_surface(
             state, front, "notice", line[:1].upper() + line[1:], "msg msg-info", meta=meta
         )
-    if copy.rang is not None:
-        copy.rang.front_key = front.key
     delivery._audit(front.key, "seat_front.answer", "allowed", resources=seat.key)
     state.push_slots_update()
     try:
@@ -674,4 +672,6 @@ async def _write(state: Any, seat: Any, copy: _Copy) -> None:
     frame = await chat_utils.chat_done_payload(state, front)
     frame["continuing"] = copy.waits == WAITS_RETRY
     frame["needs_input"] = bool(copy.waits) and copy.waits != WAITS_RETRY
+    if copy.rang is not None:
+        copy.rang.front_key = front.key
     state.broadcast_ws("chat_done", frame)

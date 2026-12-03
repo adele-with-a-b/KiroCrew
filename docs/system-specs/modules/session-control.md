@@ -3923,16 +3923,19 @@ are counted for that turn (`seat_front_answer._Rang`, keyed by the seat and its
 `chat_turn/queue_cycle._finish_queue_cycle` while the turn still holds the chat,
 waits for them to be written (at most `FRAME_WAIT_SECS`, 5 s) and then carries
 `answered_in_front`: the front's chat key, a string, when one of them was
-written into the front. It is set only on the frame whose `turn` is that turn.
-It is not set for a turn no owed line is in, a turn that ended with its re-run
-queued (the frame of the run that settles the line carries it), a turn whose
-copy was not written (the link stopped holding, or a condition of a front failed
-during the turn), a `retry`, card or approval pointer row, or a chat with no
+written into the front and the front's ring frame went out. It is set only on
+the frame whose `turn` is that turn. It is not set for a turn no owed line is
+in, a turn that ended with its re-run queued (the frame of the run that settles
+the line carries it), a turn whose copy was not written (the link stopped
+holding, or a condition of a front failed during the turn), a front running a
+turn of its own when the copy lands (the copy is written and the front rings at
+that turn's end), a `retry`, card or approval pointer row, or a chat with no
 link, whose frame is unchanged. What a turn rang is forgotten at the seat's next
 admission, and a frame that ends another turn never reads it. Nothing else on
-the frame changes: `continuing`, `needs_input`, `run_seconds` and the idle wake
-read the same values. A fault in the read leaves the frame as it was without the
-field. The page reads `answered_in_front` beside its quiet rule for a Crew
+the frame changes: `continuing`, `needs_input` and the idle wake read the same
+values. `run_seconds` is read after the wait, so it counts the wait:
+milliseconds normally, 5 s at most. A fault in the read leaves the frame as it
+was without the field. The page reads `answered_in_front` beside its quiet rule for a Crew
 worker's turn (`website/src/hooks/websocket/turnCompletion.ts`): the seat's frame
 that carries it rings nothing, and the front's own frame rings once.
 
