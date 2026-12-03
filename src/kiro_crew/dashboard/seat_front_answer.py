@@ -37,6 +37,16 @@ so far, then one pointer row saying where the seat waits. A stretch that holds a
 error row ends with a pointer row instead of the error's text. Each copy records
 the seat rows it took, so no row is copied twice.
 
+**A turn that ends with its own re-run queued settles nothing.** Every recovery
+queues the re-run as an entry that names the turn it repeats, and the turn retires
+before the queue is drained. A retry queued since the turn was admitted is that
+turn's: its lines stay owed, what the agent already said is kept for the copy, and
+the front gets one quiet line per owed line saying the turn runs again. The re-run
+is the turn whose opening ``inject`` row names the same turn; the line is anchored
+there, through as many retries as the recovery makes. Until then the line is in no
+other turn's stretch. A re-run that left the queue without running is told as the
+error it was.
+
 **Before each write** the link is asked again (``seat_front_delivery._link_state``):
 both chats open, the record naming their tab ids, every condition the link was set
 under. When it does not hold, nothing is written and the answer stays in the seat.
@@ -44,7 +54,8 @@ under. When it does not hold, nothing is written and the answer stays in the sea
 After a restart the list is empty. A line the restart handed back carries its
 delivery id on its row (``frontSend``, kept on the durable queue entry); it is owed
 again only when the record names that front for this seat and the front holds the
-gateway's own row for the same id.
+gateway's own row for the same id. A queued re-run is not kept across a restart,
+so a line that waited for one is not copied.
 """
 
 from __future__ import annotations
@@ -63,6 +74,9 @@ POINTER_KIND = "seat_pointer"
 WAITS_CARD = "card"
 WAITS_APPROVAL = "approval"
 WAITS_ERROR = "error"
+WAITS_RETRY = "retry"
+#: ``injectKind`` of the row a queued re-run opens its turn from.
+_RERUN_INJECT_KINDS = frozenset({"recovery", "user_replay"})
 
 #: One copy holds at most this many characters; past it one line says where the rest is.
 #: shortcut: a fixed cap, raise it when a real answer is cut.
@@ -81,6 +95,10 @@ _POINTERS = {
         "{seat} waits on a tool approval{words}. Open that chat to decide it."
     ),
     (WAITS_ERROR, True): "The turn in {seat} ended in an error. Open that chat to see it.",
+    (WAITS_RETRY, True): (
+        "{seat} hit an error and is running the turn again by itself. Its answer shows "
+        "here when it is done."
+    ),
 }
 
 #: Roles whose row another sender opened: the stretch of an owed line stops there.
@@ -101,6 +119,12 @@ class _Owed:
     taken: set[str] = field(default_factory=set)
     #: Taken back from a row after a restart: the front's own row must prove it.
     restored: bool = False
+    #: The turn whose queued re-run this line waits for, ``""`` when it waits for none.
+    rerun: str = ""
+    #: What the agent said to the line in runs that ended with a re-run queued.
+    carried: list[Any] = field(default_factory=list)
+    #: The front holds this line's one "runs again" row.
+    told: bool = False
 
 
 @dataclass
@@ -122,6 +146,8 @@ class _Copy:
 #: Seat slot (by identity, held so the identity cannot be reused) -> its owed lines
 #: by delivery id, in typed order.
 _OWED: dict[int, tuple[Any, dict[str, _Owed]]] = {}
+#: Seat slot id -> the re-runs already queued when its running turn was admitted.
+_QUEUED_BEFORE: dict[int, set[str]] = {}
 #: The dashboard state the observer writes through; set by :func:`watch`.
 _STATE: Any = None
 #: Copies waiting to be written, oldest first: ``(state, seat, copy)``. One writer
@@ -160,6 +186,7 @@ def owe(state: Any, seat: Any, delivery: str, front_key: str) -> None:
 def reset() -> None:
     """Forget everything owed and queued (tests: a new process)."""
     _OWED.clear()
+    _QUEUED_BEFORE.clear()
     _QUEUED.clear()
     _WRITES.clear()
 
@@ -189,8 +216,20 @@ def _is_line(row: Any, delivery: str) -> bool:
     """Whether *row* is the seat's own row of the line *delivery*."""
     from kiro_crew.dashboard.seat_front_delivery import FRONT_SEND_META
 
-    meta = _meta(row)
-    return delivery in (meta.get("sendId"), meta.get(FRONT_SEND_META))
+    return _meta(row).get(FRONT_SEND_META) == delivery
+
+
+def _reruns(slot: Any) -> set[str]:
+    """The turns whose re-run waits in *slot*'s queue: a retry names the turn it repeats."""
+    from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY
+    from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item
+
+    named = (
+        _meta(item).get(_RECOVERY_TURN_META_KEY)
+        for item in getattr(slot, "_queue", None) or ()
+        if is_synthetic_recovery_item(item)
+    )
+    return {turn for turn in named if isinstance(turn, str) and turn}
 
 
 def _unread(row: Any) -> bool:
@@ -254,6 +293,8 @@ def _stretch(rows: list[Any], entry: _Owed) -> list[Any] | None:
     from kiro_crew.dashboard.chat_delivery import STEER_STATE_CONSUMED
 
     start: int | None = None
+    if entry.rerun:
+        return None
     if entry.mode == "opened":
         start = 0
         for i, row in enumerate(rows):
@@ -284,7 +325,7 @@ def _stretch(rows: list[Any], entry: _Owed) -> list[Any] | None:
 
 def _copy_of(slot: Any, entry: _Owed, stretch: list[Any]) -> _Copy:
     """The rows of *stretch* not yet copied for *entry*; marks them taken."""
-    spoken = [row for row in stretch if _spoken(row)]
+    spoken = entry.carried + [row for row in stretch if _spoken(row)]
     kept = spoken if entry.mode == "joined" else _kept_in_view(spoken)
     fresh = [row for row in kept if _mid(row) not in entry.taken]
     entry.taken.update(_mid(row) for row in fresh if _mid(row))
@@ -304,17 +345,46 @@ def _copy_of(slot: Any, entry: _Owed, stretch: list[Any]) -> _Copy:
 # ── the turn observer ─────────────────────────────────────────────────────
 
 
+def _never_ran(slot: Any, owed: dict[str, _Owed], queued: set[str]) -> list[_Copy]:
+    """Lines whose re-run left *slot*'s queue without running: the turn ended in its error."""
+    ended: list[_Copy] = []
+    for entry in [entry for entry in owed.values() if entry.rerun and entry.rerun not in queued]:
+        entry.rerun = ""
+        copy = _copy_of(slot, entry, [])
+        copy.waits = WAITS_ERROR
+        ended.append(copy)
+        owed.pop(entry.delivery, None)
+    return ended
+
+
 async def _admitted(slot: Any, row: "dict[str, Any] | None") -> None:
     """A turn of *slot* is admitted from *row*: an owed line that opened it gets its anchor."""
+    from kiro_crew.dashboard.chat_delivery_owner_steer import front_messages_held
+    from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY
     from kiro_crew.dashboard.seat_front_delivery import FRONT_CHAT_META, FRONT_SEND_META
 
+    queued = _QUEUED_BEFORE[id(slot)] = _reruns(slot)
     owed = _owed_of(slot)
     mid = _mid(row)
     opener = next((r for r in reversed(slot.messages) if mid and _mid(r) == mid), None)
     meta = _meta(opener)
-    send_id, stamped = meta.get("sendId"), meta.get(FRONT_SEND_META)
-    entry = owed.get(send_id) if isinstance(send_id, str) else None
-    if entry is None and isinstance(stamped, str) and stamped:
+    tail = slot.messages[-1] if slot.messages else None
+    repeats = meta.get(_RECOVERY_TURN_META_KEY) if opener and opener["role"] == "inject" else None
+    if meta.get("injectKind") not in _RERUN_INJECT_KINDS:
+        repeats = None
+    for waiting in [entry for entry in owed.values() if entry.rerun == repeats and repeats]:
+        # This turn is the line's re-run: its answer starts here.
+        waiting.rerun, waiting.mode = "", "opened"
+        waiting.anchor, waiting.anchor_mid = tail, _mid(tail)
+    _start(slot, _never_ran(slot, owed, queued))
+    stamped = meta.get(FRONT_SEND_META)
+    if not stamped and opener is not None:
+        # A line the gateway is handing over right now gets its stamp when that
+        # send returns; until then the gateway's own hold names its delivery.
+        held = front_messages_held(slot).get(str(opener.get("content") or ""), {})
+        stamped = meta.get("sendId") if held.get(FRONT_SEND_META) == meta.get("sendId") else None
+    entry = None
+    if isinstance(stamped, str) and stamped:
         entry = owed.get(stamped)
         front_key = meta.get(FRONT_CHAT_META)
         if entry is None and isinstance(front_key, str) and front_key:
@@ -326,20 +396,36 @@ async def _admitted(slot: Any, row: "dict[str, Any] | None") -> None:
     if entry is None:
         return
     entry.mode = "opened"
-    entry.anchor = slot.messages[-1] if slot.messages else None
-    entry.anchor_mid = _mid(entry.anchor)
+    entry.anchor, entry.anchor_mid = tail, _mid(tail)
 
 
 def _retired(slot: Any) -> None:
-    """A turn of *slot* retired: every owed line it held is answered now, once."""
+    """A turn of *slot* retired: every owed line it held is answered now, once.
+
+    Unless the turn queued its own re-run: then the line stays owed and waits for it.
+    """
+    before = _QUEUED_BEFORE.pop(id(slot), set())
     owed = _owed_of(slot)
     if not owed:
         return
+    queued = _reruns(slot)
+    rerun = next(iter(sorted(queued - before)), "")
     rows = list(slot.messages)
-    copies: list[_Copy] = []
+    copies = _never_ran(slot, owed, queued)
     for entry in list(owed.values()):
         stretch = _stretch(rows, entry)
         if stretch is None:
+            continue
+        if rerun:
+            entry.rerun = rerun
+            entry.carried += [row for row in stretch if _spoken(row)]
+            if not entry.told:
+                entry.told = True
+                copies.append(
+                    _Copy(
+                        entry.delivery, entry.front_key, [], [], False, entry.restored, WAITS_RETRY
+                    )
+                )
             continue
         copy = _copy_of(slot, entry, stretch)
         if any(row.get("role") == "error" for row in stretch):
@@ -502,7 +588,8 @@ async def _write(state: Any, seat: Any, copy: _Copy) -> None:
     if getattr(front, "turn_running", False) or getattr(front, "running", False):
         return
     # The one frame that rings for the front: the answer is here, or the seat waits.
+    # A turn that runs again rings nothing: its frame says the answer is still to come.
     frame = await chat_utils.chat_done_payload(state, front)
-    frame["continuing"] = False
-    frame["needs_input"] = bool(copy.waits)
+    frame["continuing"] = copy.waits == WAITS_RETRY
+    frame["needs_input"] = bool(copy.waits) and copy.waits != WAITS_RETRY
     state.broadcast_ws("chat_done", frame)

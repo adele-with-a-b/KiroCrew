@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
+from unittest.mock import AsyncMock
 
 import pytest
 import work_ledger_projection_helpers
@@ -36,6 +37,7 @@ from test_seat_front_delivery import TEXT, _answered, _Seat, _settled
 
 from kiro_crew import history_consolidation_span, session_summary
 from kiro_crew import work_ledger as wl
+from kiro_crew.acp.client import AcpError, _raise_acp_error
 from kiro_crew.acp.types import (
     EVENT_COMPLETE,
     EVENT_TEXT_CHUNK,
@@ -50,8 +52,11 @@ from kiro_crew.dashboard.chat_persistence import (
     _rehydrate_slot_from_history,
     _save_slot_to_history,
 )
+from kiro_crew.dashboard.chat_runner import CRON_NOTIFICATION_KIND, SYNTHETIC_RECOVERY_KIND
 from kiro_crew.dashboard.chat_turn import permission_prompt, turn_marker
-from kiro_crew.dashboard.chat_utils import slot_history_key
+from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY as RERUN_OF
+from kiro_crew.dashboard.chat_utils import TRANSIENT_RETRY_KIND as RETRY_KIND
+from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item, slot_history_key
 from kiro_crew.dashboard.handlers.remote_dispatch_routes import owner_unverifiable_reason
 from kiro_crew.history_projection import DISPLAY_ONLY_ROLES
 from kiro_crew.mcp_core_parts import history as history_search
@@ -88,6 +93,7 @@ class _Answers(_Seat):
     ``script`` maps a piece of a turn's prompt to its steps: a callable writes a row
     (:func:`says`, :func:`row`), a string is the text the model ends the turn on,
     and an ``asyncio.Event`` holds the turn there until the test sets it.
+    An exception is raised from the model's stream, as a failed attempt raises it.
     A turn with no script ends on ``ok``. The first turn is held open until
     ``release`` is set, as in the suites this one builds on.
     """
@@ -123,6 +129,8 @@ class _Answers(_Seat):
                     yield AcpEvent(kind=EVENT_TEXT_CHUNK, text=step)
                 elif isinstance(step, asyncio.Event):
                     await asyncio.wait_for(step.wait(), BOUND)
+                elif isinstance(step, BaseException):
+                    raise step
                 else:
                     step(live)
             yield AcpEvent(kind=EVENT_COMPLETE)
@@ -703,7 +711,7 @@ async def test_a_turn_that_ends_in_an_error_is_pointed_to_and_its_error_is_not_c
     tmp_path, monkeypatch
 ) -> None:
     live = _Answers(tmp_path, monkeypatch)
-    live.script[TEXT] = [says(REPORT), row("error", "the backend went away: token expired")]
+    live.script[TEXT] = [says(REPORT), RuntimeError("the backend went away: token expired")]
     await live.type_in(live.front, TEXT)
     await live.ends()
 
@@ -715,6 +723,222 @@ async def test_a_turn_that_ends_in_an_error_is_pointed_to_and_its_error_is_not_c
     )
     assert "token expired" not in str(live.front.messages)
     assert live.front_frames()[-1]["needs_input"] is True
+
+
+# ── a turn that ends with its own re-run queued settles nothing ──────────────
+
+#: The engine's answer to a throttled prompt, as it words it.
+_THROTTLE_FRAME = {
+    "code": -32603,
+    "message": "Prompt failed",
+    "data": {
+        "message": "Too many requests, please wait before trying again.",
+        "errorType": "ClientThrottleError",
+        "retryErrorType": "THROTTLING",
+    },
+}
+RUNS_AGAIN = (
+    'The chat "Release board", key chat-1 hit an error and is running the turn again '
+    "by itself. Its answer shows here when it is done."
+)
+ENDED_IN_ERROR = (
+    'The turn in the chat "Release board", key chat-1 ended in an error. '
+    "Open that chat to see it."
+)
+NIGHTLY = "the nightly report is due"
+
+
+def throttled() -> Exception:
+    """A step: this attempt fails on a throttle before it says anything."""
+    try:
+        _raise_acp_error(_THROTTLE_FRAME)
+    except AcpError as exc:
+        return exc
+    raise AssertionError("the frame raised nothing")
+
+
+def next_time(text: str, steps: list):
+    """A step: the next attempt at *text* runs *steps*."""
+    return lambda live: live.script.__setitem__(text, steps)
+
+
+def _retries_at_once(live: _Answers, monkeypatch) -> None:
+    """The recovery's own retry, with its backoff taking no time."""
+
+    async def _no_wait(_secs) -> None:
+        return None
+
+    monkeypatch.setattr("kiro_crew.dashboard.chat_runner._recovery_delay", _no_wait)
+    provider = live.state.sessions.get_or_create.return_value[0]
+    provider.discard_unanswered_prompt = AsyncMock(return_value=True)
+
+
+def _retry_rows(live: _Answers) -> tuple[list[dict], list[dict]]:
+    """The seat's rows the recovery wrote: its pending notices and the re-runs' openers."""
+    notices = [m for m in live.rows(live.slot, "error") if m["meta"].get("kind") == RETRY_KIND]
+    reruns = [m for m in live.rows(live.slot, "inject") if m["meta"].get(RERUN_OF)]
+    return notices, reruns
+
+
+def _rings(live: _Answers) -> list[tuple[bool, bool]]:
+    """Each frame the front got: ``(continuing, needs_input)``. Only ``(False, …)`` rings."""
+    return [(f["continuing"], f["needs_input"]) for f in live.front_frames()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retries", [1, 2])
+async def test_a_retried_turns_answer_is_copied_once_and_no_error_is_told(
+    tmp_path, monkeypatch, retries: int
+) -> None:
+    live = _Answers(tmp_path, monkeypatch)
+    _retries_at_once(live, monkeypatch)
+    steps: list = [ANSWER]
+    for _ in range(retries):
+        steps = [next_time(TEXT, steps), throttled()]
+    live.script[TEXT] = steps
+
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    notices, reruns = _retry_rows(live)
+    assert len(notices) == retries and len(reruns) == retries, "the recovery's own rows"
+    assert len(live.turns) == retries + 1 and all(TEXT in turn[0] for turn in live.turns)
+    assert live.texts_copied() == [ANSWER], "the re-run's answer, once"
+    assert live.copies()[0]["meta"]["rows"] == [_seat_row(live, ANSWER)["meta"]["mid"]]
+    (pointer,) = live.pointers()
+    assert pointer["content"] == RUNS_AGAIN, "one line while it waits, however many retries"
+    assert pointer["meta"]["waits"] == answer.WAITS_RETRY
+    kinds = [m["meta"].get("kind") for m in live.front.messages[2:]]
+    assert kinds == [answer.POINTER_KIND, answer.ANSWER_KIND], "the waiting line, then the answer"
+    assert notices[0]["content"] not in str(live.front.messages)
+    # No ring before the answer, one at it, and never a call for the owner.
+    rings = _rings(live)
+    assert rings[-1] == (False, False) and [r for r in rings if not r[0]] == [(False, False)]
+    assert not answer._owed_of(live.slot), "nothing is owed any more"
+
+
+@pytest.mark.asyncio
+async def test_what_the_first_run_said_is_kept_for_the_copy_the_re_run_ends(
+    tmp_path, monkeypatch
+) -> None:
+    """A run that ends with no reply is run again by the empty-reply recovery. What
+    the agent marked to stay in view before that is copied with the re-run's answer,
+    by the rule of any answer, and nothing is copied before the re-run is over."""
+    live = _Answers(tmp_path, monkeypatch)
+    live.script[TEXT] = [next_time(TEXT, [ANSWER]), says(WORKING), says(MARKED)]
+
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    assert len(live.turns) == 2 and _retry_rows(live)[1], "the recovery ran it again"
+    assert live.texts_copied() == [REPORT + "\n\n" + ANSWER]
+    assert [m["content"] for m in live.pointers()] == [RUNS_AGAIN]
+    assert [r for r in _rings(live) if not r[0]] == [(False, False)]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_ends_in_a_terminal_error_is_told_once_with_its_ring(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Answers(tmp_path, monkeypatch)
+    _retries_at_once(live, monkeypatch)
+    live.script[TEXT] = [throttled()]  # every attempt fails: the recovery gives up
+
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    notices, reruns = _retry_rows(live)
+    assert notices and reruns and len(live.turns) == len(reruns) + 1
+    assert live.rows(live.slot, "error")[-1]["meta"].get("kind") != RETRY_KIND, "it gave up"
+    assert live.copies() == []
+    assert [m["content"] for m in live.pointers()] == [RUNS_AGAIN, ENDED_IN_ERROR]
+    rings = _rings(live)
+    assert [r for r in rings if not r[0]] == [(False, True)], "the error's ring, once"
+    assert rings[-1] == (False, True)
+    assert not answer._owed_of(live.slot)
+
+
+def _a_cron_runs_before_the_re_run(live: _Answers, monkeypatch) -> None:
+    """A cron's notice lands ahead of the first queued re-run, so its turn runs in between."""
+    insert = type(live.slot).queue_insert
+    ahead: list[str] = []
+
+    def _a_cron_lands_ahead(slot, index, content, **kwargs):
+        qid = insert(slot, index, content, **kwargs)
+        if slot is live.slot and kwargs.get("kind") == SYNTHETIC_RECOVERY_KIND and not ahead:
+            ahead.append(insert(slot, 0, NIGHTLY, kind=CRON_NOTIFICATION_KIND))
+        return qid
+
+    monkeypatch.setattr(type(live.slot), "queue_insert", _a_cron_lands_ahead)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_nobody_typed_between_the_retry_and_the_re_run_takes_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Answers(tmp_path, monkeypatch)
+    _retries_at_once(live, monkeypatch)
+    _a_cron_runs_before_the_re_run(live, monkeypatch)
+    live.script[TEXT] = [next_time(TEXT, [ANSWER]), throttled()]
+    live.script[NIGHTLY] = [PATROL]
+
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    assert [TEXT in t[0] for t in live.turns] == [True, False, True], "the cron ran in between"
+    assert NIGHTLY in live.turns[1][0] and PATROL in str(live.slot.messages)
+    assert live.texts_copied() == [ANSWER], "the line's own re-run answers it"
+    assert PATROL not in str(live.front.messages)
+    assert [m["content"] for m in live.pointers()] == [RUNS_AGAIN]
+    assert [r for r in _rings(live) if not r[0]] == [(False, False)]
+
+
+@pytest.mark.asyncio
+async def test_a_re_run_that_leaves_the_queue_without_running_is_told_as_the_error_it_was(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Answers(tmp_path, monkeypatch)
+    _retries_at_once(live, monkeypatch)
+    _a_cron_runs_before_the_re_run(live, monkeypatch)
+
+    def _the_re_run_is_taken_off_the_queue(live: _Answers) -> None:
+        live.slot._queue[:] = [q for q in live.slot._queue if not is_synthetic_recovery_item(q)]
+
+    live.script[TEXT] = [throttled()]
+    live.script[NIGHTLY] = [_the_re_run_is_taken_off_the_queue, PATROL]
+
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    assert [TEXT in t[0] for t in live.turns] == [True, False], "the line never ran again"
+    assert live.copies() == [] and PATROL not in str(live.front.messages)
+    assert [m["content"] for m in live.pointers()] == [RUNS_AGAIN, ENDED_IN_ERROR]
+    assert [r for r in _rings(live) if not r[0]] == [(False, True)]
+    assert not answer._owed_of(live.slot)
+
+
+@pytest.mark.asyncio
+async def test_a_callers_row_that_carries_a_known_delivery_id_takes_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    """``sendId`` is a key a caller may set; only the gateway's own stamp names a line."""
+    live = _Answers(tmp_path, monkeypatch)
+    live.script[OWNERS] = [PATROL]
+    live.script[TEXT] = [ANSWER]
+    await live.open_with("owner")
+    await live.type_in(live.front, TEXT)  # owed, and not run yet
+    sent = live.front.messages[0]["meta"][SEND]
+    theirs = live.slot.append("user", "another caller's words", "msg msg-u", meta={"sendId": sent})
+
+    await answer._admitted(live.slot, theirs)
+    live.slot.append("assistant", REPORT, "msg msg-a")
+    answer._retired(live.slot)
+    await _answered()
+
+    assert live.copies() == [] and REPORT not in str(live.front.messages)
+    assert sent in answer._owed_of(live.slot), "the line is still owed its own answer"
+    await live.ends()
+    assert live.texts_copied() == [ANSWER]
 
 
 # ── 15, F: the frames ────────────────────────────────────────────────────────

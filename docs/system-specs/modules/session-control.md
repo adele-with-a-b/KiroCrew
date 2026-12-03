@@ -3819,6 +3819,11 @@ started, `cut: true` when the text was cut.
 at delivery step 1 and dropped when the seat did not take the line (a Stop, a
 seat that closed). The copier acts only on an entry: a turn Crew started, a
 worker's report, a check-in and a line typed in the seat itself copy nothing.
+A seat row is a line's own row only by the gateway's stamp `frontSend`, a
+reserved key no caller can set; `sendId`, which a caller may set, names nothing.
+The stamp lands when the seat's send returns, so a turn admitted before that
+finds its line by the gateway's own hold for that delivery
+(`chat_delivery_owner_steer.front_messages_held`): same text, same id.
 
 **Which rows answer a line.** The copier observes the seat's turns through the
 turn observer of `chat_turn/turn_marker.py` (admitted, retired). The stretch of a
@@ -3850,7 +3855,7 @@ answer, as on the page.
 card (`mark_question_pending`) or a tool approval (`chat_turn/permission_prompt.py`,
 after the approval's row and wait exist) raised inside the stretch: the copy so
 far, then one pointer row (`meta.kind = "seat_pointer"`, `waits`: `card`,
-`approval` or `error`) that names the linked chat and says where it waits. A card
+`approval`, `error` or `retry`) that names the linked chat and says where it waits. A card
 is quoted by its first words, cleaned and cut as a needs-you ask is; a blocking
 card and an approval are answered in the seat, a non-blocking card also by typing
 in the front. A stretch that holds an error row gets a pointer row and never the
@@ -3858,6 +3863,41 @@ error's text. Each entry records the seat rows it took, so no row is copied
 twice. The call in the approval prompt is one plain call in its own `try`: it
 awaits nothing, returns nothing the prompt reads, and with nothing owed it is one
 dictionary read; the approval is decided on its own card alone.
+
+**A turn that ends with its own re-run queued settles nothing.** Every recovery
+(a throttle, a dropped connection, a stall, a stale turn, an empty reply, a model
+fallback) queues the re-run through `chat_turn/turn_ledgers._queue_recovery`: an
+entry of the recovery kind whose `meta.recoveryTurnId` names the turn it repeats.
+The turn retires before the queue is drained, so at retirement the entry is
+still queued. The copier notes at admission which re-runs are queued already; one
+queued since is the retiring turn's own. Then, for every line whose stretch is in
+that turn:
+
+- nothing is copied, no error row is written and nothing rings; the line stays
+  owed and what the agent said to it so far is kept;
+- once per owed line the front gets one pointer row with `waits: "retry"`: "<the
+  linked chat> hit an error and is running the turn again by itself. Its answer
+  shows here when it is done." Its frame says `continuing` true, so it does not
+  ring;
+- the re-run is the turn whose opening row is an `inject` row of kind `recovery`
+  or `user_replay` that carries the same `recoveryTurnId` (the drain writes the
+  entry's meta onto the row). The line is anchored at that turn's admission, as a
+  line that opened its turn, and the same holds again if that turn ends with a
+  re-run queued, through as many retries as the recovery makes;
+- until then the line is in no turn's stretch: a cron's notice, a worker's note,
+  a check-in or another message that runs in between copies nothing and settles
+  nothing;
+- when the last run retires with no re-run queued the copy is written once, by
+  the rule above over what was kept and what the last run said, with the one
+  ring. A last run that holds an error row (the recovery gave up) gets the error
+  pointer row and its ring instead, once;
+- a re-run that left the queue without opening a turn, however it left, is told
+  at the seat's next admission or retirement as the error it was: what was kept,
+  then the error pointer row.
+
+A recovery entry is not kept across a restart, so no re-run exists after one and
+the waiting line is not copied; the front keeps the `retry` row as its last word
+on it.
 
 **Before each write** the link is asked again (`_link_state`, as at a delivery)
 and the front must hold the gateway's own row for that delivery. When either
@@ -3867,8 +3907,9 @@ front is saved at once after a write.
 
 **The frame.** After a write one `chat_done` goes out for the front with
 `continuing` false, so the answer's arrival rings once, and `needs_input` true
-when the write ended in a pointer row. Not sent while a turn of the front's own
-runs.
+when the write ended in a pointer row. A `retry` pointer row is the exception:
+`continuing` true and `needs_input` false. Not sent while a turn of the front's
+own runs.
 
 **Across a restart** the owed list is empty. A line the restart hands back keeps
 `frontChat` and `frontSend` on its durable queue entry and so on its row; when
