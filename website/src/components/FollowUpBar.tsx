@@ -5,6 +5,8 @@ import { OWNS_SCROLL_X_PROPS } from '../hooks/useTrackpadSwipe'
 import { ChevronLeft, ChevronRight, ArrowUp, Loader2 } from 'lucide-react'
 import { InstantTip, useInstantTip as useSharedInstantTip } from './InstantTip'
 import ErrorNotice from './ErrorNotice'
+import StatusNotice from './StatusNotice'
+import { useAuthBannerShown } from '../api/useAuthBannerShown'
 import { reportUiControlClick } from '../lib/uiControlTelemetry'
 import { Glass } from './Glass'
 import { dispatchIsCommandShaped } from '../app-sdk/protocol/dispatchShape'
@@ -821,16 +823,22 @@ function MultilineLayout({ options, picked, onSelect, onSend, quickSend, multi, 
   )
 }
 
-function FollowUpBar({ options, picked, onSelect, onSend, quickSend, multi = true, layout = 'multiline', sourceKey, pendingOptions, refusedOptions, error }: FollowUpBarProps) {
+function FollowUpBar({ options, picked, onSelect, onSend, quickSend, multi = true, layout = 'multiline', sourceKey, pendingOptions, refusedOptions: refusedProp, error }: FollowUpBarProps) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   // Content-keyed, not identity-keyed: the caller rebuilds the array on every
   // render, so an identity comparison would restart the entrance constantly.
   // \u0000 cannot occur inside an option label.
   const animating = useChipEntrance(options.join('\u0000'))
-  if (layout === 'scroll') {
-    return <ScrollLayout options={options} picked={picked} onSelect={onSelect} onSend={onSend} quickSend={quickSend} multi={multi} animating={animating} sourceKey={sourceKey} pendingOptions={pendingOptions} refusedOptions={refusedOptions} error={error} />
-  }
-  return <MultilineLayout options={options} picked={picked} onSelect={onSelect} onSend={onSend} quickSend={quickSend} multi={multi} animating={animating} sourceKey={sourceKey} pendingOptions={pendingOptions} refusedOptions={refusedOptions} error={error} />
+  // Signed out, every tap would be refused (the socket can still be up), so
+  // every chip takes the refused state and the row says why, once, in words a
+  // touch screen shows without a tooltip.
+  const signedOut = useAuthBannerShown()
+  const refusedOptions = signedOut ? new Set(options) : refusedProp
+  const row = layout === 'scroll'
+    ? <ScrollLayout options={options} picked={picked} onSelect={onSelect} onSend={onSend} quickSend={quickSend} multi={multi} animating={animating} sourceKey={sourceKey} pendingOptions={pendingOptions} refusedOptions={refusedOptions} error={error} />
+    : <MultilineLayout options={options} picked={picked} onSelect={onSelect} onSend={onSend} quickSend={quickSend} multi={multi} animating={animating} sourceKey={sourceKey} pendingOptions={pendingOptions} refusedOptions={refusedOptions} error={error} />
+  if (!signedOut) return row
+  return <>{row}<StatusNotice className="mt-1" message={i18nT('app.signed_out_sign_in_again_to_send')} testId="followup-signed-out" /></>
 }
 
 export default memo(FollowUpBar)
