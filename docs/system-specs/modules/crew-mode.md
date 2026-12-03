@@ -2585,6 +2585,7 @@ open.
 
 The Profile tab holds the Bot's own settings (`CrewProfileSettings`):
 permission (Normal / Reads / Trust), model and effort, the worker pair, the
+worker limit, the summarize threshold, the reply style, the
 **Workers can conduct** switch and the preview switches. They are changed
 there, never in the chat. The Profile tab
 shows ONE **Settings** row, in the Notes row's group, reading the ceiling and
@@ -2668,8 +2669,20 @@ takes `autocompact_pct` as `0` or a number from 5 to 90, checked by
 `GET /api/members` carries it on each row.
 A Bot's own reply style is `agents.<name>.verbosity`: `""` (the default) is
 Inherited, and the Bot follows `dashboard.verbosity`; otherwise it is one of that
-setting's levels (`default`, `concise`, `answer_only`). It has no row on the
-Settings page yet; `PUT /api/agents/{name}` is the one writer. It takes `""` or a
+setting's levels (`default`, `concise`, `answer_only`). Its row is the
+**Reply style** row, the last of the Settings page's group, directly under
+**Summarize old messages at**. The row reads Inherited for `""`, for a roster
+row without the field and for any stored value that is not a level, so it never
+shows a pick the record does not hold, and the retired `ultra` as Answer only.
+Its page offers Inherited, Default, Concise and Answer only, one line under each,
+and a caption that says which chats follow the pick and when it takes effect.
+The Inherited line names the Crew's level now, read from the `dashboardConfig`
+query Settings → Chat uses and narrowed by its `asVerbosity`, re-read each time
+the page opens; while that read fails it names Settings → Chat without a level.
+A pick writes the record only (`{verbosity: '<level>'}`, `""` for Inherited) and
+touches no thread: a chat reads the level when it starts and when it next
+summarizes old messages. A failed write shows the page's own error notice and
+the check stays on the stored value. `PUT /api/agents/{name}` is the one writer. It takes `""` or a
 level, stores the retired `ultra` as `answer_only`, and refuses anything else
 with 400 `invalid_verbosity` before any write; no Bot tool, change card or Bot
 file writes or carries it. The load reads a missing key or a value that is not a

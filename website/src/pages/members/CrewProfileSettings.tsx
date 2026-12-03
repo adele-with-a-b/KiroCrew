@@ -3,10 +3,13 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fmtList, fmtPercent, joinSentences } from '../../i18n/format'
-import { Check, Cpu, Gauge, Layers, Loader2, Network, Puzzle, SendHorizontal, Shield, SlidersHorizontal, Sparkles, Users } from 'lucide-react'
+import { Check, Cpu, Gauge, Layers, Loader2, MessageSquareText, Network, Puzzle, SendHorizontal, Shield, SlidersHorizontal, Sparkles, Users } from 'lucide-react'
 import { api, type MemberRosterRow } from '../../api/client'
 import { ApiError } from '../../api/apiError'
 import { MEMBERS_ROSTER_QUERY_KEY } from '../../api/membersQuery'
+import { fetchDashboardConfig } from '../../api/dashboardConfigQuery'
+import type { DashboardConfig } from '../chat/ChatSettings'
+import { asVerbosity, VERBOSITY_OPTIONS, type VerbosityLevel } from '../settings/chatPanelOptions'
 import { Btn, Toggle } from '../../components/ui'
 import ErrorNotice from '../../components/ErrorNotice'
 import { INHERIT_MODEL } from '../../components/crew/useCrewEditor'
@@ -24,7 +27,7 @@ import { Row, RowGroup, RowStatic, type TONE } from './profileRow'
 
 /** The approval modes a crewmate's record may pin, in label order; YOLO is process-global. */
 const MODES = ['normal', 'trust_reads', 'trust'] as const
-type Setting = 'approval_mode' | 'acp_backend' | 'model' | 'reasoning_effort' | 'worker_model' | 'worker_reasoning_effort' | 'max_workers' | 'autocompact_pct'
+type Setting = 'approval_mode' | 'acp_backend' | 'model' | 'reasoning_effort' | 'worker_model' | 'worker_reasoning_effort' | 'max_workers' | 'autocompact_pct' | 'verbosity'
 /** The record's "workers run the crewmate's own" spelling for both worker fields. */
 const SAME_AS_CREWMATE = ''
 /** A REAL worker-model pin, unlike the crewmate's own `model` where it means
@@ -41,6 +44,21 @@ const INHERIT_HARNESS = ''
 /** The "Auto-compact at" picks, in percent; '' inherits `session.autocompact_pct`
  *  (the record stores 0). Inside the 5-90 range the server holds the field to. */
 const AUTOCOMPACT_PCTS = ['', '20', '30', '40', '50', '60', '70', '80', '90']
+
+/** The record's "follow Settings -> Chat" spelling for `verbosity`. */
+const INHERIT_STYLE = ''
+type ReplyStyle = typeof INHERIT_STYLE | VerbosityLevel
+/** The page's choices, in order: Inherited, then the Settings -> Chat levels. */
+const REPLY_STYLES: readonly ReplyStyle[] = [INHERIT_STYLE, ...VERBOSITY_OPTIONS]
+
+/** The Bot's stored reply style as the row reads it. A missing field and any
+ *  value that is not a level read as Inherited, so the row never shows a pick
+ *  the record does not hold; the retired `ultra` reads as `answer_only`, the
+ *  way Settings -> Chat narrows it. */
+function storedReplyStyle(value: unknown): ReplyStyle {
+  const level = asVerbosity(value)
+  return level !== 'default' || value === 'default' ? level : INHERIT_STYLE
+}
 
 /** One choice on a picker page. */
 interface Option { value: string; label: string; desc?: string }
@@ -161,6 +179,7 @@ export default function CrewProfileSettings({ member, slotKey, waiting = false }
     worker_reasoning_effort: String(member.worker_reasoning_effort || SAME_AS_CREWMATE),
     max_workers: String(member.max_workers ?? NO_WORKER_LIMIT),
     autocompact_pct: member.autocompact_pct ? String(member.autocompact_pct) : '',
+    verbosity: storedReplyStyle(member.verbosity),
   }
   const value = (k: Setting) => draft[k] ?? stored[k]
   const mode = value('approval_mode')
@@ -180,6 +199,14 @@ export default function CrewProfileSettings({ member, slotKey, waiting = false }
     enabled: !!slotKey,
     refetchOnMount: 'always',
   })
+  // The Crew's own reply style, which Inherited follows: the query Settings ->
+  // Chat reads, narrowed the way it narrows it. Unknown while it loads or when
+  // the read fails, and the Inherited line then names only where it comes from.
+  const { data: dashCfg, isError: crewStyleError, refetch: refetchCrewStyle } = useQuery<DashboardConfig>({
+    queryKey: ['dashboardConfig'],
+    queryFn: fetchDashboardConfig,
+  })
+  const crewStyle = dashCfg && !crewStyleError ? asVerbosity(dashCfg.verbosity) : undefined
   // A crewmate pinned to a harness picks from THAT harness's models, never the
   // install's: a model only another harness serves is refused at save.
   const harness = value('acp_backend')
@@ -453,6 +480,23 @@ export default function CrewProfileSettings({ member, slotKey, waiting = false }
   })
   const threadOverride = typeof threadCompact?.pct === 'number' && !!slotKey
   const autocompactLabel = (p: string) => (p === '' ? t('pages.kiroCrewAgentsPage.inherited') : fmtPercent(Number(p) / 100))
+  const replyStyle = value('verbosity') as ReplyStyle
+  const replyStyleLabel = (l: ReplyStyle) => (l === INHERIT_STYLE
+    ? t('pages.kiroCrewAgentsPage.inherited')
+    : l === 'concise'
+      ? t('pages.membersPage.profile_reply_style_concise')
+      : l === 'answer_only'
+        ? t('pages.membersPage.profile_reply_style_answer_only')
+        : t('pages.membersPage.profile_reply_style_default'))
+  const replyStyleDesc = (l: ReplyStyle) => (l === INHERIT_STYLE
+    ? (crewStyle
+      ? t('pages.membersPage.profile_reply_style_inherited_hint', { level: replyStyleLabel(crewStyle) })
+      : t('pages.membersPage.profile_reply_style_inherited_default'))
+    : l === 'concise'
+      ? t('pages.membersPage.profile_reply_style_concise_desc')
+      : l === 'answer_only'
+        ? t('pages.membersPage.profile_reply_style_answer_only_desc')
+        : t('pages.membersPage.profile_reply_style_default_desc', { name }))
   const workerModelLabel = (m: string) => (
     m === SAME_AS_CREWMATE ? t('pages.membersPage.profile_worker_same_as', { name }) : m === WORKER_AUTO ? t('pages.membersPage.profile_worker_auto') : m
   )
@@ -611,6 +655,17 @@ export default function CrewProfileSettings({ member, slotKey, waiting = false }
         </div>
       ) : undefined,
     },
+    {
+      // How long and in what form the Bot writes, in its own chats and its
+      // workers' chats. The record is the whole write: a chat reads the level
+      // when it starts and when it next summarizes old messages.
+      key: 'verbosity',
+      label: t('pages.membersPage.profile_reply_style'),
+      icon: <MessageSquareText size={16} />, tone: 'accent',
+      value: replyStyle, valueLabel: replyStyleLabel(replyStyle),
+      options: REPLY_STYLES.map((l) => ({ value: l, label: replyStyleLabel(l), desc: replyStyleDesc(l) })),
+      caption: t('pages.membersPage.profile_reply_style_hint', { name }),
+    },
   ]
   // The page last shown keeps painting through the card's exit slide. When its
   // row folded (the pick made on it cleared a stale level, so the row left
@@ -657,6 +712,8 @@ export default function CrewProfileSettings({ member, slotKey, waiting = false }
     setShown(key)
     // The global the Inherited pick names may have moved since the card opened.
     if (key === 'autocompact_pct' && slotKey) void refetchThreadCompact()
+    // The same for the Crew's reply style, which the Inherited line names.
+    if (key === 'verbosity') void refetchCrewStyle()
   }
   const busy = saving || waiting || leaving
   // The Settings row's reading: the ceiling and what runs. Not the worker pick:
