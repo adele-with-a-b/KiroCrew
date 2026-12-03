@@ -680,8 +680,11 @@ describe('the answering mode: Enter at the last open question sends every kept a
 
   it('the words read "send N answers" only where what the card handed agrees', async () => {
     const frame = await atLast()
+    hand(frame, WHOLE, 2, { left: 0 })
+    expect(enterSends(state())).toBe(2)
+    // None left, and the words in Crew's line are not in what the card handed.
     hand(frame, BEFORE, 1, { left: 0 })
-    expect(enterSends(state())).toBe(1)
+    expect(enterSends(state())).toBe(0)
     hand(frame, BEFORE, 1, { left: 2 })
     expect(enterSends(state())).toBe(0)
     hand(frame, BEFORE, 1)

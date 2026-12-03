@@ -506,6 +506,93 @@ describe('AnsweringBar at the last open question', () => {
     await press(line(), { key: 'Enter', shiftKey: true })
     expect(sends).toEqual([SENT])
   })
+
+  /** The count Crew's words say Enter sends, the same on the button and in the
+   *  mode line, or 0 where both read next. */
+  function enterSaysSend(): number {
+    const label = keep().textContent ?? ''
+    const says = /^send (\d+) answers?↵$/.exec(label)
+    if (!says) {
+      expect(label).toBe('keep, next↵')
+      expect(modeLine().textContent).toContain('↵next')
+      return 0
+    }
+    expect(modeLine().textContent).toContain(`↵${label.slice(0, -1)}`)
+    expect(modeLine().textContent).not.toContain('↵next')
+    return Number(says[1])
+  }
+
+  it('back at kept words after a key took one of them out of the card’s answer, Enter reads next and only keeps', async () => {
+    const at = (question: string, last: boolean) => act(() => {
+      mode.onFrameMessage(frame, { type: 'answering', op: 'update', invocation: 1, setup: last ? { question, last: true } : { question } }, null, () => {})
+    })
+    enterAt(false)
+    at('q1', false)
+    type('first, second')
+    await press(line(), { key: 'Enter' })
+    hand('Q1a first, second.', 1, 1)
+    at('q2', false)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'later' })) })
+    hand('Q1a first, second.', 1, 0)
+    // Back at the first question, the only one with an answer: Crew's line holds
+    // the words kept there, and the card's message holds them too.
+    at('q1', true)
+    expect(line().value).toBe('first, second')
+    hand('Q1a first, second.', 1, 0)
+    expect(enterSaysSend()).toBe(1)
+    // The card's key takes the first word out of its answer; Crew's line still
+    // holds both, so the words Enter would keep are not in the message.
+    await press(line(), { key: 'Tab' })
+    hand('Q1a second.', 1, 0)
+    expect(enterSaysSend()).toBe(0)
+    await press(line(), { key: 'Enter' })
+    hand('Q1a second.', 1, 0)
+    await settle()
+    expect(sends).toEqual([])
+    expect(screen.getByTestId('answering-bar')).toBeTruthy()
+    // Shift+Enter sends the message the preview shows, as everywhere.
+    await press(line(), { key: 'Enter', shiftKey: true })
+    expect(sends).toEqual([{ text: 'Q1a second.', count: 1, app: 'Answer Cards' }])
+  })
+
+  // Each way the card's words and Crew's line can stand at Enter: what Crew's words
+  // say Enter does, then what it does when the card answers the press with the
+  // message in the row and none left. A send happens exactly where they said one.
+  const ZERO_WIDTH = String.fromCharCode(0x200b)
+  it.each<[string, () => void, number, [string, number], AnswersSend[]]>([
+    ['a card that does not say last', () => { enterAt(false); typed() }, 0, [WHOLE, 2], []],
+    ['an empty line', () => { enterAt(true); hand(BEFORE, 1, 1) }, 0, [BEFORE, 1], []],
+    ['nothing handed yet', () => { enterAt(true); type('yes') }, 1, ['Q1a yes', 1], [{ text: 'Q1a yes', count: 1, app: 'Answer Cards' }]],
+    ['a hand that does not say how many are left', () => { enterAt(true); type('after lunch'); hand(BEFORE, 1) }, 0, [WHOLE, 2], []],
+    ['a hand with two questions left', () => { enterAt(true); type('after lunch'); hand(BEFORE, 1, 2) }, 0, [WHOLE, 2], []],
+    ['the ordinary last answer, for the one open question', () => { enterAt(true); typed() }, 2, [WHOLE, 2], [SENT]],
+    ['the one open question, at the most answers one send counts', () => { enterAt(true); type('after lunch'); hand(BEFORE, 999, 1) }, 999, [WHOLE, 999], [{ text: WHOLE, count: 999, app: 'Answer Cards' }]],
+    ['none open, the line’s words in the message', () => { enterAt(true); type('after lunch'); hand(WHOLE, 2, 0) }, 2, [WHOLE, 2], [SENT]],
+    ['none open, a dropped character inside the line’s words', () => { enterAt(true); type(`after${ZERO_WIDTH} lunch`); hand(WHOLE, 2, 0) }, 2, [WHOLE, 2], [SENT]],
+    ['none open, the line’s words not in the message', () => { enterAt(true); type('yes, after lunch'); hand('Q1a after lunch.', 1, 0) }, 0, ['Q1a after lunch.', 1], []],
+    ['none open, the line’s words spaced otherwise than in the message', () => { enterAt(true); type('after  lunch'); hand(WHOLE, 2, 0) }, 0, [WHOLE, 2], []],
+    ['none open, a line of dots alone', () => { enterAt(true); type('...'); hand(BEFORE, 1, 0) }, 0, [BEFORE, 1], []],
+  ])('%s: Enter does what Crew’s words said', async (_name, arrange, says, [text, count], sent) => {
+    arrange()
+    expect(enterSaysSend()).toBe(says)
+    await press(line(), { key: 'Enter' })
+    hand(text, count, 0)
+    await settle()
+    expect(sends).toEqual(sent)
+  })
+
+  it('at the one open question, words a message may not hold still read send, and Enter keeps them, not sent', async () => {
+    enterAt(true)
+    type('about $5')
+    hand(BEFORE, 1, 1)
+    // Not fixed here: a message holding these words is refused as more than text, so this Enter can never send.
+    expect(enterSaysSend()).toBe(2)
+    await press(line(), { key: 'Enter' })
+    hand('Q1a yes. Q2a about $5.', 2, 0)
+    await settle()
+    expect(sends).toEqual([])
+    expect(screen.getByTestId('answering-preview').textContent).toContain('Kept, not sent. Press ⇧↵ to send.')
+  })
 })
 
 describe('AnsweringBar: where the cursor goes when the mode ends', () => {

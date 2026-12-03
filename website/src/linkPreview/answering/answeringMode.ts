@@ -93,22 +93,35 @@ function lineWords(line: string): string {
   return cleanOfferedText(line).trim()
 }
 
+/** Whether a handed text holds the words kept from Crew's line (`lineWords`):
+ *  the one test the send that completes an armed Enter makes (`onFrameMessage`),
+ *  and that Crew's words for Enter ask too (`enterSends`). */
+function holdsWords(text: string, words: string): boolean {
+  return text.includes(words)
+}
+
 /**
  * How many answers the person's Enter would send as the mode stands, or 0 when
  * Enter only keeps. More than 0 only while the card says it is at the last open
  * question (`setup.last`), the line holds words to keep (`lineWords`), and what
  * the card last handed agrees: nothing handed yet (these words are the first answer), or
- * `left` 1 (these words answer the one open question) or 0 (none is open).
+ * `left` 1 (these words answer the one open question) or 0 (none is open, and
+ * the handed text already holds these words: `holdsWords`).
  * Crew's words and the arming in `keep` both read this, so Enter sends only
  * where the mode line said it would.
  * shortcut: with `left` 0 the count is the handed one, one short when the words
  * answer a question set aside as "Later"; have the card say the count if seen.
  */
 export function enterSends(s: ModeState): number {
-  if (s.status !== 'on' || s.setup.last !== true || !lineWords(s.line)) return 0
+  const words = lineWords(s.line)
+  if (s.status !== 'on' || s.setup.last !== true || !words) return 0
   const h = s.handed
   if (!h) return 1
   if (h.left === undefined || h.left > 1) return 0
+  // Only with none left: this hand is read before the keep, and a card hands
+  // only kept words, so with `left` 1 or no hand yet the words are not in it
+  // and the hand after the keep decides (`onFrameMessage`).
+  if (h.left === 0 && !holdsWords(h.text, words)) return 0
   return Math.min(MAX_ANSWERS, h.count + h.left)
 }
 
@@ -333,7 +346,7 @@ export class AnsweringMode {
         // question is open after these answers, and the words they just kept
         // are in the text. Anything else leaves the words kept and says so.
         const age = armed ? this.now() - armed.at : -1
-        const send = armed !== null && age >= 0 && age <= RELAYED_PRESS_MS && msg.left === 0 && read.text.includes(armed.words)
+        const send = armed !== null && age >= 0 && age <= RELAYED_PRESS_MS && msg.left === 0 && holdsWords(read.text, armed.words)
         this.patch({ handed: { text: read.text, count, rev: msg.rev, ...left }, note: armed && !send ? 'kept' : null })
         this.markHand(s, read.text, count, msg)
         reply(true)
