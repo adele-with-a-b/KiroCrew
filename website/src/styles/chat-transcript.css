@@ -553,3 +553,14 @@ file-tree-container{
 .chat-container .chat-message-body:has([data-role="assistant"]>.message-bubble:not([data-bordered]) [data-link-preview-gap][style]),
 .chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap][style]){overflow:visible}
 .chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap][style]){display:flow-root}
+/* An answer's mark after its label (linkPreview/answering/AnswerMarks.tsx): Crew's small words, drawn, never the message's text.
+   The second `content` gives the words an empty alt text, so a screen reader hears them once, from the label's aria-description. */
+.link-preview-text[data-answer-mark]::after{content:attr(data-answer-mark-text);content:attr(data-answer-mark-text) / "";display:inline-block;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;margin-left:.4em;font-size:.85em;color:var(--muted)}
+/* Sent: the label dimmed, and lucide's check before the words. */
+.link-preview-text[data-answer-mark="sent"],.link-preview-text[data-tone][data-answer-mark="sent"]{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+/* The check is the icon's own markup (--answer-mark-check, written by AnswerMarks.tsx) used as a MASK, so its colour is the --ok token
+   rather than the icon file's: an icon drawn as an image would ignore the theme. The mask has two layers, because the same ::after
+   carries the words: the first is the check, in the 1em box the padding opens before the text; the second is opaque from there on, so
+   the words are painted as they are. The icon box itself is filled by the --ok background under it. With no icon written, the first
+   layer is transparent and only the words show. */
+.link-preview-text[data-answer-mark="sent"]::after{padding-left:1.15em;background-image:linear-gradient(var(--ok),var(--ok));background-position:0 50%;background-size:1em 1em;background-repeat:no-repeat;-webkit-mask-image:var(--answer-mark-check,linear-gradient(transparent,transparent)),linear-gradient(currentColor,currentColor);mask-image:var(--answer-mark-check,linear-gradient(transparent,transparent)),linear-gradient(currentColor,currentColor);-webkit-mask-position:0 50%,1.15em 0;mask-position:0 50%,1.15em 0;-webkit-mask-size:1em 1em,100% 100%;mask-size:1em 1em,100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}

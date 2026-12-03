@@ -34,6 +34,7 @@ def _register_config_watch(
     from kiro_crew import model_registry
     from kiro_crew.config import live
     from kiro_crew.config.live import ConfigChange
+    from kiro_crew.config.sections import NEEDS_YOU_KEYS
     from kiro_crew.dashboard.handlers.terminal import apply_terminal_enabled
     from kiro_crew.dashboard.handlers.updates import apply_log_level_from_config
 
@@ -340,6 +341,13 @@ def _register_config_watch(
         if change.touched(*sidebar_view_keys):
             state.push_refresh("config")
 
+    def _push_needs_you(change: ConfigChange) -> None:
+        # The Needs you keys of Settings > Notifications are read off the shared config
+        # query too, so a value set from the CLI, $EDITOR or another dashboard reaches
+        # every open one only through a refresh frame.
+        if change.touched(*NEEDS_YOU_KEYS):
+            state.push_refresh("config")
+
     async def _sync_stale_wake(change: ConfigChange) -> None:
         # The `dashboard_stale_wake` preview's one cron job exists only while the
         # preview is on, from whichever writer flipped it (dashboard, CLI, $EDITOR).
@@ -539,6 +547,7 @@ def _register_config_watch(
         live.subscribe(
             *sidebar_view_keys, callback=_push_sidebar_view, name="dashboard.sidebar_view"
         ),
+        live.subscribe(*NEEDS_YOU_KEYS, callback=_push_needs_you, name="dashboard.needs_you"),
         # Slack's live voice state follows the file, so a CLI or hand edit of
         # voice_reply (enabled above all) reaches a running gateway.
         live.subscribe("voice_reply", callback=_apply_voice_reply, name="voice_reply"),

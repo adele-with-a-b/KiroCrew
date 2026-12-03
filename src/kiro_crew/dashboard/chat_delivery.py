@@ -28,6 +28,7 @@ from kiro_crew.agent_sdk.steer_origin import STEER_ORIGIN_AUTOMATION
 from kiro_crew.config import live
 from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import queue_age, steer_carry
+from kiro_crew.dashboard.answers_meta import answers_of
 from kiro_crew.dashboard.chat_attachment_meta import attachment_meta
 from kiro_crew.dashboard.chat_delivery_owner_steer import STEER_WITHOUT_OWNER_RIGHTS_META
 from kiro_crew.dashboard.chat_paste_meta import PASTES_META_KEY
@@ -636,6 +637,9 @@ async def steer_into_running_turn(
     send_id = normalize_send_id(send_id)
     quote = quote_meta(attachments)
     knowledge = knowledge_meta(attachments)
+    # The "N answers sent" fold of the person's own composer send, never a peer's,
+    # an app's, a channel's or an automation's: their row stays a plain message.
+    answers = answers_of(attachments, person_send=user_origin and not channel_origin, text=message)
     attachments = attachment_meta(attachments)
     # Display attribution for an app-authored steer, kept separate from the
     # attachment-list reduction above (which allowlists only the file/paste
@@ -841,6 +845,7 @@ async def steer_into_running_turn(
         attachments
         or quote
         or knowledge
+        or answers
         or app_label
         or app_actor
         or banner
@@ -865,6 +870,7 @@ async def steer_into_running_turn(
             **attachments,
             **quote,
             **knowledge,
+            **answers,
             **({"relay": dict(relay_meta)} if relay_meta else {}),
             # The server-named Shared Crew author, so a requeued steer's drained row
             # names its person as the delivered row below does.
@@ -900,7 +906,7 @@ async def steer_into_running_turn(
         # taking drains as its own row, and that row must still be the nudge.
         slot._steer_automation[message] = dict(nudge_meta)
     if without_owner_rights:
-        shown = {**attachments, **quote, **knowledge}
+        shown = {**attachments, **quote, **knowledge, **answers}
         owner_steer.note_taken(slot, message, delivery_id, admission, shown)
     slot._pending_steers.append(message)
     if owner_origin and user_origin and not channel_origin:
@@ -1271,6 +1277,7 @@ async def steer_into_running_turn(
         meta.update(attachments)
     if quote:
         meta.update(quote)
+    meta.update(answers)
     if banner and nudge_meta is None:
         # Already bounded and redacted by the caller (``normalize_banner``).
         meta[CHAT_BANNER_META_KEY] = banner
@@ -1361,6 +1368,9 @@ async def steer_into_running_turn(
         # Another open tab draws the steer row from this frame: without the
         # quote it would render the blockquote as text until a reload.
         push_payload.setdefault("meta", {}).update(quote)
+    if answers:
+        # The page draws the steered row from this frame, folded as the reload draws it.
+        push_payload.setdefault("meta", {}).update(answers)
     if banner:
         push_payload.setdefault("meta", {})[CHAT_BANNER_META_KEY] = banner
     if labelled:
@@ -1459,6 +1469,7 @@ def queue_for_next_turn(
     pastes: list[dict[str, Any]] | None = None,
     source_channels: tuple[str, ...] = (),
     steer_refused: str = "",
+    answers_from: object = None,
 ) -> str:
     """Append *message* to the slot's queue and announce it; return the queue id.
 
@@ -1546,6 +1557,10 @@ def queue_for_next_turn(
     *pastes* is the send's :func:`~kiro_crew.dashboard.chat_paste_meta.paste_meta`:
     the drained row keeps them, so it draws the paste chips a dispatched send's
     row draws.
+
+    *answers_from* is the send's meta: only its "N answers sent" fold is read
+    (:func:`~kiro_crew.dashboard.answers_meta.answers_of`), kept on the human's own
+    entry only, so the drained row folds as a dispatched send's row does.
     """
     # circular import: session_control imports this module at module level.
     from kiro_crew.dashboard.session_control import CHANNEL_RECIPIENT_META_KEY, containment_meta
@@ -1595,6 +1610,13 @@ def queue_for_next_turn(
         meta.update(knowledge)
     if pastes:
         meta[PASTES_META_KEY] = pastes
+    meta.update(
+        answers_of(
+            answers_from,
+            person_send=directive_user_origin and not directive_channel_origin,
+            text=message,
+        )
+    )
     channels: dict[str, Any] = {"source_channels": source_channels} if source_channels else {}
     qid = slot.queue_append(
         message,

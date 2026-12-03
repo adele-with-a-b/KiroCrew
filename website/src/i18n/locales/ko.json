@@ -231,6 +231,7 @@
     "host_offline_reconnects": "터미널에서 {{command}} 로 실행하세요. 다시 실행되면 이 페이지가 자동으로 다시 연결됩니다.",
     "host_offline_sessions_kept": "세션은 그대로 유지됩니다.",
     "gateway_offline_session_expired_see_banner_above": "게이트웨이 오프라인 — 세션이 만료되었습니다. 위 배너를 확인하세요",
+    "signed_out_sign_in_again_to_send": "로그아웃됨 — 세션이 만료되었습니다. 보내려면 다시 로그인하세요.",
     "gateway_restarting_reconnecting": "게이트웨이 재시작 중 — 재연결 중…",
     "hide_full_changelog": "▾ 전체 변경 내역 숨기기",
     "i_d_like_to_request_a_feature": "기능을 요청하고 싶습니다!",
@@ -7662,6 +7663,9 @@
         "answers_sent_other": "답변 {{count}}개를 보냈습니다",
         "send_answers_other": "답변 {{count}}개 보내기",
         "kept_not_sent": "보관했지만 보내지 않았습니다. ⇧↵를 눌러 보내세요.",
+        "mark_kept": "보관: {{words}}",
+        "mark_sent": "내 답변: {{words}}",
+        "mark_sent_said": "보냈습니다. 내 답변: {{words}}",
         "grant_staged": "이 앱의 고정된 카드는 답변 모드를 시작할 수 있습니다. Shift+Enter를 누르면 답변이 내 메시지로 전송됩니다."
       },
       "copied": "복사됨",

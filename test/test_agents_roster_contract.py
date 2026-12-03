@@ -112,6 +112,9 @@ WITHHELD_RECORD_FIELDS = frozenset(
         # Same home and same reason: the owner's Workers can conduct switch,
         # read at each worker's session start (``members.conducting_worker_session``).
         "worker_conducts",
+        # Same home and same reason: the Bot's own reply style, read when its chats
+        # and its workers' chats build their reply-style frame.
+        "verbosity",
     }
 )
 
@@ -152,6 +155,7 @@ def _seed_config_with_every_field_set() -> dict:
                 "telegram_account": "probe-telegram-binding",
                 "worker_model": "probe-worker-model",
                 "worker_reasoning_effort": "low",
+                "verbosity": "concise",
             },
         },
         "default_agent": "roster-probe",

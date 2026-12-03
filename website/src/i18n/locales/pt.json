@@ -251,6 +251,7 @@
     "host_offline_reconnects": "Inicie-o em um terminal com {{command}}. Esta página se reconecta quando ele voltar.",
     "host_offline_sessions_kept": "Suas sessões são mantidas.",
     "gateway_offline_session_expired_see_banner_above": "Gateway offline — sessão expirada, veja o banner acima",
+    "signed_out_sign_in_again_to_send": "Desconectado — sessão expirada. Entre novamente para enviar.",
     "gateway_restarting_reconnecting": "O gateway está reiniciando — reconectando…",
     "hide_full_changelog": "▾ Ocultar registro completo de alterações",
     "i_d_like_to_request_a_feature": "Quero sugerir um recurso!",
@@ -8074,6 +8075,9 @@
         "send_answers_many": "enviar {{count}} respostas",
         "send_answers_other": "enviar {{count}} respostas",
         "kept_not_sent": "Guardado, não enviado. Pressione ⇧↵ para enviar.",
+        "mark_kept": "guardado: {{words}}",
+        "mark_sent": "Você: {{words}}",
+        "mark_sent_said": "Enviado. Você: {{words}}",
         "grant_staged": "Os cartões fixados dele podem iniciar um modo de resposta: suas respostas saem como sua mensagem quando você pressiona Shift+Enter."
       },
       "copied": "Copiado",

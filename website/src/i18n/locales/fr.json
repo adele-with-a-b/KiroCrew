@@ -251,6 +251,7 @@
     "host_offline_reconnects": "Relance-la depuis un terminal avec {{command}}. Cette page se reconnecte dès son retour.",
     "host_offline_sessions_kept": "Tes sessions sont conservées.",
     "gateway_offline_session_expired_see_banner_above": "Passerelle hors ligne — session expirée, voir la bannière ci-dessus",
+    "signed_out_sign_in_again_to_send": "Déconnecté — session expirée. Reconnecte-toi pour envoyer.",
     "gateway_restarting_reconnecting": "La passerelle redémarre — reconnexion en cours…",
     "hide_full_changelog": "▾ Masquer le journal complet des modifications",
     "i_d_like_to_request_a_feature": "J’aimerais demander une fonctionnalité !",
@@ -8074,6 +8075,9 @@
         "send_answers_many": "envoyer {{count}} réponses",
         "send_answers_other": "envoyer {{count}} réponses",
         "kept_not_sent": "Gardé, non envoyé. Appuie sur ⇧↵ pour envoyer.",
+        "mark_kept": "gardé : {{words}}",
+        "mark_sent": "Toi : {{words}}",
+        "mark_sent_said": "Envoyé. Toi : {{words}}",
         "grant_staged": "Ses cartes épinglées peuvent lancer un mode réponse : tes réponses partent comme ton message quand tu appuies sur Maj+Entrée."
       },
       "copied": "Copié",

@@ -36,6 +36,7 @@ import { isTrustedEvent } from '../components/trustedClick'
 import { answersPage } from './answering/answersPage'
 import { currentAnsweringMode } from './answering/answeringLayer'
 import AnsweringBar from './answering/AnsweringBar'
+import AnswerMarks from './answering/AnswerMarks'
 
 const HOVER_DELAY_MS = 300
 /** The scope attribute's session key is `dashboard:<slot>` (`MarkdownRenderer`). */
@@ -798,6 +799,7 @@ export default function LinkPreviewLayer() {
     <>
       {chip}
       <AnsweringBar mode={answering} reserve={reserveBelow} />
+      <AnswerMarks />
       {notice ? (
         <div
           ref={cardRef}

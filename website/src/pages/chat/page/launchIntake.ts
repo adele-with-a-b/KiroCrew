@@ -3,6 +3,7 @@ import type { SetURLSearchParams } from 'react-router-dom'
 
 import type { ChatLaunchOptions } from '../../../app-sdk'
 import { chatLaunchOpensDraft } from '../../../app-sdk/chatLaunch'
+import { useAuthBannerShown } from '../../../api/useAuthBannerShown'
 import type { ComposerDraftStore } from '../../../chat-core/composer/draftStore'
 import { i18nT } from '../../../i18n/t'
 import type { AppDispatch } from '../../../store'
@@ -513,9 +514,12 @@ export function useAutoSendIntake({
   setInput,
   raisePrefillHint,
 }: AutoSendIntakeOptions) {
+  // Signed out, send() refuses, and this effect has already taken the text off
+  // the ref by then: the armed send waits for the sign-in instead.
+  const signedOut = useAuthBannerShown()
   // Auto-send when navigated with ?autoSend=1 or ?token= with prompt
   useEffect(() => {
-    if (!connected || !autoSendRef.current) return
+    if (!connected || signedOut || !autoSendRef.current) return
     const txt = autoSendRef.current
     const appLaunch = appLaunchSendRef.current
     autoSendRef.current = null
@@ -524,7 +528,7 @@ export function useAutoSendIntake({
     // A channel challenge link's prompt is already in its thread (`channelChallengeSend`).
     if (takeChallengeAutoSend(autoSendRef, txt)) void sendAsChallenge(start)
     else void start()
-  }, [send, connected, autoSendTick, autoSendRef, appLaunchSendRef])
+  }, [send, connected, signedOut, autoSendTick, autoSendRef, appLaunchSendRef])
 
 
   // Widget interactivity: when a mcwidget iframe fires an action, PRE-FILL the

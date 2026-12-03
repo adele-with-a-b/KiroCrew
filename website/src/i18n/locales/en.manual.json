@@ -260,6 +260,7 @@
     "host_offline_reconnects": "Start it from a terminal with {{command}}. This page reconnects when it's back.",
     "host_offline_sessions_kept": "Your sessions are kept.",
     "gateway_offline_session_expired_see_banner_above": "Gateway offline — session expired, see banner above",
+    "signed_out_sign_in_again_to_send": "Signed out — session expired. Sign in again to send.",
     "signed_in_with": "Signed in with {{provider}}",
     "updates": "updates",
     "updates_count_one": "{{count}} update",

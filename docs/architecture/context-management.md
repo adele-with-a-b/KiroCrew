@@ -84,7 +84,7 @@ begin on its own line; the assembly newline-terminates the caller's
 | 17 | `[Learned corrections …]`, then `[Learned experience …]` | vector `get_lessons_context`, else `lessons.jsonl` | `lessons` group; standing rules in the first block, `on_topic` past findings in the second, which a request overlapping none of them leaves as a notice only |
 | 18 | `## Recent Session Context` | `conversation_log.recent_with_provenance` | `memory` group; left out on the first turn after a conversation reset (`/clear`, Reset conversation), when the dashboard turn passes `conversation_reset=True`, because its snippets would be the forgotten turns |
 | 19 | `[FOLDER STEERING …]` | `context_assembly/inclusion.py` → `_render_folder_steering_section`, bounded by `_STEERING_CAP` (a fixed allowance, not a share of the base) | every provider; non-member chat, `project` group, not a minimal run; a slim resume re-sends it under the post-compaction gate (a member's envelope carries it instead) |
-| 20 | `[RESPONSE PREFERENCES]` | `_build_response_preferences_section` | reply-style level set |
+| 20 | `[RESPONSE PREFERENCES]` | `_build_response_preferences_section`, the level from `context_assembly/reply_style.py` (a Bot's own `agents.<name>.verbosity` for its chat and its own workers, else `dashboard.verbosity`) | reply-style level set |
 | 21 | `[CONVERSATION HISTORY …]` | outer replay, `build_session_replay`; its header names what a text replay omits (tool calls, their results, unwritten reasoning) | compressed history passed |
 
 **The session head moves rows 1, 2 and 4a out of the message on KAS.** For a
@@ -780,7 +780,8 @@ re-adds, once:
 2. `[REINJECTED AFTER COMPACTION — skills index for discovery]` — the same loader
    call and the same agent gate as session start, via `_skills_injection_plan`;
 3. `[REINJECTED AFTER COMPACTION — response preferences]`, re-read from current
-   config so a level changed mid-session lands;
+   config so a level changed mid-session lands, at the level session start used
+   (a Bot's own pick for its chat and its workers, from the session's record);
 4. the member section, re-read from disk — so the member gets its *current*
    briefing and permanent rules back, not the pre-compaction copy;
 5. `[AGENT SYSTEM PROMPT]` — the managed spec prompt is a stub pointing at this

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from kiro_crew.dashboard.answers_meta import ANSWERS_META_KEY, answers_of
 from kiro_crew.dashboard.channel_prompt import PROMPT_ON_CHANNEL_META_KEY
 from kiro_crew.dashboard.chat_delivery import (
     EXPANSIONS_OFF_META_KEY,
@@ -182,6 +183,12 @@ def _write_drained_row(
             **attachment_meta(item.get("meta")),
             **quote_meta(item.get("meta"), user_origin=queue_entry_is_user_origin(item)),
             **banner_meta(item.get("meta")),
+            # Folded as the stored row is: one human send's answers, never a merge.
+            **answers_of(
+                item.get("meta"),
+                person_send=queue_entry_is_user_origin(item) and len(consumed) == 1,
+                text=_pop["content"],
+            ),
         }
         from kiro_crew.dashboard.chat_delivery import normalize_send_id
 
@@ -436,6 +443,14 @@ def _write_drained_row(
         _drained_meta.update(
             quote_meta({"quote": _drained_meta.pop("quote")}, user_origin=deliver_as_typed)
         )
+    # The "N answers sent" fold names one send's words: a row that merges several
+    # entries, or one that is not the human's own, holds more than those and is
+    # drawn whole, so the union's copy is checked again, against this row's text.
+    _row_answers = answers_of(
+        _drained_meta, person_send=deliver_as_typed and len(consumed) == 1, text=next_msg
+    )
+    _drained_meta.pop(ANSWERS_META_KEY, None)
+    _drained_meta.update(_row_answers)
     if superseded_steer_row is not None:
         # The old row is about to be hidden, so the row that stays drawn takes its
         # carried meta. The quote is already in its stored form for this text.

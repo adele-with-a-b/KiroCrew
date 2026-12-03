@@ -1460,6 +1460,21 @@ describe('useWebSocket frame router', () => {
     expect(steers[1]?.meta?.quote).toBeUndefined()
   })
 
+  it('a steer echo keeps the answers fold its meta carries, so the steered row folds live, and drops a malformed one', () => {
+    const { ws } = mount()
+    const answers = { count: 2, app: 'Answer Cards' }
+    act(() => {
+      ws.simulateMessage({ type: 'steer_push', data: { slot: ACTIVE, content: 'Q1a go.\nQ4a go.', ts: '30', steerState: 'consumed', meta: { answers } } })
+      ws.simulateMessage({ type: 'steer_push', data: { slot: ACTIVE, content: 'plain', ts: '31', meta: { answers: { count: 0, app: 'Answer Cards' } } } })
+    })
+    const [folded, plain] = chat().messages.filter(m => m.meta?.steer === true)
+    expect(folded?.content).toBe('Q1a go.\nQ4a go.')
+    expect(folded?.meta?.answers).toEqual(answers)
+    expect(folded?.meta?.steerState).toBe('consumed')
+    expect(plain?.content).toBe('plain')
+    expect(plain?.meta?.answers).toBeUndefined()
+  })
+
   it('a teammate steer echo keeps its server-named author, so it draws as theirs', () => {
     const { ws } = mount()
     const author = { id: 'kiro_relay:u-7', kind: 'human', display: { name: 'teammate@example.com', login: '', captured_at: null } }

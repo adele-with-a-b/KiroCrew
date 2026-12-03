@@ -704,7 +704,10 @@ def build_message(
         if not reinject_on_resume and ctx._response_preferences_apply(
             session_key or "", runtime_source
         ):
-            _prefs = ctx._build_response_preferences_section(ctx.KiroCrewConfig.load())
+            # The record, so a Bot's own chat and its workers carry the Bot's level.
+            _prefs = ctx._build_response_preferences_section(
+                ctx.KiroCrewConfig.load(), execution_context
+            )
             if held_blocks.holds(session_key or "", held_blocks.RESPONSE_PREFERENCES, _prefs):
                 # Held by a Conductor's context (``held_blocks``): the reply
                 # language alone, as every follow-up restates it.
@@ -791,6 +794,7 @@ def build_message(
                 provider_type=provider_type,
                 context_provider=context_provider,
                 native_launch_sources=native_launch_sources,
+                execution_context=execution_context,
                 # The user's own text (or a transform hook's output), never a
                 # dispatcher prefix, ranks the lessons -- as on the per-message path.
                 query_text=(
@@ -1310,8 +1314,11 @@ def build_message(
         # resume, the re-send after a compaction). The turn's end settles it.
         _turn_start_blocks = {
             held_blocks.CRITICAL_RULES: ctx._critical_rules_for(session_key, runtime_source),
+            # Built from the same record as the frame it records, or the two differ.
             held_blocks.RESPONSE_PREFERENCES: (
-                ctx._build_response_preferences_section(ctx.KiroCrewConfig.load())
+                ctx._build_response_preferences_section(
+                    ctx.KiroCrewConfig.load(), execution_context
+                )
                 if ctx._response_preferences_apply(session_key, runtime_source)
                 else ""
             ),

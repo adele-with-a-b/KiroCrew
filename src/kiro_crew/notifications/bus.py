@@ -166,6 +166,10 @@ _RESERVED_NOTE_KEYS = frozenset(
         # language. Only gateway producers set it, so an app or agent cannot
         # make its note read as one of the gateway's own.
         "i18n",
+        # Which attention surfaces a note leaves out. Only gateway producers set
+        # them, so no app or agent can make its note quieter than its priority.
+        "no_banner",
+        "no_push",
         # Sink/frontend-owned status fields: a caller must not be able to
         # pre-suppress or pre-acknowledge a note it is pushing.
         "silenced",
@@ -259,6 +263,12 @@ class NotificationPayload:
     # the dashboard reads a malformed one as no copy and shows the English, and
     # dropping the note over it would lose the alert itself.
     i18n: dict[str, Any] | None = None
+    # Surfaces a gateway-written note leaves out while it still lands in the bell
+    # and counts as unread: ``no_banner`` asks the dashboard for no in-app banner
+    # or OS toast, ``no_push`` keeps it out of Web Push. Stored only when true.
+    # Never caller-supplied; delivery drops both on an urgent note.
+    no_banner: bool = False
+    no_push: bool = False
 
     def validate(self) -> None:
         """Raise :class:`NotificationValidationError` on any schema violation."""
@@ -382,6 +392,8 @@ class NotificationPayload:
             not isinstance(self.publisher_session, str) or not self.publisher_session
         ):
             raise NotificationValidationError("publisher_session must be a non-empty string")
+        if not isinstance(self.no_banner, bool) or not isinstance(self.no_push, bool):
+            raise NotificationValidationError("no_banner and no_push must be booleans")
 
 
 def _channel_for_kind(kind: str) -> str:
@@ -566,6 +578,9 @@ class NotificationBus:
         ):
             if value is not None:
                 note[key] = value
+        for key, flag in (("no_banner", payload.no_banner), ("no_push", payload.no_push)):
+            if flag:
+                note[key] = True
         if payload.meta:
             # Meta keys merge flat into the note (legacy behavior — the
             # frontend reads note.job_id / note.slot / note.session_key

@@ -158,6 +158,33 @@ describe('timelineLane', () => {
     expect(lane.spans.every(s => !s.late)).toBe(true)
   })
 
+  it('paints a Needs you row the person\'s only from when that began, and earlier as its line opened it', () => {
+    // Bound six hours ago, waiting on the person for a minute: six hours its
+    // worker's, one minute yours, never six yellow hours.
+    const asked = timelineLane([line('bind', 6)], { ...WINDOW, row: { ...row('needs_you'), waitSince: NOW - 60_000 } })
+    expect(asked.spans).toMatchObject([
+      { kind: 'working', from: NOW - 6 * HOUR, to: NOW - 60_000, opened: NOW - 6 * HOUR, late: false },
+      { kind: 'person', from: NOW - 60_000, to: NOW, opened: NOW - 60_000, late: false },
+    ])
+    // No moment known: the whole last stretch is the row's.
+    expect(timelineLane([line('bind', 6)], { ...WINDOW, row: row('needs_you') }).spans.map(s => [s.kind, s.from]))
+      .toEqual([['person', NOW - 6 * HOUR]])
+  })
+
+  it('paints a stuck row stuck only from when that began, and wholly when the moment is unknown or outside it', () => {
+    const lines = [line('bind', 10), line('report', 3, 'progress')]
+    const stuck = timelineLane(lines, { ...WINDOW, row: { ...row('stuck'), waitSince: NOW - HOUR } })
+    expect(stuck.spans.map(s => [s.kind, s.from, s.to])).toEqual([
+      ['working', NOW - 10 * HOUR, NOW - 3 * HOUR], ['working', NOW - 3 * HOUR, NOW - HOUR], ['stuck', NOW - HOUR, NOW],
+    ])
+    // Unknown, unreadable, before the stretch opened or past the read time: the whole
+    // last stretch is the row's.
+    for (const waitSince of [undefined, NaN, NOW - 5 * HOUR, NOW + 60_000]) {
+      expect(timelineLane(lines, { ...WINDOW, row: { ...row('stuck'), waitSince } }).spans.map(s => [s.kind, s.from]))
+        .toEqual([['working', NOW - 10 * HOUR], ['stuck', NOW - 3 * HOUR]])
+    }
+  })
+
   it('draws a working row working, though its last line was a question and an ask', () => {
     // Its turn runs again after it asked and its Conductor wrote the question down.
     const lane = timelineLane([line('bind', 10), line('report', 4, 'question'), line('ask', 3)],

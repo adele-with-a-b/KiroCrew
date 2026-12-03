@@ -155,6 +155,11 @@ _MAX_STATIC_ASSET_WORKERS = 4
 # after the local secret matched, so two threads cover every legitimate caller.
 _MAX_LOCAL_AUTH_WORKERS = 2
 
+# ``GET /api/apps`` is one hop: a few stats when the kept rows hold, one build
+# when they do not. Builds run one at a time, so the second thread only lets a
+# request that can be served from memory pass a build in progress.
+_MAX_APPS_LIST_WORKERS = 2
+
 # Four workers let the relay viewer's short file reads and control-plane DNS
 # overlap while keeping externally paced requests bounded.
 _MAX_RELAY_VIEWER_WORKERS = 4
@@ -386,6 +391,7 @@ _cron_pool: ThreadPoolExecutor | None = None
 _discovery_pool: ThreadPoolExecutor | None = None
 _static_asset_pool: ThreadPoolExecutor | None = None
 _local_auth_pool: ThreadPoolExecutor | None = None
+_apps_list_pool: ThreadPoolExecutor | None = None
 _relay_viewer_pool: ThreadPoolExecutor | None = None
 _embed_pool: ThreadPoolExecutor | None = None
 _memory_background_pool: ThreadPoolExecutor | None = None
@@ -592,6 +598,24 @@ def local_auth_executor() -> ThreadPoolExecutor:
                 )
                 atexit.register(shutdown_maintenance_executor)
     return _local_auth_pool
+
+
+def apps_list_executor() -> ThreadPoolExecutor:
+    """Return the pool for the installed-app list, creating it on first use.
+
+    Threads are named ``mc-appslist``. Kept off the default executor so the list
+    the page draws its app tabs from does not wait behind unrelated blocking work.
+    """
+    global _apps_list_pool
+    if _apps_list_pool is None:
+        with _lock:
+            if _apps_list_pool is None:
+                _apps_list_pool = EnqueueOnlyThreadPoolExecutor(
+                    max_workers=_MAX_APPS_LIST_WORKERS,
+                    thread_name_prefix="mc-appslist",
+                )
+                atexit.register(shutdown_maintenance_executor)
+    return _apps_list_pool
 
 
 def relay_viewer_executor() -> ThreadPoolExecutor:
@@ -1531,7 +1555,9 @@ def shutdown_maintenance_executor() -> None:
     global _path_resolve_pool
     global _path_probe_pool, _path_transfer_pool
     global _crew_log_pool, _kiro_spawn_pool, _mcp_probe_pool, _update_pool
+    global _apps_list_pool
     with _lock:
+        apps_list_pool, _apps_list_pool = _apps_list_pool, None
         pool, _pool = _pool, None
         subprocess_pool, _subprocess_pool = _subprocess_pool, None
         kiro_spawn_pool, _kiro_spawn_pool = _kiro_spawn_pool, None
@@ -1556,6 +1582,8 @@ def shutdown_maintenance_executor() -> None:
         update_pool, _update_pool = _update_pool, None
     if pool is not None:
         pool.shutdown(wait=False, cancel_futures=True)
+    if apps_list_pool is not None:
+        apps_list_pool.shutdown(wait=False, cancel_futures=True)
     if subprocess_pool is not None:
         subprocess_pool.shutdown(wait=False, cancel_futures=True)
     if kiro_spawn_pool is not None:

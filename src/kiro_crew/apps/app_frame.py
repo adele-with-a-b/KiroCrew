@@ -1021,6 +1021,9 @@ function cardControls(invocation) {
     // A setup's `last: true` says the card is at the last open question, and a
     // hand's `left` how many waiting questions are still open after its answers:
     // the person's own Enter there, kept, sends them all. Neither one sends.
+    // A hand's `answers`, `[{ message: { ts, id? }, text, words }]`, names each
+    // kept answer's label and its words, for the marks Crew draws after the
+    // labels; Crew keeps only the entries the message to be sent holds.
     answering: Object.freeze({
       enter: (setup) => answeringCall('enter', invocation, setup),
       update: (setup) => answeringCall('update', invocation, setup),
@@ -1028,6 +1031,7 @@ function cardControls(invocation) {
         text: h && h.text, count: h && h.count,
         rev: h && Number.isSafeInteger(h.rev) ? h.rev : answeringRev,
         ...(h && Number.isSafeInteger(h.left) && h.left >= 0 ? { left: h.left } : {}),
+        ...(h && Array.isArray(h.answers) ? { answers: h.answers } : {}),
       }),
       leave: () => { send('answering', { op: 'leave', invocation }); },
     }),

@@ -194,6 +194,15 @@ html:root .liquid-glass.crew-chip[aria-pressed="true"]:not(:disabled):not([aria-
   color: color-mix(in srgb, var(--muted) 50%, var(--text-strong, var(--text)));
 }
 
+/* The quiet grey of the Board's Timeline, a stretch nobody is on: the theme's
+   muted grey a fifth of the way toward the groove its bars sit in (`--bg-hover`).
+   A solid colour, not an opacity, so the legend's swatch is the lane's colour.
+   It is the quieter of the Timeline's two greys (a wait on its Conductor takes the
+   strongest text colour) and holds 3:1 on that groove in every built-in palette. */
+.crew-tone-quiet {
+  color: color-mix(in srgb, var(--muted) 80%, var(--bg-hover));
+}
+
 /* A plan step's tag on the Backlog view: one hue per step, each from the theme's
    own tokens. The words take the hue mixed toward the strongest text colour, as
    the tones above do; the border and the wash take the hue itself. */
