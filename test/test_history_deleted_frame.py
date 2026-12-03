@@ -9,9 +9,11 @@ own binding.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -506,3 +508,31 @@ def test_a_send_that_raises_does_not_stop_the_teardown(
     assert "doomed" not in state._slots
     state.sessions.destroy.assert_awaited_once_with("dashboard:doomed")
     state.push_refresh.assert_called_with("history")
+
+
+def test_a_claim_without_the_deleted_chat_fact_sends_none_and_still_tears_down(
+    tmp_path: Path,
+) -> None:
+    """A hand-built claim with no ``deleted_chat`` field sends no frame; its slot still goes."""
+    log = ConversationLog(base_dir=tmp_path)
+    _chat(log, "dashboard:doomed")
+    slot = _make_slot("doomed")
+    slot._app, slot._origin = "", SlotOrigin.USER
+    sock = _socket()
+    state, wire = _wired_state(log, [sock], {"doomed": slot})
+    captured = sessions_mod._capture_history_delete_claim(state, "dashboard:doomed")
+    assert captured.slot is slot
+    claim = SimpleNamespace(
+        **{
+            field.name: getattr(captured, field.name)
+            for field in dataclasses.fields(captured)
+            if field.name != "deleted_chat"
+        }
+    )
+
+    asyncio.run(
+        sessions_mod._remove_slot_for_history_key(state, "dashboard:doomed", delete_claim=claim)
+    )
+
+    assert "doomed" not in state._slots
+    assert _frames(wire, sock) == []

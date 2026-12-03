@@ -38,15 +38,15 @@ async def _remove_slot_for_history_key(
 ) -> None:
     """Remove only the exact slot and manager generation captured before unlink."""
     claim = delete_claim or _capture_history_delete_claim(state, key)
-    if claim.deleted_chat is not None:
-        try:
+    try:
+        if claim.deleted_chat is not None:
             # Call-time: a module-level import would make the sessions facade serve it.
             from kiro_crew.dashboard.history_deleted_frame import send_history_deleted
 
             send_history_deleted(state, claim.deleted_chat)
-        except Exception:
-            # The teardown below must run whatever the frame does.
-            logger.warning("History delete: history_deleted not sent for %s", key, exc_info=True)
+    except Exception:
+        # The teardown below must run whatever the frame does.
+        logger.warning("History delete: history_deleted not sent for %s", key, exc_info=True)
     slot = None
     if (
         claim.slot is not None
