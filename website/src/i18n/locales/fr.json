@@ -15414,6 +15414,7 @@
         "unknown_tool": "Outil inconnu"
       },
       "1_skipped_currently_selected": "(1 ignorée — actuellement sélectionnée)",
+      "needs_you_everything_else": "Tout le reste",
       "needs_you_group_count_many": "T’attend : {{count}} discussions",
       "needs_you_group_count_one": "T’attend : {{count}} discussion",
       "needs_you_group_count_other": "T’attend : {{count}} discussions",

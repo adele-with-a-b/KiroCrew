@@ -14656,6 +14656,7 @@
         "unknown_tool": "未知工具"
       },
       "1_skipped_currently_selected": "（跳过 1 个 — 当前已选中）",
+      "needs_you_everything_else": "其他全部",
       "needs_you_group_count_other": "需要你：{{count}} 个会话在等你",
       "needs_you_hidden_by_filter_other": "另有 {{count}} 个会话被“需要你”筛选隐藏",
       "needs_you_more_in_folder_other": "{{name}} 中另有 {{count}} 个",

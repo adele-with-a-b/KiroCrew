@@ -229,8 +229,10 @@ export interface RowShell {
   boost: PaletteBoost
   boostFor: (hex: string) => PaletteBoost
   recentTintCount: number
-  /** `dashboard.show_unread_dot`: false hides the per-row unread dot. Absent reads as shown. */
+  /** `dashboard.show_unread_dot`: false hides every unread dot the list draws. Absent reads as shown. */
   showUnreadDot?: boolean
+  /** `dashboard.unread_dot_style` is `bright`: a shown dot is the bright one. Absent reads as quiet. */
+  unreadDotBright?: boolean
   /** `dashboard.expand_linked_items`: true starts each row's linked-items strip open. Absent reads as folded. */
   expandLinkedItems?: boolean
   /** "Group by kind" splits the list (`./kindSections`): the unpinned rows are then

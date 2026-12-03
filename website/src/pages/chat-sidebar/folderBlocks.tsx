@@ -30,7 +30,7 @@ import { detectFolderConductor } from './folderConductor'
 import { crewSignalsFrom, foldCodeChannelCrews } from './codeChannelCrew'
 import { CodeChannelCrewWorkers } from './CodeChannelCrewWorkers'
 import { sessionRowIdentity } from './rowIdentity'
-import { DisclosureChevron, FOLDER_BODY_CLS, FOLDER_BODY_OPEN_PADDING, FOLDER_ROW_STICKY_Z, PinnedSessionDivider, UNREAD_DOT_CLS, createTabModeForClick, folderNameTitle } from './chrome'
+import { DisclosureChevron, FOLDER_BODY_CLS, FOLDER_BODY_OPEN_PADDING, FOLDER_ROW_STICKY_Z, PinnedSessionDivider, unreadDotCls, createTabModeForClick, folderNameTitle } from './chrome'
 import type { LaneRows } from './laneRows'
 import type { SidebarScope } from './scope'
 import { KindSectionHeader, sectionHeaders, sectionRankOf, sectionRows } from './kindSections'
@@ -49,7 +49,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     searchRanked, setEditName, setEditScope, setEditingId, setFolderCleanupRoot, setFolderCreateError, setFolderModal, setFolderOfflineNotice, sidebarRows,
     slotFilter, slotFolders, splitStale, staleExpanded, startsAutomaticSection, suppressMenuRestore, kindSections,
     toggleCollapse, toggleFolderFilter, toggleReveal, unreadSet, updateFolderMutation,
-    conductorExpanded, waitsOnPerson } = shell
+    conductorExpanded, waitsOnPerson, showUnreadDot, unreadDotBright } = shell
   /** The signals a folded crew's line reads: the same ones each worker's own row
    *  renders from, so the line and the rows it stands for agree. */
   /** Whether the person's menu on *folder* is its Delete-only menu: an empty
@@ -120,6 +120,10 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
   }
   // The local keys behind `drawnElsewhere` (a peer row is never filed in a folder).
   const drawnElsewhereKeys = new Set([...needsGroup.rows, ...[...needsGroup.underCollapsed.values()].flat()].map(s => s.key))
+  /** Whether the owner's group on top draws a row filed in *folderId*: the folder
+   *  then keeps its header and count but is not empty, so it shows no new-chat row. */
+  const groupDrawsFrom = (folderId: string): boolean =>
+    needsGroup.grouped && [...drawnElsewhereKeys].some(k => slotFolders[k] === folderId)
   // Recursively check if a folder or any descendant contains an unread slot. A
   // waiting row drawn under the collapsed folder is not rolled up: it is on screen.
   const folderTreeHasUnread = (folderId: string, visited = new Set<string>()): boolean => {
@@ -654,15 +658,15 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
                *  is load-bearing for the alignment guides, so the dot stays where it
                *  does not compete with it. Only when collapsed: an expanded folder's
                *  child rows carry their own markers. */}
-              {hasUnread && collapsed && (
+              {hasUnread && collapsed && showUnreadDot !== false && (
                 // Carries the same accessible name as a session row's unread
                 // marker, and the SAME i18n key: a colour-only dot is invisible to
                 // a screen reader and indistinguishable from decoration, and this
                 // one sits beside a count where that reads as styling. Like the
                 // session row's marker, it is `role="img"` with that label.
-                // The same quiet dot as the session row's: it is the SAME unread
-                // state rolled up.
-                <span className={UNREAD_DOT_CLS}
+                // The same dot as the session row's, in the owner's chosen look
+                // and hidden with it: it is the SAME unread state rolled up.
+                <span className={unreadDotCls(unreadDotBright)}
                   role="img"
                   aria-label={i18nT('pages.chatSidebar.agent_finished_your_turn')}
                   title={i18nT('pages.chatSidebar.agent_finished_your_turn')} />
@@ -1087,7 +1091,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
         <FolderRail name={folder.name} id={folder.id} onToggle={e => toggleListFolderCollapse(folder, e.currentTarget)} />
         {childNodes}
       </div>
-    ) : emptyBody || listNarrowed || isMateManaged(folder, folders) ? null : (
+    ) : emptyBody || listNarrowed || isMateManaged(folder, folders) || groupDrawsFrom(folder.id) ? null : (
       // Default: the empty-folder affordance stays exactly as it was. A newly
       // created (or emptied) expanded folder would otherwise render nothing,
       // leaving the hover-only create control on the header as the only

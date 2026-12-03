@@ -3,6 +3,9 @@
  * shows by default, its workers fold under it, and its status line speaks for
  * them worst-first -- a hidden worker waiting on an approval must surface on it.
  * The pure rules are pinned in pages/chat-sidebar/codeChannelCrew.test.ts.
+ *
+ * The fold is pinned with the owner's "Needs you" group off (`dashboard.needs_you_group`
+ * false); one case turns it on, where the group draws a waiting worker instead.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -13,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createTestStore } from './helpers'
 import { ThemeProvider } from '../hooks/useTheme'
 
+const served = vi.hoisted(() => ({ dashboard: { needs_you_group: false } as Record<string, unknown> }))
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>()
   return {
@@ -27,7 +31,7 @@ vi.mock('../api/client', async (importOriginal) => {
       ),
       chatSlots: vi.fn().mockResolvedValue([]),
       chatFolders: vi.fn().mockResolvedValue([]),
-      kirocrewConfig: vi.fn().mockResolvedValue({ dashboard: {} }),
+      kirocrewConfig: vi.fn(() => Promise.resolve({ dashboard: served.dashboard })),
       sessionsSearch: vi.fn().mockResolvedValue({ sessions: [] }),
     },
   }
@@ -78,7 +82,7 @@ function renderSidebar(slots: ChatSlot[], unread: string[] = [], active: string 
     } as unknown as RootState['chat'],
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  qc.setQueryData(['kirocrewConfig'], { dashboard: {} })
+  qc.setQueryData(['kirocrewConfig'], { dashboard: served.dashboard })
   render(
     <QueryClientProvider client={qc}>
       <Provider store={store}>
@@ -105,7 +109,10 @@ const workerRow = (key: string, extra: Partial<ChatSlot> = {}) =>
 const rowOf = (title: string): HTMLElement | null => (screen.queryByText(title)?.closest('.session-row') as HTMLElement | null) ?? null
 
 describe('code channel crew: workers fold under the conductor row', () => {
-  beforeEach(() => localStorage.clear())
+  beforeEach(() => {
+    localStorage.clear()
+    served.dashboard = { needs_you_group: false }
+  })
 
   it('collapsed by default: only the conductor row shows, with a fold naming its workers', () => {
     renderSidebar([conductorRow(), workerRow('w1'), workerRow('w2')])
@@ -165,6 +172,23 @@ describe('code channel crew: workers fold under the conductor row', () => {
     const line = within(rowOf('cond title')!).getByTestId('code-channel-crew-state')
     expect(line).toHaveAttribute('data-crew-state', 'needs_you')
     expect(line.textContent).toBe('Needs approval · approve git push')
+  })
+
+  it('with the owner\'s group on, the group draws a waiting worker once and its conductor neither counts nor opens it', () => {
+    served.dashboard = {}
+    renderSidebar([
+      conductorRow({ running: true }),
+      workerRow('w1', { running: true }),
+      workerRow('w2', { pending_approval: true, running: true, last_message: 'approve git push' }),
+    ])
+    const group = screen.getByTestId('needs-you-group')
+    expect(screen.getAllByText('w2 title')).toHaveLength(1)
+    expect(within(group).getByText('w2 title')).toBeInTheDocument()
+    // The crew line speaks for the workers still folded: w1, running.
+    expect(within(rowOf('cond title')!).getByTestId('code-channel-crew-state')).not.toHaveAttribute('data-crew-state', 'needs_you')
+    fireEvent.click(within(rowOf('cond title')!).getByTestId('code-channel-crew-toggle'))
+    expect(screen.getAllByText('w1 title')).toHaveLength(1)
+    expect(screen.getAllByText('w2 title')).toHaveLength(1)
   })
 
   it('one owed approval, one wording: the conductor line opens with the worker row\'s own words', () => {

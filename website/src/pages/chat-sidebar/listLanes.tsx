@@ -122,8 +122,8 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
     const rootSplit = splitStale(ungroupedSlots)
     // Slack code channel crews among the ungrouped rows fold
     // under their conductor, as they do inside a folder. The fold reads the whole
-    // membership, waiting workers included, so it alone decides which of them hide
-    // under a conductor; the rest are drawn in the "Needs you" group only.
+    // membership, waiting workers included; one the owner's group draws is kept
+    // out of its crew (`keepCrewWorkerShown`), so it is drawn in the group only.
     const rootFold = foldCodeChannelCrews(ungroupedAll, rootSplit.fresh, rootSplit.stale, {
       narrowed: !rootFoldsCrews, expanded: conductorExpanded,
       keepShown: keepCrewWorkerShown,

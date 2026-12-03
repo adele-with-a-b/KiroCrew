@@ -15414,6 +15414,7 @@
         "unknown_tool": "Ferramenta desconhecida"
       },
       "1_skipped_currently_selected": "(1 ignorada — atualmente selecionada)",
+      "needs_you_everything_else": "Todo o resto",
       "needs_you_group_count_many": "Precisa de você: {{count}} conversas esperam por você",
       "needs_you_group_count_one": "Precisa de você: {{count}} conversa espera por você",
       "needs_you_group_count_other": "Precisa de você: {{count}} conversas esperam por você",

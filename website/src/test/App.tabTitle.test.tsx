@@ -39,8 +39,11 @@ vi.mock('../hooks/useAgents', () => ({ useAgents: vi.fn(() => ({ agents: [{ name
 vi.mock('../hooks/useDashboardHealthProbe', () => ({ useDashboardHealthProbe: () => {} }))
 vi.mock('../providers/context', () => ({ useProvider: () => ({ id: 'acp' }) }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span>, Lightbox: () => null }))
+// The owner's settings, as GET /api/config/kirocrew serves them.
+const served = vi.hoisted(() => ({ dashboard: {} as Record<string, unknown> }))
 vi.mock('../api/client', () => ({
   api: {
+    kirocrewConfig: vi.fn(() => Promise.resolve({ dashboard: served.dashboard })),
     chatSlots: vi.fn().mockResolvedValue([]),
     notifications: vi.fn().mockResolvedValue({ notifications: [] }),
     status: vi.fn().mockResolvedValue({ uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }),
@@ -211,6 +214,35 @@ describe('main window tab title', () => {
       store.dispatch(setActiveSlot('s1'))
       store.dispatch(markSlotUnread('s2'))
     })
+    await waitFor(() => expect(document.title).toBe('Fix the login page — Chat — Kiro Crew'))
+  })
+
+  it('counts the unread chats instead when the owner chose Unread chats', async () => {
+    served.dashboard = { tab_title_count: 'unread' }
+    onTestFinished(() => { served.dashboard = {} })
+    const store = renderAt('/chat')
+    act(() => {
+      store.dispatch(addSlotOptimistic(slot('s1', 'Fix the login page')))
+      store.dispatch(addSlotOptimistic({ ...slot('s2', 'Other work'), pending_approval: true }))
+      store.dispatch(addSlotOptimistic(slot('s3', 'Third chat')))
+      store.dispatch(setActiveSlot('s1'))
+      store.dispatch(markSlotUnread('s2'))
+      store.dispatch(markSlotUnread('s3'))
+    })
+    await waitFor(() => expect(document.title).toBe('(2) Fix the login page — Chat — Kiro Crew'))
+  })
+
+  it('puts no number in the tab when the owner chose Off, whatever waits', async () => {
+    served.dashboard = { tab_title_count: 'off' }
+    onTestFinished(() => { served.dashboard = {} })
+    const store = renderAt('/chat')
+    act(() => {
+      store.dispatch(addSlotOptimistic(slot('s1', 'Fix the login page')))
+      store.dispatch(addSlotOptimistic({ ...slot('s2', 'Other work'), pending_approval: true }))
+      store.dispatch(setActiveSlot('s1'))
+      store.dispatch(markSlotUnread('s2'))
+    })
+    await shellSettled()
     await waitFor(() => expect(document.title).toBe('Fix the login page — Chat — Kiro Crew'))
   })
 

@@ -15035,6 +15035,7 @@
         "unknown_tool": "অজানা টুল"
       },
       "1_skipped_currently_selected": "(1টি এড়িয়ে যাওয়া হয়েছে — এখন বেছে নেওয়া আছে)",
+      "needs_you_everything_else": "বাকি সব",
       "needs_you_group_count_one": "তোমাকে দরকার: {{count}}টি চ্যাট তোমার অপেক্ষায়",
       "needs_you_group_count_other": "তোমাকে দরকার: {{count}}টি চ্যাট তোমার অপেক্ষায়",
       "needs_you_hidden_by_filter_one": "আরও {{count}}টি চ্যাট “তোমাকে দরকার” ফিল্টারে লুকানো",

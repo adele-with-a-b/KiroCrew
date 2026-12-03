@@ -14656,6 +14656,7 @@
         "unknown_tool": "알 수 없는 도구"
       },
       "1_skipped_currently_selected": "(1개 건너뜀 — 현재 선택됨)",
+      "needs_you_everything_else": "그 외 모두",
       "needs_you_group_count_other": "응답 필요: 채팅 {{count}}개",
       "needs_you_hidden_by_filter_other": "‘응답 필요’ 필터로 숨긴 다른 채팅 {{count}}개",
       "needs_you_more_in_folder_other": "{{name}}에 {{count}}개 더",

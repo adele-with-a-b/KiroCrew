@@ -124,6 +124,7 @@ import { SIDEBAR_MIN } from './chat/sidebarWidth'
 import { askAppConfirm } from '../lib/appConfirm'
 import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
+import { needsYouSettingsOf } from '../lib/needsYouSettings'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
 export { SIDEBAR_MIN, SIDEBAR_MAX } from './chat/sidebarWidth'
 // A crew's chat list on an address that cannot embed its pane
@@ -396,8 +397,11 @@ function ChatSidebarBody({
   const { data: mcCfg, status: mcCfgStatus, error: mcCfgError, errorUpdatedAt: mcCfgErrorUpdatedAt } = useQuery({ queryKey: ['kirocrewConfig'], queryFn: () => api.kirocrewConfig() })
   const recentTintCount = clampTintCount(mcCfg?.dashboard?.recent_tint_count)
   const recentRank = useMemo(() => computeRecentRank(localSlots, recentTintCount), [localSlots, recentTintCount])
-  // Settings → Display → Sidebar. Only a literal `false` hides the per-row dot.
-  const showUnreadDot = mcCfg?.dashboard?.show_unread_dot !== false
+  // Settings › Notifications › Needs you: the unread dot (quiet, bright or off)
+  // and whether waiting chats gather on top (lib/needsYouSettings).
+  const needsYouChoices = needsYouSettingsOf(mcCfg?.dashboard)
+  const showUnreadDot = needsYouChoices.unreadDot !== 'off'
+  const unreadDotBright = needsYouChoices.unreadDot === 'bright'
   // Same page. Only a literal `true` starts each row's linked-items strip open.
   const expandLinkedItems = mcCfg?.dashboard?.expand_linked_items === true
 
@@ -685,16 +689,19 @@ function ChatSidebarBody({
   // where no folder is drawn. The folder order itself is read and offered in
   // every lane.
   const folderRowsDrawn = shownLane === 'tree' || shownLane === 'board'
-  // Where a waiting chat is drawn, once (./chat-sidebar/needsGroup): in its place, or
-  // under its collapsed folder in the tree, or in the oldest-first list while the
-  // "Needs you" filter narrows a list lane. No list on the board, whose columns are
-  // the grouping, nor while a search ranks the list. Every row the rule calls waiting
-  // joins the list, a code-channel crew's folded worker included, so the list counts
-  // what the tab title and the filter chip count.
+  // Where a waiting chat is drawn, once (./chat-sidebar/needsGroup): in the owner's
+  // group on top of a list lane (Show "Needs you" at the top of Sessions, on by
+  // default), or with it off in its place or under its collapsed folder in the
+  // tree; and in the oldest-first list while the "Needs you" filter narrows a list
+  // lane. No list on the board, whose columns are the grouping, nor while a search
+  // ranks the list. Every row the rule calls waiting joins the list, a code-channel
+  // crew's folded worker included, so the list counts what the tab title and the
+  // filter chip count.
   const needsNarrows = activeFilters.has('needs_you') && !pausedFilters.has('needs_you')
   const needsGroup = useNeedsGroup({
     listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
-    listOnTop: needsNarrows && !boardLaneActive && !searchRanked,
+    listOnTop: (needsNarrows || needsYouChoices.group) && !boardLaneActive && !searchRanked,
+    grouped: needsYouChoices.group && !needsNarrows,
     folderTree: shownLane === 'tree' && !searchRanked,
     // The pointer is read from its ref: a chat that starts waiting re-renders the
     // list itself, and with the unread-first option off a hover sets no state.
@@ -991,13 +998,13 @@ function ChatSidebarBody({
   const guideView = useGuide()?.view
   const guideOnRowControl = guideStepOnRowControl(guideView?.ownedHere && !guideView.needsEnter ? guideView.step : null, compactSessionCards)
   const rowShell: RowShell = useMemo(() => ({
-    connected, mode, defaultAgent, installedAgents: tintAgents, memoryRows, tagById, paletteColors, boost, boostFor, colorMode, recentTintCount, showUnreadDot, expandLinkedItems, compactSessionCards,
+    connected, mode, defaultAgent, installedAgents: tintAgents, memoryRows, tagById, paletteColors, boost, boostFor, colorMode, recentTintCount, showUnreadDot, unreadDotBright, expandLinkedItems, compactSessionCards,
     // A session row on any touch screen (an iPad too) gets the single ⋯ menu,
     // not the overlay cluster.
     isMobile: isMobile || isTouchDevice,
     dragInFlight, activeDraggedKey, activeDraggedPinnedIndex, activeDraggedDrawnIndex, manualSort, manualReorderOff, guideOnRowControl,
   }), [
-    connected, mode, defaultAgent, tintAgents, memoryRows, tagById, paletteColors, boost, boostFor, colorMode, recentTintCount, showUnreadDot, expandLinkedItems, compactSessionCards,
+    connected, mode, defaultAgent, tintAgents, memoryRows, tagById, paletteColors, boost, boostFor, colorMode, recentTintCount, showUnreadDot, unreadDotBright, expandLinkedItems, compactSessionCards,
     isMobile, isTouchDevice, dragInFlight, activeDraggedKey, activeDraggedPinnedIndex, activeDraggedDrawnIndex,
     manualSort, manualReorderOff, guideOnRowControl,
   ])
@@ -1017,10 +1024,13 @@ function ChatSidebarBody({
   const rowViews = sidebarRows.views(rowScene)
   // A code-channel worker that is the open session never folds under its
   // conductor. The list reads the open session only among those workers.
+  // Nor does one the owner's group on top draws: it is on screen there, once,
+  // so its conductor neither counts it nor opens a second copy of it.
   const crewWorkers = useMemo(() => [...codeChannelCrews(allRows).values()].flat(), [allRows])
   const openCrewWorker = useActiveRowAmong(crewWorkers)
   const keepCrewWorkerShown = useCallback((w: Slot) => pinned.has(w.key)
-    || (openCrewWorker !== null && sessionRowIdentity(w) === sessionRowIdentity(openCrewWorker)), [openCrewWorker, pinned])
+    || (openCrewWorker !== null && sessionRowIdentity(w) === sessionRowIdentity(openCrewWorker))
+    || (needsGroup.grouped && needsGroup.drawnElsewhere.has(sessionRowIdentity(w))), [openCrewWorker, pinned, needsGroup])
 
   const {
     rootFolders, visibleRootFolders, rootFolderIds,
@@ -1112,7 +1122,7 @@ function ChatSidebarBody({
     historySearchScan, hoverPinRef, ime, installedAgents, instanceSessions, instantCloseId, isFolderFilteredOut,
     isFolderHidden, isMobile, isStaleExempt, keepCrewWorkerShown, lane, laneRowWindow, laneScrollMemory, laneSlots,
     laneSwitchLabel, lineage, listNarrowed, localSlots, missingLanes, modelFilterInverted, modelFilterRows,
-    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
+    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
     onDropSessionRef, onShowSessionInPane, onMenuCloseAutoFocus, onOpenSlotInNewTab, onSelectSlot,
     openHistoryPane, orderedColumns, paintedSidebarWidth, pinned, pinnedBandCaption, pinnedOrderError, popoverPos, queryClient, rawColumns,
     recentAmountDraft, recentUnitDraft, recentWindowMs, refetchColumns, refetchFolders, refetchTags,

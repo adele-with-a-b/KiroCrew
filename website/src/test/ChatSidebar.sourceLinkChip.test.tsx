@@ -52,6 +52,9 @@ vi.mock('../api/client', async (importOriginal) => {
       ].map(k => [k, vi.fn().mockResolvedValue({})]),
       // Lists, as the real calls return: a mounted async test lets these resolve.
       ...['chatTags', 'chatFolders'].map(k => [k, vi.fn().mockResolvedValue([])]),
+      // The owner's "Needs you" group off, so a collapsed conductor keeps its
+      // waiting child under it, where these cards mark it.
+      ['kirocrewConfig', vi.fn().mockResolvedValue({ dashboard: { needs_you_group: false } })],
     ]),
   }
 })
@@ -129,6 +132,7 @@ function renderSidebar(opts: {
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(['chat-folders'], [])
+  qc.setQueryData(['kirocrewConfig'], { dashboard: { needs_you_group: false } })
   render(
     <QueryClientProvider client={qc}>
       <Provider store={store}>
