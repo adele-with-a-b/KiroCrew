@@ -345,4 +345,26 @@ describe('the reading place a chat is restored to', () => {
     expect(foldMemberOf(all, { key: 'a-own-fold:t1', alt: 'l-own-fold:t1' }, msgKey)).toBeNull()
     expect(foldMemberOf(all, { key: 'a-older-page' }, msgKey)).toBeNull()
   })
+
+  it('in a turn nobody typed that is drawn in full (the newest, one still waiting, an unrecovered error): names nothing', () => {
+    const newest = reply('the newest report')
+    expect(foldMemberOf([typed(), reply(), checkIn(), reply(), checkIn(), newest], ids(newest), msgKey)).toBeNull()
+    for (const role of ['permission', 'elicitation']) {
+      const asking = reply('asking')
+      const all = [typed(), reply(), checkIn(), asking, row(role, 'Allow?', { approval_id: 'a1' }), typed('next'), reply()]
+      expect(foldMemberOf(all, ids(asking), msgKey)).toBeNull()
+    }
+    const trying = reply('trying')
+    expect(foldMemberOf([typed(), reply(), checkIn(), trying, row('error', 'the call failed'), typed('next'), reply()], ids(trying), msgKey)).toBeNull()
+  })
+
+  it('in a foldable turn whose run waiting asks or a card block hold open: still names its member, so that run opens once it would close', () => {
+    const prompt = checkIn('a')
+    const card = row('assistant', '[Q3a] Restart it?', { mid: 'm-ask' })
+    const all = [typed(), reply(), prompt, card, typed('next'), reply()]
+    expect(fold(all, { needs: { rowId: 'm-ask', words: 'Q3a', count: 2 } }).lines).toEqual([])
+    expect(fold(all, { keep: [{ ts: card.ts as string, id: 'm-ask' }] }).lines).toEqual([])
+    expect(foldMemberOf(all, ids(prompt), msgKey)).toBe(msgKey(prompt))
+    expect(fold(all, { open: [msgKey(prompt)] }).lines.map(l => l.open)).toEqual([true])
+  })
 })

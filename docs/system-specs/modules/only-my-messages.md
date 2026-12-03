@@ -94,7 +94,11 @@ turn navigator. With the switch on, a jump to a message inside a closed line
 opens that line (`revealFold`, no reading place held) and lands on the message;
 the switch stays on. The reading place a chat is restored to on entry or after a
 reload opens the line it lies in from the first rows drawn
-(`foldMemberOf`), so the restore finds its row. The pinned prompt and the turn
+(`foldMemberOf`), so the restore finds its row. A place in a turn that is drawn
+in full (the newest, one still waiting, an error no recovery followed) opens
+nothing, then or once that turn joins a run; a place in a foldable turn whose run
+the wait or a card block holds open still names that run, which then opens once
+it would close. The pinned prompt and the turn
 keys only ever aim at a drawn prompt, never at a closed line.
 
 ## The turn navigator and the turn keys

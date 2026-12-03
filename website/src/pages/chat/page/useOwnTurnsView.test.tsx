@@ -9,6 +9,8 @@ import type { NeedsYouRow } from '../../../lib/needsYou'
 import { requestOwnTurnsToggle } from '../../../lib/ownTurnsToggle'
 import type { ChatMessage } from '../../../types'
 import type { DisplayItem, OwnTurnsFold } from '../types'
+import { groupDisplayItems } from '../groupDisplayItems'
+import { createOwnTurnsFolder } from '../ownTurnsFold'
 import { useOwnTurnsPlaceHold, useOwnTurnsView, type OwnTurnsView } from './useOwnTurnsView'
 import { saveScrollAnchor } from '../../../hooks/virtualizer/ScrollAnchorCache'
 import { clearGap, setGap } from '../../../linkPreview/linkPreviewGaps'
@@ -161,6 +163,43 @@ describe('the reading place a chat is entered at', () => {
     const view = mount({ messages: [] })
     view.rerender({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null })
     expect([...view.result.current.rows!.openIds]).toEqual(['t2'])
+  })
+
+  describe('in a turn nobody typed that is drawn in full', () => {
+    const older = [...typedOnly, msg('nudge', 't2'), msg('assistant', 't3')]
+    const lines = (messages: ChatMessage[], openIds: ReadonlySet<string>) =>
+      createOwnTurnsFolder()(groupDisplayItems(messages).turns, messages, { openIds, msgKey: m => m.ts as string, needs: null })
+        .flatMap(item => (item.kind === 'turn' && item.ownFold ? [item.ownFold] : []))
+    // Entered with the place in the turn of t5, then the turn joins the run of t2.
+    const enter = (first: ChatMessage[], later: ChatMessage[]) => {
+      localStorage.setItem(KEY('chat-a'), '1')
+      saveScrollAnchor('chat-a', { key: 'a-t6', top: 40, alt: 'l-t6' })
+      const view = mount({ messages: first })
+      expect([...view.result.current.rows!.openIds]).toEqual([])
+      view.rerender({ activeSlot: 'chat-a', messages: later, shown: true, slot: null })
+      const openIds = view.result.current.rows!.openIds
+      expect([...openIds]).toEqual([])
+      const now = lines(later, openIds)
+      expect(now.map(l => l.open)).toEqual([false])
+      expect(now[0].members).toEqual(expect.arrayContaining(['t2', 't5']))
+    }
+
+    it('the newest: opens nothing, and once the next turn starts the run above is still closed', () => {
+      const entry = [...older, msg('nudge', 't5'), msg('assistant', 't6')]
+      enter(entry, [...entry, msg('nudge', 't7')])
+    })
+
+    it('one with an approval still waiting: opens nothing, and once it is answered the run is still closed', () => {
+      const waiting = (meta: Record<string, unknown>) =>
+        [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('permission', 't7', meta), msg('user', 't8', { human: true }), msg('assistant', 't9')]
+      enter(waiting({ approval_id: 'a1' }), waiting({ approval_id: 'a1', resolved: 'allow' }))
+    })
+
+    it('one whose error had no recovery: opens nothing, and once a recovery follows the run is still closed', () => {
+      const failed = [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('error', 't7')]
+      const after = [msg('user', 't8', { human: true }), msg('assistant', 't9')]
+      enter([...failed, ...after], [...failed, msg('inject', 't7r', { injectKind: 'recovery' }), ...after])
+    })
   })
 
   it('off: opens nothing, and the place is not read', () => {

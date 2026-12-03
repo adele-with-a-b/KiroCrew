@@ -131,15 +131,20 @@ export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
 
 /** The fold member (`OwnTurnsFold.members`) of the turn that holds the row a
  *  saved reading place names (`ScrollAnchor`: the row's last message, or its
- *  first), when that turn is one nobody typed; else null. */
+ *  first), when that turn is one `foldableRows` folds; else null. A turn drawn
+ *  in full (the newest, one still waiting, an unrecovered error) names nothing,
+ *  so it opens no run it joins later.
+ *  shortcut: a foldable turn whose run the wait or a card block holds open is
+ *  still named, so that run opens once it would close; deciding from the folded
+ *  rows would cover it. */
 export function foldMemberOf(messages: readonly ChatMessage[], anchor: { key: string; alt?: string }, msgKey: (m: ChatMessage) => string): string | null {
   const at = messages.findIndex(m => {
     const id = msgIdentityKey(m, msgKey)
     return `a-${id}` === anchor.key || `l-${id}` === anchor.alt
   })
-  if (at < 0) return null
+  if (at < 0 || !foldableRows(messages).foldable[at]) return null
   const stretch = turnStretches(messages).find(s => s.start <= at && at < s.end)
-  return stretch && stretch.owner === 'other' ? msgIdentityKey(messages[stretch.start], msgKey) : null
+  return stretch ? msgIdentityKey(messages[stretch.start], msgKey) : null
 }
 
 /** The row key of a fold line, or undefined for any other row. Named by the
