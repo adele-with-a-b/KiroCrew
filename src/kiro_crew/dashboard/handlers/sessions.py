@@ -111,6 +111,7 @@ if TYPE_CHECKING:
         _capture_history_delete_claim,
         _cron_ownership_unknown_refusal,
         _cron_store_refusal,
+        _deleted_chat_facts,
         _delete_history_session,
         _exclude_slot_units,
         _history_delete_candidate_keys,

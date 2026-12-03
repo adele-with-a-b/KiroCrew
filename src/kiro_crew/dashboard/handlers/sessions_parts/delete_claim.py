@@ -437,6 +437,8 @@ def _deleted_chat_facts(
     closed chat answers from its metadata line: the link it carries, or the
     dashboard key's own session key. A closed channel or cron row with no link
     names no session key that can be proved, so it answers None and sends nothing.
+    Nor does a row that is not that session's own transcript, such as a stacked
+    ``dashboard_dashboard_<name>`` leftover beside the chat it is spelled like.
     """
 
     def text(value: object) -> str:
@@ -454,6 +456,11 @@ def _deleted_chat_facts(
     # Call-time: a module-level import would make the sessions facade serve it.
     from kiro_crew.dashboard.chat_utils import session_key_for
 
+    session_key = linked or session_key_for(key)
+    # The link check's own test (_linked_session_key_for_history_key): a row names
+    # only the session whose transcript it IS.
+    if transcript_stem(key) not in transcript_stems(session_key):
+        return None
     try:
         meta = log.get_metadata(key)
     except Exception:
@@ -461,7 +468,7 @@ def _deleted_chat_facts(
         logger.warning("History delete: metadata read failed for %s", key, exc_info=True)
         return None
     meta = meta if isinstance(meta, dict) else {}
-    return linked or session_key_for(key), text(meta.get("app")), text(meta.get("origin"))
+    return session_key, text(meta.get("app")), text(meta.get("origin"))
 
 
 def _history_delete_candidate_keys(key: str) -> tuple[str, ...]:

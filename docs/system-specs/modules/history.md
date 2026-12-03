@@ -69,7 +69,10 @@ the sockets the slot rule admits for that chat
 ([app-kit-platform](app-kit-platform.md)). A refused, failed, skipped or pinned row
 sends none, and so do a close, `/clear`, a rename, an archive or rotation, a move and
 a restart, which keep the history. A closed channel or cron row with no saved link
-names no session key and sends none. A failing send is logged and never stops the
+names no session key and sends none. Nor does a row that is not that session key's
+own transcript by the link check's stem test, such as a stacked
+`dashboard_dashboard_<name>` leftover beside the chat it is spelled like, so a frame
+never names a chat that is still there. A failing send is logged and never stops the
 teardown.
 
 ### Composition and source ownership
