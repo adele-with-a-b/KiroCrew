@@ -2518,6 +2518,40 @@ memory or as a read-only extra source. Needs `backend.entryPoint`.
 At most four providers per app; a malformed block refuses the install. The contract
 your backend answers is in [api-reference](api-reference.md#memory-provider-contract).
 
+### `contributes.waitingAsks` — A Store of Waiting Asks (this fork only)
+
+An app can name one store on disk that holds the questions its chats still wait on
+the person for. The gateway reads two views of it read-only and writes nothing to
+it. Needs `backend.entryPoint`.
+
+```json
+{
+  "backend": { "entryPoint": "backend/server.py", "healthCheck": "/health" },
+  "contributes": {
+    "waitingAsks": {
+      "path": "~/.example-app/store.db",
+      "format": "sqlite",
+      "schema": 1,
+      "chats": "door_chats_v1",
+      "waiting": "door_waiting_v1",
+      "quietRoute": "/quiet"
+    }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `path` | the store's file, 1 to 512 characters, starting `~/` or `/`; no `..` part and none of `?`, `#`, `%` |
+| `format` | `sqlite` |
+| `schema` | a whole number from 1 up |
+| `chats` | the view with one row per chat the store has read: `^[a-z][a-z0-9_]{0,63}$` |
+| `waiting` | the view with one row per question; same pattern, a different name |
+| `quietRoute` | a plain path below your app's API that takes the person's "Not now": the part after `/api/`, as a memory provider's `route` is. The gateway posts `/api/<quietRoute>` (here `/api/quiet`) to your backend; only the gateway calls it, and the app proxy refuses `/apps/<app>/api/<quietRoute>`. A value that itself begins with `api` is refused |
+
+All six keys are required and no other key is allowed; a malformed block refuses
+the install.
+
 ### `backend` — App Backend Process
 
 ```json

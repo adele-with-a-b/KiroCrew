@@ -178,6 +178,9 @@ STDLIB_CONNECT_SITES = {
     "builtin_skills/security-conductor/scripts/scope_check.py": (
         "the skill's ledger, in its own process"
     ),
+    "dashboard/waiting_asks_store.py": (
+        "an app's own store of waiting asks, read-only, which nothing else in the gateway opens"
+    ),
     "onboarding_scan.py": "a private snapshot of another agent's database",
     "taskq/store.py": "the task queue database, which only the stdlib driver opens",
 }
