@@ -4876,8 +4876,10 @@ means, per input:
 
 | Input | What brings a new row |
 |---|---|
-| Any file the build opened, present or missing (records, manifests, the owner's records, the catalog, registry and manifest caches, the dev-mode grants, agent specs) | Its stat, taken BEFORE the read by an audit hook that is idle outside a build; a sibling created later moves the noted stat of its folder |
-| Any folder the build listed (each `ui/` folder of an app with a startup approval, the agents folder) | Each entry's stat, which is also what covers a file opened beside a pinned folder descriptor |
+| Any file the build opened, present or missing (records, manifests, the owner's records, the catalog, registry and manifest caches, the dev-mode grants, agent specs) | Its stat, taken BEFORE the read by an audit hook that is idle outside a build |
+| The folder of each opened path | Its entries' names and kinds, with no stat. A stat raises no audit event, so a name a reader only checks (`exists()`, `is_file()`) that appears or goes later shows here; a rename over a file the build never read, which is how the data home's own writers write beside `apps/`, keeps every name and the rows |
+| Any folder the build listed, by path or through its descriptor (each `ui/` folder of an app with a startup approval, the agents folder) | Each entry's stat. A file opened relative to a pinned folder descriptor is watched this way, through the build's own listing of its folder (the `ui/` inventory) |
+| A folder the build only opened, never listed (the path anchors the pinned walk opens from `/` down to `ui/`) | Its own stat only, so a new temp file, device or mount elsewhere keeps the rows |
 | The apps folder and the files directly inside each app's folder; every `member-records/app-*` folder (the owner's disable mark is read with a stat only) | Named by the build itself (`list_memo.watch`): each entry's stat |
 | The config (read through `config.load_memo`, which keeps its own copy) | `load_memo.config_signature()`, asked again on every request (`list_memo.depends_on`) |
 | A gateway write: `_write_installed` (install, update, enable, disable, register, dev mode), `invalidate_orphan_cache` (uninstall, adoption, built-in cleanup), and the protected store's grant, startup-approval and disable writers | `list_memo.clear()`, so the next request rebuilds even where no stat moved; a build that a clear overtook is returned but never kept |
@@ -4885,8 +4887,11 @@ means, per input:
 Stats are the link's own and its target's: mode, device, inode, size, modification
 time and change time. Program files (the standard library, installed packages, this
 package) are not watched. `shortcut:` a write that leaves all six as they were shows
-only when another watched path changes or a writer clears; `debug` logs name the path
-that caused each rebuild. A list with a registry install recorded before `sourceUrl`
+only when another watched path changes or a writer clears. Two cases can do that: a
+write on a filesystem that keeps no change time, and, on a filesystem whose stamps are
+coarse, two writes in place that keep the size and fall in one tick, the first before
+the stat a build took and the second after its read. `debug` logs name the path that
+caused each rebuild. A list with a registry install recorded before `sourceUrl`
 existed is built on every request, as before: its trust repository comes from a
 catalog lookup that may fetch and whose answer ages with the catalog's own cache.
 

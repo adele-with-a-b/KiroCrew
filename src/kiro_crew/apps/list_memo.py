@@ -5,12 +5,16 @@ beside them, the store's caches and, for an app with an approved startup module,
 every file under its ``ui/``. :func:`rows` keeps the last build and answers from
 it while nothing the build read has changed.
 
-**What "nothing changed" means.** While a build runs, every file its thread opens
-and every folder it lists is noted with the stat taken BEFORE the read (an audit
-hook, idle outside a build). A later request stats the same paths again and
-rebuilds on the first difference. So a reader added to the listing tomorrow is
-watched with no change here. Three things a stat of an opened path cannot see are
-named by the build itself:
+**What "nothing changed" means.** While a build runs, every path its thread opens
+is noted with the stat taken BEFORE the read, and every folder it lists, by path or
+through a descriptor, with each entry's stat (an audit hook, idle outside a build). A later request stats the same
+paths again and rebuilds on the first difference. So a reader added to the listing
+tomorrow is watched with no change here. A folder that is only opened (a path
+anchor on the way to a file) is noted by its own stat, never entry by entry. The
+folder of each opened path is noted by its entries' names and kinds, so a name a
+reader only stats (``exists()``) that appears or goes later shows, and a write that
+keeps every name, such as a rename over a file the build never read, does not.
+Three things a stat of an opened path cannot see are named by the build itself:
 
 * a file a reader only stats (the owner's disable mark): :func:`watch` notes a
   whole folder, each entry with its stat;
@@ -24,7 +28,10 @@ watched: they change with an upgrade, which restarts the gateway.
 
 shortcut: a change that leaves a watched path's size, inode, mode, modification
 time and change time as they were is not seen until another watched path changes
-or a writer clears. Upgrade to content hashes if such a writer appears.
+or a writer clears. Two cases can do that: a write on a filesystem that keeps no
+change time, and, on a filesystem whose stamps are coarse, two writes in place that
+keep the size and fall in one tick, the first before the stat a build took and the
+second after its read. Upgrade to content hashes if either matters.
 
 **What the kept rows are not.** They are display rows. Nothing that decides what
 an app may do reads them: the static route checks each served file against the
@@ -54,6 +61,8 @@ _MAX_WATCHED = 50_000
 
 _StatSig = tuple[int | None, ...] | None
 _Listing = tuple[tuple[str, _StatSig], ...] | None
+#: Each entry's name, whether it is a folder and whether it is a link; no stat.
+_Names = tuple[tuple[str, bool, bool], ...] | None
 
 
 @dataclass
@@ -63,12 +72,15 @@ class _Seen:
     stats: dict[str, _StatSig] = field(default_factory=dict)
     #: folder -> (files only, each entry's name and stat).
     listings: dict[str, tuple[bool, _Listing]] = field(default_factory=dict)
+    #: the folder of each opened path -> its entries' names and kinds.
+    names: dict[str, _Names] = field(default_factory=dict)
     values: list[tuple[Callable[[], Any], Any]] = field(default_factory=list)
     busy: bool = False
     failed: bool = False
 
     def size(self) -> int:
-        return len(self.stats) + sum(len(rows or ()) for _, rows in self.listings.values())
+        listed = sum(len(rows or ()) for _, rows in self.listings.values())
+        return len(self.stats) + listed + sum(len(rows or ()) for rows in self.names.values())
 
 
 @dataclass(frozen=True)
@@ -121,6 +133,16 @@ def _listing(path: str, files_only: bool) -> _Listing:
     return tuple(sorted(found, key=lambda row: row[0]))
 
 
+def _names(path: str) -> _Names:
+    """Each entry of folder *path* by name and kind, with no stat; ``None`` when unlisted."""
+    try:
+        with os.scandir(path) as entries:
+            found = [(e.name, e.is_dir(follow_symlinks=False), e.is_symlink()) for e in entries]
+    except (OSError, ValueError):
+        return None
+    return tuple(sorted(found))
+
+
 def _programs() -> tuple[str, ...]:
     global _program_roots
     if _program_roots is None:
@@ -133,24 +155,37 @@ def _programs() -> tuple[str, ...]:
     return _program_roots
 
 
-def _note(seen: _Seen, raw: Any, *, files_only: bool = False, listing: bool = False) -> None:
-    """Note *raw* with its stat as it is now, and its entries when it is a folder."""
-    if seen.busy or isinstance(raw, int):
-        return  # our own stats, or a descriptor: its path was noted when it was opened
+def _note(
+    seen: _Seen, raw: Any, *, files_only: bool = False, listing: bool = False, opened: bool = False
+) -> None:
+    """Note *raw* with its stat as it is now; with *listing*, each entry's stat too.
+
+    With *opened* (a reader opened it), its folder's entry names are noted as well.
+    """
+    if seen.busy or (isinstance(raw, int) and not listing):
+        return  # our own stats, or a descriptor opened again: noted when it was opened
     seen.busy = True
     try:
+        if isinstance(raw, int):  # a folder listed through its descriptor
+            from kiro_crew.pinned_fs import fd_real_path
+
+            raw = fd_real_path(raw)
+            if raw is None:
+                seen.failed = True
+                return
         path = os.fsdecode(raw)
         if not os.path.isabs(path):
-            return  # opened beside a pinned folder, which was noted with its entries
+            return  # opened beside a pinned folder: watched where the build lists it
         path = os.path.normpath(path)
         if path.startswith(_programs()):
             return
         if path not in seen.stats:
             seen.stats[path] = _stat_sig(path)
-            parent = os.path.dirname(path)
-            # A sibling created later moves the folder's own stat.
-            seen.stats.setdefault(parent, _stat_sig(parent))
-        if (listing or _is_dir(seen.stats[path])) and path not in seen.listings:
+        parent = os.path.dirname(path)
+        if opened and parent != path and parent not in seen.names:
+            # A reader may only stat a sibling: a name that appears or goes shows.
+            seen.names[parent] = _names(parent)
+        if listing and path not in seen.listings:
             seen.listings[path] = (files_only, _listing(path, files_only))
     except Exception:  # noqa: BLE001 - an unreadable note means the build is not kept
         seen.failed = True
@@ -164,7 +199,8 @@ def _audit(event: str, args: tuple[Any, ...]) -> None:
         return
     raw = args[0] if args else None
     if raw is not None:
-        _note(seen, raw)
+        opened = event == "open"
+        _note(seen, raw, listing=not opened, opened=opened)
 
 
 def watch(path: Path, *, children: bool = False) -> None:
@@ -192,7 +228,7 @@ def depends_on(read: Callable[[], Any]) -> None:
 
 
 def _changed(entry: _Entry, key: Hashable) -> str | None:
-    """What no longer matches *entry*, or ``None`` while it can be served."""
+    """What differs from *entry*, or ``None`` while it can be served."""
     if entry.key != key:
         return "the caller's key"
     try:
@@ -206,6 +242,9 @@ def _changed(entry: _Entry, key: Hashable) -> str | None:
             return path
     for path, (files_only, rows) in entry.seen.listings.items():
         if _listing(path, files_only) != rows:
+            return path
+    for path, names in entry.seen.names.items():
+        if _names(path) != names:
             return path
     return None
 

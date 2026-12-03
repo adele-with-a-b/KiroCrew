@@ -13,9 +13,10 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,7 @@ from kiro_crew.apps.manager import (
     install_app,
     uninstall_app,
 )
+from kiro_crew.config.loader import config_dir
 
 DEADLINE_SECS = 10
 
@@ -51,9 +53,9 @@ def _cold_memo() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _owner_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+def _owner_is_named(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
     """The owner's dashboard is the request whose user is ``owner``."""
-    monkeypatch.setattr(
+    _floor_monkeypatch.setattr(
         "kiro_crew.dashboard.handlers.source_providers.is_owner_dashboard_request",
         lambda request: request.get("user") == "owner",
     )
@@ -62,10 +64,17 @@ def _owner_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
 # --- which files a request opens ---------------------------------------------
 
 _OPENED: list[str] | None = None
+#: The list's own pool (``executors.apps_list_executor``) names its threads so.
+_LIST_THREADS = "mc-appslist"
 
 
 def _audit(event: str, args: tuple[Any, ...]) -> None:
-    if _OPENED is not None and event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
+    if (
+        _OPENED is not None
+        and event == "open"
+        and isinstance(args[0], (str, bytes, os.PathLike))
+        and threading.current_thread().name.startswith(_LIST_THREADS)
+    ):
         _OPENED.append(os.path.realpath(os.fsdecode(args[0])))
 
 
@@ -74,7 +83,11 @@ sys.addaudithook(_audit)  # idle outside ``_opened_under``; a hook cannot be rem
 
 @contextlib.contextmanager
 def _opened_under(root: Path) -> Iterator[list[str]]:
-    """Every file under *root* opened inside the block, by any thread."""
+    """Every file under *root* the list's own threads opened inside the block.
+
+    Another thread of the test process may write under the data home meanwhile;
+    what it opens is not the list's.
+    """
     global _OPENED
     seen: list[str] = []
     found: list[str] = []
@@ -124,7 +137,14 @@ def _fresh_answer(*, owner: bool) -> bytes:
 
 
 def _count_builds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The thread name of every walk of the apps folder."""
+    """The thread name of every walk of the apps folder, from here on.
+
+    One build is made first and dropped: a module the build imports lazily writes
+    its bytecode on first import, under ``sys.pycache_prefix`` when one is set,
+    and that file is a change the next request sees.
+    """
+    app_routes._memo_app_rows()
+    list_memo.clear()
     walks: list[str] = []
     real = app_routes.list_apps
 
@@ -134,6 +154,13 @@ def _count_builds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(app_routes, "list_apps", walk)
     return walks
+
+
+async def _assert_kept(walks: list[str], user: str = "guest") -> None:
+    """The next request is answered from the kept rows: nothing is built."""
+    built = len(walks)
+    await _get(user)
+    assert len(walks) == built, "the rows were not kept, so the change below proves nothing"
 
 
 def _record(name: str) -> Path:
@@ -178,9 +205,9 @@ async def test_a_second_get_opens_no_file_and_fetches_nothing(app_home, tmp_path
         second = await _get()
 
     assert str(_record("alpha").resolve()) in first_opened, "the first request read no record"
+    assert len(walks) == 1, "the second request built the rows again"
     assert second_opened == []
     assert second == first
-    assert len(walks) == 1
     assert fetches == []
 
 
@@ -208,16 +235,19 @@ async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path):
+async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path, monkeypatch):
     _install(tmp_path, "alpha")
     _install(tmp_path, "beta")
+    walks = _count_builds(monkeypatch)
     before = await _rows()
+    await _assert_kept(walks)
     record = json.loads(_record("alpha").read_text(encoding="utf-8"))
     record["version"] = "9.9.9"
     _record("alpha").write_text(json.dumps(record), encoding="utf-8")
 
     after = await _rows()
 
+    assert len(walks) == 2
     assert before["alpha"]["version"] == "1.0.0"
     assert after["alpha"]["version"] == "9.9.9"
     assert after["beta"] == before["beta"]
@@ -227,12 +257,15 @@ async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path):
 async def test_a_record_written_by_another_process_shows(app_home, tmp_path, monkeypatch):
     """The command line writes the record with no call into the gateway."""
     _install(tmp_path, "alpha")
+    walks = _count_builds(monkeypatch)
     assert (await _rows())["alpha"]["enabled"] is True
+    await _assert_kept(walks)
     monkeypatch.setattr(list_memo, "clear", lambda: None)  # that process clears its own
 
     assert disable_app("alpha").ok
 
     assert (await _rows())["alpha"]["enabled"] is False
+    assert len(walks) == 2
 
 
 @pytest.mark.asyncio
@@ -244,12 +277,15 @@ async def test_a_disable_through_the_route_shows_with_no_stat_change(
     # No stat ever differs again: only a writer's clear can bring a new row.
     monkeypatch.setattr(list_memo, "_stat_sig", lambda path: None)
     monkeypatch.setattr(list_memo, "_listing", lambda path, files_only: None)
+    monkeypatch.setattr(list_memo, "_names", lambda path: None)
     kept = list_memo._entry
     assert kept is not None
     for path in kept.seen.stats:
         kept.seen.stats[path] = None
     for path, (files_only, _rows_then) in list(kept.seen.listings.items()):
         kept.seen.listings[path] = (files_only, None)
+    for path in kept.seen.names:
+        kept.seen.names[path] = None
     assert (await _rows())["alpha"]["enabled"] is True, "the frozen rows are not served"
 
     async def no_teardown(name: str, info: dict[str, Any], **_kw: Any) -> SimpleNamespace:
@@ -272,12 +308,15 @@ async def test_a_disable_through_the_route_shows_with_no_stat_change(
 async def test_the_owners_disable_mark_alone_shows(app_home, tmp_path, monkeypatch):
     """The mark is read with a stat only, so its folder is watched entry by entry."""
     _install(tmp_path, "alpha")
+    walks = _count_builds(monkeypatch)
     assert (await _rows())["alpha"]["enabled"] is True
+    await _assert_kept(walks)
     monkeypatch.setattr(list_memo, "clear", lambda: None)
 
     protected_app_state.set_owner_disabled("alpha", True)
 
     assert (await _rows())["alpha"]["enabled"] is False
+    assert len(walks) == 2
 
 
 @pytest.mark.asyncio
@@ -294,25 +333,57 @@ async def test_an_uninstall_drops_the_rows(app_home, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_startup_approval_and_its_revoke_show(app_home, tmp_path, no_confinement):
+async def test_a_startup_approval_and_its_revoke_show(
+    app_home, tmp_path, no_confinement, monkeypatch
+):
     _approve_startup(tmp_path, "ghost")
+    walks = _count_builds(monkeypatch)
     assert (await _rows("owner"))["ghost"]["startup"]["state"] == "admitted"
+    await _assert_kept(walks, "owner")
 
     startup_modules.set_approval("ghost", False)
     assert (await _rows("owner"))["ghost"]["startup"]["state"] == "needs-approval"
+    await _assert_kept(walks, "owner")
 
     startup_modules.set_approval("ghost", True)
     assert (await _rows("owner"))["ghost"]["startup"]["state"] == "admitted"
+    assert len(walks) == 3
 
 
 @pytest.mark.asyncio
-async def test_a_changed_ui_byte_withdraws_admission(app_home, tmp_path, no_confinement):
+async def test_a_changed_ui_byte_withdraws_admission(
+    app_home, tmp_path, no_confinement, monkeypatch
+):
     ui = _approve_startup(tmp_path, "ghost")
+    walks = _count_builds(monkeypatch)
     assert (await _rows("owner"))["ghost"]["startup"]["state"] == "admitted"
+    await _assert_kept(walks, "owner")
 
     (ui / "startup.mjs").write_bytes(b"export default () => 0000\n")
 
     assert (await _rows("owner"))["ghost"]["startup"]["state"] == "needs-approval"
+    assert len(walks) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_startup_approval_lists_no_folder_above_the_data_home(
+    app_home, tmp_path, no_confinement
+):
+    """Hashing opens ``/`` and each folder down to ``ui/`` as path anchors.
+
+    A folder opened on the way is noted by its own stat; only a folder the build
+    lists is watched entry by entry, so a new temp file or device elsewhere on the
+    disk keeps the rows.
+    """
+    _approve_startup(tmp_path, "ghost")
+    await _get("owner")
+    kept = list_memo._entry
+    assert kept is not None
+
+    listed = set(kept.seen.listings)
+    assert os.path.normpath(str(app_dir("ghost") / "ui")) in listed
+    home = os.path.normpath(str(app_home))
+    assert {path for path in listed if os.path.commonpath([path, home]) != home} == set()
 
 
 @pytest.mark.asyncio
@@ -333,6 +404,262 @@ async def test_an_old_registry_install_is_built_on_every_request(app_home, tmp_p
 
     assert lookups == ["alpha", "alpha"]
     assert list_memo._entry is None
+
+
+# --- what is watched -------------------------------------------------------------
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write *path* by rename, as another process's atomic write does."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    spare = path.with_name(path.name + ".writing")
+    spare.write_text(text, encoding="utf-8")
+    os.replace(spare, path)
+
+
+def _registry(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """One configured registry; the path of its index cache."""
+    from kiro_crew.apps import update_status
+    from kiro_crew.apps.registry_pipeline import caches
+
+    reg = SimpleNamespace(name="extra", repo="https://example.invalid/extra.git", branch="")
+    monkeypatch.setattr(update_status, "_effective_registries", lambda: [reg])
+    return caches._external_registry_cache_path(caches._external_registry_cache_identity(reg))
+
+
+def _agent_app(tmp_path: Path) -> None:
+    """An app whose command names its own agent, so the list lists its ``agents/``."""
+    src = _make_app_source(tmp_path, name="helper", agents=["agents/analyst.json"])
+    (src / "agents").mkdir()
+    (src / "agents" / "analyst.json").write_text('{"name": "analyst"}', encoding="utf-8")
+    assert install_app(src).ok
+    manifest_path = app_dir("helper") / "app.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["contributes"] = {"commands": [{"id": "ask", "title": "Ask", "agent": "analyst"}]}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _linked_alpha(tmp_path: Path) -> None:
+    real = app_dir("alpha")
+    first, second = tmp_path / "alpha-first", tmp_path / "alpha-second"
+    real.rename(first)
+    shutil.copytree(first, second)
+    real.symlink_to(first, target_is_directory=True)
+
+
+def _point_alpha_elsewhere(tmp_path: Path) -> None:
+    spare = app_dir("alpha").with_name("alpha.linking")
+    spare.symlink_to(tmp_path / "alpha-second", target_is_directory=True)
+    os.replace(spare, app_dir("alpha"))
+
+
+def _hold_grants(ctx: dict[str, Any]) -> None:
+    path = protected_app_state.grants_path("alpha")
+    ctx["grants"] = path.read_text(encoding="utf-8")
+    path.unlink()
+
+
+def _no_approval_yet(tmp_path: Path) -> None:
+    _approve_startup(tmp_path, "ghost")
+    startup_modules.set_approval("ghost", False)
+
+
+#: Each row of the spec's staleness table that a gateway writer's clear does not
+#: already cover: the change is made with ``clear`` switched off, as another
+#: process makes it. name -> (setup before the first request, the change).
+_CHANGES: dict[str, tuple[Callable[..., None], Callable[..., None]]] = {
+    "a new app folder": (lambda t, m, c: None, lambda t, m, c: _install(t, "beta")),
+    "a removed app": (
+        lambda t, m, c: _install(t, "beta"),
+        lambda t, m, c: uninstall_app("beta"),
+    ),
+    "installed.json replaced by rename": (
+        lambda t, m, c: None,
+        lambda t, m, c: _replace(_record("alpha"), _record("alpha").read_text() + " "),
+    ),
+    "app.json changed in place": (
+        lambda t, m, c: None,
+        lambda t, m, c: (app_dir("alpha") / "app.json").write_text("{}", encoding="utf-8"),
+    ),
+    "a grants record that appears": (
+        lambda t, m, c: _hold_grants(c),
+        lambda t, m, c: _replace(protected_app_state.grants_path("alpha"), c["grants"]),
+    ),
+    "a startup approval that appears": (
+        lambda t, m, c: _no_approval_yet(t),
+        lambda t, m, c: startup_modules.set_approval("ghost", True),
+    ),
+    "a dev-mode file that appears": (
+        lambda t, m, c: None,
+        lambda t, m, c: _replace(app_dir("alpha").parent / ".dev-grants.json", "{}"),
+    ),
+    "the catalog cache replaced": (
+        lambda t, m, c: _replace(official_catalog._cache_path(), "{}"),
+        lambda t, m, c: _replace(official_catalog._cache_path(), '{"entries": []}'),
+    ),
+    "a registry cache replaced": (
+        lambda t, m, c: _replace(_registry(m), "[]"),
+        lambda t, m, c: _replace(_registry(m), '[{"name": "alpha", "version": "2.0.0"}]'),
+    ),
+    "an agent spec added": (
+        lambda t, m, c: _agent_app(t),
+        lambda t, m, c: _replace(app_dir("helper") / "agents" / "another.json", "{}"),
+    ),
+    "the config changed": (
+        lambda t, m, c: None,
+        lambda t, m, c: _replace(
+            config_dir() / "config.json",
+            json.dumps({"agent": {"apps_allow_third_party": True}}, indent=4),
+        ),
+    ),
+    "a linked app folder pointed elsewhere": (
+        lambda t, m, c: _linked_alpha(t),
+        lambda t, m, c: _point_alpha_elsewhere(t),
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", sorted(_CHANGES))
+async def test_a_change_made_outside_the_gateway_gives_a_new_build(
+    app_home, tmp_path, monkeypatch, no_confinement, change: str
+):
+    if change == "a linked app folder pointed elsewhere" and not hasattr(os, "symlink"):
+        pytest.skip("no symbolic links here")
+    setup, make = _CHANGES[change]
+    ctx: dict[str, Any] = {}
+    _install(tmp_path, "alpha")
+    setup(tmp_path, monkeypatch, ctx)
+    walks = _count_builds(monkeypatch)
+    await _get("owner")
+    await _assert_kept(walks, "owner")
+    monkeypatch.setattr(list_memo, "clear", lambda: None)
+
+    make(tmp_path, monkeypatch, ctx)
+    await _get("owner")
+
+    assert len(walks) == 2, f"{change}: the kept rows were served"
+
+
+@pytest.mark.asyncio
+async def test_a_changed_byte_in_the_protected_copy_withdraws_admission(
+    app_home, tmp_path, no_confinement, monkeypatch
+):
+    from kiro_crew.apps import protected_app_ui
+
+    monkeypatch.setattr(protected_app_ui, "enabled", lambda: True)
+    src = _make_app_source(
+        tmp_path, name="ghost", ui={"entry": "page.mjs", "startup": "startup.mjs"}
+    )
+    (src / "ui").mkdir()
+    (src / "ui" / "startup.mjs").write_bytes(b"export default () => null\n")
+    _install_source = install_app(src)
+    assert _install_source.ok, _install_source.error
+    assert enable_app("ghost").ok
+    assert startup_modules.set_approval("ghost", True)["state"] == "admitted"
+    copy = protected_app_ui.copy_root("ghost")
+    assert (copy / "startup.mjs").is_file()
+    walks = _count_builds(monkeypatch)
+    assert (await _rows("owner"))["ghost"]["startup"]["state"] == "admitted"
+    await _assert_kept(walks, "owner")
+
+    (copy / "startup.mjs").write_bytes(b"export default () => 0000\n")
+
+    assert (await _rows("owner"))["ghost"]["startup"]["state"] == "needs-approval"
+    assert len(walks) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_rename_over_a_file_the_list_never_read_keeps_the_rows(
+    app_home, tmp_path, monkeypatch
+):
+    """The data home's own writers (the instance registry, a pid file, tips state)
+    rename over their files beside ``apps/``; none of them is a file the list read."""
+    _install(tmp_path, "alpha")
+    beside = app_home / "writer-state.json"
+    _replace(beside, "{}")
+    walks = _count_builds(monkeypatch)
+    await _get()
+
+    _replace(beside, '{"written": "again"}')
+    await _get()
+
+    assert len(walks) == 1, "a write the list never read dropped the rows"
+
+
+@pytest.mark.skipif(
+    os.open not in os.supports_dir_fd or not hasattr(os, "O_DIRECTORY"),
+    reason="no open relative to a folder descriptor here",
+)
+def test_a_new_entry_below_a_folder_only_opened_keeps_the_rows(tmp_path) -> None:
+    """Opened as a path anchor, as the pinned walk opens ``/``: never listed."""
+    anchor = tmp_path / "anchor"
+    (anchor / "sub").mkdir(parents=True)
+    (anchor / "sub" / "file").write_text("1", encoding="utf-8")
+    builds: list[int] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        top = os.open(anchor, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            sub = os.open("sub", os.O_RDONLY | os.O_DIRECTORY, dir_fd=top)
+            try:
+                with os.fdopen(os.open("file", os.O_RDONLY, dir_fd=sub), "rb") as fh:
+                    data = fh.read()
+            finally:
+                os.close(sub)
+        finally:
+            os.close(top)
+        return [{"data": data.decode()}], True
+
+    list_memo.rows("key", build)
+    (anchor / "sub" / "new-temp-file").write_text("", encoding="utf-8")
+    list_memo.rows("key", build)
+
+    assert builds == [1], "an entry under a folder the build only opened dropped the rows"
+
+
+def test_a_file_a_reader_only_checked_for_appears(tmp_path) -> None:
+    """Why the folder of an opened path is noted: a stat raises no audit event."""
+    (tmp_path / "present.json").write_text("1", encoding="utf-8")
+    absent = tmp_path / "absent.json"
+    builds: list[int] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        found = [(tmp_path / "present.json").read_text(encoding="utf-8"), absent.exists()]
+        return [{"found": found}], True
+
+    list_memo.rows("key", build)
+    list_memo.rows("key", build)
+    assert builds == [1]
+    absent.write_text("1", encoding="utf-8")
+
+    assert list_memo.rows("key", build) == [{"found": ["1", True]}]
+    assert builds == [1, 1]
+
+
+def test_a_folder_listed_through_its_descriptor_is_watched_entry_by_entry(tmp_path) -> None:
+    if os.scandir not in os.supports_fd or not hasattr(os, "O_DIRECTORY"):
+        pytest.skip("no listing through a folder descriptor here")
+    (tmp_path / "a").write_text("1", encoding="utf-8")
+    builds: list[int] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with os.scandir(fd) as entries:
+                names = sorted(entry.name for entry in entries)
+        finally:
+            os.close(fd)
+        return [{"names": names}], True
+
+    list_memo.rows("key", build)
+    (tmp_path / "a").write_text("22", encoding="utf-8")  # the folder's own stat holds
+
+    assert list_memo.rows("key", build) == [{"names": ["a"]}]
+    assert builds == [1, 1]
 
 
 # --- the answer ------------------------------------------------------------------
