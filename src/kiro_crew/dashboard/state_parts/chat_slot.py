@@ -190,6 +190,7 @@ class _ChatSlot:
         "_project_hook_files_notice_shown",
         "_session_notice_marks",
         "_needs_you_set_aside",
+        "_needs_you_told",
         "_on_message",
         "_on_row",
         "_on_card_event",
@@ -552,6 +553,9 @@ class _ChatSlot:
     _session_notice_marks: list[str]
     # The reply ask the owner set aside ("Not now"), by row id; "" for none.
     _needs_you_set_aside: str
+    # Which waiting asks the person was already told of; ``None`` for none
+    # (``dashboard.needs_you_notes``). Saved on the metadata line.
+    _needs_you_told: dict[str, Any] | None
     _pending_reset_history_key: str | None
     _pending_reset_clears_cwd: bool
     _pending_discard_conversation_key: str | None

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Executor
 from typing import Any
 
+from kiro_crew.notifications.bridge import is_quiet_needs_you
 from kiro_crew.notifications.bus import PRIORITIES
 from kiro_crew.notifications.settings import PROTECTED_CHANNELS
 
@@ -388,6 +389,10 @@ class NotificationCoordinator:
         key = note.get("key")
         replaced = _notes_held_under(state, source, key)
         self._stamp_replacement(note, replaced)
+        if is_quiet_needs_you(note):
+            # Whatever it replaces, and when it replaces nothing: the open page
+            # reads ``quiet`` for its sound, its banner and its desktop toast.
+            note["quiet"] = True
         held_snapshot = [
             held
             for held in state._notification_log

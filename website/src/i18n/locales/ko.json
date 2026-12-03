@@ -8064,6 +8064,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "터미널",
         "kind_update": "업데이트",
+        "kind_needs_you": "응답 필요",
         "kind_webhook": "웹훅",
         "this_week": "이번 주",
         "today": "오늘",
@@ -20447,7 +20448,9 @@
         "channel_tip_terminal": "터미널 탭의 셸이 오류로 종료되거나 강제 종료되면 알립니다. 탭이 닫히므로 종료 코드는 여기에 남습니다.",
         "channel_memory": "반복된 실패",
         "channel_tip_memory": "에이전트의 도구 실패가 계속 반복되었을 때 일주일에 한 번. 메모리에서 주 1회 알림을 켠 경우에만.",
-        "channel_tip_relay": "릴레이로 열 수 있는 공유 Crew가 목록에 처음 나타날 때, 크루마다 한 번."
+        "channel_tip_relay": "릴레이로 열 수 있는 공유 Crew가 목록에 처음 나타날 때, 크루마다 한 번.",
+        "channel_needs_you": "응답 필요",
+        "channel_tip_needs_you": "사용자를 기다리기 시작한 채팅마다 알림 하나: 질문, 질문 카드 또는 도구 승인."
       },
       "postureDisclosure": {
         "filter": "{{label}} 필터",

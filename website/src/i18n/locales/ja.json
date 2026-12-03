@@ -8064,6 +8064,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "ターミナル",
         "kind_update": "アップデート",
+        "kind_needs_you": "あなた待ち",
         "kind_webhook": "Webhook",
         "this_week": "今週",
         "today": "今日",
@@ -20427,7 +20428,9 @@
         "channel_tip_terminal": "ターミナルタブのシェルがエラーで終了したとき、または強制終了されたときに通知します。タブは閉じるため、終了コードはここに残ります。",
         "channel_memory": "繰り返しの失敗",
         "channel_tip_memory": "エージェントのツールの失敗が繰り返されたとき、週に1回。メモリーで週1回のお知らせをオンにした場合のみ。",
-        "channel_tip_relay": "リレー経由で開ける共有 Crew が初めてリストに表示されたとき、クルーごとに1回。"
+        "channel_tip_relay": "リレー経由で開ける共有 Crew が初めてリストに表示されたとき、クルーごとに1回。",
+        "channel_needs_you": "あなた待ち",
+        "channel_tip_needs_you": "あなたを待ち始めたチャットごとにお知らせを1件：質問、質問カード、またはツールの承認。"
       },
       "privacyPanel": {
         "recordMetricsDescription": "このマシンだけでパフォーマンスメトリクスを記録します。",

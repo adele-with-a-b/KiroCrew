@@ -3366,6 +3366,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Update",
+        "kind_needs_you": "Needs you",
         "kind_webhook": "Webhook"
       },
       "systemNote": {
@@ -10532,7 +10533,9 @@
         "channel_tip_turn": "When a chat stops with an error you need to act on, such as a provider outage or rate limit, a refused reply, or a lost connection. Chats an app runs are not included.",
         "channel_memory": "Repeated failures",
         "channel_tip_memory": "Once a week, when an agent tool failure kept coming back. Only if you turned on the weekly note in Memory.",
-        "channel_tip_relay": "Once per Crew, when a Shared Crew you can open through the relay first shows up in your list."
+        "channel_tip_relay": "Once per Crew, when a Shared Crew you can open through the relay first shows up in your list.",
+        "channel_needs_you": "Needs you",
+        "channel_tip_needs_you": "One note per chat that starts to wait on you: a question, a question card or a tool approval."
       },
       "securityPanel": {
         "configPending": {
