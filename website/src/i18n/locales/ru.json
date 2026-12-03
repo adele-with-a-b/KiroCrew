@@ -8275,6 +8275,11 @@
         "answers_sent_few": "{{count}} ответа отправлено",
         "answers_sent_many": "{{count}} ответов отправлено",
         "answers_sent_other": "{{count}} ответа отправлено",
+        "send_answers_one": "отправить {{count}} ответ",
+        "send_answers_few": "отправить {{count}} ответа",
+        "send_answers_many": "отправить {{count}} ответов",
+        "send_answers_other": "отправить {{count}} ответа",
+        "kept_not_sent": "Сохранено, не отправлено. Нажми ⇧↵, чтобы отправить.",
         "grant_staged": "Его закреплённые карточки могут включать режим ответов: твои ответы уходят твоим сообщением, когда ты нажимаешь Shift+Enter."
       },
       "copied": "Скопировано",

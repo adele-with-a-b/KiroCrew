@@ -8070,6 +8070,10 @@
         "answers_sent_one": "{{count}} réponse envoyée",
         "answers_sent_many": "{{count}} réponses envoyées",
         "answers_sent_other": "{{count}} réponses envoyées",
+        "send_answers_one": "envoyer {{count}} réponse",
+        "send_answers_many": "envoyer {{count}} réponses",
+        "send_answers_other": "envoyer {{count}} réponses",
+        "kept_not_sent": "Gardé, non envoyé. Appuie sur ⇧↵ pour envoyer.",
         "grant_staged": "Ses cartes épinglées peuvent lancer un mode réponse : tes réponses partent comme ton message quand tu appuies sur Maj+Entrée."
       },
       "copied": "Copié",
