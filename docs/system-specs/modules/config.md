@@ -332,6 +332,14 @@ switch off 0 still sets no limit. Owned by
 when its owner says so") and
 [rfc-bot-workers-conduct](../../request-for-change/rfc-bot-workers-conduct.md).
 
+`agents.<name>.verbosity` (default `""`) is a per-Bot string: `""` is Inherited
+(the Bot follows `dashboard.verbosity`), otherwise one of `VERBOSITY_LEVELS`. The
+load coerces it with `sections_dashboard.coerce_member_verbosity`: the retired
+`ultra` reads as `answer_only`, and anything else that is not a level reads as
+`""`, never as a level. `PUT /api/agents/{name}` is the one API writer (an unknown
+level is refused with `invalid_verbosity` before any write), and `GET /api/members`
+ships it. Owned by [crew-mode](crew-mode.md).
+
 ## Orchestration prompt contract
 
 `config/prompt.md` guides direct work and delegation using a concrete-value
@@ -4065,7 +4073,7 @@ class DashboardConfig:
     url: str = ""                  # public URL for the dashboard (used in Slack links); restart=True
     # ... restore_sessions / bot_name / avatar / widget_density / auto_open_browser / etc.
     default_memory_mode: str = "persistent"  # persistent | incognito | temporary; default for user-created dashboard chats only
-    default_approval_mode: str = "normal"  # normal | trust_reads (DEFAULT_APPROVAL_MODES); the approval mode the machine owner's plain New chat opens on. Any other value, a wrong type or an absent key builds "normal". Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum, `invalid_default_approval_mode`). `POST /api/chat/slots` seeds it once, before the new slot's first frame, through `slot_approval_seed.seed_slot_approval` under the SEL caller `chat_default_mode` (`dashboard/chat_default_mode.py`): clamped to the `approval_modes` policy (a refused Reads answers `default_mode_refused: "policy"` and the chat stays on Normal), never ending a YOLO grant. Only a create that asks for it (`start_mode_default: true`, which the browser sends from the person's own New chat entry points: those that pass `crewModeDefault`, plus New Incognito / Temporary, the first message on an empty chat page, a template's Chat button, a milestone's chat, and split view's and a scene's New session, through `createSlot`'s `startModeDefault` or `api.createChatSlot`'s last argument; `website/src/store/chat/newChatStartModeCallsites.test.ts` pins every create site to one kind or the other), unnamed, by the machine owner's own browser session and not a crewmate's chat (`crewmate_approval.crewmate_name_for`), an app's, a cron's, an ephemeral helper's, a work item's or an app page's gets it; a Shared Crew teammate, session_create / session_fork, channels and subagents keep how they start (rfc-default-approval-mode section 3.2). `trust` is not a value: rfc section 6
+    default_approval_mode: str = "normal"  # normal | trust_reads (DEFAULT_APPROVAL_MODES); the approval mode the machine owner's plain New chat opens on. Any other value, a wrong type or an absent key builds "normal". Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum, `invalid_default_approval_mode`). `POST /api/chat/slots` seeds it once, before the new slot's first frame, through `slot_approval_seed.seed_slot_approval` under the SEL caller `chat_default_mode` (`dashboard/chat_default_mode.py`): clamped to the `approval_modes` policy (a refused Reads answers `default_mode_refused: "policy"` and the chat stays on Normal), never ending a YOLO grant. Only a create that asks for it (`start_mode_default: true`, which the browser sends from the person's own New chat entry points: those that pass `crewModeDefault`, plus New Incognito / Temporary, the first message on an empty chat page, a template's Chat button, a milestone's chat, and split view's and a scene's New session, through `createSlot`'s `startModeDefault` or `api.createChatSlot`'s last argument; `website/src/store/chat/newChatStartModeCallsites.test.ts` pins every create site to one kind or the other), unnamed, by the machine owner's own browser session and not a crewmate's chat (`mate_worker.crewmate_name_for`), an app's, a cron's, an ephemeral helper's, a work item's or an app page's gets it; a Shared Crew teammate, session_create / session_fork, channels and subagents keep how they start (rfc-default-approval-mode section 3.2). `trust` is not a value: rfc section 6
     verbosity: str = "answer_only" # "default" | "concise" | "answer_only" (retired "ultra" is read as "answer_only"); anything but "default" injects a [RESPONSE PREFERENCES] block into SESSION CONTEXT for every agent (see "Response verbosity reaches every agent" below). Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum). A fresh install starts at "answer_only"; an existing config keeps the level it already stores, since every full save writes the key. An unrecognized value injects nothing.
     preferred_language: str = ""  # "" (auto: reply in the user's language) | one of PREFERRED_LANGUAGES' codes, the dashboard's UI languages ("en", "zh-CN", "hi", "es", "fr", "bn", "pt", "ru", "de", "ja", "ko", "it"). A set code adds a "## Reply language" section to the same [RESPONSE PREFERENCES] block, at every verbosity level including "default". The language name in that section comes from the fixed PREFERRED_LANGUAGES table, never from the stored value, so an unrecognized value injects nothing. Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum). Independent of `language`, which sets only the dashboard UI.
     theme_mode: str = ""           # "dark" | "light" | "system" | "schedule"; empty = unset (frontend falls back to localStorage or "system")
@@ -5186,7 +5194,7 @@ in, so it is told to follow the user's language there, falling back to the tag
 `dashboard.verbosity` describes how the PERSON wants replies to read, so it is
 delivered as session-context chrome — the same class as `[CURRENT DATE]` and
 `[UI LANGUAGE]` — not as a token an agent prompt has to opt into.
-`context_assembly/sections.py::_build_response_preferences_section(cfg)` renders the level's
+`context_assembly/sections.py::_build_response_preferences_section(cfg, execution=None)` renders the level's
 rules (`_reply_style_rules`) inside a `[RESPONSE PREFERENCES — MANDATORY]` …
 `[END RESPONSE PREFERENCES]` frame whose one sentence of preamble states that the
 rules bind every reply, on every surface, for every agent, and outrank any
@@ -5233,6 +5241,33 @@ A `subagent:` session is the one kind that does NOT receive the frame
 as `[RUNTIME]`): its final message is read by its parent agent, which needs the
 caveats and edge cases the `answer_only` level tells the writer to
 drop.
+
+A Bot may carry its own level, `agents.<name>.verbosity` (`""` = Inherited). The
+level comes from `context_assembly/reply_style.py::reply_level_for(cfg,
+execution)`. It matches the session's attested execution record to a Bot through
+`mate_worker.crewmate_name_for`, the matcher the Bot's Permissions use. So
+it answers for the Bot's own chat (a `member` record on the conductor) and for
+the chats of its own workers (a `template` record on `kirocrew-mate-worker`
+carrying the Bot's `member_id`), which includes a Bot's scheduled run on its
+worker and its chat on any transport. When that Bot's record holds a level, the
+level replaces `dashboard.verbosity` in the frame. Every other session, a Bot on
+Inherited, a record that matches no Bot (a deleted Bot, an id two records share),
+a matcher that raises, a stored value that is not a level, and a call with no
+record (`execution=None`, the default) read `dashboard.verbosity`, so their frame
+is byte-equal to the Crew's. Only the level is per-Bot: the language half stays
+`dashboard.preferred_language`, the frame's wording is the same, and a sub-agent
+still gets none. Every builder site passes the record it holds:
+
+- the session start in `build_message`;
+- the `held_blocks` record of what a Conductor's context holds, which must equal
+  the frame sent;
+- the re-send after a compaction (`turn.post_compaction_parts`'s
+  `execution_context`);
+- a side turn, whose handler reads the parent chat's record
+  (`side_context.parent_execution`).
+
+A pick reaches the Bot's next chat and its new workers at once, and an open chat
+at its next re-send after a compaction; nothing is pushed live.
 
 Session-start context is what compaction drops, so `build_message` re-injects
 the block on a continuing turn with `needs_reinjection` set, beside the skills

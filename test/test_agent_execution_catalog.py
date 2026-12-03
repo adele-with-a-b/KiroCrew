@@ -864,6 +864,8 @@ async def test_a_crewmate_record_on_disk_is_own_setup(catalog, tracker, write, c
         {"worker_model": "auto"},
         {"worker_reasoning_effort": "low"},
         {"approval_mode": "trust_reads"},
+        # A reply style alone is setup: hiding the row would hide the Bot.
+        {"verbosity": "concise"},
         {"dynamic_capabilities": True},
     ],
     ids=lambda pin: next(iter(pin)),
