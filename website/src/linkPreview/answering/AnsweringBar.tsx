@@ -8,20 +8,27 @@
  *   height is told to the card's host (`reserve`), which places the card so the
  *   bar fits under it and above the message box;
  * - the mode line under the message box: the app, the card's place, the keys.
+ *   The card's keys sit in their own group, which drops whole keys from its end
+ *   when the line is short; Crew's own keys are always drawn whole. While a send
+ *   is in flight no key does anything, so the line shows "Sending…" and no key.
  *
  * Keys: in Crew's line and on the page (but never in the message box or any
  * other text field, which keep their own keys), Enter keeps, Shift+Enter sends,
  * Escape leaves, and the card's declared keys go to the card. A send happens only
- * on the person's own press (`isPersonPress`), once, never on key repeat.
+ * on the person's own press (`isPersonPress`), once, never on key repeat. Where
+ * the card says it is at the last open question, Enter and the button read
+ * "send N answers" and that Enter, once kept, sends them all (`enterSends`).
  *
  * @module linkPreview/answering/AnsweringBar
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
 import { isEditableTarget } from '../../utils/editableTarget'
 import type { PreviewFrame } from '../linkPreviewFrames'
-import type { AnsweringMode, ModeState } from './answeringMode'
-import { keyName } from './answeringProtocol'
+import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
+import { enterSends, type AnsweringMode, type ModeState } from './answeringMode'
+import { keyName, type DeclaredKey } from './answeringProtocol'
 import { isPersonPress } from './personPress'
 
 interface Box { left: number; top: number; width: number }
@@ -145,9 +152,13 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
 
   const sending = s.status === 'sending'
   const h = s.handed && s.handed.count > 0 && s.handed.text ? s.handed : null
+  // At the last open question their Enter sends: the button says so, with the count.
+  const enterCount = enterSends(s)
   const keepLabel = sending
     ? i18nT('components.linkPreview.answering.sending')
-    : s.shift ? i18nT('components.linkPreview.answering.send_prompt') : i18nT('components.linkPreview.answering.keep_next')
+    : s.shift ? i18nT('components.linkPreview.answering.send_prompt')
+      : enterCount ? i18nT('components.linkPreview.answering.send_answers', { count: enterCount })
+        : i18nT('components.linkPreview.answering.keep_next')
   const keepButton = s.setup.keepAt === null ? null : (
     <button
       key="keep"
@@ -163,6 +174,7 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
         else mode.keep(e.nativeEvent)
       }}
     >
+      {sending ? <Spinner /> : null}
       {keepLabel}
       {!sending ? <kbd className="rounded border border-current/40 px-1 text-[11px] font-mono opacity-80">{s.shift ? '⇧↵' : '↵'}</kbd> : null}
     </button>
@@ -218,17 +230,18 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
                   className="min-w-0 truncate text-left text-text hover:underline"
                   onClick={() => mode.toggleFull()}
                 >
-                  {h.text}
+                  <Toned text={h.text} owner={s.key} />
                 </button>
               </>
             ) : (
               <span data-testid="answering-nothing" className={s.note === 'nothing' ? 'text-warn' : ''}>{i18nT('components.linkPreview.answering.nothing_kept')}</span>
             )}
             {s.note === 'updating' ? <span role="status" className="shrink-0 text-warn">{i18nT('components.linkPreview.answering.updating')}</span> : null}
+            {s.note === 'kept' ? <span role="status" className="shrink-0 text-warn">{i18nT('components.linkPreview.answering.kept_not_sent')}</span> : null}
             {s.note === 'refused' ? <span role="status" className="shrink-0 text-warn" title={s.refusal}>{i18nT('components.linkPreview.answering.not_sent')}</span> : null}
           </div>
           {h && s.full ? (
-            <div data-testid="answering-preview-full" className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-bg p-2 text-[13px] text-text">{h.text}</div>
+            <div data-testid="answering-preview-full" className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-bg p-2 text-[13px] text-text"><Toned text={h.text} owner={s.key} /></div>
           ) : null}
           {row.length ? <div className="mt-2 flex flex-wrap items-center gap-2">{row}</div> : null}
         </div>
@@ -240,11 +253,15 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
 
 function ModeLine({ s, box }: { s: ModeState; box: Box | null }) {
   const sending = s.status === 'sending'
-  // A narrow window keeps Crew's own keys; the card's are dropped first.
-  const keys: { k: string; what: string; card?: boolean }[] = sending ? [] : [
-    ...s.setup.keys.filter(k => k.label).map(k => ({ k: shortKey(k.key), what: k.label, card: true })),
-    { k: '↵', what: i18nT('components.linkPreview.answering.help_next') },
+  // While a send is in flight every key is refused (Escape too: the end waits for
+  // the send's answer), so none is drawn.
+  const cardKeys = sending ? [] : helpKeys(s.setup.keys)
+  // Enter reads "send N answers" exactly where it sends (`enterSends`).
+  const enterCount = enterSends(s)
+  const crewKeys = sending ? [] : [
+    { k: '↵', what: enterCount ? i18nT('components.linkPreview.answering.send_answers', { count: enterCount }) : i18nT('components.linkPreview.answering.help_next') },
     { k: '⇧↵', what: i18nT('components.linkPreview.answering.help_send') },
+    { k: 'esc', what: i18nT('components.linkPreview.answering.help_leave') },
   ]
   return (
     <div
@@ -257,34 +274,87 @@ function ModeLine({ s, box }: { s: ModeState; box: Box | null }) {
         {i18nT('components.linkPreview.answering.mode_name')}<span className="hidden font-normal normal-case tracking-normal opacity-80 sm:inline"> · {s.appTitle}</span>
       </span>
       {sending
-        ? <span className="text-accent">{i18nT('components.linkPreview.answering.sending')}</span>
+        ? <span className="inline-flex items-center gap-1 text-accent"><Spinner />{i18nT('components.linkPreview.answering.sending')}</span>
         : s.setup.place ? <span className="text-accent">{s.setup.place}</span> : null}
-      <span className="ml-auto flex items-center gap-2 text-muted">
-        {keys.map(({ k, what, card }) => (
-          <span key={k + what} className={`${card ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1`}>
-            <kbd className="rounded border border-border px-1 font-mono text-[11px]">{k}</kbd>{what}
-          </span>
-        ))}
-        <span className="inline-flex items-center gap-1">
-          <kbd className="rounded border border-border px-1 font-mono text-[11px]">esc</kbd>{i18nT('components.linkPreview.answering.help_leave')}
+      <span className="ml-auto flex min-w-0 items-center gap-2 text-muted">
+        {/* The card's keys, hidden on a narrow window: one line high and wrapping,
+            so a key with no room left goes whole onto a hidden line, from the end.
+            The empty first item lets even the first key go when it alone does not fit. */}
+        <span data-testid="answering-card-keys" className="hidden h-5 min-w-0 flex-wrap content-start justify-end gap-x-2 overflow-hidden sm:flex">
+          <span aria-hidden="true" className="h-5" />
+          {cardKeys.map(({ k, what }) => <HelpKey key={k + what} k={k} what={what} />)}
         </span>
+        {crewKeys.map(({ k, what }) => <HelpKey key={k} k={k} what={what} />)}
       </span>
     </div>
   )
 }
 
+function HelpKey({ k, what }: { k: string; what: string }) {
+  return (
+    <span className="inline-flex h-5 shrink-0 items-center gap-1">
+      <kbd className="rounded border border-border px-1 font-mono text-[11px]">{k}</kbd>{what}
+    </span>
+  )
+}
+
+function Spinner() {
+  return <Loader2 aria-hidden="true" className="lucide-inline motion-safe:animate-spin" />
+}
+
+/** The keys a card labelled, as the mode line writes them, in its order; ArrowUp
+ *  and ArrowDown with the same label are one "↑↓", where the first of them is. */
+function helpKeys(keys: readonly DeclaredKey[]): { k: string; what: string }[] {
+  const up = keys.find(k => k.key === 'ArrowUp')
+  const both = !!up?.label && up.label === keys.find(k => k.key === 'ArrowDown')?.label
+  const out: { k: string; what: string }[] = []
+  for (const { key, label } of keys) {
+    if (!label) continue
+    const arrow = key === 'ArrowUp' || key === 'ArrowDown'
+    if (!both || !arrow) out.push({ k: shortKey(key), what: label })
+    else if (!out.some(o => o.k === '↑↓')) out.push({ k: '↑↓', what: label })
+  }
+  return out
+}
+
 /** One part of a declared key name (`answeringProtocol.DECLARED_KEY_RE`) as a glyph. */
 function glyphOf(part: string): string {
-  if (part === 'Ctrl') return '^'
+  if (part === 'Ctrl') return '⌃'
   if (part === 'Alt') return '⌥'
   if (part === 'Shift') return '⇧'
   if (part === 'ArrowUp') return '↑'
   if (part === 'ArrowDown') return '↓'
   if (part === 'Tab') return '⇥'
-  return part
+  return part.toLowerCase()
 }
 
-/** A declared key as the mode line writes it (`Ctrl+Alt+R` as `^⌥R`). */
+/** A declared key as the mode line writes it (`Ctrl+Alt+R` as `⌃⌥r`). */
 export function shortKey(key: string): string {
   return key.split('+').map(glyphOf).join('')
+}
+
+/** The theme token each pattern tone colours with. */
+const TONE_CLASS: Record<TextPatternTone, string> = {
+  accent: 'text-accent', info: 'text-info', ok: 'text-ok', warn: 'text-warn', danger: 'text-danger', muted: 'text-muted',
+}
+
+/**
+ * `text` with the matches of its own app's text patterns (`owner`, the provider
+ * key) in their tones, as the chat lights them, and never a link or a card's
+ * hover: no `data-link-preview-text`. Plain until the scan worker has answered.
+ * shortcut: each handed text takes a place in the scan cache (`MAX_CACHED_TEXTS`),
+ * so very long typing in the mode could fill it; scan uncached if that is seen.
+ */
+function Toned({ text, owner }: { text: string; owner: string }) {
+  useSyncExternalStore(subscribeTextPatterns, textPatternGeneration)
+  const out: ReactNode[] = []
+  let at = 0
+  for (const h of textPatternHits(text)) {
+    const part = text.slice(h.start, h.end)
+    if (!h.tone || h.start < at || resolveTextPreview(part)?.owner !== owner) continue
+    out.push(text.slice(at, h.start), <span key={h.start} className={TONE_CLASS[h.tone]}>{part}</span>)
+    at = h.end
+  }
+  out.push(text.slice(at))
+  return <>{out}</>
 }

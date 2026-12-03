@@ -1018,12 +1018,16 @@ function cardControls(invocation) {
     // change, and the person's Shift+Enter, which only Crew's page receives, sends
     // that text as their message and ends the mode. Events reach the provider's
     // `answering(event)`. Each resolves `{ ok: true }` or `{ ok: false, reason }`.
+    // A setup's `last: true` says the card is at the last open question, and a
+    // hand's `left` how many waiting questions are still open after its answers:
+    // the person's own Enter there, kept, sends them all. Neither one sends.
     answering: Object.freeze({
       enter: (setup) => answeringCall('enter', invocation, setup),
       update: (setup) => answeringCall('update', invocation, setup),
       hand: (h) => answeringCall('hand', invocation, {
         text: h && h.text, count: h && h.count,
         rev: h && Number.isSafeInteger(h.rev) ? h.rev : answeringRev,
+        ...(h && Number.isSafeInteger(h.left) && h.left >= 0 ? { left: h.left } : {}),
       }),
       leave: () => { send('answering', { op: 'leave', invocation }); },
     }),

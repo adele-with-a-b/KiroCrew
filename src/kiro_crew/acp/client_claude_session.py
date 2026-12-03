@@ -9,7 +9,7 @@ Each function here whose first parameter is ``self`` is a ``ClaudeAcpClient`` me
 class binds it by name, so it reads and writes the session's own state on the instance,
 and a patch of the method on the class or on an instance reaches every caller.
 
-Instance fields written: ``_claude_held_asks``, ``_claude_held_mcp``,
+Instance fields written: ``_claude_held_asks``, ``_claude_held_mcp``, ``_claude_hub_worker``,
 ``_claude_held_project_servers``, ``_claude_inline_settings``, ``_claude_project_mcp_unreadable``,
 ``_claude_project_memory_loaded``, ``_claude_local_settings_excluded``, ``_claude_side_read_denies``,
 ``_claude_tools_withheld_reason``,
@@ -723,15 +723,18 @@ async def _prepare_claude_held_asks(self: ClaudeAcpClient) -> None:
     ``mate_held_rules.claude_ask_rules`` reads the migration ledger and the
     session's execution record from disk. Any session attributed to a Bot with
     held limits gets them, its worker's and a helper it spawned alike; empty on
-    every other session.
+    every other session. Whether the session key is bound to a hub's mailbox item
+    (``remote_dispatch_mailbox.bound_mailbox``) is a file read too, taken here.
     """
     from kiro_crew import mate_held_rules
     from kiro_crew.agent_sdk.project_mcp_holds import project_hold
+    from kiro_crew.remote_dispatch_mailbox import bound_mailbox
 
     hold = await asyncio.to_thread(project_hold, self.backend, self._agent, self._work_dir)
     self._claude_held_project_servers = tuple(sorted({s.name for s in hold.pending}))
     self._claude_project_mcp_unreadable = bool(hold.unreadable)
     key = getattr(self, "_session_key", None) or ""
+    self._claude_hub_worker = bool(key) and await asyncio.to_thread(bound_mailbox, key) is not None
     if not key:
         self._claude_held_asks = ()
         self._claude_held_mcp = False
@@ -793,7 +796,8 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
     of the native tools it keeps (``SessionProjection.builtin_tools``).
 
     A ``spawn_run`` sub-agent (session key ``subagent:<id>``) gets ``strictMcpConfig``
-    too, for the same reason.
+    too, for the same reason, and so does a worker a hub's Conductor dispatched to
+    this crew (``_claude_hub_worker``: its key is bound to a ``hub:`` mailbox item).
 
     A Side Chat session (``side_read_only``) also gets the read-only shape:
     ``tools`` limited to the read built-ins, ``strictMcpConfig``, bypass off,
@@ -912,6 +916,13 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
         # allowlist grants, which the wire array already carries. Without this
         # the harness also adds the user's, the project's and plugins' servers,
         # including ones the spec leaves out.
+        options["strictMcpConfig"] = True
+    if getattr(self, "_claude_hub_worker", False):
+        # A worker a hub's Conductor dispatched to this crew (its key bound to a
+        # ``hub:`` mailbox item, read off the loop by _prepare_claude_held_asks)
+        # runs the servers Crew sends, which the wire array carries. Without this
+        # each start also brings up every server in the user's own config, the
+        # project's ``.mcp.json`` and plugins.
         options["strictMcpConfig"] = True
     if getattr(self, "_claude_held_mcp", False):
         # The held ``mcp__<server>`` asks name only the servers Crew sends: a

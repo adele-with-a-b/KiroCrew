@@ -30,18 +30,29 @@ export default function NotNowLine({ slotKey, rowId }: { slotKey: string; rowId:
   const ask = useReplyAskOn(slotKey, rowId)
   const reduceMotion = useReducedMotion()
   const [error, setError] = useState<{ message: string; stale: boolean } | null>(null)
+  // An ask over an app's stored questions sends back what this page drew.
+  const shownThrough = ask?.shown_through
   const press = useMutation({
-    mutationFn: (setAside: boolean) => api.setReplyAskAside(slotKey, rowId, setAside),
+    mutationFn: (setAside: boolean) => shownThrough === undefined
+      ? api.setReplyAskAside(slotKey, rowId, setAside)
+      : api.setReplyAskAside(slotKey, rowId, setAside, shownThrough),
     onMutate: () => setError(null),
     // A 409 means a newer reply replaced this ask before the press: the slots
-    // frame already carries the new one, which draws its own line.
+    // frame already carries the new one, which draws its own line. A 503
+    // `ask_store_unavailable` means the app that keeps the questions is down.
     onError: (err: unknown) => {
-      const stale = apiErrorCode(err) === 'not_waiting'
-      setError({ message: i18nT(stale ? 'pages.chatPage.not_now_refused' : 'pages.chatPage.not_now_failed'), stale })
+      const code = apiErrorCode(err)
+      const stale = code === 'not_waiting'
+      const key = stale ? 'pages.chatPage.not_now_refused'
+        : code === 'ask_store_unavailable' ? 'pages.chatPage.not_now_store_down'
+          : 'pages.chatPage.not_now_failed'
+      setError({ message: i18nT(key), stale })
     },
   })
   if (!ask) return null
   const aside = ask.set_aside
+  // A stored question may have been asked replies ago: the line names it.
+  const named = shownThrough !== undefined && ask.first_words ? ask.first_words : ''
   return (
     <motion.div layout={reduceMotion ? false : 'position'} className="flex flex-col gap-1 mt-2" data-testid="not-now-line">
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 text-muted m-0">
@@ -62,7 +73,9 @@ export default function NotNowLine({ slotKey, rowId }: { slotKey: string; rowId:
           {aside ? <Undo2 size={11} aria-hidden /> : <X size={11} aria-hidden />}
           {i18nT(aside ? 'pages.chatPage.not_now_bring_back' : 'pages.chatPage.not_now')}
         </Btn>
-        {!aside && <span>{i18nT('pages.chatPage.not_now_note')}</span>}
+        {named && <span className="min-w-0 break-words" data-testid="not-now-question">{`· ${named}`}</span>}
+        {/* A stored question does not come back by being named again: only a new one lights the chat. */}
+        {!aside && <span>{i18nT(shownThrough === undefined ? 'pages.chatPage.not_now_note' : 'pages.chatPage.not_now_note_store')}</span>}
       </p>
       <ErrorNotice variant="inline" message={error?.message} impact={error?.stale ? 'minor' : 'partial'} />
     </motion.div>

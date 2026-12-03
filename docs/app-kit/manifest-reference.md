@@ -1610,7 +1610,7 @@ export function activate(ctx: {
       answering: {
         enter(setup: AnsweringSetup): Promise<AnsweringResult>   // a click or key in this PINNED card
         update(setup: Partial<Omit<AnsweringSetup, 'keys'>>): Promise<AnsweringResult>
-        hand(h: { text: string; count: number; rev?: number }): Promise<AnsweringResult>
+        hand(h: { text: string; count: number; rev?: number; left?: number }): Promise<AnsweringResult>   // left: level 36
         leave(): void
       }
     }
@@ -1623,7 +1623,8 @@ export function activate(ctx: {
     | { kind: 'ended'; why: 'sent' | 'escaped' | 'left' | 'chat' | 'closed' }): void
   // AnsweringSetup = { place?: string; hint?: string; keys?: { key: string; label?: string }[];
   //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
-  //   question?: string }   // your own key for the question the card is at (level 34)
+  //   question?: string;    // your own key for the question the card is at (level 34)
+  //   last?: boolean }      // true while that question is the last open one (level 36)
   // AnsweringResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
   //   'not_approved' | 'not_on_screen' | 'not_granted' | 'busy' | 'not_on' | 'not_literal' |
   //   'too_large' | 'bad_count' | 'stale' | 'not_json' | 'no_answer' }
@@ -1788,8 +1789,12 @@ answer kept so far in one press:
   while the mode holds the keys: `Tab`, `ArrowUp`, `ArrowDown` (each with `Shift+`
   or not), or a letter or digit with `Ctrl+` and/or `Alt+` (and `Shift+` or not),
   written `Ctrl+Alt+Shift+K` in that order; Enter, Shift+Enter, Escape and Meta are
-  Crew's. A `label` shows the key in the mode line. One mode at a time: another
-  card's `enter` is answered `busy`.
+  Crew's. A `label` shows the key in the mode line, in your order; `ArrowUp` and
+  `ArrowDown` with the same label show once, as `↑↓ <label>`, and `Ctrl+L` shows
+  as `⌃l`. When the line is short, your keys drop whole from the end of the list,
+  so put the most used first and keep labels to a word; Crew's own `↵ next`,
+  `⇧↵ send` and `esc leave` always show. One mode at a time: another card's
+  `enter` is answered `busy`.
 - What the person types in Crew's line reaches the card as `{ kind: 'draft', text,
   rev }`; Enter keeps it (`{ kind: 'kept', text, rev }`, and the line empties). The
   card keeps its own answers, builds the message they make, and calls
@@ -1836,8 +1841,29 @@ answer kept so far in one press:
   in Crew's line, and what Shift+Enter sends is still the text you handed, as the
   preview shows it. Without `question` the line is one line for the whole mode, as
   at level 33; a dashboard older than level 34 ignores `question`.
-- No message from the card ever sends: the card cannot press, and a key or click the
-  card's own frame saw is never Crew's. The mode ends with nothing sent on Escape
+- Enter sends at the last open question (level 36). Say `last: true` in
+  `enter(setup)` and in each `update(...)` while the question your card is at is
+  the only open one, or none is open; an `update` without it means it is not.
+  Crew's mode line and its button then read `↵ send N answers` in place of
+  `↵ next`, while the line holds words to keep. With each `hand`, add `left`: a
+  whole number from 0, how many waiting questions of the chat have neither a
+  kept answer nor "Later", counted after the answers in that message. When the
+  person presses Enter there, Crew keeps the words as on any Enter (you are told
+  `kept`), and your next `hand` for that line completes their press: Crew sends
+  the handed text as their one message and ends the mode (`sent`) when that
+  `hand` reaches it within 1 second of the press, says `left: 0`, counts 1 or
+  more answers, and its text holds the words they just kept. So hand at once
+  from your `kept` handler, with the kept answer in the text, and do not name
+  another `question` first: a changed line ends the press. In every other case
+  nothing is sent, the words stay kept, the line says "Kept, not sent" and
+  Shift+Enter sends as before. `left` and `last` never send by themselves: with
+  no Enter of the person pending, a `hand` only fills the preview. A card that
+  says neither keeps Enter as at level 34, and a dashboard older than level 36
+  ignores both, so the same card works there with Shift+Enter. Level 35 is not
+  this seam's: another open change holds that number.
+- No message from the card sends by itself: the card cannot press, and a key or
+  click the card's own frame saw is never Crew's. A `hand` completes a send only
+  as the answer to the person's own Enter at the last open question (above). The mode ends with nothing sent on Escape
   (`escaped`), on `card.answering.leave()` (`left`), when the chat on screen changes
   (`chat`), and when the card closes, is unpinned or goes (`closed`).
 - `update(setup)` changes `place`, `hint`, `buttons`, `keepAt` or `question` while the mode is on.
@@ -2473,6 +2499,40 @@ memory or as a read-only extra source. Needs `backend.entryPoint`.
 
 At most four providers per app; a malformed block refuses the install. The contract
 your backend answers is in [api-reference](api-reference.md#memory-provider-contract).
+
+### `contributes.waitingAsks` — A Store of Waiting Asks (this fork only)
+
+An app can name one store on disk that holds the questions its chats still wait on
+the person for. The gateway reads two views of it read-only and writes nothing to
+it. Needs `backend.entryPoint`.
+
+```json
+{
+  "backend": { "entryPoint": "backend/server.py", "healthCheck": "/health" },
+  "contributes": {
+    "waitingAsks": {
+      "path": "~/.example-app/store.db",
+      "format": "sqlite",
+      "schema": 1,
+      "chats": "door_chats_v1",
+      "waiting": "door_waiting_v1",
+      "quietRoute": "/quiet"
+    }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `path` | the store's file, 1 to 512 characters, starting `~/` or `/`; no `..` part and none of `?`, `#`, `%` |
+| `format` | `sqlite` |
+| `schema` | a whole number from 1 up |
+| `chats` | the view with one row per chat the store has read: `^[a-z][a-z0-9_]{0,63}$` |
+| `waiting` | the view with one row per question; same pattern, a different name |
+| `quietRoute` | a plain path below your app's API that takes the person's "Not now": the part after `/api/`, as a memory provider's `route` is. The gateway posts `/api/<quietRoute>` (here `/api/quiet`) to your backend; only the gateway calls it, and the app proxy refuses `/apps/<app>/api/<quietRoute>`. A value that itself begins with `api` is refused |
+
+All six keys are required and no other key is allowed; a malformed block refuses
+the install.
 
 ### `backend` — App Backend Process
 

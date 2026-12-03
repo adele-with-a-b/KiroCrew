@@ -3170,8 +3170,10 @@ their message, [manifest reference](manifest-reference.md)), and level 33 lets t
 card move while the person answers (one `card.step` or `card.jumpTo` right after Crew
 tells it their Enter, declared key or button, [manifest reference](manifest-reference.md)), and level 34
 adds the answering setup's `question` (the card's own key for the question it is at:
-Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)).
-Levels 21 to 34 are this fork's; each level includes every level below it. Several seams
+Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)), and level 36
+adds the answering setup's `last` and a hand's `left` (the card says when it is at the last open
+question, and the person's own Enter there keeps the answer and sends every kept answer, [manifest reference](manifest-reference.md)).
+Levels 21 to 36 are this fork's (35 is held by another open change); each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it
@@ -3575,6 +3577,43 @@ items and 512 KB; text over 8,000 characters (64,000 for a `document`) is cut. A
 `egress: "remote"`, and the owner is asked once per app version. Check yours with
 `python -m kiro_crew.memory_provider.conformance --app <app id>`; a complete stdlib
 example is `test/fixtures/memory_provider_app/backend/server.py`.
+
+### Waiting asks contract
+
+This fork only. An app that declares `contributes.waitingAsks`
+([manifest-reference](manifest-reference.md)) offers the gateway a SQLite file with two
+views, and one route. The gateway opens the file read-only, reads only the two views,
+and writes nothing.
+
+**The chats view** has one row per chat the store has read: `key` (the chat's session
+key, the exact string your processes get as `KIROCREW_SESSION_KEY`), `through_at` (epoch
+seconds of the newest reply read for the chat) and `quiet_at` (epoch seconds of the
+person's last "Not now" for the chat, or null). A chat with no row is counted by the
+newest-reply rule.
+
+**The waiting view** has one row per question: `key`, `label` (`Q`, digits, one
+lower-case letter), `epoch` (the numbering stretch), `status` (`waiting` counts; any
+other value does not), `asked_at` and `expires_at` (epoch seconds; `expires_at` null for
+no end), `line` (the asking line from the label on), `crew_mid` (the `meta.mid` of the
+asking reply's row, or null) and `asks_owner` (1 when the question is addressed to the
+chat's dispatching session, else 0 or null).
+
+**The quiet route** is served at `/api/<quietRoute>` and called by the gateway alone,
+signed as every proxied request is, when the person presses "Not now" or "Bring back":
+
+```json
+{"v": 1, "key": "dashboard:chat-1", "quiet": true, "shown_through": 1800000000.0}
+```
+
+Keep one mark per chat: the time of the press for `quiet: true`, none for
+`quiet: false`, and show it as `quiet_at`. The questions stay `waiting`.
+`shown_through` is the newest `asked_at` the page drew. Answer
+`{"ok": true, "shown_through": <the same number>}`. An `ok` answer that does not echo it
+reads as a route that ignores `shown_through`: the person is told nothing changed, and
+the gateway stops counting your store until your declaration changes or the gateway
+restarts. When you hold a waiting question for the chat asked after
+`shown_through`, change nothing and answer
+`{"ok": false, "error": {"code": "not_waiting"}}`. The whole call has 2 seconds.
 
 ### Context Injection
 
