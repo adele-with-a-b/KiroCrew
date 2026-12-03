@@ -10775,6 +10775,20 @@ once it is 240 s old, before the gateway's 300 s link window refuses it
 (`website/electron/link-token-age.js`); a borrowed session cookie is never aged out.
 A probe that is refused is still re-resolved once; one that cannot be answered leaves
 every window and shortcut as it is.
+The host is the shell's one reader of its own gateway's `/api/apps`: each answer its
+probe gets is handed through `app-list-feed.js` to the other main-process loops that
+read the list, Mochi's and Crew Companion's reconciles. Each takes the last answer
+instead of asking the gateway, and asks on its own only when no answer has landed since
+its previous look (the host not started yet, stopped, suspended, or inside a slow
+tick), so while all three run a 5-second tick reads the list once. Each loop also hears
+every answer at once: one whose state for it (Mochi's `enabled`, `disabled` or
+`hosted`; Crew Companion's `enabled`, `disabled` or `released`) differs from the last
+answer that said anything reconciles it then, so a change on the gateway reaches a
+built-in's windows on the host's next read, as soon as its own tick would have read it.
+A refused credential (401 or 403) is never handed on: each loop re-resolves its own
+credential and asks the gateway itself. The shell's main process holds no channel that hears the gateway's
+`app_state` or `app_reload` frames, and `/api/apps` answers no conditional read, so the
+host still reads the whole list every tick.
 An update install suspends the host with Crew Companion and resumes it if the install
 does not proceed. A shortcut is never given to an app when the shell's own owners
 (the summon hotkey, Mochi) are configured for it, held right now or not: each records

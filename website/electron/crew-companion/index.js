@@ -76,6 +76,10 @@ let fetchGatewayAuth = null;
 let log = () => {};
 let timer = null;
 let reconciling = false;
+/** The companion's look at the window host's read of `/api/apps` (../app-list-feed.js); null = it asks. */
+let appListLook = null;
+/** An answer that said something new landed while a reconcile ran: run one more after it. */
+let rerunOnChange = false;
 // Latched true by suspendCrewCompanion() while an update install is stopping the
 // gateway and quitting. The reconcile loop treats a gateway it cannot reach as
 // "unknown" and LEAVES every window as-is, so without this latch the overlay
@@ -225,30 +229,13 @@ function probeEnabled(auth) {
           return resolve("unauthorized");
         }
         if (res.statusCode !== 200) return resolve("unknown");
+        let parsed;
         try {
-          const parsed = JSON.parse(body);
-          const rows = Array.isArray(parsed) ? parsed : parsed.apps || [];
-          const row = rows.find((a) => a && a.name === APP_NAME);
-          // ABSENT is not DISABLED: an older gateway that does not ship this
-          // builtin, or a response shape we did not expect, must not be read as
-          // an instruction to tear the windows down.
-          if (!row) return resolve("unknown");
-          // A row the gateway no longer runs as this built-in (an adopted copy is a
-          // registry app) is drawn by the desktop window host from that app's own
-          // manifest, so these windows would be a second avatar and a second
-          // notification owner. A row without `origin` predates the field and is
-          // the built-in's, as before.
-          if (typeof row.origin === "string" && row.origin !== "builtin") {
-            return resolve("released");
-          }
-          // A record the desktop window host serves (its manifest declares a
-          // `desktop` block) is drawn by the host, on or off: these windows
-          // stand down so the two never show at once.
-          if (hostOwnsAppWindows(rows, APP_NAME) === true) return resolve("released");
-          resolve(row.enabled ? "enabled" : "disabled");
+          parsed = JSON.parse(body);
         } catch {
-          resolve("unknown");
+          return resolve("unknown");
         }
+        resolve(stateOfList(200, parsed));
       });
     });
     req.on("timeout", () => {
@@ -257,6 +244,38 @@ function probeEnabled(auth) {
     });
     req.on("error", () => resolve("unknown"));
   });
+}
+
+/**
+ * What one answer to this computer's `/api/apps` says of the app, the probe's own
+ * or the window host's (../app-list-feed.js): *status* is the HTTP status (null
+ * when no response came) and *parsed* a 200's parsed body.
+ *
+ * @returns {"enabled"|"disabled"|"released"|"unknown"}
+ */
+function stateOfList(status, parsed) {
+  if (status !== 200) return "unknown";
+  try {
+    const rows = Array.isArray(parsed) ? parsed : parsed.apps || [];
+    const row = rows.find((a) => a && a.name === APP_NAME);
+    // ABSENT is not DISABLED: an older gateway that does not ship this
+    // builtin, or a response shape we did not expect, must not be read as
+    // an instruction to tear the windows down.
+    if (!row) return "unknown";
+    // A row the gateway no longer runs as this built-in (an adopted copy is a
+    // registry app) is drawn by the desktop window host from that app's own
+    // manifest, so these windows would be a second avatar and a second
+    // notification owner. A row without `origin` predates the field and is
+    // the built-in's, as before.
+    if (typeof row.origin === "string" && row.origin !== "builtin") return "released";
+    // A record the desktop window host serves (its manifest declares a
+    // `desktop` block) is drawn by the host, on or off: these windows
+    // stand down so the two never show at once.
+    if (hostOwnsAppWindows(rows, APP_NAME) === true) return "released";
+    return row.enabled ? "enabled" : "disabled";
+  } catch {
+    return "unknown";
+  }
 }
 
 /**
@@ -293,7 +312,11 @@ async function reconcileOnce() {
     }
 
     targetWindows(auth);
-    let state = await probeEnabled(auth);
+    // The window host's read, when one landed since the previous look: no request.
+    // This look takes the newest answer, so one heard before it needs no rerun.
+    rerunOnChange = false;
+    const shared = appListLook ? appListLook.look() : null;
+    let state = shared ? stateOfList(shared.status, shared.body) : await probeEnabled(auth);
 
     if (state === "unauthorized") {
       // The cached credential was refused. Re-resolve ONCE and retry; a second
@@ -332,9 +355,11 @@ async function reconcileOnce() {
       log("crew-companion: enabled — overlays opened");
     }
     // A display overlay or hidden notification owner latched on an error document
-    // is reloaded here and nowhere else: this tick's probe was just answered with
-    // the credential set above, so the reload carries one the gateway accepts,
-    // and a reload per 5s tick is the whole retry budget. "unknown" returned
+    // is reloaded here and nowhere else: this tick's list read was just answered
+    // (the probe with the credential set above, or the window host's with the same
+    // credential chain; a refusal of the host's falls back to the probe), so the
+    // reload carries a credential the gateway accepts, and a reload per 5s tick is
+    // the whole retry budget. "unknown" returned
     // before this line on purpose — a gateway that cannot answer the probe cannot
     // serve the page either. Freshly opened windows are still loading and have
     // nothing latched, so this is a no-op right after openPetWindow.
@@ -344,7 +369,17 @@ async function reconcileOnce() {
     }
   } finally {
     reconciling = false;
+    if (rerunOnChange) {
+      rerunOnChange = false;
+      void reconcileOnce();
+    }
   }
+}
+
+/** An answer of the window host's said something new for the app: reconcile now. */
+function onListChange() {
+  if (reconciling) rerunOnChange = true;
+  else void reconcileOnce();
 }
 
 /**
@@ -353,8 +388,10 @@ async function reconcileOnce() {
  * @param {{backendUrl: string,
  *   fetchGatewayAuth?: () => Promise<{value: string, viaCookie?: boolean}>,
  *   glog: (m: string) => void,
- *   getDashboardWindow?: () => (object | null)}} deps
- *   `fetchGatewayAuth` is the full credential chain main.js passes.
+ *   getDashboardWindow?: () => (object | null),
+ *   appListFeed?: {consumer: Function}}} deps
+ *   `fetchGatewayAuth` is the full credential chain main.js passes; `appListFeed`
+ *   hands on the window host's reads of `/api/apps`, without which the probe asks.
  */
 function initCrewCompanion(deps) {
   suspended = false;
@@ -368,6 +405,16 @@ function initCrewCompanion(deps) {
   log = (deps && deps.glog) || (() => {});
   getDashboardWindow = (deps && deps.getDashboardWindow) || null;
   surfaceApp = (deps && deps.surfaceApp) || {};
+  // The window host's read of this list stands in for the probe, and an answer that
+  // says something new for the app reconciles at once (../app-list-feed.js).
+  if (appListLook) appListLook.close();
+  appListLook = deps && deps.appListFeed ? deps.appListFeed.consumer({
+    stateOf: (answer) => {
+      const state = stateOfList(answer.status, answer.body);
+      return state === "unknown" ? null : state;
+    },
+    onChange: onListChange,
+  }) : null;
   // Before main.js starts the window host, which reads its display memory once, on
   // first use: the built-in avatar's display carries over to the app's own copy.
   try {
@@ -476,6 +523,8 @@ function shutdownCrewCompanion() {
   // been minted against a gateway other than the one we will talk to.
   cachedAuth = NO_AUTH;
   emptyAuthAt = 0;
+  if (appListLook) appListLook.close();
+  appListLook = null;
   stopHitboxPoll();
   closePetWindow();
 }
