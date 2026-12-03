@@ -83,6 +83,7 @@ _TO_DICT_KEYS = (
     "needs_input",
     "needs_full_chat",
     "needs_you",
+    "needs_you_person",
     "reply_ask",
     "interrupted",
     "interrupted_stale",

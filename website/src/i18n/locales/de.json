@@ -8270,6 +8270,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Aktualisierung",
+        "kind_needs_you": "Braucht dich",
         "kind_webhook": "Webhook",
         "this_week": "Diese Woche",
         "today": "Heute",
@@ -20991,7 +20992,9 @@
         "channel_tip_terminal": "Wenn die Shell eines Terminal-Tabs mit einem Fehler endet oder abgebrochen wird. Der Tab schließt sich, daher wird der Exit-Code hier aufbewahrt.",
         "channel_memory": "Wiederholte Fehler",
         "channel_tip_memory": "Einmal pro Woche, wenn ein Tool-Fehler des Agenten immer wiederkam. Nur wenn du den wöchentlichen Hinweis unter Gedächtnis eingeschaltet hast.",
-        "channel_tip_relay": "Einmal pro Crew, wenn eine geteilte Crew, die du über das Relay öffnen kannst, zum ersten Mal in deiner Liste erscheint."
+        "channel_tip_relay": "Einmal pro Crew, wenn eine geteilte Crew, die du über das Relay öffnen kannst, zum ersten Mal in deiner Liste erscheint.",
+        "channel_needs_you": "Braucht dich",
+        "channel_tip_needs_you": "Ein Hinweis pro Chat, der anfängt, auf dich zu warten: eine Frage, eine Fragekarte oder eine Tool-Freigabe."
       },
       "privacyPanel": {
         "recordMetricsDescription": "Leistungsmetriken nur auf diesem Rechner aufzeichnen.",

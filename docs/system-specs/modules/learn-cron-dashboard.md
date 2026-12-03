@@ -2633,6 +2633,11 @@ The owners, lowest layer first:
 - `dashboard/needs_you.py` — each row's `needs_you` summary of what waits on the
   owner, and `settle_crew_rows`, the Crew Mode step `serialize_slots` runs after
   the crew stamps (the rule: [session](session.md#needs-you-what-a-chat-waits-on-its-owner-for)).
+  It also builds the row field `needs_you_person` (`person_facts`).
+- `dashboard/needs_you_notes.py` — the one bell note a waiting chat has, kept in
+  step with the rows after every slots pass (`slots_push._after_slots_pass`), and
+  the told record on the slot (the rule:
+  [session](session.md#the-note-a-waiting-chat-raises)).
 - `state_parts/chat_slot.py` — the `_ChatSlot` class itself (see above).
 - `state_parts/dashboard_services.py` — the services `DashboardState` hosts: the lazy
   coordinator accessors, the background-turn budget, approvals and questions,

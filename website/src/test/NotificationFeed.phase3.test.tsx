@@ -136,6 +136,13 @@ describe('NotificationFeed Phase 3: keep/mute prompt', () => {
     expect(screen.queryByText(/Keep receiving these\?/)).toBeNull()
   })
 
+  it('never prompts for a note on a system channel whose producer names its own source', () => {
+    // The needs-you notes carry `source: needs-you` on `system.needs_you`.
+    renderFeed([mkN({ ts: '1', kind: 'needs_you', source: 'needs-you', channel: 'system.needs_you', title: 'A chat needs you' })])
+    expect(screen.getByText('A chat needs you')).toBeTruthy()
+    expect(screen.queryByText(/Keep receiving these\?/)).toBeNull()
+  })
+
   it('Keep dismisses the prompt and persists the decision', () => {
     renderFeed([appNote])
     fireEvent.click(screen.getByRole('button', { name: 'Keep' }))

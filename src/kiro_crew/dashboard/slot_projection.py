@@ -10,11 +10,15 @@ from typing import Any
 from kiro_crew.apps.hidden_sessions import listed_surface
 from kiro_crew.clear_command import CLEAR_COMMAND, is_clear_command_row  # noqa: F401 - re-exported
 from kiro_crew.dashboard.agent_welcome import welcome_preview
+from kiro_crew.dashboard.needs_you import PERSON_FIELD as NEEDS_YOU_PERSON_FIELD
 from kiro_crew.dashboard.needs_you import (
+    TOLD_ATTR,
     approval_asks,
     ask_epoch,
     needs_you_of,
+    note_is_up,
     pending_permission_rows,
+    person_facts,
     question_asks,
     reply_asks,
     store_view,
@@ -545,19 +549,25 @@ class SlotProjection:
             turn_running=turn_in_flight,
             redact=redact,
         )
-        needs_you = needs_you_of(
-            [
-                *approval_asks(
-                    slot,
-                    permission_rows,
-                    coordinator_pending,
-                    fallback_ts=fallback_ts,
-                    redact=redact,
-                ),
-                *question_asks(slot, fallback_ts=fallback_ts, redact=redact),
-                *open_reply_asks,
-                *(store.asks(fallback_ts=fallback_ts, redact=redact) if store is not None else ()),
-            ]
+        asks = [
+            *approval_asks(
+                slot,
+                permission_rows,
+                coordinator_pending,
+                fallback_ts=fallback_ts,
+                redact=redact,
+            ),
+            *question_asks(slot, fallback_ts=fallback_ts, redact=redact),
+            *open_reply_asks,
+            *(store.asks(fallback_ts=fallback_ts, redact=redact) if store is not None else ()),
+        ]
+        needs_you = needs_you_of(asks)
+        # Read only while the chat waits or its note is up: the one reader is the
+        # note producer, which needs it for no other chat.
+        needs_you_person = (
+            person_facts(asks, rows, store, getattr(slot, TOLD_ATTR, None))
+            if asks or note_is_up(slot)
+            else None
         )
 
         durable_rows = sum(1 for message in rows if message.get("role") not in transient_roles)
@@ -693,6 +703,9 @@ class SlotProjection:
             # ``first_words``, ``row_id``, ``kinds``, ``ask_ids`` (see
             # ``dashboard/needs_you.py``).
             "needs_you": needs_you,
+            # ``None``, or when the person last wrote here and which asks were
+            # waiting by then (``needs_you.person_facts``).
+            NEEDS_YOU_PERSON_FIELD: needs_you_person,
             # ``None``, or the newest reply's own ask: ``row_id``, ``first_words``,
             # ``set_aside`` (see ``dashboard/needs_you_aside.py``).
             REPLY_ASK_FIELD: reply_ask,
