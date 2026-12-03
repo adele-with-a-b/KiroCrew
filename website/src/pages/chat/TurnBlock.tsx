@@ -19,6 +19,7 @@ import { isReasoningBurst } from './groupDisplayItems'
 import { findContinuedReplies, isReplyEndRow, isReplyText } from './groupDisplayItems'
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
+import { isContinuingAfterWorkNotice } from './gatewayNotice'
 import { INJECT_KIND_OPENS_TURN, parseRecoveryMessage, type InjectKind } from './RecoveryCard'
 import { isDiffToolMessage } from './toolDiff'
 import { isAskAnsweredToolMessage } from '../../utils/askQuestionAnswers'
@@ -425,19 +426,31 @@ function findAnsweredRefusalRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  * halves pinned it would be the one row left for a toggle to hide, and `main`
  * shows it, its two-row turn being too short to wrap. A synthesis row a tool
  * call separates from the reply folds with that step, as it does on `main`.
+ *
+ * A recovery after the empty-end notice (`isContinuingAfterWorkNotice`) is the
+ * other case: the agent answered, made more tool calls and stopped, so the
+ * runner stamped nothing and asked for one continuation. The walk then passes
+ * the notice and the tool rows above it too, and pins the agent's text it
+ * reaches: the answer the person read, which the wrap-up below would fold. The
+ * tool rows, the notice and the recovery row still fold.
  */
 function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>()
   items.forEach((it, i) => {
     if (it.kind !== 'single' || !isRecoveryInjection(it.msg)) return
+    let emptyEnd = false
     let k = i - 1
     while (k >= 0) {
       const between = items[k]
-      if (between.kind !== 'single' || !(isTurnStatusRow(between.msg) || isEnvelopeRow(between.msg))) break
+      if (between.kind !== 'single') break
+      if (isContinuingAfterWorkNotice(between.msg)) emptyEnd = true
+      else if (!(isTurnStatusRow(between.msg) || isEnvelopeRow(between.msg) || (emptyEnd && between.msg.role === 'tool'))) break
       k--
     }
     const cut = k >= 0 ? items[k] : undefined
-    if (cut?.kind === 'single' && isTurnEnd(cut.msg)) {
+    if (emptyEnd) {
+      if (cut && isReplyText(cut)) rows.add(cut)
+    } else if (cut?.kind === 'single' && isTurnEnd(cut.msg)) {
       rows.add(cut)
       rows.add(it)
       const lead = items[k - 1]
@@ -505,7 +518,8 @@ function continuesTurn(msg: Extract<TurnItem, { kind: 'single' }>['msg']): boole
 /** The rows a turn pins out of the collapse-all fold on top of `isVisibleInline`:
  *  an answer and the tool-refusal card that followed it, a reply cut short
  *  and resumed with the recovery row that resumed it and the synthesis row
- *  that led it, and every reply a turn ended on. */
+ *  that led it, the answer an empty end's continuation followed, and every
+ *  reply a turn ended on. */
 function findPinnedRows(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>(findAnsweredRefusalRows(items))
   for (const it of findResumedReplyRows(items)) rows.add(it)

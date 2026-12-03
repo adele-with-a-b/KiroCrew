@@ -880,6 +880,15 @@ export function isKasSignedOut(m: ChatMessage): boolean {
 }
 
 /**
+ * True for the notice the runner writes when a turn that did work (text, a tool
+ * call, reasoning) ended with no closing reply and it queues one continuation.
+ * Not the stall or error recoveries, which write an `error` row instead.
+ */
+export function isContinuingAfterWorkNotice(m: ChatMessage): boolean {
+  return shapeOf(m)?.token === 'empty_turn_continuing_after_work'
+}
+
+/**
  * What makes two red notice rows the SAME failure, so a run of them draws as
  * one card (`errorRuns.ts`): the token and the values its copy reads. `null`
  * for any other row, and for one whose `kind` or `code` gives it a card of its
