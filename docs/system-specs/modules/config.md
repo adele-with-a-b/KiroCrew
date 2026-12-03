@@ -3592,7 +3592,8 @@ takes a restart, and a dashboard re-reads the catalog when its socket reconnects
 `dashboard.command_bar_enabled`, `dashboard.channels_enabled`, `auto_update` and the
 sidebar's view settings (`dashboard.folder_sort`, `dashboard.session_sort`,
 `dashboard.show_unread_dot`, `dashboard.recent_tint_count`, `dashboard.expand_linked_items`,
-`dashboard.unfiled_sessions_above_folders`) (→ a `config` refresh frame, since the shell,
+`dashboard.unfiled_sessions_above_folders`) and the Needs you keys (`NEEDS_YOU_KEYS` in
+`config/sections_limits.py`, below under Schema) (→ a `config` refresh frame, since the shell,
 Settings → About and the sidebar read each from the shared config query, which never goes
 stale on its own),
 `voice_reply` (→ `slack/handler_runtime/voice.py::apply_voice_reply_change`, which reads
@@ -4084,6 +4085,14 @@ class DashboardConfig:
     translucent_panels: str = ""   # the Translucent panels (Liquid Glass) switch: "on" | "off"; empty = never chosen on this workspace (the browser's own stored choice holds). See "Dashboard theme persistence" below.
     language: str = ""             # dashboard UI language, BCP-47 (e.g. "en", "zh-CN"); empty = auto-detect from the browser. See "Dashboard UI language" below.
     show_unread_dot: bool = True   # the per-row unread dot on sidebar session cards (Settings → Display → Sidebar); only a literal false hides it. Folder and aggregate unread counts are unaffected. PATCH-able via /api/config/kirocrew
+    needs_you_group: bool = True   # Needs you keys: see "Needs you keys" below. Gather the sessions that wait on the person into one group at the top of the list
+    tab_title_count: str = "needs_you"  # "needs_you" | "unread" | "off": what the tab title's number counts
+    unread_dot_style: str = "quiet"     # "quiet" | "bright"; hiding the dot stays show_unread_dot = false
+    needs_you_count_labelled: bool = True   # words beside the Needs you count, not the number alone
+    needs_you_note: bool = True    # a bell note when a session starts to wait on the person
+    needs_you_banner: bool = True  # a desktop banner, the same moment
+    needs_you_push: bool = True    # a phone push, the same moment
+    needs_you_push_hide_words: bool = False  # leave the session's words out of that push
     expand_linked_items: bool = False  # session cards start with their linked pull requests and issues open (Settings → Display, Session Cards section); only a literal true opens it, and pressing a card's count still folds that card. PATCH-able via /api/config/kirocrew
     command_bar_enabled: bool = True  # what the quick-search shortcut opens (Settings → Display → View): the Command Bar launcher, or with a literal false the search palette. Replaced the former `command-bar` app's enabled state; the boot cleanup carries a record's opt-out here (apps/builtin_fold.py). PATCH-able via /api/config/kirocrew
     channels_enabled: bool = False  # whether Channels (/channels) has a sidebar row and a Search Everywhere result; only a literal true shows them. Replaced the former hidden `channels` app's enabled state; the boot cleanup carries a record's opt-in here (apps/builtin_fold.py), and `kirocrew app enable/disable channels` writes it. The page and /api/channels are served either way. PATCH-able via /api/config/kirocrew
@@ -4947,6 +4956,37 @@ draw without date headers, as pinned rows do; the rest keep the date headers and
 the stale-session collapse. A drag in this sort seeds `manual` with the order on
 screen, running rows first. The History pane reads the key as `date-desc`. A
 build without `active-then-date` reads it as `date-desc`.
+
+### Needs you keys
+
+Eight `dashboard` keys hold the person's choices for Settings › Notifications ›
+Needs you: `needs_you_group`, `tab_title_count`, `unread_dot_style`,
+`needs_you_count_labelled`, `needs_you_note`, `needs_you_banner`, `needs_you_push`
+and `needs_you_push_hide_words` (defaults in the Schema block above). They are
+stored only: no reader, no behaviour and nothing drawn follows them yet. The
+eight paths, the two closed lists (`TAB_TITLE_COUNT_MODES`, `UNREAD_DOT_STYLES`),
+their help text and the two list readers live in `config/sections_limits.py`, so
+the dashboard DTO stays under its line budget; the DTO declares each field with
+its list as `enum`.
+
+- **Load.** An absent key reads its field default. A stored value outside the
+  field's type or list is treated as its neighbours treat one: validation drops
+  it with a warning, and the loader reads the default (the six booleans through
+  `_safe_bool`, as `show_unread_dot`; the two lists through
+  `tab_title_count_from` / `unread_dot_style_from`, as `session_sort`). A stored
+  value round-trips a load and a save unchanged.
+- **Write.** None of them has a curated `_EDITABLE_CONFIG` row, so
+  `PATCH /api/config/kirocrew` takes each through its schema-derived generic rule
+  (`config_all_settings.generic_spec`): a real boolean, or a word on the list,
+  else a 400. Without a curated row the change-card catalog does not classify them
+  and `change_cards_settings.resolve_setting` refuses a card for them
+  (`setting_not_editable`); `loosening_provenance.py` does not list them either.
+  A Settings control that names one of them with a registry `configKey` makes the
+  generic rule refuse it (`_blocked`), so the change that draws the block also
+  gives each key its write path.
+- **Live.** `server_runtime/config_watch.py` subscribes `NEEDS_YOU_KEYS` to one
+  applier, `dashboard.needs_you`, which pushes a `config` refresh frame; none of
+  them carries `restart=True`.
 
 ### Interactive model picker visibility
 
