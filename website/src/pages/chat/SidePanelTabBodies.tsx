@@ -9,7 +9,7 @@
  * `AppPanelTabsErrorNotice` reports a failed app list at panel level. `SidePanel.tsx` decides which tabs mount and which one shows,
  * and renders the category views itself; this module never imports it.
  */
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Hash, Pen, Columns2 } from 'lucide-react'
 import DiffPanel from '../../components/DiffPanel'
 import DetailPanel from '../../components/DetailPanel'
@@ -24,9 +24,14 @@ import { pathBasename } from '../../utils/pathBasename'
 import { useQueryClient } from '@tanstack/react-query'
 import type { PanelTab } from '../../hooks/usePanelTabs'
 import { usePanelTerminalsPending } from '../../hooks/usePanelTabs'
-import { usePanelTabDescriptors, useInstalledApps, panelTabDescriptor } from '../../hooks/panelTabRegistry'
+import { usePanelTabDescriptors, useInstalledApps, panelTabDescriptor, keptPanelTabDescriptor } from '../../hooks/panelTabRegistry'
 import { isPermissionRefusal } from '../../api/apiError'
 import AppHost from '../../components/AppHost'
+import AppLoadingFallback from '../../components/AppLoadingFallback'
+import { importAppBundle } from '../../components/appBundleImport'
+import { noteAppBundleImport } from '../../components/appBundleFreshness'
+import { withBase } from '@/lib/basePath'
+import { markOnce } from '../../lib/loadMarks'
 import { PanelTabRequestScope } from '../../app-sdk/panelTabRequest'
 import { scrollMemoryKeyFor } from '../../hooks/useScrollMemory'
 import { usePersistedBool } from '../../hooks/usePersistedBool'
@@ -53,6 +58,27 @@ const DashboardPreviewPanel = lazyRetry(() => import('./DashboardPreviewPanel'),
   askAgent: false,
 })
 
+/** A restored app tab while the shared app list has not answered, drawn from the last
+ *  visit's row (`hooks/panelTabKeptApps.ts`). Its bundle import starts now, so the
+ *  registry chunk, the entry and its chunks load while `GET /api/apps` is out. The app
+ *  itself mounts only once the fresh row is in: `AppHost` hands the app its declared
+ *  API paths, provenance and grants, and those come from the fresh list alone. The URL
+ *  is built exactly as `AppHost` builds it, so the host's own import then takes the
+ *  module the browser already holds. A failure here is not reported: the host's own
+ *  import reports it. */
+function KeptAppPanelTabBody({ appName, entry, title }: { appName: string; entry: string; title: string }) {
+  useEffect(() => {
+    noteAppBundleImport(appName)
+    markOnce('kc:app-tab:import')
+    // `demanded: false`, as for the boot start of the registry chunk: a speculative
+    // load must not reload the page; the host's own import takes that path.
+    importAppBundle(withBase(`/apps/${appName}/ui/${entry}`), { demanded: false }).catch(() => {})
+  }, [appName, entry])
+  // The placeholder `AppHost` shows while a bundle loads, named by the tab's own title
+  // (the app's display name is in no kept row).
+  return <AppLoadingFallback appName={title} appId={appName} />
+}
+
 /** Body renderer for terminal + document tabs. Module-scope (NOT nested inside
  *  SidePanel): a nested component definition would produce a new component
  *  type on every SidePanel render, forcing React to unmount/remount the whole
@@ -63,12 +89,15 @@ const DashboardPreviewPanel = lazyRetry(() => import('./DashboardPreviewPanel'),
  *  query and mounts the app's declared `entry` through the ESM `AppHost` — the
  *  same in-process host `ui.pages` use, so no app code crosses the boundary and
  *  no iframe is involved. Renders nothing while the app is absent (disabled /
- *  uninstalled); `active` is forwarded so a hidden body can pause work. */
+ *  uninstalled); `active` is forwarded so a hidden body can pause work. Before the
+ *  list's first answer, a tab the last visit's rows name starts loading instead. */
 function AppPanelTabBody({ kind, active, slot }: { kind: string; active: boolean; slot: string }) {
   const descriptors = usePanelTabDescriptors()
   // The shared, guarded `['apps']` observer rather than a second inline `useQuery`:
   // see `useInstalledApps` for why a hand-rolled copy breaks an unrelated consumer.
-  const { apps } = useInstalledApps()
+  const { apps, isPending } = useInstalledApps()
+  const kept = useMemo(() => keptPanelTabDescriptor(kind, isPending), [kind, isPending])
+  if (kept) return <KeptAppPanelTabBody appName={kept.appName} entry={kept.entry} title={kept.title} />
   const d = panelTabDescriptor(kind, descriptors)
   const app = d ? apps.find(a => a.name === d.appName) : undefined
   if (!d || !app) return null
@@ -77,7 +106,7 @@ function AppPanelTabBody({ kind, active, slot }: { kind: string; active: boolean
   // The scope `usePanelTabRequest` reads: this chat's request for this tab only.
   return (
     <PanelTabRequestScope slot={slot} kind={d.kind}>
-      <AppHost app={app} entry={d.entry} active={active} sessionKey={`dashboard:${slot}`} />
+      <AppHost app={app} entry={d.entry} active={active} sessionKey={`dashboard:${slot}`} marksAppTabLoad />
     </PanelTabRequestScope>
   )
 }
