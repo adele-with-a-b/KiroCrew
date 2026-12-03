@@ -2230,6 +2230,12 @@ declarations admit; never to a disabled app). Its `data` carries:
   `KIROCREW_SESSION_KEY`.
 - `at`: epoch seconds of the delete. Drop what you keep for `session_key` from
   before `at`: a later chat can reuse the key.
+- `session_live`: always present. `true` for either of two reasons: another open
+  chat still runs on `session_key` (two chats can share one), or a closed chat kept
+  in history still holds that key and can be opened again (an older Slack thread
+  file kept beside the one deleted). Keep that key's records then, and do not treat
+  the key as gone: only the deleted row went. `false` when nothing open or kept
+  holds it.
 
 `client.on("history_deleted", cb)` receives it. A closed channel or cron chat that
 never saved a link to its session sends no frame. The frame rides the WebSocket only.
@@ -3688,7 +3694,9 @@ restarts. When you hold a waiting question for the chat asked after
 
 **A deleted chat.** When a chat your app could see is deleted for good, your socket
 gets one `history_deleted` frame ([WebSocket Events](#websocket-events)). Its
-`session_key` is the `key` of your rows: drop that chat's rows asked before its `at`.
+`session_key` is the `key` of your rows: drop that chat's rows asked before its `at`,
+unless `session_live` is `true`, which means another open chat still runs on that key
+or a closed chat kept in history still holds it.
 A close sends no such frame, so keep a closed chat's rows.
 
 ### Context Injection

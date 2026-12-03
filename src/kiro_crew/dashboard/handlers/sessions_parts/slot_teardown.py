@@ -3,8 +3,9 @@
 :func:`_remove_slot_for_history_key` removes only the exact slot and manager generation the
 delete claim captured before the unlink and releases the cron jobs its retired owner keys
 still hold; :func:`_remove_session_crew_logs` removes the deleted conversation's crew-log
-units that nothing live still serves. The delete routes call it after the unlink, and it
-first sends the ``history_deleted`` frame (:mod:`kiro_crew.dashboard.history_deleted_frame`).
+units that nothing live still serves. The delete routes call it after the unlink, and once
+the row's own slot is out of the registry, before its first await, it sends the
+``history_deleted`` frame (:mod:`kiro_crew.dashboard.history_deleted_frame`).
 New post-delete cleanup goes here.
 """
 
@@ -38,15 +39,6 @@ async def _remove_slot_for_history_key(
 ) -> None:
     """Remove only the exact slot and manager generation captured before unlink."""
     claim = delete_claim or _capture_history_delete_claim(state, key)
-    try:
-        if claim.deleted_chat is not None:
-            # Call-time: a module-level import would make the sessions facade serve it.
-            from kiro_crew.dashboard.history_deleted_frame import send_history_deleted
-
-            send_history_deleted(state, claim.deleted_chat)
-    except Exception:
-        # The teardown below must run whatever the frame does.
-        logger.warning("History delete: history_deleted not sent for %s", key, exc_info=True)
     slot = None
     if (
         claim.slot is not None
@@ -86,6 +78,17 @@ async def _remove_slot_for_history_key(
                 "History delete: slot %s was replaced, rerouted, or reclaimed; preserving it",
                 claim.registry_key,
             )
+    try:
+        if claim.deleted_chat is not None:
+            # Call-time: a module-level import would make the sessions facade serve it.
+            from kiro_crew.dashboard.history_deleted_frame import send_history_deleted
+
+            # Sent once this row's own slot is out of the registry, before any await, so
+            # its ``session_live`` asks the keep test ``destroy_if`` asks below.
+            send_history_deleted(state, claim.deleted_chat)
+    except Exception:
+        # The teardown below must run whatever the frame does.
+        logger.warning("History delete: history_deleted not sent for %s", key, exc_info=True)
 
     target_session_key = claim.session_key if slot is not None else None
     target_session_generation = claim.session_generation
