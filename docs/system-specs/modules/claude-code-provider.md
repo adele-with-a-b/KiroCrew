@@ -1754,10 +1754,19 @@ item, keep the adapter's default, as ordinary and member chats do.
 The owner's `agent.claude_chat_tools` narrows the built-ins of ONE claude chat,
 named by its key, where a spec's `claudeCode.tools` would narrow every chat on the
 spec. It maps a chat key, with or without its dashboard prefix
-(`session_ledger_layout.ledger_key`), to the built-ins that chat keeps, in the form
-`claudeCode.tools` takes: `{"chat-101-202": ["Read", "Grep", "Glob", "Bash"]}` leaves
-that chat without `Write`, `Edit`, `MultiEdit` and `NotebookEdit` and changes no
-other chat.
+(`session_ledger_layout.ledger_key`), to EVERY built-in that chat keeps, in the form
+`claudeCode.tools` takes. The list is the whole kept set, never a list of tools to
+remove: `{"chat-101-202": ["Read", "Grep", "Glob", "Bash", "ToolSearch"]}` keeps those
+five and takes every other built-in away from that chat, `Write`, `Edit`,
+`MultiEdit` and `NotebookEdit` among them but also `WebFetch`, `Agent`, `Skill` and
+the rest. Keep `ToolSearch`: it loads the MCP tools claude defers
+(`agent_sdk/claude_worker_tools.py:58-60`). It changes no other chat. The code holds
+no full list of the preset's built-in names. The nearest is the worker table
+`CLAUDE_WORKER_BUILTINS_BY_KIRO_TOOL` (`agent_sdk/claude_worker_tools.py:47-56`)
+plus `ToolSearch`; built-ins outside it (`TodoWrite`, `AskUserQuestion`, `Skill`, ...)
+must be added by name. So "everything but the four file-changing tools" is that
+table without its `fs_write` row, plus `ToolSearch`, plus whichever of those others
+the chat should keep.
 
 - **One place applies it.** `acp/claude_agent_options.apply_chat_claude_options` is
   the last narrowing `_claude_session_meta` runs, after the tool-less spec, a Bot's
@@ -1787,16 +1796,29 @@ other chat.
   started with; so does a live model switch or a compaction. Reload session is the
   lightest step that applies a change to a kept chat without losing its
   conversation.
-- **Only the owner writes it.** No `_EDITABLE_CONFIG` rule names it, so the
-  dashboard's config PATCH refuses it, no change card can propose it, and Settings
-  → Advanced lists no row for a map. It is set with `kirocrew config set` or a hand
-  edit of `config.json`.
+- **Who can write it.** No `_EDITABLE_CONFIG` rule names it, so the dashboard's
+  config PATCH refuses it, no change card can propose it (an app's settings ask is a
+  change card, `apps/crewmate_sdk.py`), and Settings → Advanced lists no row for a
+  map. It is set with `kirocrew config set` or by editing `config.json`, and
+  `kirocrew config set` does not check who runs it (`cli_config._config_cmd`). What
+  keeps an agent's shell from the key is the sandbox alone: `config.json` and
+  `config.local.json` are read-only inside it (`sandbox_leaves._CREW_READONLY_LEAVES`),
+  and an in-sandbox `kirocrew config set` fails with a hint
+  (`cli_config._sandboxed_config_write_hint`). With `agent.sandbox` off nothing
+  does: a shell command that runs, in the narrowed chat itself or in any other
+  agent, can change or clear the key, and the change takes effect at that chat's
+  next session start.
 - **Not counted by the options floor.** As for a spec's `claudeCode` block,
   `_claude_needs_options_besides_held` does not count the entry, so on an adapter
   older than 0.84.0, which may ignore the session options, the chat starts with the
   tools it would have had.
 - **Claude only.** It is read only in the claude session's own builder; every other
   backend ignores it.
+- **Sub-agents.** The map names a chat. A sub-agent that runs under its own session
+  key is not named by it and gets its own spec's built-ins: a `spawn_run` sub-agent
+  runs as `subagent:<id>` (`acp/client_claude_session.py:916`). Whether Claude
+  Code's own `Agent` children inside the narrowed chat's process inherit the list is
+  not verified.
 
 ### An incognito or temporary chat
 

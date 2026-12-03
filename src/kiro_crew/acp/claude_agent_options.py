@@ -154,8 +154,8 @@ def chat_claude_tools(session_key: str | None) -> list[str] | None:
 
     A key matches with or without its dashboard prefix (``ledger_key``), so the map
     can name a chat as the dashboard shows it. Read from the live watcher's snapshot,
-    else the config file, as ``claude_conductor_window`` reads its setting. An
-    unreadable config narrows nothing: the session still starts.
+    else the config file, as ``claude_conductor_window.configured_conductor_window``
+    reads its setting. An unreadable config narrows nothing: the session still starts.
     """
     if not session_key:
         return None

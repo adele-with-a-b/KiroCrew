@@ -88,10 +88,13 @@ CLAUDE_GUARDS_HELP = (
 
 CLAUDE_CHAT_TOOLS_HELP = (
     "Narrow the Claude Code built-in tools of single claude chats, named by "
-    'chat key: {"chat-123-456": ["Read", "Grep", "Glob", "Bash"]}. Each list '
-    "names the built-ins that chat keeps, in the form a spec's claudeCode.tools "
-    "takes, and is intersected with what the chat would have had anyway, so it "
-    "never adds a tool. A chat it does not name is unchanged. An entry whose "
+    'chat key: {"chat-123-456": ["Read", "Grep", "Glob", "Bash", "ToolSearch"]}. '
+    "Each list names EVERY built-in that chat keeps, never the tools to remove, "
+    "so that example also takes away WebFetch, Agent, Skill and the rest; keep "
+    "ToolSearch, which loads the MCP tools Claude Code defers. The list takes "
+    "the form a spec's claudeCode.tools takes, and is intersected with what the "
+    "chat would have had anyway, so it never adds a tool. A chat it does not "
+    "name is unchanged. An entry whose "
     "key is not text or whose value is not a list of tool names is ignored with "
     "a warning. Applies to chats started or resumed after the change; an open "
     "chat, including one Chat Keeper keeps running across a restart, keeps its "
