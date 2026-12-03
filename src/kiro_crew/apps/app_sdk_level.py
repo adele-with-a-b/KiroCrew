@@ -104,6 +104,9 @@ when the question it is at is the last open one, and with each handed message ho
 many waiting questions are still open. The person's own Enter there keeps the
 answer and sends every kept answer as one message; no message of the card sends.
 Level 35 is not this seam's: another open change holds that number.
+Level 37 adds a link-preview provider's ``block``: its clicked card stands in the
+chat under its label's text (``show`` says ``placement: 'block'`` and ``width``),
+the text after it moves down, and Crew's answering bar is drawn in the same block.
 """
 
-APP_SDK_LEVEL = 36
+APP_SDK_LEVEL = 37

@@ -536,3 +536,18 @@ file-tree-container{
 .link-preview-text[data-tone="warn"]{--lp-tone:var(--warn)}
 .link-preview-text[data-tone="danger"]{--lp-tone:var(--danger)}
 .link-preview-text[data-tone="muted"]{--lp-tone:var(--muted)}
+/* A card standing in the chat under its label's block of text (linkPreview/linkPreviewGaps.ts): the mark is one
+   attribute and one custom property on that block. The room the card takes is drawn inside the block, under its
+   text, so the text after it moves down and no node is added to the message. */
+[data-link-preview-gap]::after{content:"";display:block;height:var(--link-preview-gap,0px)}
+/* The block is lit while its card is open: a soft accent ground and a bar at its left, over the text only
+   (both stop where the card's room begins). */
+[data-link-preview-gap]{background-image:linear-gradient(var(--accent),var(--accent)),linear-gradient(color-mix(in srgb,var(--accent) 10%,transparent),color-mix(in srgb,var(--accent) 10%,transparent));background-repeat:no-repeat;background-size:2px calc(100% - var(--link-preview-gap,0px)),100% calc(100% - var(--link-preview-gap,0px));border-radius:6px 6px 0 0}
+/* A paragraph or a heading is lit a little wider than its text; its text does not move. */
+:is(p,h1,h2,h3,h4,h5,h6)[data-link-preview-gap]{margin-inline:-10px;padding-inline:10px}
+/* A surfaceless reply clips at its text's edge, which would cut that wider ground and the bar: while a block is
+   open in it, they paint into the row's gutter, as its table does (styles/content-fit.css). `flow-root` keeps the
+   bubble's margins and its height as they were. A framed reply keeps its clip: its padding holds them. */
+.chat-container .chat-message-body:has([data-role="assistant"]>.message-bubble:not([data-bordered]) [data-link-preview-gap]),
+.chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap]){overflow:visible}
+.chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap]){display:flow-root}

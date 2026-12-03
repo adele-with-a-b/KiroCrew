@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import type { ToFrame } from '../linkPreviewProtocol'
+import { BlockBox, blockBarRoot } from '../linkPreviewBlock'
 import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest } from '../textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'
 import { AnsweringMode } from './answeringMode'
@@ -70,6 +71,30 @@ describe('AnsweringBar', () => {
     const row = screen.getAllByRole('button').filter((b) => b.closest('[data-testid="answering-bar"]') && b.dataset.testid !== 'answering-preview-text')
     expect(row.map((b) => b.textContent)).toEqual(['go⇥', 'keep, next↵', 'later'])
     expect(screen.getByTestId('answering-mode-line').textContent).toContain('Q4a · 2 of 3')
+  })
+
+  it('floats fixed under a floating card; under a card that stands as a block it is drawn in the block’s own box', () => {
+    enter()
+    const floating = screen.getByTestId('answering-bar')
+    expect(floating.dataset.placement).toBe('floating')
+    expect(floating.className).toContain('fixed')
+    expect(floating.style.width).toBe('600px')
+    act(() => { mode.escape() })
+    expect(screen.queryByTestId('answering-bar')).toBeNull()
+    // The card's frame in a block's box, as `FrameHost` puts it.
+    const holder = document.createElement('div')
+    document.body.append(holder)
+    const box = new BlockBox(holder, KEY, () => {})
+    box.frameRoot.append(frame.el)
+    enter()
+    const bar = screen.getByTestId('answering-bar')
+    expect(bar.dataset.placement).toBe('block')
+    expect(bar.parentElement).toBe(blockBarRoot(frame.el))
+    expect(box.el.contains(bar)).toBe(true)
+    expect(bar.className).not.toContain('fixed')
+    expect(bar.style.width).toBe('')
+    expect(document.activeElement).toBe(line())
+    box.dispose()
   })
 
   it('while Shift is held keep, next reads send prompt; Shift+click on it sends', async () => {

@@ -22,9 +22,11 @@
  * @module linkPreview/answering/AnsweringBar
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Loader2 } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
 import { isEditableTarget } from '../../utils/editableTarget'
+import { blockBarRoot } from '../linkPreviewBlock'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
 import { enterSends, type AnsweringMode, type ModeState } from './answeringMode'
@@ -194,16 +196,23 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
   ))
   if (keepButton) row.splice(Math.min(s.setup.keepAt ?? 0, row.length), 0, keepButton)
 
+  // A card that stands as a block in the chat (`linkPreviewBlock.ts`): the bar
+  // is drawn in the block's own box, under the card's frame and as wide, so it
+  // scrolls with the chat and its height is part of the room the block takes.
+  const blockRoot = blockBarRoot(frame.el)
+  const placed = (bar: ReactNode) => (blockRoot && bar ? createPortal(bar, blockRoot) : bar)
+
   return (
     <>
-      {card ? (
+      {placed(card ? (
         <div
           ref={barRef}
           role="group"
           aria-label={i18nT('components.linkPreview.answering.bar_label', { app: s.appTitle })}
           data-testid="answering-bar"
-          className="fixed z-[2147482001] rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text shadow-lg"
-          style={{ left: card.left, top: card.top - 1, width: card.width }}
+          data-placement={blockRoot ? 'block' : 'floating'}
+          className={`${blockRoot ? '-mt-px' : 'fixed z-[2147482001] shadow-lg'} rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text`}
+          style={blockRoot ? undefined : { left: card.left, top: card.top - 1, width: card.width }}
         >
           <input
             ref={lineRef}
@@ -245,7 +254,7 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
           ) : null}
           {row.length ? <div className="mt-2 flex flex-wrap items-center gap-2">{row}</div> : null}
         </div>
-      ) : null}
+      ) : null)}
       <ModeLine s={s} box={modeLine} />
     </>
   )

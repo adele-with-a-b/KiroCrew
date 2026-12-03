@@ -22,6 +22,7 @@ import { Loader } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
 import { afterSlide, forgetAfterSlide, holdReadingPosition, markSlideSettling, onReleaseReadingPosition, slideHeld, watchPanelSlide } from '../../utils/panelSlide'
 import { attachUserScrollIntent } from '../../utils/searchScroll'
+import { registerBlockHolder } from '../../linkPreview/linkPreviewBlock'
 import { TranscriptLiveRegion } from './TranscriptLiveRegion'
 
 /** Inherited custom property carrying the scroller's usable width in px, so a
@@ -318,6 +319,7 @@ export default function TranscriptScrollShell({
   aboveRows,
   belowRows,
   onScrollerElement,
+  cardBlockToBottom,
   children,
 }: {
   /** The single scroll controller's element ref (owned by the host's virtualizer). */
@@ -357,10 +359,25 @@ export default function TranscriptScrollShell({
   /** Receives this shell's scroller element on mount and `null` on unmount
    *  (`useTranscriptWidth`'s `bindScroller`), after the pane width is published. */
   onScrollerElement?: (el: HTMLDivElement | null) => void
+  /** Given by a host whose chat may hold a link-preview card as a block under
+   *  its label (`linkPreview/linkPreviewBlock.ts`): the list's own scroll to
+   *  the bottom, which makes it follow the bottom again. The shell then renders
+   *  the holder the block's box is placed in. Omitted: no holder, and every
+   *  card of this transcript floats. */
+  cardBlockToBottom?: () => void
   children: React.ReactNode
 }) {
   usePaneWidthProperty(scrollerRef)
   useSlideAnchor(scrollerRef)
+  const holderRef = useRef<HTMLDivElement | null>(null)
+  const toBottomRef = useRef(cardBlockToBottom)
+  toBottomRef.current = cardBlockToBottom
+  const holdsBlocks = cardBlockToBottom !== undefined
+  useLayoutEffect(() => {
+    const holder = holderRef.current
+    if (!holdsBlocks || !holder) return
+    return registerBlockHolder(holder, { toBottom: () => toBottomRef.current?.() })
+  }, [holdsBlocks])
   useLayoutEffect(() => {
     if (!onScrollerElement) return
     onScrollerElement(scrollerRef.current)
@@ -439,6 +456,11 @@ export default function TranscriptScrollShell({
       // that lands on this element.
       onScroll={onScroll}
     >
+      {/* The holder of a card that stands as a block in the chat: zero height,
+          so it adds nothing to what the chat scrolls, and `position: relative`
+          at the top of the content, so a box placed in it scrolls with the
+          rows. overflow-anchor:none: the box in it is no scroll anchor. */}
+      {holdsBlocks && <div ref={holderRef} data-link-preview-holder="" style={{ position: 'relative', height: 0, overflowAnchor: 'none' }} />}
       {/* The transcript's ONLY live region. Kept outside `children` so the
           virtualizer can never unmount and remount it — a remount would
           re-announce text already spoken. `aria-atomic` so a host swapping one

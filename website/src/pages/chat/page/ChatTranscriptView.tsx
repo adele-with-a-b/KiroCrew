@@ -234,6 +234,9 @@ export default function ChatTranscriptView({
         // pinned prompt band is up and paints over the sign's place.
         spinnerBelow={jumpLooking ? pinnedPromptBand : undefined}
         announcement={announcement}
+        // The chat page's own transcript can hold a card as a block under its
+        // label; an embed and a popout have no answering page, so their cards float.
+        cardBlockToBottom={embedded || popout ? undefined : () => virt.scrollToBottom('auto')}
         // The strip of the scroller the floating dock covers, plus
         // DOCK_CLEARANCE_PX, alongside TRANSCRIPT_TAIL_SPACER_PX. Unlike
         // the tail spacer this one also applies to a transcript short
