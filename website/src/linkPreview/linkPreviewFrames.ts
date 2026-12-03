@@ -167,8 +167,10 @@ export interface FrameHostOptions {
    *  answers a numbered message. Nothing here sends: the person's press does. */
   onAnswering?(frame: PreviewFrame, msg: AnsweringMessage, gate: (ShowScope & { slot: string }) | StepRefusal | null, reply: (result: true | AnsweringRefusal) => void): void
   /** A pinned card stopped standing where it was: closed, unpinned, turned into
-   *  an overlay or gone. The answering mode it started ends. */
-  onCardGone?(frame: PreviewFrame): void
+   *  an overlay or gone. The answering mode it started ends. `keepLine`: a card
+   *  that stood as a block lost its place in a chat still on the page, so the
+   *  line the person had typed and not kept is put by, not dropped. */
+  onCardGone?(frame: PreviewFrame, keepLine?: boolean): void
   /** Whether `frame`'s step or jump may count as the person's press though focus
    *  is not in the card: its own answering mode is on and Crew just relayed their
    *  key or click to it (`AnsweringMode.takePress`). Asking uses that press up. */
@@ -308,9 +310,9 @@ export class FrameHost {
     if (have && have.state !== 'failed' && at?.holder === holder && at.el.isConnected) return have
     if (have) this.destroy(have)
     let made: PreviewFrame | null = null
-    const box = new BlockBox(holder, key, () => {
+    const box = new BlockBox(holder, key, (chatStays) => {
       if (!made) return
-      if (box.holder.isConnected) this.endBlock(made)
+      if (box.holder.isConnected) this.endBlock(made, undefined, chatStays === true)
       else this.destroy(made)
     })
     made = this.create(key, appName, box)
@@ -322,8 +324,10 @@ export class FrameHost {
   /** A block ends: its gap closes and its frame is kept, hidden, for the
    *  provider's next block. It leaves the hover slot (the floating frame comes
    *  back to it) and the pinned cards, its step and its answering mode end, and
-   *  with a `reason` the app is told `hide`. */
-  private endBlock(frame: PreviewFrame, reason?: string): void {
+   *  with a `reason` the app is told `hide`. `keepLine`: the block went from
+   *  under the person in a chat that is still on the page, so a line they had
+   *  typed in the mode and not kept is put by for them (`onCardGone`). */
+  private endBlock(frame: PreviewFrame, reason?: string, keepLine = false): void {
     this.cancelShow(frame)
     frame.invocation += 1
     this.steps.get(frame)?.()
@@ -334,7 +338,7 @@ export class FrameHost {
     const at = this.detached.indexOf(frame)
     if (at >= 0) this.detached.splice(at, 1)
     if (frame.visible) this.setVisible(frame, false)
-    this.opts.onCardGone?.(frame)
+    this.opts.onCardGone?.(frame, keepLine)
     if (reason && frame.state === 'ready') this.post(frame, { type: 'hide', reason })
     // A clicked card that is over, as when the app closes its own.
     this.opts.onClosed?.(frame.key)

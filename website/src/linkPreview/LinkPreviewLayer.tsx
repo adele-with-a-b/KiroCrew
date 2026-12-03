@@ -183,7 +183,7 @@ export default function LinkPreviewLayer() {
       onStep: (key, ask, hooks) => runStep({ key, ...ask }, hooks),
       // A card's answering-mode messages; none of them sends (`answeringMode.ts`).
       onAnswering: (frame, msg, gate, reply) => answering.onFrameMessage(frame, msg, gate, reply),
-      onCardGone: (frame) => answering.cardGone(frame),
+      onCardGone: (frame, keepLine) => answering.cardGone(frame, keepLine),
       // A step or jump of the card whose answering mode is on, right after Crew
       // relayed the person's Enter, declared key or button to it: one move a press.
       relayedPress: (frame) => answering.takePress(frame),

@@ -25,7 +25,6 @@ const SESSION_PREFIX = 'dashboard:'
 const FARM = '[data-farm-index]'
 const SCOPE = '[data-link-preview-scope]'
 const LABEL = '[data-link-preview-text]'
-const TEXT_BLOCKS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6'
 /** A chat row, as the list marks it. */
 export const ROW = '[data-display-index]'
 
@@ -76,7 +75,7 @@ export function labelsIn(scopes: HTMLElement[], text: string): HTMLElement[] {
 export function blockOf(span: Element): HTMLElement | null {
   if (span.closest(FARM)) return null
   const scope = span.closest(SCOPE)
-  const el = span.closest<HTMLElement>('.markdown-table') ?? span.closest<HTMLElement>('table') ?? span.closest<HTMLElement>(TEXT_BLOCKS)
+  const el = span.closest<HTMLElement>('.markdown-table') ?? span.closest<HTMLElement>('table') ?? span.closest<HTMLElement>('p, li, blockquote, h1, h2, h3, h4, h5, h6')
   return el && scope && scope !== el && scope.contains(el) ? el : null
 }
 

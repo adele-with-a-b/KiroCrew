@@ -83,6 +83,18 @@ function takeKey(mode: AnsweringMode, e: KeyboardEvent, inLine: boolean): boolea
   return name !== null && mode.key(name, e)
 }
 
+/** Home or End in Crew's line: the caret goes to the line's start or end
+ *  (selecting to there with Shift). The line takes them itself because under a
+ *  card that stands as a block it is inside the chat's scroller, where on a Mac
+ *  those keys would scroll the chat. True when taken. */
+function lineEdge(line: HTMLInputElement, e: KeyboardEvent): boolean {
+  if ((e.key !== 'Home' && e.key !== 'End') || e.ctrlKey || e.altKey || e.metaKey) return false
+  const to = e.key === 'Home' ? 0 : line.value.length
+  const from = e.shiftKey ? (line.selectionDirection === 'backward' ? line.selectionEnd : line.selectionStart) ?? to : to
+  line.setSelectionRange(Math.min(from, to), Math.max(from, to), to < from ? 'backward' : 'forward')
+  return true
+}
+
 /** Tells the card's host how many px Crew draws under `frame`; 0 when none. */
 type Reserve = (frame: PreviewFrame, px: number) => void
 
@@ -138,7 +150,8 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
       if (e.key === 'Shift') mode.setShift(true)
       const inBar = !!barRef.current?.contains(e.target as Node)
       if (!inBar && isEditableTarget(e)) return
-      if (takeKey(mode, e, e.target === lineRef.current)) { e.preventDefault(); e.stopPropagation() }
+      const line = e.target === lineRef.current ? lineRef.current : null
+      if (takeKey(mode, e, line !== null) || (line && lineEdge(line, e))) { e.preventDefault(); e.stopPropagation() }
     }
     const onUp = (e: KeyboardEvent) => { if (e.key === 'Shift') mode.setShift(false) }
     const onBlur = () => mode.setShift(false)

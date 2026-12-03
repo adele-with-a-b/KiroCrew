@@ -1,10 +1,15 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { createElement } from 'react'
 import { render } from '@testing-library/react'
-import { BlockBox, CLOSE_GRACE_MS, LABEL_GONE_MS, blockBarRoot, blockSpot, centreBlockFor } from './linkPreviewBlock'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { BlockBox, CLOSE_GRACE_MS, HAND_COAST_MS, HAND_SCROLL_MS, LABEL_GONE_MS, blockBarRoot, blockSpot, centreBlockFor, registerBlockHolder } from './linkPreviewBlock'
 import { BLOCK_GAP_ATTR, blockEl, clearGap, gapOf, setGap, useBlockGaps, writeMarks, type BlockTarget } from './linkPreviewGaps'
 import { cardRoom } from './linkPreviewPlace'
-import { SLOT, addReply, installFrames, label, makeChat, setRect, setScroll, spans, type TestChat } from '../test/linkPreviewBlockTestUtils'
+import { SLOT, addReply, installFrames, label, makeChat, setRect, setScroll, showChat, spans, type TestChat } from '../test/linkPreviewBlockTestUtils'
+import { holdsMessage } from '../pages/chat/groupDisplayItems'
+import type { DisplayItem } from '../pages/chat/types'
+import type { ChatMessage } from '../types'
 
 const KEY = 'refs-app:cards'
 const GAP = '--link-preview-gap'
@@ -83,6 +88,17 @@ describe('the gap under a label\'s block of text', () => {
     expect(blockEl({ slot: SLOT, message: { ts: 't1', id: 'm-1' }, text: '[Q4a]', nth: 0 })).toBe(byId('p4'))
     expect(blockEl({ slot: SLOT, message: { ts: 't1', id: 'm-2' }, text: '[Q4a]', nth: 0 })).toBeNull()
     expect(blockEl({ slot: 'chat-8', message: { ts: 't1' }, text: '[Q4a]', nth: 0 })).toBe(byId('other'))
+  })
+
+  it('is drawn only where the page wrote it: every style rule asks for the attribute together with `style`', () => {
+    const css = readFileSync(join(__dirname, '../styles/chat-transcript.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const uses = css.match(/\[data-link-preview-gap\](?:\[style\])?/g) ?? []
+    expect(uses.length).toBeGreaterThan(0)
+    expect(uses.filter((u) => u !== '[data-link-preview-gap][style]')).toEqual([])
+    // The page's mark carries both. An agent's own HTML can keep the attribute, never `style`.
+    reply()
+    setGap(KEY, target('[Q4a]'), 240)
+    expect(byId('p4').matches('[data-link-preview-gap][style]')).toBe(true)
   })
 
   it('is written again on a row that came back as a new node, after a rendered message commits', () => {
@@ -205,21 +221,143 @@ describe('BlockBox', () => {
     expect(box.el.style.top).toBe('1260px')
   })
 
-  it('keeps the block\'s top where it was when the gap\'s height changes', () => {
-    setScroll(chat.sc, 3000, 600, 900)
-    setRect(chat.sc, { top: 0, height: 600 })
-    let top = 300
-    setRect(byId('p4'), () => ({ left: 100, top, width: 600, height: 40 }))
-    box.aim(target('[Q4a]'))
-    box.open()
-    frames.run(2)
-    expect(chat.sc.scrollTop).toBe(900)
-    height = 300
-    box.sync()
-    // The list moved the view by the row's growth: the block is 60 px higher.
-    top = 240
-    frames.run(2)
-    expect(chat.sc.scrollTop).toBe(840)
+  describe('when the gap\'s height changes', () => {
+    let top: number
+
+    /** An open block whose top is at 300, in a chat scrolled to 900. */
+    function openAt300() {
+      setScroll(chat.sc, 3000, 600, 900)
+      setRect(chat.sc, { top: 0, height: 600 })
+      top = 300
+      setRect(byId('p4'), () => ({ left: 100, top, width: 600, height: 40 }))
+      box.aim(target('[Q4a]'))
+      box.open()
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(900)
+    }
+    /** The card grows by 60. */
+    function grow() {
+      height += 60
+      box.sync()
+    }
+    /** The view is 60 px further down and the block 60 px higher: the list's
+     *  push, or the person's own scroll. Then the change's two frames. */
+    function movedBy60() {
+      chat.sc.scrollTop += 60
+      top -= 60
+      frames.run(2)
+    }
+    const wheel = () => chat.sc.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }))
+
+    it('puts the block\'s top back where it was after a movement the list made', () => {
+      openAt300()
+      height = 300
+      box.sync()
+      // The list moved the view by the row's growth: the block is 60 px higher.
+      top = 240
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(840)
+    })
+
+    it('never takes back the person\'s own wheel: a change made while they scroll writes no scroll', () => {
+      openAt300()
+      wheel()
+      grow()
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(960)
+    })
+
+    it('lets go of a change still settling when the person\'s wheel arrives', () => {
+      openAt300()
+      grow()
+      wheel()
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(960)
+    })
+
+    it('counts a scrolling key, a finger\'s path and a press on the scroll bar as the person\'s scroll too', () => {
+      openAt300()
+      chat.sc.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }))
+      grow()
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(960)
+
+      frames.clock.now += HAND_SCROLL_MS + 1
+      const touch = (type: string, y: number) => chat.sc.dispatchEvent(Object.assign(new Event(type), { touches: [{ clientY: y }] }))
+      touch('touchstart', 400)
+      touch('touchmove', 340)
+      grow()
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(1020)
+
+      // A press on the scroller itself, on none of its content: its scroll bar
+      // (one that takes no room, so the shared helper cannot tell it).
+      frames.clock.now += HAND_SCROLL_MS + 1
+      chat.sc.dispatchEvent(new MouseEvent('pointerdown', { clientX: 795, clientY: 300 }))
+      // Held, every scroll is theirs, however long they hold it.
+      frames.clock.now += HAND_COAST_MS * 2
+      grow()
+      chat.sc.dispatchEvent(new Event('scroll'))
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(1080)
+      window.dispatchEvent(new MouseEvent('pointerup'))
+      frames.clock.now += HAND_SCROLL_MS + 1
+      chat.sc.dispatchEvent(new Event('scroll'))
+      grow()
+      top -= 60
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(1020)
+    })
+
+    it('the scroll is theirs while their scroll still runs, and the list\'s again once it has stopped', () => {
+      openAt300()
+      wheel()
+      // The scroll they started coasts: each scroll event inside the window carries it on.
+      for (let i = 0; i < 4; i++) {
+        frames.clock.now += HAND_SCROLL_MS - 50
+        chat.sc.dispatchEvent(new Event('scroll'))
+      }
+      grow()
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(960)
+      // It stopped: the next change is settled again (the list pushed the block 60 px up).
+      frames.clock.now += HAND_SCROLL_MS + 1
+      grow()
+      top -= 60
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(900)
+    })
+
+    it('scroll events carry the person\'s scroll on only so long after their last input: a followed reply is the list\'s', () => {
+      openAt300()
+      wheel()
+      for (let at = 0; at < HAND_COAST_MS + HAND_SCROLL_MS; at += HAND_SCROLL_MS - 50) {
+        frames.clock.now += HAND_SCROLL_MS - 50
+        chat.sc.dispatchEvent(new Event('scroll'))
+      }
+      grow()
+      top -= 60
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(840)
+    })
+
+    it('an input that names no movement (a press on the page) ends the change settling and starts no window', () => {
+      openAt300()
+      grow()
+      byId('p4').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 300 }))
+      movedBy60()
+      expect(chat.sc.scrollTop).toBe(960)
+      grow()
+      top -= 60
+      frames.run(2)
+      expect(chat.sc.scrollTop).toBe(900)
+    })
+
+    it('stops listening when it is disposed', () => {
+      const off = vi.spyOn(chat.sc, 'removeEventListener')
+      box.dispose()
+      expect(off.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['wheel', 'keydown', 'pointerdown', 'touchmove', 'scroll']))
+    })
   })
 
   it('centres a block that does not fit where it is when it opens', () => {
@@ -263,6 +401,22 @@ describe('BlockBox', () => {
     expect(chat.toBottom).not.toHaveBeenCalled()
   })
 
+  it('does not call the list for the chat that took its chat\'s place on the page', () => {
+    setScroll(chat.sc, 1000, 400, 600)
+    setRect(chat.sc, { top: 0, height: 400 })
+    setRect(byId('p4'), { left: 100, top: 200, width: 600, height: 40 })
+    box.aim(target('[Q4a]'))
+    box.open()
+    frames.run(2)
+    // A chat switch with no click: the same scroller shows another chat, at its bottom.
+    showChat('chat-8')
+    expect(gone).toHaveBeenCalledTimes(1)
+    box.close()
+    vi.advanceTimersByTime(CLOSE_GRACE_MS)
+    frames.run(2)
+    expect(chat.toBottom).not.toHaveBeenCalled()
+  })
+
   it('ends when its label left a reply that is on the page, not when the row left the list\'s window', () => {
     box.aim(target('[Q4a]'))
     box.open()
@@ -294,6 +448,63 @@ describe('BlockBox', () => {
     expect(gone).toHaveBeenCalled()
   })
 
+  it('ends at once when the chat on the page is another one; where no chat is named it stays; closed, it is not asked', () => {
+    box.aim(target('[Q4a]'))
+    box.open()
+    frames.run()
+    expect(gone).not.toHaveBeenCalled()
+    // A split view names no chat, and so does the moment between two chats: the block stays.
+    showChat(SLOT)()
+    frames.run()
+    expect(gone).not.toHaveBeenCalled()
+    // No frame runs: the page's own change is what ends it.
+    showChat('chat-8')
+    expect(gone).toHaveBeenCalledTimes(1)
+    expect(gone).toHaveBeenLastCalledWith()
+    // Still open (the test's `gone` closes nothing), a frame asks again.
+    frames.run()
+    expect(gone).toHaveBeenCalledTimes(2)
+    box.close()
+    frames.run()
+    showChat('chat-9')
+    expect(gone).toHaveBeenCalledTimes(2)
+  })
+
+  it('ends when its chat no longer holds its reply, not while the reply is only out of the list\'s window', () => {
+    const held = new Set(['t1'])
+    registerBlockHolder(chat.holder, { toBottom: chat.toBottom, has: (ts) => held.has(ts) })
+    box.aim(target('[Q4a]'))
+    box.open()
+    const row = byId('p4').closest('[data-display-index]') as HTMLElement
+    row.remove()
+    for (let i = 0; i < 8; i++) {
+      frames.clock.now += 300
+      frames.run()
+    }
+    expect(gone).not.toHaveBeenCalled()
+    // Deleted, or written again under a new stamp.
+    held.delete('t1')
+    frames.clock.now += 300
+    frames.run()
+    // One answer is not believed: a list that is loading again holds nothing for a moment.
+    expect(gone).not.toHaveBeenCalled()
+    frames.clock.now += 300
+    frames.run()
+    expect(gone).toHaveBeenCalledTimes(1)
+    // The chat is still the one on the page: a typed line is put by (`FrameHost`).
+    expect(gone).toHaveBeenLastCalledWith(true)
+  })
+
+  it('says the chat stays when its label left a reply that is on the page', () => {
+    box.aim(target('[Q4a]'))
+    box.open()
+    for (const span of spans('[Q4a]')) span.remove()
+    frames.run()
+    frames.clock.now += LABEL_GONE_MS + 1
+    frames.run()
+    expect(gone).toHaveBeenLastCalledWith(true)
+  })
+
   it('disposed, takes its gap and its box with it', () => {
     box.aim(target('[Q4a]'))
     box.open()
@@ -320,5 +531,23 @@ describe('a step of a card that stands as a block', () => {
     const room = cardRoom({ left: 100, top: 300, width: 600, height: 0 })
     expect(centreBlockFor(KEY, spans('[Q5a]')[0])).toBe(true)
     expect(chat.sc.scrollTop).toBe(900 + (700 - (room.top + room.bottom - 280) / 2))
+  })
+})
+
+describe('whether the chat still holds a block\'s reply', () => {
+  const m = (ts: string) => ({ role: 'assistant', content: ts, cls: '', ts }) as ChatMessage
+  const items: DisplayItem[] = [
+    { kind: 'single', msg: m('a'), idx: 0 },
+    { kind: 'group', msgs: [m('b'), m('c')], startIdx: 1 },
+    { kind: 'turn', complete: true, items: [{ kind: 'single', msg: m('d'), idx: 3 }, { kind: 'group', msgs: [m('e')], startIdx: 4 }] },
+  ]
+
+  it('finds a message that is a row of its own, one of a group and one inside a turn, drawn or not', () => {
+    for (const ts of ['a', 'b', 'c', 'd', 'e']) expect(holdsMessage(items, ts)).toBe(true)
+  })
+
+  it('says no for a message the chat no longer holds, and for an empty chat', () => {
+    expect(holdsMessage(items, 'f')).toBe(false)
+    expect(holdsMessage([], 'a')).toBe(false)
   })
 })

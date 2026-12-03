@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { FrameHost, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
-import { CLOSE_GRACE_MS } from './linkPreviewBlock'
+import { CLOSE_GRACE_MS, LABEL_GONE_MS } from './linkPreviewBlock'
 import { BLOCK_GAP_ATTR } from './linkPreviewGaps'
 import { installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
-import { SLOT, addReply, label, makeChat, setRect, type TestChat } from '../test/linkPreviewBlockTestUtils'
+import { SLOT, addReply, label, makeChat, setRect, showChat, type TestChat } from '../test/linkPreviewBlockTestUtils'
 
 installFrameWindows()
 
@@ -20,7 +20,7 @@ let host: FrameHost
 let chat: TestChat
 let p4: HTMLElement
 
-function makeHost() {
+function makeHost(extra: Partial<ConstructorParameters<typeof FrameHost>[0]> = {}) {
   return new FrameHost({
     mint: async () => ({ frame: '/app-frame/refs-app/lp/f/tok', capability: 'cap', ttl: 3600 }),
     theme: () => 'light',
@@ -29,6 +29,7 @@ function makeHost() {
     onEscape() {},
     onFramesChanged() {},
     onOpen: () => true,
+    ...extra,
   })
 }
 
@@ -193,6 +194,38 @@ describe('FrameHost: a card as a block in the chat', () => {
     expect(next.holder.contains(again.el)).toBe(true)
     expect(host.frames()).not.toContain(frame)
     expect(frame.el.isConnected).toBe(false)
+  })
+
+  it('ends at once when another chat is on the page: its gap closes, the provider\'s slot is free and its click is over', async () => {
+    const over: string[] = []
+    const keep: Array<boolean | undefined> = []
+    host.disposeAll()
+    host = makeHost({ onClosed: (key) => over.push(key), onCardGone: (_frame, keepLine) => keep.push(keepLine) })
+    const frame = await openBlock()
+    // A chat switch with no click on the page (a key, the back button): no frame has to run.
+    showChat('chat-8')
+    expect(frame.visible).toBe(false)
+    expect(host.isBlock(KEY)).toBe(false)
+    // What holds hover back in the layer is a clicked card still in its slot: there is none.
+    expect(host.hasHoverFrame(KEY)).toBe(false)
+    expect(over).toEqual([KEY])
+    // The chat went: the mode has its own rule for that, and no line is put by.
+    expect(keep.at(-1)).toBe(false)
+    expect(closed()).toBe(true)
+    // Its frame is kept for the provider's next block in this holder.
+    showChat(SLOT)
+    expect(host.blockFrame(KEY, APP, chat.holder)).toBe(frame)
+  })
+
+  it('a block whose label left its reply ends saying the typed line is to be kept', async () => {
+    const keep: Array<boolean | undefined> = []
+    host.disposeAll()
+    host = makeHost({ onCardGone: (_frame, keepLine) => keep.push(keepLine) })
+    const frame = await openBlock()
+    for (const span of [...p4.querySelectorAll('[data-link-preview-text]')]) span.remove()
+    vi.advanceTimersByTime(LABEL_GONE_MS + 200)
+    expect(frame.visible).toBe(false)
+    expect(keep.at(-1)).toBe(true)
   })
 
   it('goes with the host', async () => {

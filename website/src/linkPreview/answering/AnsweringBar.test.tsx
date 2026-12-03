@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { PreviewFrame } from '../linkPreviewFrames'
 import type { ToFrame } from '../linkPreviewProtocol'
 import { BlockBox, blockBarRoot } from '../linkPreviewBlock'
+import { attachUserScrollIntent } from '../../utils/searchScroll'
 import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest } from '../textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'
 import { AnsweringMode } from './answeringMode'
@@ -238,6 +239,49 @@ describe('AnsweringBar', () => {
     expect(screen.queryByTestId('answering-bar')).toBeNull()
     expect(sends).toEqual([])
     expect(told.at(-1)).toEqual({ type: 'answering', event: { kind: 'ended', why: 'escaped' } })
+  })
+
+  it('Home and End in Crew’s line move its caret and go no further, so the chat the line stands in is not scrolled', async () => {
+    enter()
+    const seen: string[] = []
+    const onKey = (e: KeyboardEvent) => { seen.push(e.key) }
+    document.body.addEventListener('keydown', onKey)
+    onTestFinished(() => document.body.removeEventListener('keydown', onKey))
+    await act(async () => { fireEvent.change(line(), { target: { value: 'both beds' } }) })
+    line().setSelectionRange(4, 4)
+    const home = new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+    await act(async () => { line().dispatchEvent(home) })
+    expect(home.defaultPrevented).toBe(true)
+    expect([line().selectionStart, line().selectionEnd]).toEqual([0, 0])
+    const end = new KeyboardEvent('keydown', { key: 'End', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => { line().dispatchEvent(end) })
+    expect(end.defaultPrevented).toBe(true)
+    expect([line().selectionStart, line().selectionEnd]).toEqual([0, 9])
+    expect(seen).toEqual([])
+    expect(line().value).toBe('both beds')
+    expect(mode.state).not.toBeNull()
+  })
+
+  it('keys typed in Crew’s line under a block are not the reader’s scroll of the chat it stands in; a page key is, and Escape still leaves', async () => {
+    // The card's frame in a block's box inside a chat's scroller, as `FrameHost` puts it.
+    const sc = document.createElement('div')
+    const holder = document.createElement('div')
+    sc.append(holder)
+    document.body.append(sc)
+    const box = new BlockBox(holder, KEY, () => {})
+    box.frameRoot.append(frame.el)
+    const intents: Array<string | undefined> = []
+    const detach = attachUserScrollIntent(sc, (dir) => { intents.push(dir) })
+    onTestFinished(() => { detach(); box.dispose() })
+    enter()
+    expect(sc.contains(line())).toBe(true)
+    for (const key of [' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'a']) await press(line(), { key })
+    expect(intents).toEqual([])
+    await press(line(), { key: 'PageDown' })
+    expect(intents).toEqual(['down'])
+    await press(line(), { key: 'Escape' })
+    expect(mode.state).toBeNull()
+    expect(sends).toEqual([])
   })
 
   it('the message box keeps its own keys: Shift+Enter there neither sends nor is taken', async () => {

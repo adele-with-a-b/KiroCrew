@@ -4,6 +4,7 @@
  * by hand. The test DOM lays nothing out, so a test gives the boxes it needs.
  */
 import { vi } from 'vitest'
+import { setAnswersPage } from '../linkPreview/answering/answersPage'
 import { BLOCK_HOLDER_ATTR, registerBlockHolder } from '../linkPreview/linkPreviewBlock'
 
 export const SLOT = 'chat-7'
@@ -13,11 +14,20 @@ export interface TestChat {
   holder: HTMLElement
   list: HTMLElement
   toBottom: ReturnType<typeof vi.fn>
+  /** The stamps of the messages the chat holds, rendered or not: what the holder's `has` answers from. */
+  held: Set<string>
   undo: () => void
 }
 
-/** A chat's scroller with its registered holder first, then the list. */
-export function makeChat(register = true): TestChat {
+/** Say which chat is on the page, as the chat page does. */
+export function showChat(slot: string): () => void {
+  return setAnswersPage({ slot, chatTitle: 'garden-log', send: async () => ({ kind: 'refused' }) })
+}
+
+/** A chat's scroller with its registered holder first, then the list; it is
+ *  the chat on the page. `held`: the holder answers `has` from that set (a
+ *  holder without one does not know which messages its chat holds). */
+export function makeChat(register = true, held?: Set<string>): TestChat {
   const sc = document.createElement('div')
   const holder = document.createElement('div')
   holder.setAttribute(BLOCK_HOLDER_ATTR, '')
@@ -25,8 +35,10 @@ export function makeChat(register = true): TestChat {
   sc.append(holder, list)
   document.body.append(sc)
   const toBottom = vi.fn()
-  const undo = register ? registerBlockHolder(holder, { toBottom }) : () => {}
-  return { sc, holder, list, toBottom, undo }
+  const hooks = held ? { toBottom, has: (ts: string) => held.has(ts) } : { toBottom }
+  const undo = register ? registerBlockHolder(holder, hooks) : () => {}
+  showChat(SLOT)
+  return { sc, holder, list, toBottom, held: held ?? new Set(), undo }
 }
 
 /** A row with one rendered reply of the chat `slot`, stamped `ts`. Labels are
@@ -38,7 +50,9 @@ export function addReply(parent: HTMLElement, ts: string, html: string, slot = S
   scope.setAttribute('data-link-preview-scope', '')
   scope.setAttribute('data-link-preview-session', `dashboard:${slot}`)
   scope.setAttribute('data-link-preview-ts', ts)
-  scope.innerHTML = html
+  // Parsed apart and brought into this document: nothing here writes HTML into a live node.
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  scope.replaceChildren(...[...parsed.body.childNodes].map((node) => document.importNode(node, true)))
   row.append(scope)
   parent.append(row)
   return { row, scope }

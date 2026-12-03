@@ -24,6 +24,12 @@
  *   on a change of height and on closing the block's top goes back to where
  *   it was. A block opened at the bottom and closed at the bottom ends with
  *   the list's own call, which is what makes the list follow again.
+ * - The person's own scroll is never taken back. Their scroll input (a wheel,
+ *   a finger, a scrolling key, the scroll bar) ends the change still settling,
+ *   and while their scroll runs a change of height or a closing writes no
+ *   scroll at all: only a movement the list made is undone.
+ * - A block ends with its chat: when the chat on the page is another one, and
+ *   when the chat no longer holds the block's reply (deleted, or written again).
  *
  * shortcut: two providers' blocks under one block of text share its gap (the
  * taller one's room, the boxes laid over each other); no two providers have
@@ -31,6 +37,8 @@
  *
  * @module linkPreview/linkPreviewBlock
  */
+import { attachUserScrollIntent, type ScrollIntentDirection } from '../utils/searchScroll'
+import { answersPage, onAnswersPageChange } from './answering/answersPage'
 import { cardRoom } from './linkPreviewPlace'
 import type { MessageRef } from './linkPreviewProtocol'
 import { BLOCK_GAP_ATTR, ROW, blockEl, blockOf, clearGap, gapOf, labelsIn, sameTarget, scopesOf, setGap, writeMarks, type BlockTarget } from './linkPreviewGaps'
@@ -44,10 +52,21 @@ export const LABEL_GONE_MS = 1500
 export const CLOSE_GRACE_MS = 80
 /** How near the scroll's end counts as the reader being at the bottom. */
 const AT_BOTTOM_PX = 2
+/** The scroll is the person's own this long after their last scroll input, and
+ *  after each scroll event that follows it (a key's glide, a finger's coast). */
+export const HAND_SCROLL_MS = 200
+/** Scroll events carry the person's scroll on no longer than this after their
+ *  last input: past it a scroll is the list's own again (a reply being followed). */
+export const HAND_COAST_MS = 3000
+/** How often a block whose reply is not rendered asks its chat whether the reply is still there. */
+const REPLY_CHECK_MS = 250
 
 interface HolderHooks {
   /** The list's own scroll to the bottom, which makes it follow the bottom again. */
   toBottom(): void
+  /** Whether the chat still holds a message stamped `ts`, rendered or not.
+   *  Omitted: not known, and a block whose reply is not rendered waits for it. */
+  has?(ts: string): boolean
 }
 const holders = new WeakMap<Element, HolderHooks>()
 
@@ -139,10 +158,20 @@ export class BlockBox {
   private openedAtBottom = false
   private missingSince = 0
   private closing: number | undefined
+  /** The person's own scroll: when their last scroll input was, until when the
+   *  scroll is theirs, and whether they hold the scroll bar. */
+  private inputAt = -Infinity
+  private handUntil = -Infinity
+  private grabbed = false
+  private askedAt = -Infinity
+  private goneAsks = 0
+  private readonly detach: Array<() => void> = []
 
-  /** `onGone`: the block cannot stand any more (its label left a reply that is
-   *  on the page, or the holder went). */
-  constructor(readonly holder: HTMLElement, private readonly key: string, private readonly onGone: () => void) {
+  /** `onGone`: the block cannot stand any more. `chatStays` is true when the
+   *  chat on the page is still the block's (its label left a reply that is on
+   *  the page, or the chat no longer holds the reply); it is not when the chat
+   *  itself went (its holder, or another chat on the page). */
+  constructor(readonly holder: HTMLElement, private readonly key: string, private readonly onGone: (chatStays?: boolean) => void) {
     const div = () => document.createElement('div')
     this.el = div()
     this.el.setAttribute(BOX_ATTR, key)
@@ -160,6 +189,41 @@ export class BlockBox {
     // The frame's height and the bar's make the gap's.
     this.sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.sync())
     this.sized?.observe(this.inner)
+    const sc = holder.parentElement
+    if (sc) {
+      // A scroll event carries the person's scroll on: one that follows their
+      // input (a key's glide, a finger's coast), and every one while they hold
+      // the scroll bar, where it also ends the change still settling.
+      const onScroll = () => {
+        const now = performance.now()
+        if (this.grabbed) this.pending = null
+        if (this.grabbed || (now < this.handUntil && now - this.inputAt < HAND_COAST_MS)) this.handUntil = now + HAND_SCROLL_MS
+      }
+      // A press on the scroller itself, on none of its content, is a press on
+      // its scroll bar where the bar takes no room (the helper sees only a bar
+      // that does). It is added after the helper's own listener, so it runs last.
+      const onDown = (e: Event) => { if (e.target === sc) this.hand('grab') }
+      const onUp = () => { this.grabbed = false }
+      this.detach.push(attachUserScrollIntent(sc, (dir) => this.hand(dir)))
+      sc.addEventListener('scroll', onScroll, { passive: true })
+      sc.addEventListener('pointerdown', onDown, { passive: true })
+      window.addEventListener('pointerup', onUp, true)
+      window.addEventListener('pointercancel', onUp, true)
+      this.detach.push(
+        () => sc.removeEventListener('scroll', onScroll),
+        () => sc.removeEventListener('pointerdown', onDown),
+        () => window.removeEventListener('pointerup', onUp, true),
+        () => window.removeEventListener('pointercancel', onUp, true),
+      )
+    }
+    this.detach.push(onAnswersPageChange(() => { if (this.elsewhere()) this.left() }))
+  }
+
+  /** The chat went from under the block. What a closing block does for its own
+   *  chat (the list's call at the bottom) is not for the chat that is there now. */
+  private left(): void {
+    this.openedAtBottom = false
+    this.onGone()
   }
 
   /** Point the box at a label. An open gap moves there in one change. */
@@ -215,10 +279,46 @@ export class BlockBox {
     this.raf = 0
     this.seq += 1
     this.pending = null
+    for (const off of this.detach.splice(0)) off()
     this.sized?.disconnect()
     this.rows?.disconnect()
     clearGap(this.key)
     this.el.remove()
+  }
+
+  /** The person's own scroll input. Any of it ends the change still settling;
+   *  one that names a movement (a wheel, a finger's path, a scrolling key, the
+   *  scroll bar) makes the scroll that follows theirs too. */
+  private hand(dir?: ScrollIntentDirection): void {
+    this.pending = null
+    this.grabbed = dir === 'grab'
+    if (!dir) return
+    this.inputAt = performance.now()
+    this.handUntil = this.inputAt + HAND_SCROLL_MS
+  }
+
+  /** The scroll that runs now is the person's own. */
+  private byHand(): boolean {
+    return performance.now() < this.handUntil
+  }
+
+  /** The block is open and the chat on the page is another chat. Where no
+   *  chat is named (a split view, between two chats) it is not known, and the
+   *  reply check below is what ends a block. Once closed it is not asked again. */
+  private elsewhere(): boolean {
+    const page = answersPage()
+    return this.shown && !!this.target && page !== null && page.slot !== this.target.slot
+  }
+
+  /** The chat no longer holds the block's reply. Asked a few times a second,
+   *  only while the reply is not rendered, and believed the second time in a
+   *  row: a list that is loading again is not a reply that went. */
+  private replyGone(now: number): boolean {
+    if (!this.shown || !this.target || now - this.askedAt < REPLY_CHECK_MS) return false
+    this.askedAt = now
+    const gone = holders.get(this.holder)?.has?.(this.target.message.ts) === false
+    this.goneAsks = gone ? this.goneAsks + 1 : 0
+    return this.goneAsks > 1
   }
 
   private measure(): number {
@@ -228,7 +328,10 @@ export class BlockBox {
   /** One change of the gap: to `next` (opened, moved, or its height), or closed. */
   private change(next: BlockTarget | null, centre: boolean): void {
     const el = next ? blockEl(next) : this.target ? blockEl(this.target) : null
-    this.pending = { want: el ? el.getBoundingClientRect().top : null, centre }
+    // While the person scrolls, a change of height or a closing keeps no place:
+    // the top it would go back to is already behind their scroll.
+    const theirs = !centre && this.byHand()
+    this.pending = { want: el && !theirs ? el.getBoundingClientRect().top : null, centre }
     if (next) {
       this.target = next
       setGap(this.key, next, this.px)
@@ -283,7 +386,7 @@ export class BlockBox {
    *  laid over its gap. */
   private readonly tick = (): void => {
     this.raf = requestAnimationFrame(this.tick)
-    if (!this.holder.isConnected) { this.onGone(); return }
+    if (!this.holder.isConnected || this.elsewhere()) { this.left(); return }
     if (!this.target || !gapOf(this.key)) return
     const el = blockEl(this.target)
     if (el) {
@@ -295,8 +398,11 @@ export class BlockBox {
       // out of the list's window is not this: its block comes back with it.
       const now = performance.now()
       if (!this.missingSince) this.missingSince = now
-      else if (now - this.missingSince > LABEL_GONE_MS) { this.missingSince = 0; this.onGone(); return }
-    } else this.missingSince = 0
+      else if (now - this.missingSince > LABEL_GONE_MS) { this.missingSince = 0; this.onGone(true); return }
+    } else {
+      this.missingSince = 0
+      if (this.replyGone(performance.now())) { this.goneAsks = 0; this.onGone(true); return }
+    }
     this.place(el)
   }
 

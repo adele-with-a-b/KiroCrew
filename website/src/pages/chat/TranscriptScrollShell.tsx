@@ -320,6 +320,7 @@ export default function TranscriptScrollShell({
   belowRows,
   onScrollerElement,
   cardBlockToBottom,
+  cardBlockHas,
   children,
 }: {
   /** The single scroll controller's element ref (owned by the host's virtualizer). */
@@ -365,6 +366,10 @@ export default function TranscriptScrollShell({
    *  the holder the block's box is placed in. Omitted: no holder, and every
    *  card of this transcript floats. */
   cardBlockToBottom?: () => void
+  /** With `cardBlockToBottom`: whether the chat still holds a message stamped
+   *  `ts`, rendered or not. A block whose reply is not rendered asks it, and
+   *  ends when the reply is gone (deleted, or written again). */
+  cardBlockHas?: (ts: string) => boolean
   children: React.ReactNode
 }) {
   usePaneWidthProperty(scrollerRef)
@@ -372,11 +377,14 @@ export default function TranscriptScrollShell({
   const holderRef = useRef<HTMLDivElement | null>(null)
   const toBottomRef = useRef(cardBlockToBottom)
   toBottomRef.current = cardBlockToBottom
+  const hasRef = useRef(cardBlockHas)
+  hasRef.current = cardBlockHas
   const holdsBlocks = cardBlockToBottom !== undefined
   useLayoutEffect(() => {
     const holder = holderRef.current
     if (!holdsBlocks || !holder) return
-    return registerBlockHolder(holder, { toBottom: () => toBottomRef.current?.() })
+    // Not known (no `cardBlockHas`) reads as held: the block waits for its row.
+    return registerBlockHolder(holder, { toBottom: () => toBottomRef.current?.(), has: (ts) => hasRef.current?.(ts) ?? true })
   }, [holdsBlocks])
   useLayoutEffect(() => {
     if (!onScrollerElement) return

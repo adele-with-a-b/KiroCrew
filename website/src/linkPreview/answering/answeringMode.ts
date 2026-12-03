@@ -158,6 +158,11 @@ export class AnsweringMode {
   private readonly drafts = new Map<string, string>()
   /** The card has named a question in this mode (`showLine`'s first naming). */
   private named = false
+  /** The line the person had typed and not kept when their card's block went
+   *  from under them (`cardGone`): their own words, typed in Crew's line. It
+   *  outlives that mode, and is put back in the line when the same provider's
+   *  mode next starts in the same chat. One at most. */
+  private putBy: { key: string; slot: string; line: string } | null = null
 
   constructor(private readonly deps: ModeDeps) {}
 
@@ -255,6 +260,13 @@ export class AnsweringMode {
         reply(true)
         this.emit()
         if (!s) this.deps.say?.('entered', 0)
+        // The line put by when this provider's block went from under them, in
+        // this chat: theirs again, told to the card as the draft it is.
+        const back = this.putBy
+        if (back && back.key === frame.key && back.slot === gate.slot) {
+          this.putBy = null
+          this.setLine(back.line)
+        }
         return
       }
       case 'update': {
@@ -305,9 +317,14 @@ export class AnsweringMode {
     }
   }
 
-  /** The card that started the mode stopped standing where it was. */
-  cardGone(frame: PreviewFrame): void {
-    if (this.s?.frame === frame) this.end('closed')
+  /** The card that started the mode stopped standing where it was. `keepLine`:
+   *  it went from under the person (a block whose label or reply left the
+   *  chat), so the line they had typed and not kept is put by (`putBy`). */
+  cardGone(frame: PreviewFrame, keepLine = false): void {
+    const s = this.s
+    if (s?.frame !== frame) return
+    if (keepLine && s.line) this.putBy = { key: s.key, slot: s.slot, line: s.line }
+    this.end('closed')
   }
 
   // -- Crew's own line, buttons and keys. Called only from the person's events
