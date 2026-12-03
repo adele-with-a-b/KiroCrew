@@ -45,8 +45,8 @@ logger = logging.getLogger(__name__)
 
 FILENAME = "seat_fronts.json"
 
-#: The refusal for a patrol or an auto-nudge asked for on a recorded front
-#: (``autonudge_service.mutations.add``, the one seam every arm goes through).
+#: The refusal for a patrol, an auto-nudge or a monitor asked for on a recorded front
+#: (``autonudge_service.mutations.add`` and ``monitor_records.add_monitor``).
 NO_CHECK_IN = (
     "this chat is linked to another with /front: the owner's typed messages go from "
     "it to the linked chat, and no check-in is armed on it"

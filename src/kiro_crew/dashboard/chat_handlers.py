@@ -904,10 +904,12 @@ RESERVED_ROW_META_KEYS = frozenset(
         "supersededBy",
         REQUEUED_STEER_ROW_MID_META,
         # The gateway's stamps on a line typed in a seat's front (`seat_front_delivery`).
-        # A caller-supplied one would have the seat's reply to it copied into a front.
+        # A caller-supplied one would have the seat's reply to it copied into a front,
+        # or an interrupted turn read as one no turn ran for.
         "frontChat",
         "frontSend",
         "sentToSeat",
+        "gatewayAnswered",
     }
 )
 

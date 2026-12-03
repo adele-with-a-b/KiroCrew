@@ -286,6 +286,13 @@ def carry_provenance(dest: dict, src: dict) -> None:
 #: simply does not count, which keeps the next machine caller harmless by default.
 HUMAN_TURN_META_KEY = "human"
 
+#: ``meta`` key on a person's row that the gateway answered itself, with no turn of
+#: that chat's own agent run for it: a line typed in a seat's front, and the
+#: ``/front`` command (``dashboard/seat_front_delivery``). The row opened no turn, so
+#: the interrupted check looks through it (``transcript_rows.is_turn_interrupted``).
+#: Written by the gateway only; no send can set it (``RESERVED_ROW_META_KEYS``).
+GATEWAY_ANSWERED_META_KEY = "gatewayAnswered"
+
 
 def transcript_sort_key(ts: str) -> tuple[int, float]:
     """Sort key for a transcript timestamp: ``(bucket, epoch_seconds)``.

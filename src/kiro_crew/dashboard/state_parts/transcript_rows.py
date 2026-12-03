@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.dashboard.system_notices import is_harness_advisory_row, is_system_notice
-from kiro_crew.history_schema import transcript_sort_key
+from kiro_crew.history_schema import GATEWAY_ANSWERED_META_KEY, transcript_sort_key
 from kiro_crew.security import redact_credentials, redact_exfiltration_urls
 
 if TYPE_CHECKING:
@@ -413,7 +413,10 @@ def is_turn_interrupted(messages: list[dict]) -> bool:
 
     Mirrors ``selectTurnInterrupted`` in ``website/src/store/chat/selectors.ts`` —
     the two must agree, or the composer promises one thing and the agent is
-    told another.
+    told another. One row is read here only: a person's row the gateway answered
+    itself (``GATEWAY_ANSWERED_META_KEY``) is looked through. The page holds its own
+    reading of such a tail to this one through the idle row's ``interrupted``
+    (``selectResumeInterrupted``), and the sidebar reads that field directly.
 
     Deliberately does not distinguish "produced some output" from "produced
     none": ``_MANUAL_RESUME_MSG`` is worded to hold in both cases, so the
@@ -480,6 +483,14 @@ def is_turn_interrupted(messages: list[dict]) -> bool:
             return saw_trailing_error if saw_advisory else True
         if is_harness_advisory_row(m) and m.get("content"):
             saw_advisory = True
+            continue
+        # A person's row the gateway answered itself opened no turn of this chat, so
+        # it neither ends nor interrupts one: looked through, like an untagged inject.
+        if (
+            role == "user"
+            and isinstance(meta, dict)
+            and meta.get(GATEWAY_ANSWERED_META_KEY) is True
+        ):
             continue
         if role in ("user", "assistant") and m.get("content"):
             if role != "user" or saw_advisory:

@@ -121,8 +121,10 @@ _TAIL_CLS_BOUND = 1024
 #: identity and flag (``is_quiet_end_row``), without which a turn that ended
 #: through ``nothing_to_do`` reads as interrupted until the window loads, and who
 #: sent a row and its id (``human``, ``relay``, ``mid``), without which a restored
-#: row's ``needs_you`` drops every ask a person's turn left open. Each is
-#: kept only as a short scalar; every other key (tool payloads, variants,
+#: row's ``needs_you`` drops every ask a person's turn left open, and the mark on a
+#: row the gateway answered itself (``GATEWAY_ANSWERED_META_KEY``), without which
+#: a line typed in a seat's front reads as interrupted until the window loads. Each
+#: is kept only as a short scalar; every other key (tool payloads, variants,
 #: records) is left out of the tail.
 _TAIL_META_KEYS = (
     "kind",
@@ -134,6 +136,7 @@ _TAIL_META_KEYS = (
     "human",
     "relay",
     "mid",
+    "gatewayAnswered",
 )
 _TAIL_SCALAR_BOUND = 128
 
