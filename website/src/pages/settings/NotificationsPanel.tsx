@@ -249,6 +249,10 @@ const CHANNEL_LABELS: Record<string, () => string> = {
   // The bare id is "relay", which names the transport; this channel carries only
   // the note that a team Crew can now be opened, so it is named for that list.
   'system.relay': () => i18nT('components.relayCrews.group_team_crews'),
+  // The bare id is "needs_you", an identifier; this channel carries the one
+  // note a chat raises when it starts to wait on the person, named as the
+  // sessions list names those chats.
+  'system.needs_you': () => i18nT('pages.settings.notificationsPanel.channel_needs_you'),
 }
 
 /** Catalog KEY for each system channel's "when does this fire?" tip, one entry
@@ -276,6 +280,7 @@ const CHANNEL_TIP_KEY: Record<string, string> = {
   'system.turn': 'pages.settings.notificationsPanel.channel_tip_turn',
   'system.memory': 'pages.settings.notificationsPanel.channel_tip_memory',
   'system.relay': 'pages.settings.notificationsPanel.channel_tip_relay',
+  'system.needs_you': 'pages.settings.notificationsPanel.channel_tip_needs_you',
 }
 
 /** Human label for a channel within its group (drop the source prefix apps

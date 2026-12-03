@@ -8476,6 +8476,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminale",
         "kind_update": "Aggiornamento",
+        "kind_needs_you": "Ti aspetta",
         "kind_webhook": "Webhook",
         "this_week": "Questa settimana",
         "today": "Oggi",
@@ -21541,7 +21542,9 @@
         "channel_tip_terminal": "Quando la shell di una scheda del terminale esce con un errore o viene terminata forzatamente. La scheda si chiude, quindi il codice di uscita viene conservato qui.",
         "channel_memory": "Errori ripetuti",
         "channel_tip_memory": "Una volta a settimana, quando un errore di uno strumento dell’agente ha continuato a ripetersi. Solo se hai attivato l’avviso settimanale in Memoria.",
-        "channel_tip_relay": "Una volta per crew, quando una Crew condivisa che puoi aprire tramite il relay compare per la prima volta nel tuo elenco."
+        "channel_tip_relay": "Una volta per crew, quando una Crew condivisa che puoi aprire tramite il relay compare per la prima volta nel tuo elenco.",
+        "channel_needs_you": "Ti aspetta",
+        "channel_tip_needs_you": "Un avviso per ogni chat che inizia ad aspettarti: una domanda, una scheda di domanda o un’approvazione di uno strumento."
       },
       "privacyPanel": {
         "recordMetricsLabel": "Registra le metriche",

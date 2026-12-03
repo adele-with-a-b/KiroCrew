@@ -19,7 +19,7 @@ import { disintegrate } from '../../lib/disintegrate'
 import type { Notification } from '../../types'
 import {
   parseTs, dateGroup, KIND_META, DEFAULT_META, fmtTime, stripMd, notePriority, noteText, safeInternalUrl,
-  MAC_ACTION_BTN_CLASS, decisionFailedCopy, decidedClearFailedCopy, noteActionLabel,
+  MAC_ACTION_BTN_CLASS, decisionFailedCopy, decidedClearFailedCopy, noteActionLabel, isSystemNote,
 } from './notifMeta'
 import NotificationPermissionHint from './NotificationPermissionHint'
 import NotificationCard, { CARD_RADIUS, type NotificationCardAction } from './NotificationCard'
@@ -161,7 +161,7 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
     const prompted = new Set<string>()
     let freshShown = false
     for (const n of filtered) {
-      if (!n.source || n.source === 'system' || !n.channel ||
+      if (!n.source || isSystemNote(n) || !n.channel ||
           seenChannels.has(n.channel) || n.silenced || prompted.has(n.channel)) continue
       const held = mutingChannels.has(n.channel) || muteFailedChannels.has(n.channel)
       if (!held && freshShown) continue

@@ -1,4 +1,4 @@
-import { ClipboardList, Anchor, Heart, Bot, Lock, GitBranch, Bell, Clock, BookOpen, Terminal, ArrowUpCircle } from 'lucide-react'
+import { ClipboardList, Anchor, Heart, Bot, Lock, GitBranch, Bell, Clock, BookOpen, Terminal, ArrowUpCircle, Hand } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { i18nT } from '../../i18n/t'
@@ -89,6 +89,15 @@ export const KIND_META: Record<string, { icon: ReactNode; color: string; label: 
   // nothing is blocked and whatever is running keeps working on the version it
   // has.
   update:     { icon: <ArrowUpCircle className="lucide-inline" />, color: 'bg-info/15 text-info-text',      get label() { return i18nT('components.notifications.notifMeta.kind_update') },       borderColor: 'border-l-info' },
+  // The one note of a chat that waits on the person (`system.needs_you`): the
+  // hand and the warning tint the sessions list draws beside its Needs you count.
+  needs_you:  { icon: <Hand className="lucide-inline" />, color: 'bg-warn/15 text-warn-text',      get label() { return i18nT('components.notifications.notifMeta.kind_needs_you') },    borderColor: 'border-l-warn' },
+}
+/** True for a note the gateway sent itself. A system channel's prefix is its
+ *  source, as the channel list in Settings reads it, and a gateway producer may
+ *  still name a `source` of its own (the needs-you notes do), so both count. */
+export function isSystemNote(n: { source?: string; channel?: string }): boolean {
+  return n.source === 'system' || (typeof n.channel === 'string' && n.channel.startsWith('system.'))
 }
 export const DEFAULT_META = { icon: <Bell className="lucide-inline" />, color: 'bg-bg-hover text-muted', get label() { return i18nT('components.notifications.notifMeta.kind_notification') }, borderColor: 'border-l-muted' }
 
