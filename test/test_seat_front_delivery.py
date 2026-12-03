@@ -47,7 +47,7 @@ from kiro_crew.dashboard import responsive_chat as rc
 from kiro_crew.dashboard import seat_front
 from kiro_crew.dashboard import seat_front_delivery as delivery
 from kiro_crew.dashboard import session_control as sc
-from kiro_crew.dashboard import session_deliver
+from kiro_crew.dashboard import session_deliver, session_managers
 from kiro_crew.dashboard.chat_persistence import (
     _rehydrate_slot_from_history,
     _save_slot_to_history,
@@ -62,6 +62,8 @@ _isolated = work_ledger_projection_helpers._isolated
 recorded = work_ledger_projection_helpers.recorded
 
 TEXT = "Pause the release and tell me why."
+#: ``seat_front.taken`` in the answer to a line that went to no seat.
+NOT_SENT = "not_sent"
 
 
 class _Seat(_Cut):
@@ -431,18 +433,313 @@ async def test_with_the_link_removed_the_next_typed_message_is_the_fronts_own(
     assert live.slot._queue == [] and live.slot._pending_steers == []
 
 
+def _nothing_ran_and_the_owner_was_told(live: _Seat, receipt: dict, typed: str, code: str) -> str:
+    """The front holds the owner's row and one notice; no turn, no order, nothing in the seat."""
+    assert "seat_front" in receipt, "the front answered the line as a message of its own"
+    assert receipt["seat_front"].get("taken") == NOT_SENT, receipt
+    assert receipt["seat_front"]["refused"] == code
+    assert live.front.task is None and not live.front.turn_running and live.turns == []
+    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    assert live.front.messages[0]["content"] == typed
+    assert live.orders() == [] and live.entries == [], "no order"
+    assert not live.in_seat(typed) and live.slot.task is None, "nothing in the seat"
+    notice = live.front.messages[1]["content"]
+    assert "(" not in notice and code not in notice, "plain words"
+    return notice
+
+
+# ── a line that cannot reach its seat: no turn, one notice ───────────────────
+
+
 @pytest.mark.asyncio
-async def test_a_record_for_other_tabs_decides_nothing(tmp_path, monkeypatch) -> None:
-    """A chat reopened under the front's key is not the chat the owner linked."""
+@pytest.mark.parametrize(
+    "why, code",
+    [
+        ("the seat is not open", "seat_front_seat_closed"),
+        ("a record for other tabs", "seat_front_stale"),
+    ],
+)
+async def test_a_line_that_cannot_reach_the_seat_runs_no_turn_and_the_owner_is_told(
+    tmp_path, monkeypatch, why: str, code: str
+) -> None:
+    """A recorded front never answers the owner's line with a turn of its own: a
+    line that goes to no seat stays as the owner's row, under one notice."""
     live = _Seat(tmp_path, monkeypatch)
-    live.front._tab_id = "another-tab"
     live.release.set()
+    if why == "the seat is not open":
+        del live.state._slots[live.slot.key]
+    else:
+        live.front._tab_id = "another-tab"
 
     receipt = await live.type_in(live.front, TEXT)
-    await _settled(live.front)
 
-    assert "seat_front" not in receipt and live.orders() == []
-    assert not any(TEXT in str(m.get("content")) for m in live.slot.messages)
+    notice = _nothing_ran_and_the_owner_was_told(live, receipt, TEXT, code)
+    reason, then = delivery._NOT_SENT_WHY[code]
+    assert notice == delivery._NOT_SENT.format(why=reason, then=then)
+    assert "did not reach the seat" in notice and "/front off" in notice
+    assert live.slot._queue == [], "queued on no chat that is not open"
+
+    # Bare /front says the link is recorded and that lines do not pass over it.
+    await live.type_in(live.front, "/front")
+    shown = live.front.messages[-1]["content"]
+    assert live.slot.key in shown and "do not reach the seat" in shown and reason in shown
+
+
+@pytest.mark.asyncio
+async def test_a_seat_that_closes_during_the_delivery_is_queued_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Seat(tmp_path, monkeypatch)
+    live.release.set()
+
+    async def _closes(request, seat, front, body):
+        del live.state._slots[seat.key]
+        return web.json_response({"error": "This chat is closed."}, status=409)
+
+    monkeypatch.setattr(delivery, "_send_to_seat", _closes)
+
+    receipt = await live.type_in(live.front, TEXT)
+
+    assert live.slot._queue == [], "nothing is queued on the closed chat"
+    assert receipt["seat_front"]["taken"] == NOT_SENT
+    assert receipt["seat_front"]["refused"] == delivery.NOT_SENT_CLOSED_MEANWHILE
+    assert owner_steer.front_messages_held(live.slot) == {}
+    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    notice = live.front.messages[1]["content"]
+    assert "closed before it took the line" in notice and "kept for the seat" not in notice
+    assert live.front.task is None and live.turns == []
+
+
+# ── the conditions of a front, asked again at every delivery ─────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change, code",
+    [
+        ("the front got a board", "seat_front_owns_board"),
+        ("the front was bound to a work item", "seat_front_is_worker"),
+        ("the front was handed to a manager", "seat_front_not_owners_own"),
+        ("the seat is a temporary chat", "seat_front_not_a_seat"),
+        ("the seat has no board", "seat_front_not_a_seat"),
+    ],
+)
+async def test_a_chat_that_stopped_meeting_the_conditions_forwards_nothing(
+    tmp_path, monkeypatch, change: str, code: str
+) -> None:
+    live = _Seat(tmp_path, monkeypatch, board=change != "the seat has no board")
+    live.release.set()
+    if change == "the front got a board":
+        wl.ensure_conductor(live.front.key, goal="its own board")
+    elif change == "the front was bound to a work item":
+        item = wl.apply_conductor_action(
+            live.slot.key, "create", title="a job", acceptance={"kind": "human_approval"}
+        )["item"]
+        wl.apply_conductor_action(
+            live.slot.key, "bind", item_id=item.item_id, worker_session_key=live.front.key
+        )
+    elif change == "the front was handed to a manager":
+        session_managers.write({live.front.key: ("chat-9", live.front._tab_id)})
+    elif change == "the seat is a temporary chat":
+        live.slot.memory_mode = "temporary"
+
+    try:
+        receipt = await live.type_in(live.front, TEXT)
+    finally:
+        session_managers.reset_cache()
+
+    assert not live.in_seat(TEXT) and live.slot.task is None, "forwarded all the same"
+    assert receipt["seat_front"]["taken"] == NOT_SENT, receipt
+    assert receipt["seat_front"]["refused"] == code
+    assert live.front.task is None and live.slot.task is None and live.turns == []
+    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    assert not live.in_seat(TEXT) and live.entries == []
+    notice = live.front.messages[1]["content"]
+    assert delivery._NOT_SENT_WHY[code][0] in notice and "/front off" in notice
+    assert "(" not in notice and code not in notice
+
+
+# ── a slash command typed in a front is passed on to nobody ──────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/clear", "/compact", "/goal ship the release"])
+@pytest.mark.parametrize("seat_is", ["idle", "running a Crew-started turn"])
+async def test_a_command_typed_in_a_front_acts_on_neither_chat(
+    tmp_path, monkeypatch, command: str, seat_is: str
+) -> None:
+    live = _Seat(tmp_path, monkeypatch)
+    if seat_is == "idle":
+        live.release.set()
+    else:
+        await live.open_with("wake")
+    seat_task, seat_rows = live.slot.task, list(live.slot.messages)
+    turns = list(live.turns)
+
+    receipt = await live.type_in(live.front, command)
+
+    # The seat: no row, no queue entry, no steer, no cut, no new turn.
+    assert live.slot.task is seat_task and live.slot.messages == seat_rows
+    assert live.slot._queue == [] and live.slot._pending_steers == []
+    assert receipt["seat_front"]["taken"] == NOT_SENT, receipt
+    assert receipt["seat_front"]["refused"] == delivery.NOT_SENT_COMMAND
+    assert not live.armed() and not owner_steer.front_messages_held(live.slot)
+    live.agent.steer.assert_not_awaited()
+    # The front: the owner's row and one notice; its transcript is not cleared, no
+    # turn ran and no check-in was asked for.
+    assert live.front.task is None and live.turns == turns
+    assert [m["role"] for m in live.front.messages] == ["user", "notice"]
+    assert live.front.messages[0]["content"] == command
+    assert live.front.messages[1]["content"] == delivery._COMMAND_NOT_SENT
+    assert live.orders() == [] and live.entries == []
+    live.release.set()
+    await live.finish()
+
+
+# ── the order write never holds the delivery up ──────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", ["lands late", "fails late"])
+async def test_a_held_board_lock_does_not_hold_up_the_delivery(
+    tmp_path, monkeypatch, write: str
+) -> None:
+    """The board lock is busy: the line still goes to the seat within the wait, and
+    the order is written when the lock frees. A write that then fails adds a notice."""
+    live = _Seat(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    monkeypatch.setattr(delivery, "ORDER_WAIT_S", 0.05, raising=False)
+    if write == "fails late":
+        monkeypatch.setattr(crew_log_emit, "on_work_recorded", lambda *a, **k: False)
+
+    async with routes._board_lock(delivery._board_key(live.slot)):
+        receipt = await asyncio.wait_for(live.type_in(live.front, GO), 20)
+
+        assert receipt["seat_front"]["taken"] == delivery.TAKEN_CUT
+        assert GO in live.slot._pending_steers, "delivered while the lock is held"
+        assert receipt["seat_front"]["order"] is None and live.orders() == []
+        assert _a_restart_hands_back(live.slot) != [], "owed on disk meanwhile"
+        assert [m["content"] for m in live.rows(live.front, "notice")] == [
+            delivery._NOTICES[delivery.TAKEN_CUT]
+        ]
+        (pending,) = delivery._ORDER_WRITES
+
+    await asyncio.wait_for(pending, BOUND)
+    await asyncio.sleep(0)  # the write's done callbacks
+    notices = [m["content"] for m in live.rows(live.front, "notice")]
+    if write == "lands late":
+        assert [o["text"] for o in live.orders()] == [GO] and len(notices) == 1
+    else:
+        assert live.orders() == []
+        assert notices[1:] == [delivery._LATE_NO_ORDER.format(why=delivery._NO_ORDER_OTHER)]
+    assert not delivery._ORDER_WRITES
+    live.slot._pending_steers.clear()
+    await live.finish()
+
+
+# ── the end of a hold is on disk at once ─────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_a_hold_is_written_down_at_once(tmp_path, monkeypatch) -> None:
+    """A gateway that stops right after a delivery must not find the held copy on
+    disk beside the seat's own record: the release starts a save of its own."""
+    live = _Seat(tmp_path, monkeypatch)
+    await live.open_with("wake")
+    seen: list = []
+    persist, release = chat_delivery.start_queue_persist, owner_steer.release_front_message
+
+    def _persist(state, slot):
+        seen.append((slot.key, bool(owner_steer.front_messages_held(slot))))
+        return persist(state, slot)
+
+    def _released(slot, message):
+        was = release(slot, message)
+        seen.append("released")
+        return was
+
+    monkeypatch.setattr(chat_delivery, "start_queue_persist", _persist)
+    monkeypatch.setattr(owner_steer, "release_front_message", _released)
+
+    await live.type_in(live.front, GO)
+
+    assert seen[0] == (live.slot.key, True), "the hold is written when it is taken"
+    at = seen.index("released")
+    assert seen[at + 1 : at + 2] == [(live.slot.key, False)], "and so is its end"
+    assert [e["content"] for e in _a_restart_hands_back(live.slot)] == [GO], "once"
+    live.slot._pending_steers.clear()
+    await live.finish()
+
+
+# ── every notice is plain words ──────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code",
+    [
+        routes.STEER_CREW_LOG_OFF,
+        routes.STEER_NO_UNIT,
+        routes.STEER_NOT_RECORDED,
+        order_routes.ORDER_NO_BOARD,
+        order_routes.ORDER_TOO_LARGE,
+    ],
+)
+async def test_the_notice_says_why_the_board_holds_no_record_in_plain_words(
+    tmp_path, monkeypatch, code: str
+) -> None:
+    live = _Seat(tmp_path, monkeypatch)
+    live.release.set()
+
+    async def _no_order(*_a, **_k):
+        return None, code
+
+    monkeypatch.setattr(order_routes, "record_order", _no_order)
+
+    await live.type_in(live.front, TEXT)
+    await _settled(live.slot)
+
+    notice = live.front.messages[-1]["content"]
+    assert code not in notice and "(" not in notice and "_" not in notice
+    words = delivery._NO_ORDER_WHY.get(code, delivery._NO_ORDER_OTHER)
+    assert notice == delivery._NOTICES[delivery.TAKEN_STARTED] + delivery._NO_ORDER.format(
+        why=words
+    )
+    if code != routes.STEER_NOT_RECORDED:
+        assert code in delivery._NO_ORDER_WHY, "each stated refusal has words of its own"
+
+
+def test_every_reason_a_line_is_not_sent_has_plain_words() -> None:
+    lines = [delivery._COMMAND_NOT_SENT, delivery._LATE_NO_ORDER, *delivery._NOTICES.values()]
+    for why, then in (*delivery._NOT_SENT_WHY.values(), delivery._NOT_SENT_OTHER):
+        lines.append(delivery._NOT_SENT.format(why=why, then=then))
+    for line in lines:
+        assert "(" not in line and "seat_front" not in line and line.rstrip().endswith(".")
+
+
+# ── the order's text is cleaned whole, then cut ──────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_secret_that_straddles_the_cut_leaves_no_half_on_the_board(
+    tmp_path, monkeypatch
+) -> None:
+    import inspect
+
+    live = _Seat(tmp_path, monkeypatch)
+    live.release.set()
+    secret = github_classic(seed=11)
+    lead = "y" * (wl.MAX_EVENT_TEXT_CHARS - len(secret) // 2 - 1)
+
+    await live.type_in(live.front, f"{lead} {secret} and more")
+    await _settled(live.slot)
+
+    (order,) = live.orders()
+    assert len(order["text"]) <= wl.MAX_EVENT_TEXT_CHARS
+    assert secret[:8] not in order["text"] and secret[:8] not in json.dumps(live.entries)
+    # The road is the person's steer text, a registered output path: this module
+    # calls no cleaner of its own.
+    assert "crew_workers._steer_text(message)" in inspect.getsource(order_routes.order_text)
 
 
 # ── C: who never gets it ─────────────────────────────────────────────────────

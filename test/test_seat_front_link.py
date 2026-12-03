@@ -131,6 +131,59 @@ async def test_the_link_goes_when_either_chat_is_closed_for_good(
     assert seat_front.seat_of_front(live.state._slots, FRONT) == ""
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reopened", [SEAT, FRONT])
+async def test_the_link_follows_a_chat_reopened_from_history(
+    tmp_path, monkeypatch, reopened: str
+) -> None:
+    """A reopen gives the chat a new tab id. The record follows it through the one
+    seam every reopen passes, so the front still delivers and no dead link stays."""
+    live = _Seat(tmp_path, monkeypatch)
+    slot = live.slot if reopened == SEAT else live.front
+    archived_tab, slot._tab_id = slot._tab_id, "tab-after-the-reopen"
+    assert seat_front.seat_of_front(live.state._slots, FRONT) == "", "the old tab links nobody"
+
+    await session_managers.rebind_resumed(slot, archived_tab)
+
+    assert seat_front.seat_of_front(live.state._slots, FRONT) == SEAT
+    record = seat_front.load()[SEAT]
+    assert record["front"] == FRONT
+    assert (record["seat_tab"], record["front_tab"]) == (live.slot._tab_id, live.front._tab_id)
+    live.release.set()
+    receipt = await live.type_in(live.front, "still reaches the seat")
+    await _settled(live.slot)
+    assert receipt["seat_front"]["taken"] == delivery.TAKEN_STARTED
+
+
+@pytest.mark.asyncio
+async def test_a_reopen_rebinds_only_the_record_of_the_archived_tab(tmp_path, monkeypatch) -> None:
+    """Another chat under the front's key is not the chat the owner linked: its
+    archived tab id is not the record's, so the record is left as it is."""
+    live = _Seat(tmp_path, monkeypatch)
+    before = dict(seat_front.load())
+    live.front._tab_id = "a-different-chat"
+
+    await session_managers.rebind_resumed(live.front, "not-the-recorded-tab")
+
+    assert seat_front.load() == before
+    assert seat_front.seat_of_front(live.state._slots, FRONT) == ""
+
+
+@pytest.mark.asyncio
+async def test_the_notice_that_confirms_a_link_names_the_title_and_the_key(
+    tmp_path, monkeypatch
+) -> None:
+    live = _Seat(tmp_path, monkeypatch, linked=False)
+    live.front.title = "Quick notes"
+
+    await live.type_in(live.slot, "/front quick notes")
+
+    told = _notice(live.slot)
+    assert '"Quick notes"' in told and f"key {FRONT}" in told, "the title and the key"
+    await live.type_in(live.slot, "/front")
+    assert '"Quick notes"' in _notice(live.slot) and FRONT in _notice(live.slot)
+
+
 def test_the_close_path_drops_the_link_only_where_it_hands_sessions_back() -> None:
     """A close for good hands managed sessions back and drops the link in the same
     branch; an idle archive (``hand_back=False``) keeps both."""

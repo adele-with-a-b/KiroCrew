@@ -3638,16 +3638,24 @@ turn runs in the front for it.
 and one seat for one front. It lives in `<data home>/crew-log/seat_fronts.json`,
 beside the session managers' record: that root is hidden from every sandboxed
 process and fenced from the agent's file tools, so no session can write itself a
-front. The record carries both chats' tab ids from the moment it was set, and a
-record that does not match the live chats decides nothing (a chat reopened under
-an old key links nobody); so does a malformed record or an unreadable file. It
-survives a gateway restart, and it is dropped when either chat is closed for good
-(`seat_front.forget_closed`, run where a close hands managed sessions back; an
-idle archive keeps it).
+front. The record carries both chats' tab ids from the moment it was set. A chat
+reopened from History gets a new tab id and its record follows it
+(`seat_front.rebind_resumed`, called from `session_managers.rebind_resumed`, the
+one seam every reopen passes; rebound only where the record named the tab id the
+archived transcript carries, so another chat under an old key gains nothing). A
+record that does not match the live chats delivers nothing, and the front says
+so (below). A malformed record or an unreadable file names no front at all. The
+record survives a gateway restart, and it is dropped when either chat is closed
+for good (`seat_front.forget_closed`, run where a close hands managed sessions
+back; an idle archive keeps it).
 
 **Only the owner's own act sets or removes it**: the owner types `/front <chat>`
 in the seat's own chat (the chat's key, or its exact title when one open chat has
 it), `/front off` in the seat or the front, or `/front` to read what is linked.
+Bare `/front` names the linked chat by title and key and, when lines typed in the
+front do not reach the seat now, says so and why. The notice that confirms a new
+link names the front's title and its key, so a title that matched another chat
+than the one meant is seen at once.
 The gateway answers the command itself (`seat_front_delivery.link_command`): the
 owner's line stays as the owner's row, one notice row says what happened, and no
 agent turn runs. No tool, route or agent call sets a link. The command is read
@@ -3680,22 +3688,64 @@ message that reaches a front any other way is the front's own and is never
 forwarded: another session's `session_send` or note, an app, a cron or any
 automation, a queued copy run later, a retry, a relayed send.
 
+**A line the owner types in a recorded front reaches the seat or the owner is
+told it did not.** No agent turn runs in a recorded front for the owner's typed
+line, whatever becomes of it. When the line goes to no seat
+(`seat_front_delivery._not_sent`) the owner's row stays, one notice says in plain
+words that it did not reach the seat, why, and what to do, no order is written
+and nothing is queued on any chat. The answer's `seat_front` block carries
+`taken: "not_sent"` and the reason in `refused`. The reasons:
+
+| `refused` | The line went nowhere because |
+|---|---|
+| `seat_front_command` | it is a slash command (below) |
+| `seat_front_seat_closed` | the seat's chat is not open (archived by the idle sweep, not yet reopened) |
+| `seat_front_stale` | the record's tab ids do not match the two open chats |
+| `seat_front_seat_closed_meanwhile` | the seat closed while the line was on its way: nothing is queued on a chat that is not open, and the notice says to look in the reopened seat before typing it again, because a copy saved with the closing chat can come back there |
+| `seat_front_not_a_seat`, `seat_front_owns_board`, `seat_front_is_worker`, `seat_front_not_owners_own`, `seat_front_has_check_in` | a condition of the link fails now |
+
+**The conditions are checked again at every delivery**
+(`seat_front_delivery._link_state`), by the functions that check them when the
+link is set: the seat is still a persistent conductor mode root of the owner's
+that owns a board and is no bound worker; the front still owns no board, is bound
+to no work item, was not handed to another caller and has no check-in armed. A
+chat that fails one forwards nothing, and the notice names the reason and
+`/front off`. The checks read the ledger off the event loop.
+
+**Slash commands are not passed on.** A line that starts with `/` typed in a
+recorded front is handed to nobody and acts on nothing: not on the seat (its
+transcript is not cleared or compacted, no goal is armed, no steer and no cut)
+and not on the front. One notice says commands are not passed on and that they
+are typed in the seat's own chat. `/front` is the one exception. The seat's own
+turn path reads a line's first word as a command, so a passed-on `/clear` would
+have run against the seat; a command is the seat's to be given directly.
+
 **Delivery** (`seat_front_delivery.deliver`), in this order:
 
 1. The owner's line is written as the owner's row in the front (`sentToSeat` names
    the seat). The gateway writes it with the transcript's own row append, as it
    does the notice in step 6, so both are kept on disk and a reload shows what
    the open page was sent.
-2. One **order** is written on the seat's board, before the seat is handed the
-   message (`handlers/seat_front_order.record_order`; see
-   `src/kiro_crew/docs/work-ledger.md`, the owner's order). When it cannot be
-   written (the crew log is off, the board's cache is dirty) the message is still
-   delivered and the notice says the board holds no record of it.
-3. The message is held as owed on the seat
+2. The message is held as owed on the seat
    (`chat_delivery_owner_steer.hold_front_message`): the durable queue lists it as
    the owner's queued message, under the same id an unread steer of the owner's
    has, until the seat's own records carry it. A gateway restart in between hands
-   it back once, by the restore that hands back an unread steer.
+   it back once, by the restore that hands back an unread steer. The end of the
+   hold starts a save of its own (`seat_front_delivery._release`), so a gateway
+   that stops right after a delivery does not find the held copy on disk beside
+   the seat's own record and hand the line back a second time.
+3. One **order** is written on the seat's board, before the seat is handed the
+   message (`handlers/seat_front_order.record_order`; see
+   `src/kiro_crew/docs/work-ledger.md`, the owner's order). Its text takes the
+   road a person's steer takes to a board (`crew_workers._steer_text`): cleaned
+   whole, and only then cut at the event cap. The delivery waits for the write
+   `ORDER_WAIT_S` (2 s) at most: a busy board lock or crew-log writer can hold it
+   longer than a page waits for its send. Past that the line goes to the seat,
+   the hold of step 2 covers the gap, and the write finishes on its own; if it
+   then fails, one more notice in the front says the board holds no record of the
+   delivered line. When the order cannot be written (the crew log is off, the
+   board's cache is dirty) the message is still delivered and the notice says, in
+   words, why the board holds no record of it.
 4. The send handler runs again, with the same authenticated request, for the
    seat: the request's cached body is replaced by one that names the seat and
    asks for a steer, and put back afterwards. The handler decides the owner's
@@ -3706,13 +3756,15 @@ automation, a queued copy run later, a retry, a relayed send.
    turn that holds the owner's mark; a turn that cannot take a steer leaves it
    queued as the owner's next turn. The seat's row carries `frontChat`, the key
    of the front it was typed in (written by the gateway; display only).
-5. A send the seat refuses, or one that fails, becomes the owner's queued message
-   there (`queue_for_next_turn`, the call the delivered-again path makes), and
-   runs at the seat's next turn end.
+5. A send the open seat refuses, or one that fails, becomes the owner's queued
+   message there (`queue_for_next_turn`, the call the delivered-again path makes),
+   and runs at the seat's next turn end. A seat that closed meanwhile is queued
+   nothing (`seat_front_seat_closed_meanwhile`, above).
 6. One notice row in the front says how the seat took it: it goes first and the
    running work is stopped for it; it joined the turn running there; a turn
    started for it; it waits as the owner's next turn; or it was not delivered yet,
-   why, and that it is kept for the seat.
+   why, and that it is kept for the seat. Every notice is plain words: a reason is
+   never shown as a code.
 7. The send is answered with the ordinary accepted receipt for the front's row
    (`ok`, `slot`, `mid`, plus `seat_front` saying how it was taken), never
    `queued` or `steered`: the page confirms the row it drew. One `chat_done`
@@ -3727,7 +3779,9 @@ through (`autonudge_service.mutations.add`) refuses a recorded front
 one armed. A front owns no ledger, so no patrol is owed to it.
 
 Known limits. A seat that is not open (archived by the idle sweep) takes nothing:
-the gate finds no live seat and the message is the front's own. An identical text
+the line stays in the front under the notice, and the owner reopens the seat and
+types it again. A line that starts with `/` and is not a command (a path) is
+treated as one and not passed on. An identical text
 already unread in the seat and typed again in the front is listed twice under one
 id in the durable queue view. A message handed back by a restart is a waiting
 card, as every restored entry is. `/front` is typed by hand: no composer menu

@@ -493,7 +493,8 @@ A board can carry `orders`: the newest 20, each the time, the key of the front c
 it was typed in, and the owner's own text, redacted and cut to 500 characters. An
 order records that the owner typed a message in the board's front chat and that the
 gateway handed it to the board's own chat as the owner's message. It is written
-before the message is delivered, one per message.
+before the message is delivered, one per message; when the board is busy for more
+than about two seconds the message is delivered first and its order follows.
 
 Only the gateway writes an order. No tool action, no worker report and no route an
 agent can call does: `work_ledger_record` has no such action. `work_ledger_read`

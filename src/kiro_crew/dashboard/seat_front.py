@@ -17,10 +17,12 @@ agent's own file tools, so no session can write itself a front or a seat. Only t
 gateway writes the file, and only on the owner's own typed command
 (``seat_front_delivery.link_command``).
 
-The tab ids are the two chats' tab identities when the link was set. A record whose
-tab ids do not match the live chats decides nothing: a chat reopened under an old
-key, or a record edited by hand, links nobody. That is the answer for a malformed
-record and for an unreadable file too.
+The tab ids are the two chats' tab identities when the link was set. A chat reopened
+from History gets a new tab id, and its record follows it (:func:`rebind_resumed`).
+A record whose tab ids do not match the live chats delivers nothing: another chat
+under an old key, or a record edited by hand, reaches no seat, and the front says so
+(``seat_front_delivery``). A malformed record and an unreadable file name no front
+at all.
 
 The record is dropped when either chat is closed for good (:func:`forget_closed`).
 """
@@ -203,6 +205,35 @@ async def unlink(seat_key: str) -> bool:
         return False
     await asyncio.to_thread(write, {seat_key: None})
     return True
+
+
+async def rebind_resumed(slot_key: str, archived_tab: str, tab: str) -> None:
+    """Keep a link on a chat reopened from History. Best-effort; never raises.
+
+    A reopen gives the chat the new tab id *tab*, and a record naming the old one
+    reaches no seat. Rebound only where the record named *archived_tab*, the tab id
+    the archived transcript carries, for *slot_key* as the seat or as the front:
+    the same test the session managers' record applies on a reopen.
+    """
+    if not slot_key or not archived_tab or not tab or tab == archived_tab:
+        return
+    try:
+        async with LINK_LOCK:
+            records = await asyncio.to_thread(load)
+            moved: dict[str, tuple[str, str, str]] = {}
+            for seat in records:
+                record = _record(seat)
+                if record is None:
+                    continue
+                front, seat_tab, front_tab = record
+                if seat == slot_key and seat_tab == archived_tab:
+                    moved[seat] = (front, tab, front_tab)
+                elif front == slot_key and front_tab == archived_tab:
+                    moved[seat] = (front, seat_tab, tab)
+            if moved:
+                await asyncio.to_thread(write, moved)
+    except Exception as exc:  # noqa: BLE001 - the reopen stands either way
+        logger.warning("seat fronts: link of reopened %s not kept: %s", slot_key, exc)
 
 
 async def forget_closed(slot_key: str) -> None:

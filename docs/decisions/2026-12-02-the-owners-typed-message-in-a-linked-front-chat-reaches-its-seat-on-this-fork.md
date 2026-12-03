@@ -12,7 +12,23 @@ turn Crew started there and runs first, it is never queued behind the running
 work, never dropped, and no agent passes it on. Only the owner's own typing is
 forwarded; a message that reaches the front any other way stays the front's own.
 
+A line the owner types in a front either reaches the seat or the owner is told,
+in the front, that it did not, why, and what to do. No agent turn runs in the
+front in its place, and nothing is queued on a chat that is not open. A chat
+reopened from History keeps its link. The conditions a link is set under are
+checked again at every delivery, and a chat that fails one forwards nothing. A
+slash command typed in a front is not passed on and acts on nothing, in either
+chat; `/front` is the one exception.
+
 ## Why
+
+- A line that silently ran as a turn of the front's agent would be an
+  instruction answered by the wrong chat, with the owner believing the seat had
+  it. A plain notice costs one row; a silent turn costs the owner's trust in
+  where a line goes.
+- A command changes the chat it runs in (it clears or compacts a transcript, or
+  arms a goal). Typed in the front it has two possible targets, so it is given
+  to neither and the owner types it where it is meant.
 
 - A seat's chat owns a board, and every worker report and every check-in opens a
   turn in it. The owner reads and types in that same chat, so the owner's own

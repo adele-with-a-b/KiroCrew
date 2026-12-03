@@ -211,6 +211,10 @@ async def rebind_resumed(slot: Any, archived_tab: str) -> None:
                 await asyncio.to_thread(write, {key: (manager, tab, bind)})
     except Exception as exc:
         logger.warning("session managers: manager of %s not kept on resume: %s", key, exc)
+    # A front's link names tab ids as this record does, and every reopen passes here.
+    from kiro_crew.dashboard import seat_front
+
+    await seat_front.rebind_resumed(key, archived_tab, tab)
 
 
 def write(changes: "Mapping[str, tuple[str, str] | tuple[str, str, bool] | None]") -> None:

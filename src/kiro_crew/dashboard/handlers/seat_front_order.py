@@ -40,14 +40,17 @@ ORDER_TOO_LARGE = "order_too_large"
 
 
 def order_text(message: str) -> str:
-    """*message* as an order holds it: redacted, and cut at the store's cap.
+    """*message* as an order holds it: cleaned whole, and only then cut at the store's cap.
 
-    Passed through the crew log's own text pass as well, so the board's cache and
-    its entry hold the same bytes.
+    The text takes the road a person's steer takes to a board
+    (``crew_workers._steer_text``, a registered output path), so a secret that
+    straddles the cap is gone before the cut and leaves no first half behind. Then
+    the crew log's own text pass, so the board's cache and its entry hold the same
+    bytes.
     """
-    from kiro_crew.security import redact
+    from kiro_crew.dashboard.handlers import crew_workers
 
-    cleaned = crew_log_emit.safe_work_fields({"event": redact(message)})["event"]
+    cleaned = crew_log_emit.safe_work_fields({"event": crew_workers._steer_text(message)})["event"]
     return str(cleaned)[: work_ledger.MAX_EVENT_TEXT_CHARS]
 
 
