@@ -9,7 +9,7 @@
  *
  * @module linkPreview/answering/answersPage
  */
-import type { AnswerItem, MarkRow } from './answerMarks'
+import type { AnswerItem, MarkRow } from './answerMarksStore'
 
 /** How one send went: it went out (`sent`), nothing went out (`refused`, with
  *  the reason when the server gave one), or it may have gone out (`unconfirmed`:
@@ -22,7 +22,7 @@ export interface AnswersSend {
   /** How many answers it holds, and the app's name, for the row's fold. */
   count: number
   app: string
-  /** The labels this text answers, for their sent marks (`answerMarks.ts`);
+  /** The labels this text answers, for their sent marks (`answerMarksStore.ts`);
    *  absent when there are none. */
   items?: AnswerItem[]
 }

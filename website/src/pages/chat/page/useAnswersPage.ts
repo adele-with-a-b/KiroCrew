@@ -12,12 +12,12 @@
  * (`dashboard/answers_meta.py`). Where nothing can go out (offline,
  * a held crew composer, a force stop, a split view, another chat) it is refused
  * and nothing is put in the draft. The page also lends the mode the chat's
- * loaded rows, for the marks after the labels (`answerMarks.ts`).
+ * loaded rows, for the marks after the labels (`answerMarksStore.ts`).
  *
  * @module pages/chat/page/useAnswersPage
  */
 import { useEffect, useRef } from 'react'
-import type { MarkRow } from '../../../linkPreview/answering/answerMarks'
+import type { MarkRow } from '../../../linkPreview/answering/answerMarksStore'
 import { setAnswersPage, type AnswersSendOutcome } from '../../../linkPreview/answering/answersPage'
 
 type Send = (optionText?: string, targetSlot?: string, steerNow?: boolean | 'auto', isolated?: boolean, sendNow?: boolean, onUndelivered?: (kind: 'refused' | 'indeterminate', reason?: string) => void, reportConfirmed?: (confirmed: boolean) => void, ownFiles?: readonly string[], rowMeta?: Record<string, unknown>) => Promise<boolean>

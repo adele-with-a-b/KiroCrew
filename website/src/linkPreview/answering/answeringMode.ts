@@ -41,7 +41,7 @@
  * chat on screen changes, and when the card closes, unpins or goes. While a send
  * is in flight nothing changes the text and the mode ends once it is answered.
  *
- * The marks after the labels (`answerMarks.ts`): a `hand` that carries `answers`
+ * The marks after the labels (`answerMarksStore.ts`): a `hand` that carries `answers`
  * sets the app's kept marks to the entries `keptMarks` keeps; the send takes the
  * ones its text holds to "Sending…" and carries them on the row; its answer
  * settles them. The marks outlive the mode, until the chat is left.
@@ -52,7 +52,7 @@ import { readOfferedText } from '../../composerActions/literalInsert'
 import type { PreviewFrame, ShowScope } from '../linkPreviewFrames'
 import type { StepRefusal, ToFrame } from '../linkPreviewProtocol'
 import { resolveTextPreview } from '../textPatterns'
-import { followChat, keepMarks, keptMarks, pruneMarks, readAnswerItems, sendingMarks, settleMarks } from './answerMarks'
+import { followChat, keepMarks, keptMarks, pruneMarks, readAnswerItems, sendingMarks, settleMarks } from './answerMarksStore'
 import { answersPage, onAnswersPageChange } from './answersPage'
 import {
   MAX_ANSWERS,

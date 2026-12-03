@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, onTestFinished } from 'vitest'
 import { act, render } from '@testing-library/react'
 import AnswerMarks, { drawAnswerMarks } from './AnswerMarks'
-import type { AnswerMark, MarkRow } from './answerMarks'
+import type { AnswerMark, MarkRow } from './answerMarksStore'
 import { setAnswersPage } from './answersPage'
 import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest, textPatternHits } from '../textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'

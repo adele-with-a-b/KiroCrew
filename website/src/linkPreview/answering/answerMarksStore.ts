@@ -21,7 +21,7 @@
  * reloads. Only the dashboard's own page writes them: a frame reaches them only
  * through the mode's checks above.
  *
- * @module linkPreview/answering/answerMarks
+ * @module linkPreview/answering/answerMarksStore
  */
 import { displaySafe } from '../../appFrame/frameProtocol'
 import { MAX_STEP_TEXT_CHARS, readMessageRef, type MessageRef } from '../linkPreviewProtocol'

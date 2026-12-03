@@ -8074,9 +8074,9 @@
         "send_answers_many": "envoyer {{count}} réponses",
         "send_answers_other": "envoyer {{count}} réponses",
         "kept_not_sent": "Gardé, non envoyé. Appuie sur ⇧↵ pour envoyer.",
-        "mark_kept": "gardé : {{words}}",
-        "mark_sent": "Toi : {{words}}",
-        "mark_sent_said": "Envoyé. Toi : {{words}}",
+        "mark_kept": "gardé : {{words}}",
+        "mark_sent": "Toi : {{words}}",
+        "mark_sent_said": "Envoyé. Toi : {{words}}",
         "grant_staged": "Ses cartes épinglées peuvent lancer un mode réponse : tes réponses partent comme ton message quand tu appuies sur Maj+Entrée."
       },
       "copied": "Copié",

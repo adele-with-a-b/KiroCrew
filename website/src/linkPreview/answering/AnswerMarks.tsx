@@ -1,5 +1,5 @@
 /**
- * Draws the marks after an app's labels in the chat on screen (`answerMarks.ts`):
+ * Draws the marks after an app's labels in the chat on screen (`answerMarksStore.ts`):
  * "kept: <words>", "Sending…", and after the send the label dimmed with a check
  * and "You: <words>".
  *
@@ -27,7 +27,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { Check } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration } from '../textPatterns'
-import { answerMarks, answerMarksChat, sentMarks, subscribeAnswerMarks, type AnswerMark, type MarkRow, type OwnerOf } from './answerMarks'
+import { answerMarks, answerMarksChat, sentMarks, subscribeAnswerMarks, type AnswerMark, type MarkRow, type OwnerOf } from './answerMarksStore'
 import { answersPage, onAnswersPageChange } from './answersPage'
 
 /** The session key prefix a chat message's preview scope carries (`LinkPreviewLayer`). */

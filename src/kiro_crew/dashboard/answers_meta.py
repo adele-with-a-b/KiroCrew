@@ -14,7 +14,7 @@ else is dropped, and the row renders as a plain message.
 The fold may also name the labels the message answers, as ``items``: each one's
 ``message`` (``{ts, id?}``), its label ``text`` and the ``words`` of its answer,
 from which the dashboard draws "You: <words>" after each label again after a
-reload (``answerMarks.ts``). An item is kept only in that shape and only when
+reload (``answerMarksStore.ts``). An item is kept only in that shape and only when
 the sent text holds its words, at most ``count`` of them and
 :data:`MAX_ANSWER_MARKS`; the others are dropped, and the fold stays.
 """
@@ -29,7 +29,7 @@ ANSWERS_META_KEY = "answers"
 MAX_ANSWERS = 999
 #: Longest app name the fold shows.
 MAX_APP_CHARS = 64
-#: Most labels one row's fold names (``MAX_ANSWER_MARKS`` in ``answerMarks.ts``).
+#: Most labels one row's fold names (``MAX_ANSWER_MARKS`` in ``answerMarksStore.ts``).
 MAX_ANSWER_MARKS = 50
 #: Longest message id or label text an item names (``MAX_STEP_TEXT_CHARS``).
 MAX_ITEM_ID_CHARS = 128
