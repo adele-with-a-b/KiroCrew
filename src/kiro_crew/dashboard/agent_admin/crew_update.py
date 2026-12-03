@@ -306,6 +306,22 @@ async def api_kirocrew_agent_update(request: web.Request) -> web.Response:
             },
             status=400,
         )
+    from kiro_crew.config.sections import VERBOSITY_LEVELS, normalize_verbosity
+
+    # The Bot's own reply style: "" is Inherited, else one of dashboard.verbosity's
+    # levels. A retired level is stored as what it now means, as Settings does.
+    if "verbosity" in body and normalize_verbosity(body["verbosity"]) not in (
+        "",
+        *VERBOSITY_LEVELS,
+    ):
+        return web.json_response(
+            {
+                "error": "verbosity must be '' (Inherited) or one of "
+                + ", ".join(VERBOSITY_LEVELS),
+                "code": "invalid_verbosity",
+            },
+            status=400,
+        )
     if "expected_approval_mode" in body and not isinstance(body["expected_approval_mode"], str):
         return web.json_response(
             {
@@ -659,6 +675,12 @@ async def api_kirocrew_agent_update(request: web.Request) -> web.Response:
             # reloads the Bot's workers after the save, below.
             agent.worker_conducts = body["worker_conducts"]
             changed.append("worker_conducts")
+        if "verbosity" in body:
+            # Validated above. Only this owner route writes it: no Bot tool does.
+            # Read at each session start of the Bot's chats and its workers
+            # (``context_assembly.reply_style``); nothing live is pushed.
+            agent.verbosity = normalize_verbosity(body["verbosity"])
+            changed.append("verbosity")
         if "approval_mode" in body:
             # Compare-and-set: the profile sends the value it last read, and a
             # write made from a stale read is refused with the current value,

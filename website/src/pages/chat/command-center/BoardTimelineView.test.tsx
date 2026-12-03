@@ -2,7 +2,8 @@
  * The Board's Timeline, through the conductor mode panel: the third position of the
  * switch draws one lane per story from the ledger's own lines, the Conductor's lane
  * ticks on its writes and names its longest quiet stretch, the window chips re-read
- * 6, 12 or 24 hours, and the legend says the rule a red stretch follows. The clock
+ * 6, 12 or 24 hours, the head says the rule a red stretch follows, and the legend
+ * names every other colour. The clock
  * is pinned and every stamp is explicit, so no assertion depends on when it runs.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -66,6 +67,22 @@ const EVENTS: Record<string, TimelineLine[]> = {
   // Asked the person two hours ago.
   it_ask: [line('bind', 9), line('report', 2, 'question')],
 }
+
+/** `h` hours and `m` minutes before the read time. */
+const hm = (h: number, m = 0) => new Date(NOW - h * HOUR - m * 60_000).toISOString()
+
+/** Bound at 4 h, reported done at 3 h 18 m, judged pending at 2 h with its pull
+ *  request open: its Conductor's wait, late past the rule, then nobody on it. */
+const JUDGED = ITEM({
+  item_id: 'it_owed', title: 'Ship the fix', status: 'done', last_report_at: hm(3, 18), verdict: 'pending', pr: 9,
+  events: [
+    { id: 'e1', ts: hm(3, 18), item_id: 'it_owed', kind: 'report', status: 'done', text: '' },
+    { id: 'e2', ts: hm(2), item_id: 'it_owed', kind: 'verdict', status: null, text: '' },
+  ],
+})
+const JUDGED_LINES: TimelineLine[] = [
+  { ts: hm(4), kind: 'bind', status: null }, { ts: hm(3, 18), kind: 'report', status: 'done' }, { ts: hm(2), kind: 'verdict', status: null, verdict: 'pending' },
+]
 
 const TIMELINE: TimelineResponse = {
   read_at: new Date(NOW).toISOString(),
@@ -201,41 +218,60 @@ describe('Board Timeline', () => {
     expect(screen.getByTestId('board-timeline-window-12')).toHaveAttribute('aria-checked', 'false')
   })
 
-  it('says the late rule in the head, and what every colour means', async () => {
-    await renderTimeline()
+  it('says the late rule once, in the head beside its red, and what every other colour means', async () => {
+    const view = await renderTimeline()
     // The rule the red stretches follow, as text in the section head: ten minutes
     // with no move on it. A reader never has to infer it from a colour.
-    expect(screen.getByTestId('board-timeline-rule')).toHaveTextContent(String(LATE_MINUTES))
+    const rule = i18nT('components.crewMode.board_timeline_late_rule', { age: fmtMinutes(LATE_MINUTES) })
+    const head = screen.getByTestId('board-timeline-rule')
+    expect(head.textContent).toBe(rule)
+    expect(head.querySelector('.crew-tone-danger')).not.toBeNull()
+    // Said once on the whole Timeline: the legend does not say it again.
+    expect(view.textContent?.split(rule)).toHaveLength(2)
     const legend = screen.getByTestId('board-timeline-legend')
-    expect(legend.querySelectorAll('li')).toHaveLength(7)
+    expect(legend.querySelectorAll('li')).toHaveLength(6)
     expect(legend.querySelector('[data-span="stuck"]')).not.toBeNull()
-    expect(legend).toHaveTextContent(String(LATE_MINUTES))
-    expect(legend.querySelector('[data-span="conductor"][data-late]')).not.toBeNull()
-    // One red, one meaning: late. A stuck stretch is an empty outline, never red.
-    const reds = Array.from(legend.querySelectorAll('[data-span]')).filter(s => s.className.includes('crew-tone-danger'))
-    expect(reds).toEqual([legend.querySelector('[data-span="conductor"][data-late]')])
+    expect(legend.querySelector('[data-late]')).toBeNull()
+    // One red, one meaning: late, and its swatch is the head's. A stuck stretch is an
+    // empty outline, never red.
+    expect(legend.querySelector('.crew-tone-danger')).toBeNull()
     expect(legend.querySelector('[data-span="stuck"]')?.className).toMatch(/\bborder\b/)
     expect(legend.querySelector('[data-span="stuck"]')?.className).not.toMatch(/\bbg-current\b/)
+  })
+
+  it('tells a wait on its Conductor from nobody on it by colour, not by opacity, the owed wait the louder', async () => {
+    // Its lane waits on its Conductor, then has nobody on it.
+    await renderTimeline([JUDGED], { ...TIMELINE, events: { it_owed: JUDGED_LINES } })
+    expect(spansOf('it_owed')).toEqual([
+      { kind: 'working', late: false }, { kind: 'conductor', late: false }, { kind: 'conductor', late: true }, { kind: 'idle', late: false },
+    ])
+    // The colour classes a mark is drawn in: a text colour or a Board tone.
+    const tone = (el: Element | null) => (el?.className ?? '').split(/\s+/).filter(c => /^(text-|crew-tone-)/.test(c))
+    const legend = screen.getByTestId('board-timeline-legend')
+    for (const where of [laneOf('it_owed'), legend]) {
+      const owed = where.querySelector('[data-span="conductor"]:not([data-late])')
+      const nobody = where.querySelector('[data-span="idle"]')
+      expect(tone(nobody)).not.toEqual([])
+      expect(tone(nobody)).not.toEqual(tone(owed))
+      expect(nobody?.className).not.toMatch(/(^|\s)opacity-/)
+      // The owed wait is the louder: the theme's strongest text colour, which no grey
+      // outranks; nobody on it takes the Board's quiet tone, a step toward the groove.
+      expect(tone(owed)).toEqual(['text-text-strong'])
+      expect(tone(nobody)).toEqual(['crew-tone-quiet'])
+    }
   })
 
   it('names a late gap over a longer quiet one, red, and draws it where it was', async () => {
     // 24 hours: the Conductor's longest gap, 5 h 48 m, owed nothing; a later, shorter
     // one held a done report it left 1 h 18 m, judged at 2 h.
-    const at = (h: number, m = 0) => new Date(NOW - h * HOUR - m * 60_000).toISOString()
     const items = [
-      ITEM({ item_id: 'it_quiet', title: 'Draft the menu', alive: 'running', last_report_at: at(1) }),
+      ITEM({ item_id: 'it_quiet', title: 'Draft the menu', alive: 'running', last_report_at: hm(1) }),
       // Judged pending at 2 h and waiting on its pull request since: nobody owes it now.
-      ITEM({
-        item_id: 'it_owed', title: 'Ship the fix', status: 'done', last_report_at: at(3, 18), verdict: 'pending', pr: 9,
-        events: [
-          { id: 'e1', ts: at(3, 18), item_id: 'it_owed', kind: 'report', status: 'done', text: '' },
-          { id: 'e2', ts: at(2), item_id: 'it_owed', kind: 'verdict', status: null, text: '' },
-        ],
-      }),
+      JUDGED,
     ]
     const events: Record<string, TimelineLine[]> = {
-      it_quiet: [{ ts: at(20), kind: 'bind', status: null }, { ts: at(14, 12), kind: 'decision', status: null }, { ts: at(9), kind: 'decision', status: null }, { ts: at(1), kind: 'report', status: 'progress' }],
-      it_owed: [{ ts: at(4), kind: 'bind', status: null }, { ts: at(3, 18), kind: 'report', status: 'done' }, { ts: at(2), kind: 'verdict', status: null, verdict: 'pending' }],
+      it_quiet: [{ ts: hm(20), kind: 'bind', status: null }, { ts: hm(14, 12), kind: 'decision', status: null }, { ts: hm(9), kind: 'decision', status: null }, { ts: hm(1), kind: 'report', status: 'progress' }],
+      it_owed: JUDGED_LINES,
     }
     await renderTimeline(items, { ...TIMELINE, since: stamp(24), hours: 24, events })
     expect(document.querySelector('[data-item="it_owed"][data-move]')).toHaveAttribute('data-move', 'github')

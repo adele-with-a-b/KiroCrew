@@ -79,10 +79,19 @@ describe('vendor/kirocrew-app-sdk.d.ts', () => {
     // An app copies this one file for current typings, so the newer hooks and the
     // `via` a key opens with have to be in it, typed, not any.
     const app = `
-      import { useInsertIntoComposer, useOpenFile, useSessionControlGo, useSessionControlJump, useSessionControlRequest } from '@kirocrew/app-sdk'
+      import { useInsertIntoComposer, useOpenFile, useSessionControlGo, useSessionControlJump, useSessionControlRequest, useSessionControlShowCard } from '@kirocrew/app-sdk'
       export default function App() {
         const req = useSessionControlRequest()
         const jump = useSessionControlJump()
+        const showCard = useSessionControlShowCard()
+        void showCard?.({ message: { ts: '1' }, text: '[Q4a]' }).then((shown) => {
+          const busy: boolean = shown.ok === false && (shown.reason === 'busy' || shown.reason === 'not_granted')
+          // @ts-expect-error not a reason a show answers
+          const bogusReason: boolean = shown.ok === false && shown.reason === 'bad_chat'
+          return busy || bogusReason
+        })
+        // @ts-expect-error a show names the label's text
+        void showCard?.({ message: { ts: '1' } })
         const go = useSessionControlGo()
         const insertIntoComposer = useInsertIntoComposer()
         const put = insertIntoComposer?.('Q4a agreed')

@@ -823,6 +823,11 @@ def _write_external_registry_cache(name: str, entries: list[dict[str, Any]]) -> 
         )
     except OSError:
         logger.warning("Failed to cache external registry")
+    from kiro_crew.apps import list_memo
+
+    # The app list's update field reads this file, and a list built while it was
+    # missing never opened it, so no stat of the list's can see it appear.
+    list_memo.clear()
 
 
 #: How long a listing holds back from fetching a registry index again after that

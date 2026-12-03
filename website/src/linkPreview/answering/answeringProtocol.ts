@@ -4,21 +4,31 @@
  * Frame to dashboard, `answering { op, invocation, ..., request? }` (read by
  * `readAnsweringMessage`, which drops anything else):
  *
- * - `enter { place?, hint?, keys?, buttons?, keepAt?, question? }` put the card's chat
+ * - `enter { place?, hint?, keys?, buttons?, keepAt?, question?, last? }` put the card's chat
  *   into the answering mode. Only a pinned card of a provider the owner approved for
  *   `answering` (and `sessionKey`), right after the person's click or key in it.
- * - `update { place?, hint?, buttons?, keepAt?, question? }` change what the mode
+ * - `update { place?, hint?, buttons?, keepAt?, question?, last? }` change what the mode
  *   shows, and which question (the card's own key, never text) the card is at.
- * - `hand { text, count, rev }` the message the answers so far make, and how many
- *   answers it holds, built from the answer line's text number `rev`.
+ *   `last: true`, in `enter` and in each `update` while it holds, says that
+ *   question is the only open one, or that none is open.
+ * - `hand { text, count, rev, left?, answers? }` the message the answers so far make, and how many
+ *   answers it holds, built from the answer line's text number `rev`. `left` is
+ *   how many waiting questions have neither a kept answer nor "Later", counted
+ *   after the answers in that message. `answers` names, per kept answer, its
+ *   label and the words it holds (`answerMarks.readAnswerItems`), for the small
+ *   marks Crew draws after the labels; read raw here, checked by the mode.
  * - `leave` end the mode; nothing is sent.
  *
  * Dashboard to frame: `answering { event }` (an `AnsweringEvent`), and
  * `answered { request, ok, reason? }` for an `enter`, `update` or `hand`.
  *
- * No message here sends anything: a frame can hand text over and start or end the
- * mode, never press. The send is the person's Shift+Enter, or a Shift+click on
- * Crew's own button, received by the dashboard's page (`AnsweringBar.tsx`).
+ * No message here sends anything by itself: a frame can hand text over and start
+ * or end the mode, never press. The send is the person's Shift+Enter, or a
+ * Shift+click on Crew's own button, received by the dashboard's page
+ * (`AnsweringBar.tsx`); or their own Enter there at the last open question, which
+ * the `hand` that answers it completes (`answeringMode.ts`, "Enter at the last
+ * open question"). `left` and `last` are read only inside such a press: without
+ * one they change words on Crew's page and nothing else.
  *
  * @module linkPreview/answering/answeringProtocol
  */
@@ -61,6 +71,10 @@ export interface AnsweringSetup {
    *  words the person kept in its line under it, and the ones they left unkept
    *  there (`AnsweringMode.showLine`). */
   question?: string
+  /** The card said the question it is at is the only open one, or none is open:
+   *  Crew's Enter reads "send N answers" there. True only while the latest
+   *  `enter` or `update` carried `last: true`; one that does not, clears it. */
+  last?: boolean
 }
 
 export type AnsweringRefusal =
@@ -79,7 +93,7 @@ export type AnsweringEvent =
 export type AnsweringMessage =
   | { type: 'answering'; op: 'enter'; invocation: number; setup: AnsweringSetup; request?: number }
   | { type: 'answering'; op: 'update'; invocation: number; setup: Partial<AnsweringSetup>; request?: number }
-  | { type: 'answering'; op: 'hand'; invocation: number; text: unknown; count: unknown; rev: number; request?: number }
+  | { type: 'answering'; op: 'hand'; invocation: number; text: unknown; count: unknown; rev: number; left?: number; answers?: unknown; request?: number }
   | { type: 'answering'; op: 'leave'; invocation: number }
 
 /** A short shown string: cleaned, trimmed, and dropped (to '') when over `max`. */
@@ -132,6 +146,9 @@ function readSetup(m: Record<string, unknown>, whole: boolean): Partial<Answerin
   else if (whole) out.keepAt = 0
   // A key, as a button's id is: anything else names no question.
   if ('question' in m) out.question = typeof m.question === 'string' && m.question.length <= MAX_QUESTION_KEY_CHARS ? m.question : ''
+  // Only the literal `true` is a yes. The mode clears it on an `update` that
+  // does not say it (`AnsweringMode.onFrameMessage`).
+  if ('last' in m) out.last = m.last === true
   return out
 }
 
@@ -145,7 +162,11 @@ export function readAnsweringMessage(m: Record<string, unknown>, invocation: num
       return { type: 'answering', op: 'update', invocation, setup: readSetup(m, false), ...request }
     case 'hand': {
       const rev = typeof m.rev === 'number' && Number.isSafeInteger(m.rev) && m.rev >= 0 ? m.rev : -1
-      return { type: 'answering', op: 'hand', invocation, text: m.text, count: m.count, rev, ...request }
+      // A whole number from 0, or the card said nothing: never a guess.
+      const left = typeof m.left === 'number' && Number.isSafeInteger(m.left) && m.left >= 0 ? { left: m.left } : {}
+      // Present only when the card sent it: a hand without it changes no mark.
+      const answers = 'answers' in m ? { answers: m.answers } : {}
+      return { type: 'answering', op: 'hand', invocation, text: m.text, count: m.count, rev, ...left, ...answers, ...request }
     }
     case 'leave':
       return { type: 'answering', op: 'leave', invocation }

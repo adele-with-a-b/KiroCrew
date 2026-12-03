@@ -24,7 +24,8 @@
  *
  *  The trailing stretch of an open story is the row's (`rowStretch`): the row's own
  *  move (`boardMove`) and lateness decide it in both directions, so a stuck row never
- *  sits over a working bar and a working row never over a yellow one. A stretch is
+ *  sits over a working bar and a working row never over a yellow one. A Needs you or
+ *  stuck row repaints it only from when that state began, when the row says. A stretch is
  *  late from the line that opened it, even when that line is older than the window.
  *  Each stretch is keyed by the time of the line that opened it (`opened`), never
  *  by where the window cuts it, so a read that moves the window, or a tick that
@@ -127,7 +128,8 @@ export interface RowNow {
   late: boolean
   hasWorker?: boolean
   /** When the wait its Conductor owes began (the row's report time), for where a
-   *  late Conductor's move turns red; the stretch's own line when absent. */
+   *  late Conductor's move turns red; the stretch's own line when absent. On a
+   *  Needs you or stuck row, when that state began: the last stretch is split there. */
   waitSince?: number
 }
 
@@ -209,9 +211,17 @@ export function timelineLane(
   const last = stretches[stretches.length - 1]
   if (row && end === until && last && last.to >= end) {
     const now = rowStretch(row, last.kind)
-    last.kind = now.kind
-    last.late = now.late
-    if (row.waitSince != null && Number.isFinite(row.waitSince)) last.lateFrom = row.waitSince + LATE_MINUTES * 60_000
+    const began = row.waitSince != null && Number.isFinite(row.waitSince) ? row.waitSince : null
+    // A row that waits on the person, or is stuck, is so only from the moment that
+    // began: before it the stretch keeps the kind its own line opened.
+    if ((now.kind === 'person' || now.kind === 'stuck') && now.kind !== last.kind && began != null && began > last.from && began < last.to) {
+      stretches.push({ kind: now.kind, from: began, to: last.to, opened: began, late: now.late })
+      last.to = began
+    } else {
+      last.kind = now.kind
+      last.late = now.late
+      if (began != null) last.lateFrom = began + LATE_MINUTES * 60_000
+    }
   }
   const spans: TimelineSpan[] = []
   const owed: TimelineLane['owed'] = []

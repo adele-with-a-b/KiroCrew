@@ -59,8 +59,13 @@ def post_compaction_parts(
     native_launch_sources: Collection[str],
     query_text: str = "",
     steering_off: frozenset[str] = frozenset(),
+    execution_context: Any = None,
 ) -> list[str]:
     """What a turn re-injects after a confirmed compaction dropped session start.
+
+    *execution_context* is the session's attested record: the reply-style
+    preferences come back at the level session start gave them (a Bot's own pick
+    for its chat and its workers, else the Crew's).
 
     The agent contract, the critical rules (same variant and opt-out as session
     start, left out where the session head holds that exact text), the memory
@@ -127,7 +132,7 @@ def post_compaction_parts(
     # level changed mid-session lands here as well. Trusted framing
     # (config enum, no user text), so no payload scrub is needed.
     _prefs = (
-        _sections._build_response_preferences_section(ctx.KiroCrewConfig.load())
+        _sections._build_response_preferences_section(ctx.KiroCrewConfig.load(), execution_context)
         if _sections._response_preferences_apply(session_key or "", runtime_source)
         else ""
     )

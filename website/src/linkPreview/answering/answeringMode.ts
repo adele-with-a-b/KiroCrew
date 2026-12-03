@@ -12,7 +12,23 @@
  *   Crew's page: Shift+Enter in Crew's line or on the page, or a Shift+click on
  *   Crew's button. It sends the text last handed over, exactly as the preview
  *   shows it, through the chat page's composer send (`answersPage.ts`), once.
- *   No frame message reaches `pressSend`: `onFrameMessage` never calls it.
+ *   A frame message reaches `pressSend` only inside a press the person made,
+ *   once, for that press's line (next paragraph). With no such press armed,
+ *   `onFrameMessage` never calls it, whatever the message holds.
+ *
+ * Enter at the last open question: the card says `last: true` while the question
+ * it is at is the only open one (or none is open), and Crew's Enter then reads
+ * "send N answers" (`enterSends`). The person's own Enter there (`isPersonPress`,
+ * no key repeat) keeps the line as any Enter does and arms one send for the line
+ * number that keep made. The card's next `hand` for that same line number
+ * completes it, and only when it comes within `RELAYED_PRESS_MS`, says
+ * `left: 0` (no waiting question is open after these answers), holds an answer,
+ * and its text holds the words just kept. Then the text is sent as on
+ * Shift+Enter. Any other `hand` for that line uses the press up with nothing
+ * sent, and so does a changed line, a declared key, a button, Shift+Enter,
+ * Escape and the mode's end: the words stay kept, the line says so, and
+ * Shift+Enter is the way on. A card that says neither `last` nor `left` keeps
+ * Enter as it was.
  *
  * The relayed press: Enter, a declared key or a button the person presses on
  * Crew's page reaches the card as `kept`, `key` or `button`, and the card
@@ -25,11 +41,18 @@
  * chat on screen changes, and when the card closes, unpins or goes. While a send
  * is in flight nothing changes the text and the mode ends once it is answered.
  *
+ * The marks after the labels (`answerMarksStore.ts`): a `hand` that carries `answers`
+ * sets the app's kept marks to the entries `keptMarks` keeps; the send takes the
+ * ones its text holds to "Sending…" and carries them on the row; its answer
+ * settles them. The marks outlive the mode, until the chat is left.
+ *
  * @module linkPreview/answering/answeringMode
  */
 import { readOfferedText } from '../../composerActions/literalInsert'
 import type { PreviewFrame, ShowScope } from '../linkPreviewFrames'
 import type { StepRefusal, ToFrame } from '../linkPreviewProtocol'
+import { resolveTextPreview } from '../textPatterns'
+import { followChat, keepMarks, keptMarks, pruneMarks, readAnswerItems, sendingMarks, settleMarks } from './answerMarksStore'
 import { answersPage, onAnswersPageChange } from './answersPage'
 import {
   MAX_ANSWERS,
@@ -49,14 +72,37 @@ import { isPersonPress } from './personPress'
  *  shortcut: a fixed bound; raise it if a card must read its server before it moves. */
 export const RELAYED_PRESS_MS = 1_000
 
-/** What the line under the preview says, besides the preview itself. */
-export type ModeNote = 'nothing' | 'updating' | 'refused' | null
+/** What the line under the preview says, besides the preview itself. `kept`: an
+ *  Enter at the last open question kept its words and sent nothing. */
+export type ModeNote = 'nothing' | 'updating' | 'refused' | 'kept' | null
 
 export interface Handed {
   /** Cleaned once on arrival (`readOfferedText`); shown and sent as it is. */
   text: string
   count: number
   rev: number
+  /** How many waiting questions the card said are still open after these
+   *  answers; absent when it said nothing. */
+  left?: number
+}
+
+/**
+ * How many answers the person's Enter would send as the mode stands, or 0 when
+ * Enter only keeps. More than 0 only while the card says it is at the last open
+ * question (`setup.last`), the line holds words to keep, and what the card last
+ * handed agrees: nothing handed yet (these words are the first answer), or
+ * `left` 1 (these words answer the one open question) or 0 (none is open).
+ * Crew's words and the arming in `keep` both read this, so Enter sends only
+ * where the mode line said it would.
+ * shortcut: with `left` 0 the count is the handed one, one short when the words
+ * answer a question set aside as "Later"; have the card say the count if seen.
+ */
+export function enterSends(s: ModeState): number {
+  if (s.status !== 'on' || s.setup.last !== true || !s.line.trim()) return 0
+  const h = s.handed
+  if (!h) return 1
+  if (h.left === undefined || h.left > 1) return 0
+  return Math.min(MAX_ANSWERS, h.count + h.left)
 }
 
 export interface ModeState {
@@ -104,6 +150,11 @@ export class AnsweringMode {
   /** When Crew last relayed the person's own press to the card of the mode that
    *  is on, until a step or jump uses it up (`takePress`); null with none. */
   private press: number | null = null
+  /** The person's own Enter at the last open question, until the card's `hand`
+   *  for the line number that keep made (`rev`) uses it up, or anything else
+   *  they do drops it: when it was pressed and the words it kept. Written only
+   *  in `keep`, from a real press; null with none. */
+  private armed: { rev: number; at: number; words: string } | null = null
   /** The words the person kept in Crew's line, by the question key the card had
    *  named (`setup.question`) when they kept them. Written only from the line, in
    *  `keep`: a card names a key, never the words. Gone with the mode. */
@@ -114,6 +165,13 @@ export class AnsweringMode {
   private readonly drafts = new Map<string, string>()
   /** The card has named a question in this mode (`showLine`'s first naming). */
   private named = false
+  /** The line the person had typed and not kept when their card's block went
+   *  from under them (`cardGone`): their own words, typed in Crew's line. It
+   *  outlives that mode, and is put back in the line when the same provider's
+   *  mode next starts in the same chat. One at most. */
+  private putBy: { key: string; slot: string; line: string } | null = null
+  /** Why the latest mode ended, until another is entered. */
+  private ended: EndReason | null = null
 
   constructor(private readonly deps: ModeDeps) {}
 
@@ -128,14 +186,23 @@ export class AnsweringMode {
       if (!page || page.slot !== s.slot) this.end('chat')
       else if (page.chatTitle !== s.chatTitle) this.patch({ chatTitle: page.chatTitle })
     })
+    // The marks after the labels go with their chat.
+    const unmark = followChat()
     return () => {
       unwatch()
+      unmark()
       this.end('closed')
     }
   }
 
   get state(): ModeState | null {
     return this.s
+  }
+
+  /** Why the latest mode ended (`AnsweringBar` reads it as the bar goes); null
+   *  while one is on or none has been. */
+  get lastEnd(): EndReason | null {
+    return this.ended
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -186,7 +253,8 @@ export class AnsweringMode {
     return age >= 0 && age <= RELAYED_PRESS_MS
   }
 
-  /** A card's message. Starts, changes, fills or ends the mode; never sends. */
+  /** A card's message. Starts, changes, fills or ends the mode. It sends only
+   *  as the `hand` that completes the person's own armed Enter (`keep`). */
   onFrameMessage(frame: PreviewFrame, msg: AnsweringMessage, gate: (ShowScope & { slot: string }) | StepRefusal | null, reply: (r: true | AnsweringRefusal) => void): void {
     const s = this.s
     switch (msg.op) {
@@ -205,16 +273,26 @@ export class AnsweringMode {
           line: '', lineRev: s ? s.lineRev + 1 : 0, handed: null, status: 'on', note: null, shift: false, full: false,
         }
         this.pendingEnd = null
+        this.ended = null
         this.forget()
         this.named = Boolean(msg.setup.question)
         reply(true)
         this.emit()
         if (!s) this.deps.say?.('entered', 0)
+        // The line put by when this provider's block went from under them, in
+        // this chat: theirs again, told to the card as the draft it is.
+        const back = this.putBy
+        if (back && back.key === frame.key && back.slot === gate.slot) {
+          this.putBy = null
+          this.setLine(back.line)
+        }
         return
       }
       case 'update': {
         if (!s || s.frame !== frame) { reply('not_on'); return }
-        this.patch({ setup: { ...s.setup, ...msg.setup } })
+        // `last` holds only while each update says it: one that does not, clears it.
+        const { last: _was, ...setup } = { ...s.setup, ...msg.setup }
+        this.patch({ setup: msg.setup.last === true ? { ...setup, last: true } : setup })
         reply(true)
         this.showLine(s.setup.question ?? '')
         return
@@ -226,15 +304,32 @@ export class AnsweringMode {
         const count = msg.count
         if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > MAX_ANSWERS) { reply('bad_count'); return }
         if (msg.rev !== s.lineRev) { reply('stale'); return }
+        // A message for the line as it stands: it uses up the person's armed
+        // Enter, if there is one (`keep` armed it for this line number).
+        const armed = this.armed
+        this.armed = null
+        const left = typeof msg.left === 'number' ? { left: msg.left } : {}
         if (count === 0) {
-          this.patch({ handed: { text: '', count: 0, rev: msg.rev }, note: null, full: false })
+          this.patch({ handed: { text: '', count: 0, rev: msg.rev, ...left }, note: armed ? 'kept' : null, full: false })
+          this.markHand(s, '', 0, msg)
           reply(true)
           return
         }
         const read = readOfferedText(msg.text)
-        if (!read.ok) { reply(read.code === 'too_large' ? 'too_large' : 'not_literal'); return }
-        this.patch({ handed: { text: read.text, count, rev: msg.rev }, note: null })
+        if (!read.ok) {
+          if (armed) this.patch({ note: 'kept' })
+          reply(read.code === 'too_large' ? 'too_large' : 'not_literal')
+          return
+        }
+        // Their Enter sends only when the card answered it in time, no waiting
+        // question is open after these answers, and the words they just kept
+        // are in the text. Anything else leaves the words kept and says so.
+        const age = armed ? this.now() - armed.at : -1
+        const send = armed !== null && age >= 0 && age <= RELAYED_PRESS_MS && msg.left === 0 && read.text.includes(armed.words)
+        this.patch({ handed: { text: read.text, count, rev: msg.rev, ...left }, note: armed && !send ? 'kept' : null })
+        this.markHand(s, read.text, count, msg)
         reply(true)
+        if (send) void this.pressSend()
         return
       }
       case 'leave':
@@ -243,9 +338,25 @@ export class AnsweringMode {
     }
   }
 
-  /** The card that started the mode stopped standing where it was. */
-  cardGone(frame: PreviewFrame): void {
-    if (this.s?.frame === frame) this.end('closed')
+  /** The card that started the mode stopped standing where it was. `keepLine`:
+   *  it went from under the person (a block whose label or reply left the
+   *  chat), so the line they had typed and not kept is put by (`putBy`). */
+  cardGone(frame: PreviewFrame, keepLine = false): void {
+    const s = this.s
+    if (s?.frame !== frame) return
+    if (keepLine && s.line) this.putBy = { key: s.key, slot: s.slot, line: s.line }
+    this.end('closed')
+  }
+
+  /** The marks an accepted `hand` asks for. With `answers`, the entries
+   *  `keptMarks` keeps (rows of the mode's chat only) replace this app's kept
+   *  marks; without, only kept marks whose words left `text` go. */
+  private markHand(s: ModeState, text: string, count: number, msg: { answers?: unknown }): void {
+    if (!('answers' in msg)) { pruneMarks(s.slot, s.key, text); return }
+    const page = answersPage()
+    const rows = page && page.slot === s.slot ? page.rows?.() ?? [] : []
+    const ownerOf = (label: string) => resolveTextPreview(label)?.owner ?? null
+    keepMarks(s.slot, s.key, keptMarks(readAnswerItems(msg.answers), { owner: s.key, text, count, rows, ownerOf }))
   }
 
   // -- Crew's own line, buttons and keys. Called only from the person's events
@@ -257,16 +368,21 @@ export class AnsweringMode {
   setLine(text: string): void {
     const s = this.s
     if (!s || s.status === 'sending') return
+    this.armed = null
     const lineRev = s.lineRev + 1
     this.patch({ line: text, lineRev, note: null })
     this.tell(s, { kind: 'draft', text, rev: lineRev })
   }
 
   /** Plain Enter, or a plain click on "keep, next": the line's text is kept.
-   *  `by`, here and in `key` and `button`, is the press's event (`relay`). */
+   *  `by`, here and in `key` and `button`, is the press's event (`relay`).
+   *  Where Crew's words said Enter sends (`enterSends`), the person's own press,
+   *  and no repeat of a held key, also arms one send for the line number this
+   *  keep makes; the card's `hand` for it completes it (`onFrameMessage`). */
   keep(by?: Event): void {
     const s = this.s
     if (!s || s.status === 'sending') return
+    const sends = by !== undefined && isPersonPress(by) && (by as KeyboardEvent).repeat !== true && enterSends(s) > 0
     // Crew's own copy of what they kept for the question the card is at; an
     // emptied line kept forgets it. Kept words are no draft any more.
     const question = s.setup.question ?? ''
@@ -274,6 +390,7 @@ export class AnsweringMode {
     else this.keptLines.delete(question)
     this.drafts.delete(question)
     const lineRev = s.lineRev + 1
+    this.armed = sends ? { rev: lineRev, at: this.now(), words: s.line.trim() } : null
     this.patch({ line: '', lineRev, note: null })
     this.relay(s, { kind: 'kept', text: s.line, rev: lineRev }, by)
   }
@@ -308,6 +425,7 @@ export class AnsweringMode {
   /** What a mode holds besides its state; none of it outlives the mode. */
   private forget(): void {
     this.press = null
+    this.armed = null
     this.keptLines.clear()
     this.drafts.clear()
     this.named = false
@@ -316,6 +434,7 @@ export class AnsweringMode {
   /** A key the card declared, pressed in Crew's line or on the page. */
   key(name: string, by?: Event): boolean {
     const s = this.s
+    this.armed = null
     if (!s || s.status === 'sending' || !s.setup.keys.some(k => k.key === name)) return false
     this.relay(s, { kind: 'key', key: name }, by)
     return true
@@ -324,6 +443,7 @@ export class AnsweringMode {
   /** A click on one of the card's buttons Crew draws. */
   button(id: string, by?: Event): void {
     const s = this.s
+    this.armed = null
     if (!s || s.status === 'sending' || !s.setup.buttons.some(b => b.id === id)) return
     this.relay(s, { kind: 'button', id }, by)
   }
@@ -352,6 +472,7 @@ export class AnsweringMode {
    */
   async pressSend(): Promise<void> {
     const s = this.s
+    this.armed = null
     if (!s || s.status === 'sending') return
     const h = s.handed
     if (!h || h.count < 1 || !h.text) { this.patch({ note: 'nothing' }); return }
@@ -359,13 +480,16 @@ export class AnsweringMode {
     const page = answersPage()
     if (!page || page.slot !== s.slot) { this.end('chat'); return }
     this.pendingEnd = null
+    // The kept marks this text holds go "Sending…", and ride on the sent row.
+    const items = sendingMarks(s.slot, s.key, h.text)
     this.patch({ status: 'sending', note: null, refusal: undefined })
     let outcome
     try {
-      outcome = await page.send({ text: h.text, count: h.count, app: s.appTitle })
+      outcome = await page.send({ text: h.text, count: h.count, app: s.appTitle, ...(items.length ? { items } : {}) })
     } catch {
       outcome = { kind: 'unconfirmed' as const }
     }
+    settleMarks(s.slot, s.key, outcome.kind)
     if (this.s?.token !== s.token) return
     if (outcome.kind === 'refused') {
       const pending = this.pendingEnd
@@ -385,6 +509,7 @@ export class AnsweringMode {
     if (s.status === 'sending') { this.pendingEnd = this.pendingEnd ?? why; return }
     this.s = null
     this.pendingEnd = null
+    this.ended = why
     this.forget()
     this.tell(s, { kind: 'ended', why })
     this.emit()

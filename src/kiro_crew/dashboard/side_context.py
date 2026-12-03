@@ -6,7 +6,7 @@ Reads parent state directly from ``slot.messages``; does NOT call
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from kiro_crew.dashboard.side_prompts import (
     build_side_format_prompt,
@@ -104,6 +104,22 @@ def _format_side_history(slot: _ChatSlot) -> str:
     return f"{_SIDE_HISTORY_HEADER}\n{body}\n{_SIDE_HISTORY_FOOTER}"
 
 
+def parent_execution(slot: _ChatSlot) -> Any:
+    """The parent chat's attested record, or ``None`` when it cannot be read.
+
+    It picks the reply-style level of the side turn's envelope
+    (:func:`build_side_message`): an unreadable record names no Bot, so the
+    envelope carries the Crew's level. Blocking (it may read the session file).
+    """
+    from kiro_crew.dashboard.chat_utils_slots import slot_history_key
+    from kiro_crew.execution_context import read_session_execution
+
+    try:
+        return read_session_execution(slot_history_key(slot))
+    except Exception:  # noqa: BLE001 - an unreadable record names no Bot
+        return None
+
+
 def build_side_message(
     slot: _ChatSlot,
     question: str,
@@ -114,6 +130,7 @@ def build_side_message(
     file_reads_available: bool = True,
     searches_available: bool = True,
     cfg: KiroCrewConfig | None = None,
+    execution: Any = None,
 ) -> str:
     """First turn: full envelope (instructions + format + parent + side history + question).
     Subsequent turns: bare question (kiro-cli session retains framing).
@@ -124,6 +141,8 @@ def build_side_message(
 
     ``cfg`` feeds the reply-style block of the format contract
     (``side_prompts.build_side_format_prompt``); ``None`` omits that block.
+    ``execution`` is the parent chat's attested record, which picks that block's
+    level (a Bot's own pick in a Bot's chat); ``None`` reads the Crew's.
 
     The first-turn envelope states that boundary TWICE on purpose: once inside
     the system envelope and again right before ``User:``, so the boundary is
@@ -149,7 +168,7 @@ def build_side_message(
         # The rendering contract sits with the instructions, ahead of the
         # parent snapshot: it describes how THIS surface draws a reply, which
         # is framing, not history.
-        build_side_format_prompt(cfg),
+        build_side_format_prompt(cfg, execution),
     ]
     parent_block = _format_parent_snapshot(slot)
     if parent_block:

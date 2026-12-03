@@ -2,8 +2,11 @@
 
 The contract is ``ui.startup`` in ``docs/app-kit/manifest-reference.md``. The dashboard
 mounts an app's ``ui.startup`` module on every load only while ``GET /api/apps``
-reports its startup state as ``admitted``. That state is computed on every read,
-never stored, so a later disable, trust change or update applies on the next load:
+reports its startup state as ``admitted``. That state is computed whenever the list
+is built and never written to disk; the list is rebuilt when a file it read changes
+or a gateway writer clears it (``apps.list_memo``), so a later disable, trust change
+or update applies on the next load. The list only tells the page what to mount: the
+static route below checks every file it sends, whatever the list said:
 
 * ``denied``: the app is disabled, its execution ceiling is closed, it declares
   something outside the browser (:func:`eligibility_refusal`), or the request is
@@ -510,13 +513,26 @@ def stamp_startup(apps: list[dict[str, Any]], *, owner: bool) -> None:
             row = None
         if row is None:
             continue
-        if not owner and row["state"] == "admitted":
-            row = {
+        app["startup"] = row
+    if not owner:
+        owner_only(apps)
+
+
+def owner_only(apps: list[dict[str, Any]]) -> None:
+    """Turn each ``admitted`` startup row in *apps* into the row any other caller is told.
+
+    In place, with no file read: the app list keeps the owner's rows between
+    requests (``apps.list_memo``) and runs this on its own copy for every caller
+    that is not the owner's dashboard.
+    """
+    for app in apps:
+        row = app.get("startup")
+        if isinstance(row, dict) and row.get("state") == "admitted":
+            app["startup"] = {
                 "entry": row["entry"],
                 "state": "denied",
                 "reason": "only the owner's dashboard runs it",
             }
-        app["startup"] = row
 
 
 def _store(name: str, entry: StartupApproval | None) -> None:

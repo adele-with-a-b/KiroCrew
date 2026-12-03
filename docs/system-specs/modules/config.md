@@ -332,6 +332,14 @@ switch off 0 still sets no limit. Owned by
 when its owner says so") and
 [rfc-bot-workers-conduct](../../request-for-change/rfc-bot-workers-conduct.md).
 
+`agents.<name>.verbosity` (default `""`) is a per-Bot string: `""` is Inherited
+(the Bot follows `dashboard.verbosity`), otherwise one of `VERBOSITY_LEVELS`. The
+load coerces it with `sections_dashboard.coerce_member_verbosity`: the retired
+`ultra` reads as `answer_only`, and anything else that is not a level reads as
+`""`, never as a level. `PUT /api/agents/{name}` is the one API writer (an unknown
+level is refused with `invalid_verbosity` before any write), and `GET /api/members`
+ships it. Owned by [crew-mode](crew-mode.md).
+
 ## Orchestration prompt contract
 
 `config/prompt.md` guides direct work and delegation using a concrete-value
@@ -3584,7 +3592,8 @@ takes a restart, and a dashboard re-reads the catalog when its socket reconnects
 `dashboard.command_bar_enabled`, `dashboard.channels_enabled`, `auto_update` and the
 sidebar's view settings (`dashboard.folder_sort`, `dashboard.session_sort`,
 `dashboard.show_unread_dot`, `dashboard.recent_tint_count`, `dashboard.expand_linked_items`,
-`dashboard.unfiled_sessions_above_folders`) (→ a `config` refresh frame, since the shell,
+`dashboard.unfiled_sessions_above_folders`) and the Needs you keys (`NEEDS_YOU_KEYS` in
+`config/sections_limits.py`, below under Schema) (→ a `config` refresh frame, since the shell,
 Settings → About and the sidebar read each from the shared config query, which never goes
 stale on its own),
 `voice_reply` (→ `slack/handler_runtime/voice.py::apply_voice_reply_change`, which reads
@@ -4065,7 +4074,7 @@ class DashboardConfig:
     url: str = ""                  # public URL for the dashboard (used in Slack links); restart=True
     # ... restore_sessions / bot_name / avatar / widget_density / auto_open_browser / etc.
     default_memory_mode: str = "persistent"  # persistent | incognito | temporary; default for user-created dashboard chats only
-    default_approval_mode: str = "normal"  # normal | trust_reads (DEFAULT_APPROVAL_MODES); the approval mode the machine owner's plain New chat opens on. Any other value, a wrong type or an absent key builds "normal". Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum, `invalid_default_approval_mode`). `POST /api/chat/slots` seeds it once, before the new slot's first frame, through `slot_approval_seed.seed_slot_approval` under the SEL caller `chat_default_mode` (`dashboard/chat_default_mode.py`): clamped to the `approval_modes` policy (a refused Reads answers `default_mode_refused: "policy"` and the chat stays on Normal), never ending a YOLO grant. Only a create that asks for it (`start_mode_default: true`, which the browser sends from the person's own New chat entry points: those that pass `crewModeDefault`, plus New Incognito / Temporary, the first message on an empty chat page, a template's Chat button, a milestone's chat, and split view's and a scene's New session, through `createSlot`'s `startModeDefault` or `api.createChatSlot`'s last argument; `website/src/store/chat/newChatStartModeCallsites.test.ts` pins every create site to one kind or the other), unnamed, by the machine owner's own browser session and not a crewmate's chat (`crewmate_approval.crewmate_name_for`), an app's, a cron's, an ephemeral helper's, a work item's or an app page's gets it; a Shared Crew teammate, session_create / session_fork, channels and subagents keep how they start (rfc-default-approval-mode section 3.2). `trust` is not a value: rfc section 6
+    default_approval_mode: str = "normal"  # normal | trust_reads (DEFAULT_APPROVAL_MODES); the approval mode the machine owner's plain New chat opens on. Any other value, a wrong type or an absent key builds "normal". Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum, `invalid_default_approval_mode`). `POST /api/chat/slots` seeds it once, before the new slot's first frame, through `slot_approval_seed.seed_slot_approval` under the SEL caller `chat_default_mode` (`dashboard/chat_default_mode.py`): clamped to the `approval_modes` policy (a refused Reads answers `default_mode_refused: "policy"` and the chat stays on Normal), never ending a YOLO grant. Only a create that asks for it (`start_mode_default: true`, which the browser sends from the person's own New chat entry points: those that pass `crewModeDefault`, plus New Incognito / Temporary, the first message on an empty chat page, a template's Chat button, a milestone's chat, and split view's and a scene's New session, through `createSlot`'s `startModeDefault` or `api.createChatSlot`'s last argument; `website/src/store/chat/newChatStartModeCallsites.test.ts` pins every create site to one kind or the other), unnamed, by the machine owner's own browser session and not a crewmate's chat (`mate_worker.crewmate_name_for`), an app's, a cron's, an ephemeral helper's, a work item's or an app page's gets it; a Shared Crew teammate, session_create / session_fork, channels and subagents keep how they start (rfc-default-approval-mode section 3.2). `trust` is not a value: rfc section 6
     verbosity: str = "answer_only" # "default" | "concise" | "answer_only" (retired "ultra" is read as "answer_only"); anything but "default" injects a [RESPONSE PREFERENCES] block into SESSION CONTEXT for every agent (see "Response verbosity reaches every agent" below). Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum). A fresh install starts at "answer_only"; an existing config keeps the level it already stores, since every full save writes the key. An unrecognized value injects nothing.
     preferred_language: str = ""  # "" (auto: reply in the user's language) | one of PREFERRED_LANGUAGES' codes, the dashboard's UI languages ("en", "zh-CN", "hi", "es", "fr", "bn", "pt", "ru", "de", "ja", "ko", "it"). A set code adds a "## Reply language" section to the same [RESPONSE PREFERENCES] block, at every verbosity level including "default". The language name in that section comes from the fixed PREFERRED_LANGUAGES table, never from the stored value, so an unrecognized value injects nothing. Read/written via GET/PUT /api/dashboard/config (rejects values outside the enum). Independent of `language`, which sets only the dashboard UI.
     theme_mode: str = ""           # "dark" | "light" | "system" | "schedule"; empty = unset (frontend falls back to localStorage or "system")
@@ -4076,6 +4085,14 @@ class DashboardConfig:
     translucent_panels: str = ""   # the Translucent panels (Liquid Glass) switch: "on" | "off"; empty = never chosen on this workspace (the browser's own stored choice holds). See "Dashboard theme persistence" below.
     language: str = ""             # dashboard UI language, BCP-47 (e.g. "en", "zh-CN"); empty = auto-detect from the browser. See "Dashboard UI language" below.
     show_unread_dot: bool = True   # the per-row unread dot on sidebar session cards (Settings → Display → Sidebar); only a literal false hides it. Folder and aggregate unread counts are unaffected. PATCH-able via /api/config/kirocrew
+    needs_you_group: bool = True   # Needs you keys: see "Needs you keys" below. Gather the sessions that wait on the person into one group at the top of the list
+    tab_title_count: str = "needs_you"  # "needs_you" | "unread" | "off": what the tab title's number counts
+    unread_dot_style: str = "quiet"     # "quiet" | "bright"; hiding the dot stays show_unread_dot = false
+    needs_you_count_labelled: bool = True   # words beside the Needs you count, not the number alone
+    needs_you_note: bool = True    # a bell note when a session starts to wait on the person
+    needs_you_banner: bool = True  # a desktop banner, the same moment
+    needs_you_push: bool = True    # a phone push, the same moment
+    needs_you_push_hide_words: bool = False  # leave the session's words out of that push
     expand_linked_items: bool = False  # session cards start with their linked pull requests and issues open (Settings → Display, Session Cards section); only a literal true opens it, and pressing a card's count still folds that card. PATCH-able via /api/config/kirocrew
     command_bar_enabled: bool = True  # what the quick-search shortcut opens (Settings → Display → View): the Command Bar launcher, or with a literal false the search palette. Replaced the former `command-bar` app's enabled state; the boot cleanup carries a record's opt-out here (apps/builtin_fold.py). PATCH-able via /api/config/kirocrew
     channels_enabled: bool = False  # whether Channels (/channels) has a sidebar row and a Search Everywhere result; only a literal true shows them. Replaced the former hidden `channels` app's enabled state; the boot cleanup carries a record's opt-in here (apps/builtin_fold.py), and `kirocrew app enable/disable channels` writes it. The page and /api/channels are served either way. PATCH-able via /api/config/kirocrew
@@ -4940,6 +4957,37 @@ the stale-session collapse. A drag in this sort seeds `manual` with the order on
 screen, running rows first. The History pane reads the key as `date-desc`. A
 build without `active-then-date` reads it as `date-desc`.
 
+### Needs you keys
+
+Eight `dashboard` keys hold the person's choices for Settings › Notifications ›
+Needs you: `needs_you_group`, `tab_title_count`, `unread_dot_style`,
+`needs_you_count_labelled`, `needs_you_note`, `needs_you_banner`, `needs_you_push`
+and `needs_you_push_hide_words` (defaults in the Schema block above). They are
+stored only: no reader, no behaviour and nothing drawn follows them yet. The
+eight paths, the two closed lists (`TAB_TITLE_COUNT_MODES`, `UNREAD_DOT_STYLES`),
+their help text and the two list readers live in `config/sections_limits.py`, so
+the dashboard DTO stays under its line budget; the DTO declares each field with
+its list as `enum`.
+
+- **Load.** An absent key reads its field default. A stored value outside the
+  field's type or list is treated as its neighbours treat one: validation drops
+  it with a warning, and the loader reads the default (the six booleans through
+  `_safe_bool`, as `show_unread_dot`; the two lists through
+  `tab_title_count_from` / `unread_dot_style_from`, as `session_sort`). A stored
+  value round-trips a load and a save unchanged.
+- **Write.** None of them has a curated `_EDITABLE_CONFIG` row, so
+  `PATCH /api/config/kirocrew` takes each through its schema-derived generic rule
+  (`config_all_settings.generic_spec`): a real boolean, or a word on the list,
+  else a 400. Without a curated row the change-card catalog does not classify them
+  and `change_cards_settings.resolve_setting` refuses a card for them
+  (`setting_not_editable`); `loosening_provenance.py` does not list them either.
+  A Settings control that names one of them with a registry `configKey` makes the
+  generic rule refuse it (`_blocked`), so the change that draws the block also
+  gives each key its write path.
+- **Live.** `server_runtime/config_watch.py` subscribes `NEEDS_YOU_KEYS` to one
+  applier, `dashboard.needs_you`, which pushes a `config` refresh frame; none of
+  them carries `restart=True`.
+
 ### Interactive model picker visibility
 
 `DashboardConfig.model_picker_hidden_models` is a workspace-persistent list of
@@ -5186,7 +5234,7 @@ in, so it is told to follow the user's language there, falling back to the tag
 `dashboard.verbosity` describes how the PERSON wants replies to read, so it is
 delivered as session-context chrome — the same class as `[CURRENT DATE]` and
 `[UI LANGUAGE]` — not as a token an agent prompt has to opt into.
-`context_assembly/sections.py::_build_response_preferences_section(cfg)` renders the level's
+`context_assembly/sections.py::_build_response_preferences_section(cfg, execution=None)` renders the level's
 rules (`_reply_style_rules`) inside a `[RESPONSE PREFERENCES — MANDATORY]` …
 `[END RESPONSE PREFERENCES]` frame whose one sentence of preamble states that the
 rules bind every reply, on every surface, for every agent, and outrank any
@@ -5233,6 +5281,33 @@ A `subagent:` session is the one kind that does NOT receive the frame
 as `[RUNTIME]`): its final message is read by its parent agent, which needs the
 caveats and edge cases the `answer_only` level tells the writer to
 drop.
+
+A Bot may carry its own level, `agents.<name>.verbosity` (`""` = Inherited). The
+level comes from `context_assembly/reply_style.py::reply_level_for(cfg,
+execution)`. It matches the session's attested execution record to a Bot through
+`mate_worker.crewmate_name_for`, the matcher the Bot's Permissions use. So
+it answers for the Bot's own chat (a `member` record on the conductor) and for
+the chats of its own workers (a `template` record on `kirocrew-mate-worker`
+carrying the Bot's `member_id`), which includes a Bot's scheduled run on its
+worker and its chat on any transport. When that Bot's record holds a level, the
+level replaces `dashboard.verbosity` in the frame. Every other session, a Bot on
+Inherited, a record that matches no Bot (a deleted Bot, an id two records share),
+a matcher that raises, a stored value that is not a level, and a call with no
+record (`execution=None`, the default) read `dashboard.verbosity`, so their frame
+is byte-equal to the Crew's. Only the level is per-Bot: the language half stays
+`dashboard.preferred_language`, the frame's wording is the same, and a sub-agent
+still gets none. Every builder site passes the record it holds:
+
+- the session start in `build_message`;
+- the `held_blocks` record of what a Conductor's context holds, which must equal
+  the frame sent;
+- the re-send after a compaction (`turn.post_compaction_parts`'s
+  `execution_context`);
+- a side turn, whose handler reads the parent chat's record
+  (`side_context.parent_execution`).
+
+A pick reaches the Bot's next chat and its new workers at once, and an open chat
+at its next re-send after a compaction; nothing is pushed live.
 
 Session-start context is what compaction drops, so `build_message` re-injects
 the block on a continuing turn with `needs_reinjection` set, beside the skills

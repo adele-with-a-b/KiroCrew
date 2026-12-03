@@ -1104,6 +1104,8 @@ def build_config(
                     # coerced one would run the crewmate on another harness.
                     acp_backend=crew.read("acp_backend", _safe_str).strip(),
                     approval_mode=_sections.coerce_member_approval_mode(crew.get("approval_mode")),
+                    # Hand-editable: anything but a level reads as Inherited ("").
+                    verbosity=_sections.coerce_member_verbosity(crew.get("verbosity")),
                     display_name=(
                         raw_display_name
                         if isinstance(raw_display_name, str)

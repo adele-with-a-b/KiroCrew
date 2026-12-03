@@ -69,6 +69,10 @@ export interface ReplyAsk {
   row_id: string
   first_words: string
   set_aside: boolean
+  /** Present when the ask covers questions an installed app's store holds: the
+   *  newest asking time (epoch seconds) drawn. The press sends it back, so a
+   *  question this page never drew is not set aside. */
+  shown_through?: number
 }
 
 /** A conductor's work ledger in brief (`crew_work` on its slot row). */

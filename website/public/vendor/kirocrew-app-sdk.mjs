@@ -52,6 +52,8 @@ export const {
   useSessionControlGo,
   // A docked session control puts text in its chat's message box (level 29).
   useInsertIntoComposer,
+  // A session control shows its own app's card at one of its labels (level 35).
+  useSessionControlShowCard,
   defaultMessageRenderers, mergeRenderers, resolveRenderer, ToolCallPill, GROUPED_ROLES,
   // WS event scope prediction, so a subscription that will never be delivered warns at
   // development time instead of silently receiving nothing.

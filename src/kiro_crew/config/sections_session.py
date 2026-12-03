@@ -700,6 +700,21 @@ class KiroCrewAgentConfig:
             "reads the stamp to reach the sender.",
         ),
     )
+    verbosity: str = field(
+        default="",
+        metadata=_meta(
+            "Reply Style",
+            "How this Bot writes replies in its own chats and in the chats of the "
+            "workers it opens: default, concise or answer_only, the levels of "
+            "dashboard.verbosity. Empty (the default) is Inherited: the Bot follows "
+            "dashboard.verbosity. Every other chat keeps dashboard.verbosity, the "
+            "reply language stays dashboard.preferred_language, and a sub-agent still "
+            "gets no reply-style rules. Read at each session start and when a chat is "
+            "summarized, so a change reaches the Bot's next chat and an open chat "
+            "after its next summary. A value that is not a level reads as Inherited. "
+            "Set by the owner only.",
+        ),
+    )
 
 
 @dataclass

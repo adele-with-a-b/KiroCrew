@@ -17,7 +17,9 @@ from kiro_crew.dashboard.needs_you import (
     pending_permission_rows,
     question_asks,
     reply_asks,
+    store_view,
 )
+from kiro_crew.dashboard.needs_you_aside import ATTR as SET_ASIDE_ATTR
 from kiro_crew.dashboard.needs_you_aside import FIELD as REPLY_ASK_FIELD
 from kiro_crew.dashboard.needs_you_aside import split_set_aside
 from kiro_crew.dashboard.relay_archive import is_cron_run_read_only
@@ -25,6 +27,7 @@ from kiro_crew.dashboard.slot_model_wait import model_wait_since_ms
 from kiro_crew.dashboard.slot_preparing import is_preparing, preparing_caption
 from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry
 from kiro_crew.dashboard.slot_row_memo import memo_redacted, memo_row_summary, summarize_rows
+from kiro_crew.dashboard.waiting_asks_store import current as waiting_asks_current
 from kiro_crew.history_schema import transcript_sort_key
 from kiro_crew.safety_override import safety_override, yolo_policy_permits
 from kiro_crew.session_lifecycle import STOP_DECLINED_ESCALATION_SECS
@@ -505,6 +508,26 @@ class SlotProjection:
         # not interrupted and inside the options cutoff. A Crew Mode worker's row
         # is settled once the list is stamped (``needs_you.settle_crew_rows``).
         reply = summary.reply_ask
+        # The chat's labelled questions as an installed app's store holds them,
+        # under the chat's exact session key. ``None`` (no store, or a chat the
+        # store does not know) leaves every line below as it was.
+        store_chats = waiting_asks_current().chats
+        store = (
+            store_view(
+                store_chats.get(session_key := _cu.effective_session_key(slot)),
+                slot,
+                rows,
+                key=session_key,
+                newest_reply_ts=summary.last_reply_ts,
+                turn_running=turn_in_flight,
+                set_aside_row=getattr(slot, SET_ASIDE_ATTR, ""),
+                now=time.time(),
+            )
+            if store_chats
+            else None
+        )
+        if store is not None:
+            reply = store.reply(reply)
         reply_open = (
             reply is not None
             and not turn_in_flight
@@ -514,7 +537,13 @@ class SlotProjection:
         fallback_ts = ask_epoch(last_activity_ts) or 0.0
         # A reply ask the owner pressed "Not now" on stays out (``needs_you_aside``).
         open_reply_asks, reply_ask = split_set_aside(
-            slot, reply_asks(rows, reply, open_now=reply_open, is_system_notice=is_system_notice)
+            slot,
+            reply_asks(rows, reply, open_now=reply_open, is_system_notice=is_system_notice),
+            store,
+            rows=rows,
+            newest_reply_ts=summary.last_reply_ts,
+            turn_running=turn_in_flight,
+            redact=redact,
         )
         needs_you = needs_you_of(
             [
@@ -527,6 +556,7 @@ class SlotProjection:
                 ),
                 *question_asks(slot, fallback_ts=fallback_ts, redact=redact),
                 *open_reply_asks,
+                *(store.asks(fallback_ts=fallback_ts, redact=redact) if store is not None else ()),
             ]
         )
 
@@ -660,7 +690,8 @@ class SlotProjection:
             # A change card, guide offer or browser ask: ChatEmbed cannot draw them.
             "needs_full_chat": bool(needs_full_chat),
             # ``None``, or what waits on the owner: ``count``, ``oldest_ts``,
-            # ``first_words``, ``row_id``, ``kinds`` (see ``dashboard/needs_you.py``).
+            # ``first_words``, ``row_id``, ``kinds``, ``ask_ids`` (see
+            # ``dashboard/needs_you.py``).
             "needs_you": needs_you,
             # ``None``, or the newest reply's own ask: ``row_id``, ``first_words``,
             # ``set_aside`` (see ``dashboard/needs_you_aside.py``).

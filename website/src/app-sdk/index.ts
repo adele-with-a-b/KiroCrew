@@ -734,6 +734,9 @@ export type { SessionControlGoResult } from './sessionControlRequest'
 // A docked session control puts text in its chat's message box; it reads nothing back (level 29).
 export { useInsertIntoComposer } from './sessionControlRequest'
 export type { ComposerInsertCode, ComposerInsertResult } from './sessionControlRequest'
+// A session control shows its own app's card at one of its labels, on the person's act on it (level 35).
+export { useSessionControlShowCard } from './sessionControlRequest'
+export type { SessionControlShowCardResult } from './sessionControlRequest'
 // The way back after a status item's go sent the operator to this tab's chat.
 // Feature-detected by name, as `usePanelTabRequest` is.
 export { useStatusGoBack } from './statusGoBack'

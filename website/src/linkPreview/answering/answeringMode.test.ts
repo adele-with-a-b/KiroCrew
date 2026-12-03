@@ -138,6 +138,32 @@ describe('readAnsweringMessage', () => {
   })
 })
 
+describe('readAnsweringMessage: the last open question', () => {
+  const read = (m: Record<string, unknown>) => readAnsweringMessage(m, 1)
+  const handed = { type: 'answering', op: 'hand', invocation: 1, text: 'x', count: 1, rev: 2 }
+
+  it('reads a hand’s left only as a whole number from 0; anything else is not said', () => {
+    expect(read({ op: 'hand', text: 'x', count: 1, rev: 2, left: 0 })).toEqual({ ...handed, left: 0 })
+    expect(read({ op: 'hand', text: 'x', count: 1, rev: 2, left: 3 })).toEqual({ ...handed, left: 3 })
+    for (const left of [-1, 0.5, '0', null, true, Number.MAX_SAFE_INTEGER + 1, Number.NaN]) {
+      const m = read({ op: 'hand', text: 'x', count: 1, rev: 2, left })
+      expect(m).toEqual(handed)
+      expect(m && 'left' in m).toBe(false)
+    }
+  })
+
+  it('reads a setup’s last only as the literal true, and adds no field to a message of today', () => {
+    expect(read({ op: 'enter', last: true })).toMatchObject({ setup: { last: true } })
+    expect(read({ op: 'update', last: true })).toEqual({ type: 'answering', op: 'update', invocation: 1, setup: { last: true } })
+    for (const last of [false, 'true', 1, null]) {
+      expect(read({ op: 'update', last })).toEqual({ type: 'answering', op: 'update', invocation: 1, setup: { last: false } })
+    }
+    expect(read({ op: 'update', place: 'Q4a' })).toEqual({ type: 'answering', op: 'update', invocation: 1, setup: { place: 'Q4a' } })
+    const entered = read({ op: 'enter' })
+    expect(entered && 'setup' in entered && 'last' in entered.setup).toBe(false)
+  })
+})
+
 describe('AnsweringMode: entering', () => {
   it('a pinned, granted card on the chat on screen enters on a click in it; the frame hears its answer', async () => {
     const frame = await pinnedCard()
@@ -177,6 +203,10 @@ describe('AnsweringMode: the hard rule, a frame never sends', () => {
     const shapes: Record<string, unknown>[] = [
       { type: 'answering', op: 'send' }, { type: 'answering', op: 'press' }, { type: 'answering', op: 'keep' },
       { type: 'answering', op: 'hand', text: 'Q1a go', count: 1, rev: mode.state?.lineRev, send: true },
+      // What completes the person's own Enter at the last open question sends
+      // nothing with no such Enter (`answeringPress.test.ts`).
+      { type: 'answering', op: 'update', last: true },
+      { type: 'answering', op: 'hand', text: 'Q1a go', count: 1, rev: mode.state?.lineRev, left: 0, last: true },
       { type: 'answering', op: 'enter', send: true, shift: true, key: 'Enter' },
       { type: 'answering', op: 'update', place: 'sent', keepAt: 0 },
       { type: 'answering', op: 'leave' },
@@ -348,5 +378,44 @@ describe('AnsweringMode: it ends with nothing sent', () => {
     expect(sends).toHaveLength(1)
     expect(events(frame).filter((e) => (e as { kind: string }).kind === 'ended')).toEqual([{ kind: 'ended', why: 'sent' }])
     vi.restoreAllMocks()
+  })
+})
+
+describe('AnsweringMode: a line typed and not kept when the card’s block went from under the person', () => {
+  it('is put by, and is in Crew’s line again when the same card’s mode next starts in that chat, told to the card as a draft', async () => {
+    const frame = await onWithText()
+    mode.setLine('yes, but only the east bed')
+    mode.cardGone(frame, true)
+    expect(mode.state).toBeNull()
+    expect(events(frame).at(-1)).toEqual({ kind: 'ended', why: 'closed' })
+    enter(frame)
+    expect(mode.state?.line).toBe('yes, but only the east bed')
+    expect(events(frame).at(-1)).toEqual({ kind: 'draft', text: 'yes, but only the east bed', rev: mode.state?.lineRev })
+    // Once: it is their line now, and a later mode starts with an empty one.
+    mode.escape()
+    enter(frame)
+    expect(mode.state?.line).toBe('')
+    expect(sends).toEqual([])
+  })
+
+  it('a card that went any other way drops the line as before; another card’s mode does not get the line put by', async () => {
+    const frame = await onWithText()
+    mode.setLine('typed, then the card was closed')
+    mode.cardGone(frame)
+    enter(frame)
+    expect(mode.state?.line).toBe('')
+    mode.setLine('mine')
+    mode.cardGone(frame, true)
+    granted.add(OTHER)
+    const other = await pinnedCard(OTHER, 'other-app')
+    clickedIn(other)
+    enter(other)
+    expect(mode.state?.key).toBe(OTHER)
+    expect(mode.state?.line).toBe('')
+    mode.escape()
+    clickedIn(frame)
+    enter(frame)
+    expect(mode.state?.key).toBe(KEY)
+    expect(mode.state?.line).toBe('mine')
   })
 })

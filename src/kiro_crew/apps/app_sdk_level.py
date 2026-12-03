@@ -61,7 +61,7 @@ backend SDK's ``verified_download`` and ``VerifiedDownloadError`` in a spawned b
 One https file, pinned by its sha256 and exact size, into the app's own data
 directory, with one fetch per destination folder at a time.
 
-Levels 21 to 34 are this build's own seams, numbered after the ones above.
+Levels 21 to 38 are this build's own seams, numbered after the ones above.
 Level 21 adds ``POST /api/apps/<app>/status-changed`` and
 the SDK's ``useAppStatusRefresh``: an app has the owner's windows re-read its own
 status routes at once. Level 22 adds the session-control open: a link-preview card's
@@ -99,6 +99,18 @@ Level 34 adds the answering setup's ``question``, the card's own key for the
 question it is at: Crew keeps the words the person kept in its line under that
 key, and the words they typed there and had not kept, and shows them in the
 line again when the card comes back to it.
+Level 36 adds the answering setup's ``last`` and a hand's ``left``: the card says
+when the question it is at is the last open one, and with each handed message how
+many waiting questions are still open. The person's own Enter there keeps the
+answer and sends every kept answer as one message; no message of the card sends.
+Level 35 is not this seam's: another open change holds that number.
+Level 37 adds a hand's ``answers``: each kept answer's label and words, from which
+Crew draws a small mark after the label, "kept", "Sending…", and the label dimmed
+with "You: <words>" once sent. Crew keeps only the entries whose words the message
+to be sent holds; an older Crew ignores the field.
+Level 38 adds a link-preview provider's ``block``: its clicked card stands in the
+chat under its label's text (``show`` says ``placement: 'block'`` and ``width``),
+the text after it moves down, and Crew's answering bar is drawn in the same block.
 """
 
-APP_SDK_LEVEL = 34
+APP_SDK_LEVEL = 38

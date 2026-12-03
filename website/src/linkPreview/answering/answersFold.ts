@@ -1,10 +1,11 @@
 /**
  * The "N answers sent" fold of a person's row sent from a card's answering mode
  * (`meta.answers`, kept by the gateway only on a person's own send:
- * `dashboard/answers_meta.py`). The row shows Crew's line in place of
- * the message, and the whole message opens behind "Show full message", like a
- * scripted send's banner (`UserMessage.tsx`). The words are Crew's; only the
- * app's name comes from the row.
+ * `dashboard/answers_meta.py`). The row is a thin rule across the chat with
+ * Crew's line in a pill at its right end, and the whole message opens under it
+ * behind "Show full message", the scripted banner's disclosure
+ * (`UserMessage.tsx`). The words are Crew's; only the app's name comes from
+ * the row.
  *
  * @module linkPreview/answering/answersFold
  */
@@ -23,7 +24,12 @@ export function readAnswersFold(meta: unknown): AnswersFold | null {
   return { count, app: app.trim() }
 }
 
+/** Crew's own words of the fold, "2 answers sent": the pill draws them bold, before the app's name. */
+export function answersSent(fold: AnswersFold): string {
+  return i18nT('components.linkPreview.answering.answers_sent', { count: fold.count })
+}
+
 /** The fold's one line: "2 answers sent · <app>". The row draws a check icon before it. */
 export function answersFoldLine(fold: AnswersFold): string {
-  return `${i18nT('components.linkPreview.answering.answers_sent', { count: fold.count })} · ${fold.app}`
+  return `${answersSent(fold)} · ${fold.app}`
 }

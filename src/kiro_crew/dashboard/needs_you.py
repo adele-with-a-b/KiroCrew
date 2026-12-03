@@ -3,11 +3,22 @@
 ``SlotProjection.to_dict`` puts it on every row, beside ``pending_approval``,
 ``needs_input`` and ``has_options``, so it rides the same ``slots`` frames and
 diffs. ``None`` means nothing in the chat waits on the owner. Otherwise it is
-``{count, oldest_ts, first_words, row_id, kinds}``: how many asks are open; when
-the oldest began, in epoch seconds; that ask's first words, display-clean,
-redacted and at most :data:`FIRST_WORDS_MAX` characters (``""`` when the ask has
-none); the ``meta.mid`` of the transcript row holding it, ``None`` when no row
-does; and which of :data:`KINDS` are open, in that order.
+``{count, oldest_ts, first_words, row_id, kinds, ask_ids}``: how many asks are
+open; when the oldest began, in epoch seconds; that ask's first words,
+display-clean, redacted and at most :data:`FIRST_WORDS_MAX` characters (``""``
+when the ask has none); the ``meta.mid`` of the transcript row holding it,
+``None`` when no row does; which of :data:`KINDS` are open, in that order; and
+one id per open ask, sorted, so the list changes only when the set of asks
+does. ``count`` is the number of ids (:func:`needs_you_of`), so the two cannot
+disagree.
+
+An ask's id names the ask, never its words, and is the same on every pass for
+the same ask: ``approval:<request id>`` (redacted as the approval card's
+``request_id`` is), ``question:<card id>``, ``label:<label>`` for a labelled
+question whether the newest reply or an app's store holds it, and
+:data:`OPTIONS_ASK_ID` for an options line no label answers. A store's second
+waiting record of a label (a label used again) is ``label:<label>#2``, and so
+on (:func:`label_ask_id`).
 
 What counts, and what clears it:
 
@@ -37,6 +48,15 @@ What counts, and what clears it:
   the person (its questions go to its conductor), so on a worker's row these
   two kinds never count. The owner's next message is a newer row, so it clears
   them.
+* ``labelled`` from an app's store -- on this fork, when an installed app
+  declares a store of waiting asks and that store knows the chat
+  (``dashboard/waiting_asks_store.py``), the chat's labelled questions are the
+  store's waiting records, not the newest reply's labels
+  (:func:`store_view`; the fork's decision entry on labelled questions). A
+  record counts until it is answered, withdrawn, expired or set aside, whoever
+  started the turn and while a turn runs. The newest reply's own labels count
+  only for the one reply the store has not read yet. A chat the store does not
+  know, and every chat when there is no store, reads as above.
 
 Nothing is stored: the field is derived on each projection from the
 transcript and the in-memory approval and question state the row already
@@ -73,6 +93,10 @@ KINDS = (KIND_APPROVAL, KIND_QUESTION, KIND_OPTIONS, KIND_LABELLED)
 #: The most characters ``first_words`` holds, its "…" included.
 FIRST_WORDS_MAX = 80
 
+#: The id of an options line no label answers: fixed, so a later reply that
+#: offers options again is the same ask.
+OPTIONS_ASK_ID = "options"
+
 #: How many rows older than a reply are read to find the row that started its
 #: turn. A reply whose starter is further back is not read as the owner's.
 STARTER_SCAN_ROWS = 200
@@ -90,8 +114,8 @@ class Ask(NamedTuple):
     """One open ask, or several of one reply that share its time and words."""
 
     kinds: tuple[str, ...]
-    #: How many asks this stands for (``count`` would shadow ``tuple.count``).
-    number: int
+    #: One id per ask this stands for: how many it stands for is how many ids.
+    ids: tuple[str, ...]
     ts: float
     words: str
     row_id: str | None
@@ -229,6 +253,20 @@ def ask_epoch(stamp: Any) -> float | None:
     return float(seconds) if bucket == 0 else None
 
 
+def label_ask_id(label: str, nth: int = 1) -> str:
+    """The id of labelled question *label*, the *nth* of that label in a chat's store.
+
+    The first is ``label:<label>`` wherever it is read, so a store ask and the
+    newest reply's ask of the same label share one id.
+    """
+    return f"label:{label}" if nth == 1 else f"label:{label}#{nth}"
+
+
+def _approval_id(request_id: Any, redact: Callable[[str], str]) -> str:
+    # Redacted as the approval card's ``request_id`` is, so the two name it alike.
+    return f"approval:{redact(str(request_id or ''))}"
+
+
 def _tool_words(tool: Any, purpose: Any, redact: Callable[[str], str]) -> str:
     # Each part redacted alone, as the approval card redacts it: a pattern held to
     # a line's start (``key=value``) misses a credential the join moves off it.
@@ -289,27 +327,32 @@ def approval_asks(
     """One ask per pending approval of *slot*: its own futures, then coordinator records.
 
     A live future with no permission row still counts, at *fallback_ts* and with
-    no words, so an approval is never left out.
+    no words, so an approval is never left out; its id is its future's key.
     """
     asks = [
         Ask(
             (KIND_APPROVAL,),
-            1,
+            (_approval_id(request_id, redact),),
             _or(ask_epoch(message.get("ts")), fallback_ts),
             clean_words(
                 _tool_words(message.get("content"), meta.get("tool_purpose"), redact), redact
             ),
             request_mid,
         )
-        for message, meta, _request_id, request_mid in permission_rows
+        for message, meta, request_id, request_mid in permission_rows
     ]
-    live = sum(1 for future in slot._approval_futures.values() if not future.done())
-    asks.extend(Ask((KIND_APPROVAL,), 1, fallback_ts, "", None) for _ in range(live - len(asks)))
+    live = [key for key, future in slot._approval_futures.items() if not future.done()]
+    matched = {request_id for _message, _meta, request_id, _mid in permission_rows}
+    unmatched = [key for key in live if key not in matched]
+    asks.extend(
+        Ask((KIND_APPROVAL,), (_approval_id(key, redact),), fallback_ts, "", None)
+        for key in unmatched[: max(len(live) - len(asks), 0)]
+    )
     for record in coordinator_pending:
         asks.append(
             Ask(
                 (KIND_APPROVAL,),
-                1,
+                (_approval_id(record.get("id"), redact),),
                 _or(_record_epoch(record.get("ts")), fallback_ts),
                 clean_words(
                     _tool_words(record.get("tool"), record.get("tool_purpose"), redact), redact
@@ -324,13 +367,14 @@ def question_asks(slot: Any, *, fallback_ts: float, redact: Callable[[str], str]
     """One ask per open question card of *slot*, worded by its first question.
 
     Any truthy record set counts, as ``needs_input`` counts it; one that is not a
-    mapping of records is one card with no words.
+    mapping of records is one card with no words and no card id. A card's id is
+    its key there, made by the gateway (``card-`` and hex digits).
     """
     pending = getattr(slot, "_question_pending", None)
     if not pending:
         return []
     asks: list[Ask] = []
-    for record in pending.values() if isinstance(pending, dict) else (None,):
+    for card_id, record in pending.items() if isinstance(pending, dict) else (("", None),):
         questions = record.get("questions") if isinstance(record, dict) else None
         first = questions[0] if isinstance(questions, list) and questions else {}
         text = (
@@ -338,7 +382,13 @@ def question_asks(slot: Any, *, fallback_ts: float, redact: Callable[[str], str]
         )
         ts = _record_epoch(record.get("ts")) if isinstance(record, dict) else None
         asks.append(
-            Ask((KIND_QUESTION,), 1, _or(ts, fallback_ts), clean_words(str(text), redact), None)
+            Ask(
+                (KIND_QUESTION,),
+                (f"question:{card_id}",),
+                _or(ts, fallback_ts),
+                clean_words(str(text), redact),
+                None,
+            )
         )
     return asks
 
@@ -366,7 +416,226 @@ def reply_asks(
         for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(reply.labels)))
         if present
     )
-    return [Ask(kinds, len(reply.labels) or 1, ts, reply.words, reply.row_id)]
+    # Each label is one ask; an options line is one when no label is there to answer.
+    ids = tuple(label_ask_id(label) for label in reply.labels) or (OPTIONS_ASK_ID,)
+    return [Ask(kinds, ids, ts, reply.words, reply.row_id)]
+
+
+#: A chat whose newest finished reply has waited this long unread by the store is
+#: read by the newest-reply rule: the store stopped reading it.
+STORE_BEHIND_MAX_SECS = 300.0
+
+#: Chats last seen that far behind, so the log says it once per chat. Bounded.
+_behind: set[str] = set()
+_BEHIND_MAX = 512
+
+
+class StoreView(NamedTuple):
+    """One chat's labelled questions as an app's store holds them (:func:`store_view`)."""
+
+    #: The chat's record: ``waiting_asks_store.ChatAsks``.
+    chat: Any
+    #: The waiting questions that light the chat, oldest first.
+    lit: tuple[Any, ...]
+    #: The waiting questions a "Not now" hides, oldest first.
+    quieted: tuple[Any, ...]
+    #: One id per lit question, in their order (:func:`store_view`).
+    lit_ids: tuple[str, ...] = ()
+
+    def asks(self, *, fallback_ts: float, redact: Callable[[str], str]) -> list[Ask]:
+        """The lit questions as one ask: rows are counted, the oldest names the words and row."""
+        if not self.lit:
+            return []
+        oldest = self.lit[0]
+        return [
+            Ask(
+                (KIND_LABELLED,),
+                self.lit_ids,
+                _or(oldest.asked_at, fallback_ts),
+                clean_words(store_line_words(oldest), redact),
+                oldest.crew_mid,
+            )
+        ]
+
+    def reply(self, reply: ReplyAsk | None) -> ReplyAsk | None:
+        """What is left of the newest reply's own ask beside the store's records.
+
+        A reply the store has read asks no labelled question of its own: its
+        labels are the store's to count. A reply the store has not read yet
+        keeps the labels the store holds no record of, so a label is neither
+        counted twice nor lit again after it was answered. The options line
+        counts as before, unless one of the reply's labels still waits in the
+        store (the choices answer that question).
+        """
+        if reply is None:
+            return None
+        chat = self.chat
+        asked = ask_epoch(reply.ts)
+        # An unreadable stamp on either side reads as "not read yet".
+        behind = asked is None or chat.through_at is None or asked > chat.through_at
+        labels = (
+            tuple(
+                label
+                for label in reply.labels
+                if label not in chat.waiting_labels and label not in chat.closed_labels
+            )
+            if behind
+            else ()
+        )
+        options = reply.options and not any(label in chat.waiting_labels for label in reply.labels)
+        if not labels and not options:
+            return None
+        if labels == reply.labels and options == reply.options:
+            return reply
+        # shortcut: the summary keeps only the first label's line, so a reply
+        # whose first label was dropped has no words; keep per-label words in
+        # ``ReplyAsk`` if that line ever matters.
+        first_kept = bool(reply.labels) and bool(labels) and labels[0] == reply.labels[0]
+        words = reply.words if first_kept or not reply.labels else ""
+        return reply._replace(labels=labels, options=options, words=words)
+
+
+def store_line_words(row: Any) -> str:
+    """A store row's asking line as a reply's label line reads: the label without its brackets."""
+    line = row.line.strip()
+    opener = f"[{row.label}]"
+    if line.startswith(opener):
+        return f"{row.label} {line[len(opener) :].strip()}".rstrip()
+    return line or row.label
+
+
+def created_floor(created_at: Any, rows: Sequence[Mapping[str, Any]]) -> float | None:
+    """The earliest instant the chat can have asked anything, ``None`` when unknown.
+
+    A record older than the chat belongs to an earlier chat of the same name. A
+    chat restored from metadata without its creation time carries the time of
+    that restore, so the oldest row it holds counts too: the earlier of the two.
+    """
+    created = ask_epoch(created_at)
+    if created is None:
+        return None
+    first = ask_epoch(rows[0].get("ts")) if rows else None
+    return created if first is None else min(created, first)
+
+
+def row_stamp(rows: Sequence[Mapping[str, Any]], row_id: str) -> float | None:
+    """The stamp of the row whose ``meta.mid`` is *row_id*, within the starter look-back."""
+    if not row_id:
+        return None
+    # circular import: the state facade imports the row summary, which imports this.
+    from kiro_crew.dashboard.state import row_mid
+
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        if row_mid(rows[index]) == row_id:
+            return ask_epoch(rows[index].get("ts"))
+    return None
+
+
+def newest_reply_row(rows: Sequence[Mapping[str, Any]], stamp: str) -> str | None:
+    """The ``meta.mid`` of the newest reply, the assistant row stamped *stamp*."""
+    if not stamp:
+        return None
+    from kiro_crew.dashboard.state import row_mid
+
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        row = rows[index]
+        if row.get("role") == "assistant" and row.get("ts") == stamp:
+            return row_mid(row)
+    return None
+
+
+def _conducts(slot: Any) -> bool:
+    # Loaded here as late as ``settle_crew_rows`` loads it.
+    from kiro_crew import crew_mode
+
+    return crew_mode.runs_crew_mode(
+        getattr(slot, "agent", ""),
+        getattr(slot, "agent_kind", ""),
+        getattr(slot, "mode", ""),
+        getattr(slot, "crew_mode_agent", "") or "",
+    )
+
+
+def store_view(
+    chat: Any,
+    slot: Any,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    key: str,
+    newest_reply_ts: str,
+    turn_running: bool,
+    set_aside_row: str,
+    now: float,
+) -> StoreView | None:
+    """The store's questions for *slot*'s chat, ``None`` when the newest-reply rule applies.
+
+    *chat* is the store's record under the chat's exact session key (*key*), or
+    ``None``. When the chat's newest finished reply has waited more than
+    :data:`STORE_BEHIND_MAX_SECS` unread by the store (its stamp is after the
+    store's last read of the chat, and that long before *now*), the record reads
+    as no record, so a store that stopped being written cannot keep an answered
+    question lit.
+
+    A waiting question counts unless it is addressed to the chat's dispatching
+    session (it still counts in a chat that runs Conductor mode: a worker's row
+    is settled later, ``settle_crew_rows``), it has expired, or it is older than
+    the chat (:func:`created_floor`). A counting question is quiet, not lit,
+    when it was asked at or before the app's "Not now" mark, or at or before the
+    reply the chat's own mark names (*set_aside_row*).
+
+    A lit question's id is numbered among the counting questions of its label,
+    quiet ones included, so setting one aside or bringing it back moves no id.
+    """
+    if chat is None:
+        return None
+    newest = ask_epoch(newest_reply_ts)
+    # Unread AND old by the clock: the gap between two replies says nothing about
+    # the store, which reads each reply a moment after it lands.
+    if (
+        not turn_running
+        and newest is not None
+        and (chat.through_at is None or newest > chat.through_at)
+        and now - newest > STORE_BEHIND_MAX_SECS
+    ):
+        if key not in _behind and len(_behind) < _BEHIND_MAX:
+            _behind.add(key)
+            logger.warning(
+                "waiting asks: the store is far behind a chat's newest reply, "
+                "newest-reply rule in force for that chat"
+            )
+        return None
+    _behind.discard(key)
+    if not chat.waiting:
+        return StoreView(chat, (), ())
+    floor = created_floor(getattr(slot, "created_at", None), rows)
+    hidden = chat.quiet_at
+    mark = row_stamp(rows, set_aside_row)
+    if mark is not None and (hidden is None or mark > hidden):
+        hidden = mark
+    conducts: bool | None = None
+    lit: list[Any] = []
+    lit_ids: list[str] = []
+    quieted: list[Any] = []
+    # How many counting questions of each label were met so far.
+    met: dict[str, int] = {}
+    for row in chat.waiting:
+        if row.to_dispatcher:
+            if conducts is None:
+                conducts = _conducts(slot)
+            if not conducts:
+                continue
+        if row.expires_at is not None and row.expires_at <= now:
+            continue
+        asked = row.asked_at
+        if asked is not None and floor is not None and asked < floor:
+            continue
+        met[row.label] = nth = met.get(row.label, 0) + 1
+        if asked is not None and hidden is not None and asked <= hidden:
+            quieted.append(row)
+        else:
+            lit.append(row)
+            lit_ids.append(label_ask_id(row.label, nth))
+    return StoreView(chat, tuple(lit), tuple(quieted), tuple(lit_ids))
 
 
 def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
@@ -378,12 +647,17 @@ def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
     if not asks:
         return None
     oldest = min(asks, key=lambda ask: ask.ts)
+    # Sorted: when the store catches up with a reply, its asks move from the
+    # reply's ask to the store's without changing which asks wait.
+    ask_ids = sorted(ask_id for ask in asks for ask_id in ask.ids)
     return {
-        "count": sum(ask.number for ask in asks),
+        # The count is the number of ids: the two cannot disagree.
+        "count": len(ask_ids),
         "oldest_ts": oldest.ts,
         "first_words": oldest.words,
         "row_id": oldest.row_id,
         "kinds": [kind for kind in KINDS if any(kind in ask.kinds for ask in asks)],
+        "ask_ids": ask_ids,
     }
 
 
@@ -394,7 +668,7 @@ def _asks_of_value(value: Any) -> list[Ask]:
     return [
         Ask(
             tuple(value["kinds"]),
-            int(value["count"]),
+            tuple(str(ask_id) for ask_id in value["ask_ids"]),
             float(value["oldest_ts"]),
             str(value["first_words"]),
             value["row_id"],

@@ -503,6 +503,10 @@ async def close_slot(
         from kiro_crew.dashboard.session_control import hand_back_on_close
 
         await _timed_close_stage(name, "hand-back", hand_back_on_close(state, slot))
+        from kiro_crew.dashboard import seat_front
+
+        # Closed for good: a link naming this chat, as seat or as front, goes with it.
+        await _timed_close_stage(name, "seat-front", seat_front.forget_closed(slot.key))
 
 
 async def _timed_close_stage(name: str, stage: str, step: Awaitable[_T]) -> _T:

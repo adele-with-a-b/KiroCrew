@@ -6,6 +6,7 @@ import { i18nT } from '../i18n/t'
 import { useAppDispatch, useAppSelector, useAppStore } from '../store'
 import { appendSlotMessage, clearQuestionCard, isAnsweredQuestionEnding, markQuestionSettled, pendingQuestionFor, resolveQuestionCard, setQuestionDraft, setQuestionRequestInFlight } from '../store/chatSlice'
 import { api, ApiError } from '../api/client'
+import { useAuthBannerShown } from '../api/useAuthBannerShown'
 import { RaisedBy } from './chat-input/TypingLockBanner'
 import { useRaisedBy } from '../pages/chat/shared-crew/useRaisedBy'
 import { answerFailureKey, answerRejectedMessage, answerRejectionReason, answersAsText } from '../utils/questionAnswers'
@@ -93,6 +94,10 @@ export default function PendingQuestionCard({ slotKey, onFallbackSend, onDirectS
   // on screen: a request for card A that rejects after card B has replaced it
   // in the slot must not paint A's failure under B.
   const [failure, setFailure] = useState<{ id: string; message: string } | null>(null)
+  // Signed out, Submit and Dismiss would fail (a legacy card would even clear
+  // after a send that never left), so the card locks as it does while busy and
+  // says why. Its answers stay in the card and its draft.
+  const signedOut = useAuthBannerShown()
   if (!pending) return durableNotice
 
   const cardSlot = pending.slot
@@ -102,7 +107,7 @@ export default function PendingQuestionCard({ slotKey, onFallbackSend, onDirectS
      resolve has — keyed by the ask's identity rather than a bare boolean, for
      the reason above. */
   const lockKey = askId ?? pending.serverCardId ?? cardSlot
-  const busy = busyFor === lockKey
+  const busy = busyFor === lockKey || signedOut
   /* Q/A pairs, never bare answers. The map is keyed by QUESTION TEXT, and for a
      stateless card (what the MCP `ask_question` tool posts -- see
      `api.answerQuestion`) this string IS the message the agent reads, not just
@@ -261,6 +266,7 @@ export default function PendingQuestionCard({ slotKey, onFallbackSend, onDirectS
         resolve(answers)
       }}
     />
+    {signedOut && <StatusNotice className="mt-2" message={i18nT('app.signed_out_sign_in_again_to_send')} testId="pending-question-signed-out" />}
     {/* No hand-off: the card above holds the selected answers and the custom
         answer text, which the failed request did not deliver — the navigation
         would discard them. Retry is the card's own Submit / Dismiss. */}

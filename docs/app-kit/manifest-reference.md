@@ -978,6 +978,8 @@ row does; that box reads it with `via: 'control'`, and `useStatusGoBack()` is th
 way back. No manifest field: the SDK's `useSessionControlGo()`, in the
 [API reference](api-reference.md#session-control-go). Needs `APP_SDK_LEVEL >= 28`.
 
+**Showing its app's card at a label.** On the person's act on it (its chip, its key, a key or click in its box), the control can show its own app's link-preview card at one of that app's labels in its chat, as a click on the label shows it, and that card may then ask for the answering mode once without a press in it. One call per act; another app's label reads as not found. No manifest field: a key that should do it is one of the control's `keys` with an `arg`, and the box calls the SDK's `useSessionControlShowCard()` in that open, in the [API reference](api-reference.md#session-control-show-card). Needs `APP_SDK_LEVEL >= 35`; feature-detect it by name.
+
 **`composerInsert` — putting text in the message box.** A docked control may put text in its chat's message box, for an Inbox whose rows answer a question, say. Declare it on the control, with `dock`:
 
 ```json
@@ -1520,6 +1522,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
+| `block` | boolean | Optional, needs `sessionKey: true` (level 38). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1579,7 +1582,11 @@ export function activate(ctx: {
     // Card mode: which side of the link the dashboard put the card on, from the
     // card's size at the time of the show; `placement` below says when the card's
     // own size moves it to the other side. Absent in overlay mode.
-    placement?: 'above' | 'below'
+    // 'block' (level 38, a provider that declares `block`): the card stands in
+    // the chat under its label's text, `width` px wide.
+    placement?: 'above' | 'below' | 'block'
+    // Only with `placement: 'block'`: the width Crew gives the card's frame.
+    width?: number
     rect: { left: number; top: number; width: number; height: number }
     modifiers?: { alt: boolean; shift: boolean; ctrl: boolean; meta: boolean }
     // Card mode: the controls for THIS show's card, placed next to its link.
@@ -1610,7 +1617,7 @@ export function activate(ctx: {
       answering: {
         enter(setup: AnsweringSetup): Promise<AnsweringResult>   // a click or key in this PINNED card
         update(setup: Partial<Omit<AnsweringSetup, 'keys'>>): Promise<AnsweringResult>
-        hand(h: { text: string; count: number; rev?: number }): Promise<AnsweringResult>
+        hand(h: { text: string; count: number; rev?: number; left?: number; answers?: AnsweredLabel[] }): Promise<AnsweringResult>   // left: level 36; answers: level 37
         leave(): void
       }
     }
@@ -1623,7 +1630,10 @@ export function activate(ctx: {
     | { kind: 'ended'; why: 'sent' | 'escaped' | 'left' | 'chat' | 'closed' }): void
   // AnsweringSetup = { place?: string; hint?: string; keys?: { key: string; label?: string }[];
   //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
-  //   question?: string }   // your own key for the question the card is at (level 34)
+  //   question?: string;    // your own key for the question the card is at (level 34)
+  //   last?: boolean }      // true while that question is the last open one (level 36)
+  // AnsweredLabel = { message: { ts: string; id?: string }; text: string; words: string }
+  //   // a kept answer's label (its message and whole text) and its words (level 37)
   // AnsweringResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
   //   'not_approved' | 'not_on_screen' | 'not_granted' | 'busy' | 'not_on' | 'not_literal' |
   //   'too_large' | 'bad_count' | 'stale' | 'not_json' | 'no_answer' }
@@ -1788,8 +1798,12 @@ answer kept so far in one press:
   while the mode holds the keys: `Tab`, `ArrowUp`, `ArrowDown` (each with `Shift+`
   or not), or a letter or digit with `Ctrl+` and/or `Alt+` (and `Shift+` or not),
   written `Ctrl+Alt+Shift+K` in that order; Enter, Shift+Enter, Escape and Meta are
-  Crew's. A `label` shows the key in the mode line. One mode at a time: another
-  card's `enter` is answered `busy`.
+  Crew's. A `label` shows the key in the mode line, in your order; `ArrowUp` and
+  `ArrowDown` with the same label show once, as `↑↓ <label>`, and `Ctrl+L` shows
+  as `⌃l`. When the line is short, your keys drop whole from the end of the list,
+  so put the most used first and keep labels to a word; Crew's own `↵ next`,
+  `⇧↵ send` and `esc leave` always show. One mode at a time: another card's
+  `enter` is answered `busy`.
 - What the person types in Crew's line reaches the card as `{ kind: 'draft', text,
   rev }`; Enter keeps it (`{ kind: 'kept', text, rev }`, and the line empties). The
   card keeps its own answers, builds the message they make, and calls
@@ -1836,8 +1850,45 @@ answer kept so far in one press:
   in Crew's line, and what Shift+Enter sends is still the text you handed, as the
   preview shows it. Without `question` the line is one line for the whole mode, as
   at level 33; a dashboard older than level 34 ignores `question`.
-- No message from the card ever sends: the card cannot press, and a key or click the
-  card's own frame saw is never Crew's. The mode ends with nothing sent on Escape
+- Enter sends at the last open question (level 36). Say `last: true` in
+  `enter(setup)` and in each `update(...)` while the question your card is at is
+  the only open one, or none is open; an `update` without it means it is not.
+  Crew's mode line and its button then read `↵ send N answers` in place of
+  `↵ next`, while the line holds words to keep. With each `hand`, add `left`: a
+  whole number from 0, how many waiting questions of the chat have neither a
+  kept answer nor "Later", counted after the answers in that message. When the
+  person presses Enter there, Crew keeps the words as on any Enter (you are told
+  `kept`), and your next `hand` for that line completes their press: Crew sends
+  the handed text as their one message and ends the mode (`sent`) when that
+  `hand` reaches it within 1 second of the press, says `left: 0`, counts 1 or
+  more answers, and its text holds the words they just kept. So hand at once
+  from your `kept` handler, with the kept answer in the text, and do not name
+  another `question` first: a changed line ends the press. In every other case
+  nothing is sent, the words stay kept, the line says "Kept, not sent" and
+  Shift+Enter sends as before. `left` and `last` never send by themselves: with
+  no Enter of the person pending, a `hand` only fills the preview. A card that
+  says neither keeps Enter as at level 34, and a dashboard older than level 36
+  ignores both, so the same card works there with Shift+Enter. Level 35 is not
+  this seam's: another open change holds that number.
+- Marks after the labels (level 37). With each `hand`, add `answers`: one
+  entry per kept answer, `{ message, text, words }`, where `message` and `text`
+  name its label as `card.step` does (the label's message and whole text) and
+  `words` is the answer as your text holds it, on one line. Crew draws a small
+  mark after that label: "kept: <words>" while the mode is on and after Escape,
+  "Sending…" while the send goes, and after the send the label dimmed with a
+  check and "You: <words>". Crew drops an entry with no `message`, one whose
+  message is not loaded in the chat or does not hold the label, one whose label
+  is not your provider's, and one whose `words` your handed text does not hold,
+  so a mark never shows words that are not in the message; at most `count`
+  entries count. Each `hand` with `answers` replaces your kept marks; a `hand`
+  without it changes none. The sent marks ride on the sent row and are drawn
+  again after a reload; a "kept" mark lives in the page only, so it is gone
+  after a reload until your card hands again. The whole `hand` as JSON,
+  `answers` included, keeps the 40,000-character bound, and its `text` alone
+  keeps 32,000. A dashboard older than level 37 ignores `answers`.
+- No message from the card sends by itself: the card cannot press, and a key or
+  click the card's own frame saw is never Crew's. A `hand` completes a send only
+  as the answer to the person's own Enter at the last open question (above). The mode ends with nothing sent on Escape
   (`escaped`), on `card.answering.leave()` (`left`), when the chat on screen changes
   (`chat`), and when the card closes, is unpinned or goes (`closed`).
 - `update(setup)` changes `place`, `hint`, `buttons`, `keepAt` or `question` while the mode is on.
@@ -1873,6 +1924,35 @@ failed frame and loads a new one for the same link, and a close button; Escape
 closes it too. Without Retry, the next hover at least 30 seconds later tries
 again. When the app is disabled the host sends `hide('disabled')`
 and `dispose`, then removes the frame.
+
+**A card as a block in the chat** (level 38, `block: true` with an approved
+`sessionKey`). A floating card covers the text it is about. With `block: true` the
+card a person asks for with a click or a tap on one of your labels, and the card a
+session control shows there, stands in the chat instead: under the paragraph, list
+item, quote, heading or table its label is in, as wide as the message, and the text
+after it moves down. It scrolls with the chat, and a scroll does not close it.
+Escape, a click elsewhere, your `card.close()` and an unpin close it. A hover card
+still floats. What your card does differently:
+
+- `show` says `link.placement === 'block'` and `link.width`, the width in px Crew
+  gives your frame. Lay out at the full width of your document (`width: 100%`), with
+  no fixed width of your own, no height limit and no sticky area: the chat scrolls,
+  not your card.
+- Report your height with `card.resize({ width, height })`, at the show and again
+  whenever your content's height changes (also on your window's `resize`: the row
+  can get narrower). Crew takes the height (24 to 800 px; above that your own
+  document scrolls) and ignores the width. Then `card.open()`, as before: the room
+  under the label opens only then, at the height you reported.
+- `card.pin`, `card.step` and `card.answering` work as on a floating card. A step
+  moves the block under the next label. In the answering mode Crew draws its bar in
+  the same block, under your card and as wide. `card.dragBy` and `card.dock` do
+  nothing.
+- Where the card cannot stand in the chat (a transcript embedded in another page, a
+  popped-out one, a label the chat has not laid out) the show has no
+  `placement: 'block'` and your card floats: keep the floating layout.
+
+`block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
+floats.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
 sends no cookie, so a proxy in front of the dashboard that signs every request in by
@@ -2473,6 +2553,40 @@ memory or as a read-only extra source. Needs `backend.entryPoint`.
 
 At most four providers per app; a malformed block refuses the install. The contract
 your backend answers is in [api-reference](api-reference.md#memory-provider-contract).
+
+### `contributes.waitingAsks` — A Store of Waiting Asks (this fork only)
+
+An app can name one store on disk that holds the questions its chats still wait on
+the person for. The gateway reads two views of it read-only and writes nothing to
+it. Needs `backend.entryPoint`.
+
+```json
+{
+  "backend": { "entryPoint": "backend/server.py", "healthCheck": "/health" },
+  "contributes": {
+    "waitingAsks": {
+      "path": "~/.example-app/store.db",
+      "format": "sqlite",
+      "schema": 1,
+      "chats": "door_chats_v1",
+      "waiting": "door_waiting_v1",
+      "quietRoute": "/quiet"
+    }
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `path` | the store's file, 1 to 512 characters, starting `~/` or `/`; no `..` part and none of `?`, `#`, `%` |
+| `format` | `sqlite` |
+| `schema` | a whole number from 1 up |
+| `chats` | the view with one row per chat the store has read: `^[a-z][a-z0-9_]{0,63}$` |
+| `waiting` | the view with one row per question; same pattern, a different name |
+| `quietRoute` | a plain path below your app's API that takes the person's "Not now": the part after `/api/`, as a memory provider's `route` is. The gateway posts `/api/<quietRoute>` (here `/api/quiet`) to your backend; only the gateway calls it, and the app proxy refuses `/apps/<app>/api/<quietRoute>`. A value that itself begins with `api` is refused |
+
+All six keys are required and no other key is allowed; a malformed block refuses
+the install.
 
 ### `backend` — App Backend Process
 

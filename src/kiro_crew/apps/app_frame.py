@@ -1018,12 +1018,20 @@ function cardControls(invocation) {
     // change, and the person's Shift+Enter, which only Crew's page receives, sends
     // that text as their message and ends the mode. Events reach the provider's
     // `answering(event)`. Each resolves `{ ok: true }` or `{ ok: false, reason }`.
+    // A setup's `last: true` says the card is at the last open question, and a
+    // hand's `left` how many waiting questions are still open after its answers:
+    // the person's own Enter there, kept, sends them all. Neither one sends.
+    // A hand's `answers`, `[{ message: { ts, id? }, text, words }]`, names each
+    // kept answer's label and its words, for the marks Crew draws after the
+    // labels; Crew keeps only the entries the message to be sent holds.
     answering: Object.freeze({
       enter: (setup) => answeringCall('enter', invocation, setup),
       update: (setup) => answeringCall('update', invocation, setup),
       hand: (h) => answeringCall('hand', invocation, {
         text: h && h.text, count: h && h.count,
         rev: h && Number.isSafeInteger(h.rev) ? h.rev : answeringRev,
+        ...(h && Number.isSafeInteger(h.left) && h.left >= 0 ? { left: h.left } : {}),
+        ...(h && Array.isArray(h.answers) ? { answers: h.answers } : {}),
       }),
       leave: () => { send('answering', { op: 'leave', invocation }); },
     }),
@@ -1059,6 +1067,8 @@ const POINT = {
         }
         if (m.trigger === 'hover' || m.trigger === 'click' || m.trigger === 'tap' || m.trigger === 'step') link.trigger = m.trigger;
         if (m.placement === 'above' || m.placement === 'below') link.placement = m.placement;
+        // A card that stands as a block in the chat: Crew sets its width, the card reports its height.
+        if (m.placement === 'block' && Number.isFinite(m.width) && m.width > 0) { link.placement = 'block'; link.width = m.width; }
         if (m.modifiers && typeof m.modifiers === 'object') {
           const k = m.modifiers;
           link.modifiers = { alt: k.alt === true, shift: k.shift === true, ctrl: k.ctrl === true, meta: k.meta === true };

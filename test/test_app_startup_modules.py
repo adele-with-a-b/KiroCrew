@@ -1076,6 +1076,43 @@ async def test_restoring_size_and_mtime_does_not_restore_approval(
 
 
 @pytest.mark.asyncio
+async def test_a_byte_changed_under_a_kept_admitted_row_is_still_refused(
+    app_home, tmp_path, no_confinement, monkeypatch
+):
+    """The app list keeps its rows while every stat it took holds (``apps.list_memo``).
+
+    A write that leaves those stats as they were is the list's one stated limit: it
+    goes on saying ``admitted``. Serving never asks the list, so the byte is refused.
+    """
+    from aiohttp.test_utils import make_mocked_request
+
+    from kiro_crew.apps import list_memo
+
+    monkeypatch.setattr(
+        "kiro_crew.dashboard.handlers.source_providers.is_owner_dashboard_request",
+        lambda request: True,
+    )
+
+    async def listed_state():
+        response = await app_routes.handle_list_apps(make_mocked_request("GET", "/api/apps"))
+        return json.loads(response.body)[0]["startup"]["state"]
+
+    ui = _approve_tree(tmp_path)
+    list_memo.clear()
+    try:
+        assert await listed_state() == "admitted"
+        monkeypatch.setattr(list_memo, "_changed", lambda entry, key: None)  # no stat moved
+        (ui / "chunk.mjs").write_bytes(_SWAPPED)
+
+        assert await listed_state() == "admitted", "the list was rebuilt, so nothing was kept"
+        for path in ("chunk.mjs", f"startup:{_approval_digest()}/chunk.mjs"):
+            status, body, _ = await _get(path)
+            assert (status, body) == (409, _REFUSED)
+    finally:
+        list_memo.clear()
+
+
+@pytest.mark.asyncio
 async def test_a_swap_between_read_and_hash_never_sends_unapproved_bytes(
     app_home, tmp_path, no_confinement, monkeypatch
 ):

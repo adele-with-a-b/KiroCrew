@@ -136,9 +136,26 @@ function readOff(appName: string): string[] | null {
   return ids
 }
 
+/** Asks waiting on the worker's answer for one text (`whenTextPatternsAnswered`). */
+let waiting: Array<{ text: string; tell: () => void }> = []
+
+/** Whether the worker still owes an answer for `text`. */
+const owed = (text: string): boolean =>
+  !workerUnavailable && active.length > 0 && !answers.has(text) && (queued.has(text) || Boolean(inFlight?.texts.includes(text)))
+
+/** Tell each waiting ask whose text the worker owes nothing for: it was
+ *  answered, or it never will be (the set changed, the worker is gone). */
+function wake(): void {
+  const ready = waiting.filter((w) => !owed(w.text))
+  if (!ready.length) return
+  waiting = waiting.filter((w) => owed(w.text))
+  for (const w of ready) w.tell()
+}
+
 function notify(): void {
   generation += 1
   for (const l of listeners) l()
+  wake()
 }
 
 function stopWorker(): void {
@@ -235,6 +252,7 @@ function onWorkerStuck(): void {
   console.warn('[link-preview] the text pattern worker did not start; plain-text previews are off for this page')
   stopWorker()
   queued = new Set()
+  wake()
 }
 
 function onOverrun(): void {
@@ -304,7 +322,7 @@ function flush(): void {
   if (inFlight || !queued.size || !active.length || workerUnavailable) return
   if (!worker) {
     worker = makeWorker()
-    if (!worker) { queued = new Set(); return }
+    if (!worker) { queued = new Set(); wake(); return }
     worker.onmessage = onAnswer
   }
   const texts = [...queued]
@@ -338,6 +356,22 @@ export function textPatternHits(value: string): TextHit[] {
   return []
 }
 
+/**
+ * Call `tell` once the worker has answered for `text`, so `resolveTextPreview`
+ * can name its owner: at once when it has, or when it never will (no pattern is
+ * on, the worker is gone, the text is too long). For a label that no drawn
+ * message has asked about: one in older history, or scrolled out of a
+ * virtualized list. The pattern still runs only in the worker.
+ *
+ * shortcut: past `MAX_CACHED_TEXTS` no new text is scanned, so such a label
+ * reads as nobody's; lift it if a chat page ever holds that many texts.
+ */
+export function whenTextPatternsAnswered(text: string, tell: () => void): void {
+  textPatternHits(text)
+  if (owed(text)) waiting.push({ text, tell })
+  else tell()
+}
+
 /** The owning provider for a span's text, from the worker's answers. Null when none. */
 export function resolveTextPreview(text: string): { owner: string } | null {
   const owner = spanOwners.get(text)
@@ -359,6 +393,7 @@ export function resetTextPatternsForTest(): void {
   answers = new Map()
   spanOwners = new Map()
   queued = new Set()
+  waiting = []
   flushScheduled = false
   disabled.clear()
   overrunLogged = false
