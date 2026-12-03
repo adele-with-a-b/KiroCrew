@@ -3813,7 +3813,11 @@ the front or anywhere else, also after `/front off` when the front runs turns of
 its own again. Its `meta`: `seat` (the seat's key), `frontSend` (the delivery),
 `answers` (the `mid` of the owner's row in the front), `rows` (the `mid`s of the
 seat rows copied), `mixed: true` when the line was read inside a turn Crew
-started, `cut: true` when the text was cut.
+started, `cut: true` when the text was cut. On the page a `seat_answer` or
+`seat_pointer` notice never folds into a turn's collapsed steps
+(`website/src/pages/chat/TurnBlock.tsx`, `isAlwaysVisible`). The row is matched
+by its `notice` role and its kind together, so a row of another role whose meta
+names either kind folds as any row does.
 
 **What is owed.** One entry per delivery id, in process memory, per seat, added
 at delivery step 1 and dropped when the seat did not take the line (a Stop, a
@@ -3937,7 +3941,11 @@ values. `run_seconds` is read after the wait, so it counts the wait:
 milliseconds normally, 5 s at most. A fault in the read leaves the frame as it
 was without the field. The page reads `answered_in_front` beside its quiet rule for a Crew
 worker's turn (`website/src/hooks/websocket/turnCompletion.ts`): the seat's frame
-that carries it rings nothing, and the front's own frame rings once.
+that carries it rings nothing, and the front's own frame rings once. Rings
+nothing means no turn sound and no desktop notification, whatever `needs_input`
+says. A value that is not a non-empty string counts as absent. Everything else
+the page does with the frame stays: the turn ends, the chat goes idle, its rows
+are fetched again and, off screen, it is marked unread.
 
 **Across a restart** the owed list is empty. A line the restart hands back keeps
 `frontChat` and `frontSend` on its durable queue entry and so on its row; when
