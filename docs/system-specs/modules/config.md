@@ -4962,12 +4962,16 @@ build without `active-then-date` reads it as `date-desc`.
 Eight `dashboard` keys hold the person's choices for Settings › Notifications ›
 Needs you: `needs_you_group`, `tab_title_count`, `unread_dot_style`,
 `needs_you_count_labelled`, `needs_you_note`, `needs_you_banner`, `needs_you_push`
-and `needs_you_push_hide_words` (defaults in the Schema block above). Three have
+and `needs_you_push_hide_words` (defaults in the Schema block above). Four have
 a reader: `needs_you_note`, `needs_you_banner` and `needs_you_push` switch the
 note a waiting chat raises (`dashboard/needs_you_notes.py`, which reads them
 from the config snapshot in memory on each slots pass;
-[session](session.md), "The note a waiting chat raises"). The other five are
-stored only: no reader, no behaviour and nothing drawn follows them yet. The
+[session](session.md), "The note a waiting chat raises"), and
+`needs_you_push_hide_words` swaps that note's words for a fixed sentence in its
+phone push (`dashboard/state_parts/dashboard_services.py`, which reads it from
+the same snapshot at each push; [app-notifications](app-notifications.md), "Web
+Push"). The other four are stored only: no reader, no behaviour and nothing
+drawn follows them yet. The
 eight paths, the two closed lists (`TAB_TITLE_COUNT_MODES`, `UNREAD_DOT_STYLES`),
 their help text and the two list readers live in `config/sections_limits.py`, so
 the dashboard DTO stays under its line budget; the DTO declares each field with

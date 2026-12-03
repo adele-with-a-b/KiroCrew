@@ -286,7 +286,7 @@ async def test_a_new_waiting_ask_raises_one_note_with_a_banner_and_a_push(bell: 
     note = bell.note()
     assert note["title"] == "Release plan needs you"
     assert note["body"] == "Q1a Ship tonight?"
-    assert note["url"] == "/chat?sid=chat-1"
+    assert note["url"] == "/chat?sid=chat-1&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask"
     assert (note["slot"], note["group_key"], note["priority"]) == ("chat-1", "chat-1", "default")
     assert not {"no_banner", "no_push", "quiet", "needs_you_quiet"} & set(note)
     assert unread_count(bell.state._notification_log) == 1

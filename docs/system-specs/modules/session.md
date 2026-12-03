@@ -407,7 +407,11 @@ publishes nothing, dismisses the held notes and clears `note` in each record
 (the told ids stay); `needs_you_banner` off sets
 `no_banner` on the raise; `needs_you_push` off sets `no_push`. Delivery reads a
 note's urgency before the channel's priority override, so both flags hold on a
-channel the owner raised.
+channel the owner raised. `needs_you_push_hide_words` is read where the push is
+built, not here: on, the phone gets the chat's name and a fixed sentence, and
+the note keeps its words ([app-notifications](app-notifications.md), "Web
+Push"). The note's link opens the chat at its oldest ask's row when the row
+names one (`_link`).
 
 Tests: `test/test_needs_you_notes.py`.
 
