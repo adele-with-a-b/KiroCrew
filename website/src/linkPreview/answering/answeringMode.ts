@@ -498,12 +498,14 @@ export class AnsweringMode {
       if (pending) this.end(pending)
       return
     }
-    // Sent, or perhaps sent: either way never again from this press.
+    // Sent, or perhaps sent: either way never again from this press. The card
+    // is told which (`unconfirmed`), so it can keep its answers when the
+    // send's answer was lost.
     this.patch({ status: 'on' })
-    this.end('sent', h.count)
+    this.end('sent', h.count, outcome.kind === 'unconfirmed')
   }
 
-  private end(why: EndReason, count = 0): void {
+  private end(why: EndReason, count = 0, unconfirmed = false): void {
     const s = this.s
     if (!s) return
     if (s.status === 'sending') { this.pendingEnd = this.pendingEnd ?? why; return }
@@ -511,7 +513,7 @@ export class AnsweringMode {
     this.pendingEnd = null
     this.ended = why
     this.forget()
-    this.tell(s, { kind: 'ended', why })
+    this.tell(s, { kind: 'ended', why, ...(unconfirmed ? { unconfirmed: true as const } : {}) })
     this.emit()
     this.deps.say?.(why, count)
   }

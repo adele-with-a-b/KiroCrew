@@ -96,5 +96,9 @@
  * click's grant with no card on screen (a label with nothing to show), and adds
  * the unpin's `keepOpen`: `card.pin(false, { keepOpen: true })` lets a block pinned
  * during its click's show go back to being that click's card instead of closing.
+ * Level 40 adds the answering mode's `unconfirmed` on its `ended` event: with
+ * `why: 'sent'`, `unconfirmed: true` says the answer to the send was lost, so the
+ * message may or may not be in the chat and the card can keep its answers; a
+ * confirmed send carries no such field, and an older Crew never sends it.
  */
-export const APP_SDK_LEVEL = 39
+export const APP_SDK_LEVEL = 40

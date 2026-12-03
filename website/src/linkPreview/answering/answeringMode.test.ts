@@ -288,6 +288,15 @@ describe('AnsweringMode: the one press', () => {
     expect(mode.state).toMatchObject({ status: 'on', note: 'refused', refusal: 'offline', handed: { text: 'Q1a go' } })
   })
 
+  it('a send whose answer was lost ends the mode as sent, and tells the card it is unconfirmed', async () => {
+    answer = async () => ({ kind: 'unconfirmed' })
+    const frame = await onWithText('Q1a go', 1)
+    await mode.pressSend()
+    expect(sends).toHaveLength(1)
+    expect(mode.state).toBeNull()
+    expect(events(frame).at(-1)).toEqual({ kind: 'ended', why: 'sent', unconfirmed: true })
+  })
+
   it('refuses text that would act as more than text, and text over the cap', async () => {
     const frame = await onWithText('Q1a go', 1)
     hand(frame, '/clear everything', 1)
