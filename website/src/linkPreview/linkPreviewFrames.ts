@@ -115,6 +115,12 @@ export interface PreviewFrame {
   /** The latest show was the host's own click or tap on the link: that show may
    *  open its app's tab once, until `CLICK_GRANT_MS` after `at` (`performance.now()`). */
   clickGrant: { invocation: number; at: number } | null
+  /** The latest show was one the host made for the person's act on the app's own
+   *  session control (`show`'s `byAct`): that show's card may ask for the
+   *  answering mode once without a press in the card, until `CLICK_GRANT_MS`
+   *  after `at` (`performance.now()`). Unlike `clickGrant` it outlives the pin,
+   *  since a card pins before it asks. */
+  enterGrant: { invocation: number; at: number } | null
   /** A click or tap show is waiting for the frame to be ready: until when, at most
    *  (`performance.now()`), so a popover holding its close knows an open may come. */
   clickPendingUntil: number
@@ -199,6 +205,9 @@ export class FrameHost {
   private readonly showTokens = new Map<PreviewFrame, number>()
   /** A card's step still settling, by frame: ending it answers it `replaced`. */
   private readonly steps = new Map<PreviewFrame, () => void>()
+  /** The cards whose step has not been answered yet. `steps` keeps a landed
+   *  step's end until the next one, so it cannot say this. */
+  private readonly openSteps = new Set<PreviewFrame>()
   /** Cards pinned during their click's or tap's show, or back in the hover from
    *  such a pin, while that click is still the latest of their provider (no
    *  `leave` or dismissal since): true once the card asked for the answering
@@ -251,13 +260,16 @@ export class FrameHost {
     return { left: clamp(anchor.left, MARGIN, vw - w - MARGIN), top: clamp(top, MARGIN, vh - height - MARGIN), width: w }
   }
 
-  /** Show `link` in the provider's hover frame, next to `anchor`. */
+  /** Show `link` in the provider's hover frame, next to `anchor`. `byAct`: the
+   *  host made this click show for the person's act on the app's own session
+   *  control (`useSessionControlShowCard`), so its card may ask for the answering
+   *  mode once (`enterGrant`). */
   async show(
     frame: PreviewFrame,
     link: PreviewLink,
     anchor: AnchorRect,
     modifiers?: Modifiers,
-    extra?: { trigger?: ShowTrigger; scope?: ShowScope },
+    extra?: { trigger?: ShowTrigger; scope?: ShowScope; byAct?: boolean },
   ): Promise<boolean> {
     const token = this.cancelShow(frame)
     const asked = extra?.trigger === 'click' || extra?.trigger === 'tap'
@@ -281,6 +293,9 @@ export class FrameHost {
     // Only the host's own click or tap handler names these triggers; nothing a
     // frame sends can set one.
     frame.clickGrant = asked ? { invocation: frame.invocation, at: performance.now() } : null
+    // Only the layer's show-card handler passes `byAct`, after it took the
+    // person's act on the control; like the trigger, no frame message carries it.
+    frame.enterGrant = asked && extra?.byAct === true ? { invocation: frame.invocation, at: performance.now() } : null
     if (extra?.scope) {
       frame.scopes.set(frame.invocation, extra.scope)
       for (const k of frame.scopes.keys()) {
@@ -313,9 +328,10 @@ export class FrameHost {
     if (frame.state === 'ready') this.post(frame, { type: 'leave' })
   }
 
-  /** Invalidate a pending show, and the click grant of the shown one; returns the new token. */
+  /** Invalidate a pending show, and the click and enter grants of the shown one; returns the new token. */
   private cancelShow(frame: PreviewFrame): number {
     frame.clickGrant = null
+    frame.enterGrant = null
     frame.clickPendingUntil = 0
     const next = (this.showTokens.get(frame) ?? 0) + 1
     this.showTokens.set(frame, next)
@@ -425,7 +441,7 @@ export class FrameHost {
       key, appName, el, state: 'loading', ready, visible: false, pinned: false, moved: false, dock: null,
       left: 0, top: 0, width: DEFAULT_SIZE.width, height: DEFAULT_SIZE.height, anchor: null,
       overlay: false, regions: [], invocation: 0, scopes: new Map(), rate: freshRate(),
-      below: 0, placement: null, toldPlacement: null, clickGrant: null, clickPendingUntil: 0,
+      below: 0, placement: null, toldPlacement: null, clickGrant: null, enterGrant: null, clickPendingUntil: 0,
     }
     const fail = (why: string, cause: FailureCause) => {
       if (frame.state !== 'loading') return
@@ -656,9 +672,30 @@ export class FrameHost {
     return age >= 0 && age <= CLICK_GRANT_MS
   }
 
+  /** Spend the frame's enter grant: true when it was made for `invocation`, the
+   *  latest show, no more than `CLICK_GRANT_MS` ago. The first `enter` of that
+   *  show spends it whatever comes of it, so one act of the person lets at most
+   *  one `enter` pass without a press in the card; a late one from an earlier
+   *  show leaves it alone. */
+  private takeEnterGrant(frame: PreviewFrame, invocation: number): boolean {
+    const grant = frame.enterGrant
+    if (!grant || grant.invocation !== invocation) return false
+    frame.enterGrant = null
+    if (invocation !== frame.invocation) return false
+    const age = performance.now() - grant.at
+    return age >= 0 && age <= CLICK_GRANT_MS
+  }
+
+  /** Whether a card's step is still waiting for its answer. */
+  stepOpen(): boolean {
+    return this.openSteps.size > 0
+  }
+
   /** Why the card `frame` may not step for `invocation`, or the scope it steps in.
-   *  `pressed`: a press Crew relayed to the card stands in for a click in it
-   *  (`relayedPress`); a step passes it, an answering `enter` never does. */
+   *  `pressed`: something the host itself noted stands in for a click in the
+   *  card. A step passes a press Crew relayed to the card (`relayedPress`); an
+   *  answering `enter` passes only the enter grant of a show the host made for
+   *  the person's act on the app's session control (`takeEnterGrant`). */
   private stepScope(frame: PreviewFrame, invocation: number, pressed = false): (ShowScope & { slot: string }) | StepRefusal {
     if (!frame.visible || frame.overlay || invocation !== frame.invocation) return 'not_shown'
     if (!frame.pinned) return 'not_pinned'
@@ -695,6 +732,8 @@ export class FrameHost {
     const answer = (result: true | StepRefusal) => {
       if (answered) return
       answered = true
+      // A newer step of this card ends this one first, so the mark is this step's.
+      this.openSteps.delete(frame)
       reply(result)
     }
     const end = () => {
@@ -703,6 +742,7 @@ export class FrameHost {
       answer('replaced')
     }
     this.steps.set(frame, end)
+    this.openSteps.add(frame)
     cancel = onStep(frame.key, { slot: scope.slot, target: msg.target, text: msg.text, ...(msg.line ? { line: msg.line } : {}) }, {
       land: (rect, link) => {
         if (this.steps.get(frame) !== end || !frame.pinned) return
@@ -782,7 +822,9 @@ export class FrameHost {
       }
       // A clicked card asking for the mode while pinned: the pin was the mode's (`pin`).
       if (msg.op === 'enter' && frame.pinned && this.clickPins.has(frame)) this.clickPins.set(frame, true)
-      const gate = msg.op === 'enter' ? this.stepScope(frame, msg.invocation) : null
+      // The one way an `enter` passes with no press in the card: the grant of a
+      // show the host made for the person's act on the app's session control.
+      const gate = msg.op === 'enter' ? this.stepScope(frame, msg.invocation, this.takeEnterGrant(frame, msg.invocation)) : null
       if (this.opts.onAnswering) this.opts.onAnswering(frame, msg, gate, reply)
       else reply('not_on_screen')
       return

@@ -1808,6 +1808,50 @@ const insertIntoComposer = useInsertIntoComposer?.() ?? null
 }}>{row.label}</li>
 ```
 
+## Session Control Show Card
+
+`useSessionControlShowCard()` lets a session control show its own app's link-preview card at one of that app's labels in the chat it is open in, the way a click on that label shows it. It returns `showCard({ message, text })`, or `null` outside a session control. `message` is `{ ts, id? }`, as [the jump](#session-control-jump) takes it; `text` is the label's whole text, a string of 1 to 128 characters, as a card's `card.step` names it. No manifest field: the provider is one of your app's own `contributes.linkPreviews[]` with `textPatterns` and `sessionKey`, approved by the owner for the chat.
+
+- **Only your own labels, in your own chat.** The label's owner is read from its text by the dashboard, never from what you pass. Another app's label, a text no app matches and a label this chat does not hold all answer `not_found`, so a call learns nothing about another app's labels.
+- **Only on the person's act, one call per act.** A call is taken within **5 seconds** of the person's last act on this control: opening the box with its chip or its [key](manifest-reference.md#contributessessioncontrols--a-per-chat-control-in-the-composer) (a request with `via: 'key'`), pressing that key again, or a real key press or click inside the box. The call takes that act, so a second call needs a new one; events your module dispatches do not count, and neither does an open your app asks for. A show and an [insert](#insert-into-composer) do not spend each other: one act is good for one show and for inserts inside its 5 seconds.
+- **As a click.** The card gets `show` with `trigger: 'click'`, the click's one open ([link-preview cards](manifest-reference.md)), and stays through scrolls and until it is closed as a clicked card does. A label out of view is brought into view first, as `card.step` brings it: a message older than the loaded window is paged in, and the Back pill returns the chat to where it was. A label already whole in view scrolls nothing.
+- **The answering mode.** A card shown this way may ask for the answering mode (`card.answering.enter`) **once** without a press in the card, within 3 seconds of that show; it still pins itself first, and every other rule of the mode holds (the provider's approved `answering`, one mode at a time). The second ask, an ask after the 3 seconds, and an ask after any newer show of that card need a press in the card, as for a card the person clicked. `showCard` does not enter the mode and does not say whether the card did.
+- **Your box stays.** A docked box with `stayOpen` stays open under the card; close it yourself on `ok` if you want it gone.
+
+`showCard` resolves once the show has ended, never on a timer. The refusals are tested in this order, so a refused call costs the person's act last:
+
+| Answer | When |
+|---|---|
+| `{ ok: true }` | the label is in view and your card was told to show at it, as a click |
+| `{ ok: false, reason: 'not_found' }` | `message` or `text` is not usable; the label is another app's or no app's; or, once looked for, this chat has no such message or no such label in it |
+| `{ ok: false, reason: 'not_granted' }` | the owner did not approve this provider for the chat (`sessionKey`) |
+| `{ ok: false, reason: 'not_on_screen' }` | the control's chat is not the one drawn (Split View), or it was left first |
+| `{ ok: false, reason: 'busy' }` | a card's `step` is still settling, or an answering mode is on or sending in this chat. Your own card moves with `card.step` while its mode is on |
+| `{ ok: false, reason: 'no_click' }` | no act of the person on this control in the last 5 seconds, or an earlier call already took it |
+| `{ ok: false, reason: 'load_failed' }` | a page of older history failed to load, or your card's frame did |
+| `{ ok: false, reason: 'replaced' }` | a newer call, the person's own click or tap on a label, Escape, or a scroll that took the label out of view before the card opened took its place |
+
+Treat a reason you do not know as a refusal. Only `no_click`'s test spends the act: a call refused before it leaves the act for the next call. Needs `APP_SDK_LEVEL >= 35`; read it off the namespace import, by name and never by the number, and fall back to `useSessionControlJump` when it is not there:
+
+```tsx
+type ShowCardResult = { ok: true } | { ok: false; reason: string }
+const useSessionControlShowCard = (sdk as Record<string, unknown>).useSessionControlShowCard as
+  (() => ((label: { message: { ts: string; id?: string }; text: string }) => Promise<ShowCardResult>) | null) | undefined
+
+// Inside the control (call it only when it is there):
+const showCard = useSessionControlShowCard?.() ?? null
+<button disabled={!showCard} onClick={async () => {
+  const r = await showCard!({ message: { ts: row.ts, id: row.mid }, text: row.label })
+  if (!r.ok) setNote(r.reason)
+}}>See it in the chat</button>
+
+// Or on the control's key: the press is the act, and the box calls it in that open.
+const req = useSessionControlRequest?.() ?? null
+useEffect(() => {
+  if (req?.via === 'key' && showCard) void showCard({ message: first.message, text: first.label })
+}, [req?.seq])
+```
+
 ## Chat Marker Protocol
 
 An agent encodes UI affordances inline in the prose it streams. A surface that renders a transcript
@@ -3170,11 +3214,14 @@ their message, [manifest reference](manifest-reference.md)), and level 33 lets t
 card move while the person answers (one `card.step` or `card.jumpTo` right after Crew
 tells it their Enter, declared key or button, [manifest reference](manifest-reference.md)), and level 34
 adds the answering setup's `question` (the card's own key for the question it is at:
-Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)), and level 36
+Crew's line shows again the words the person kept or left unkept there, [manifest reference](manifest-reference.md)), and level 35
+adds the [session control show card](#session-control-show-card) (`useSessionControlShowCard`: on the
+person's act on it, a session control shows its own app's card at one of its labels as a click shows
+it, and that card may ask for the answering mode once), and level 36
 adds the answering setup's `last` and a hand's `left` (the card says when it is at the last open
 question, and the person's own Enter there keeps the answer and sends every kept answer, [manifest reference](manifest-reference.md)), and level 37
 adds a hand's `answers` (each kept answer's label and words: Crew draws "kept", "Sending…" and, once sent, "You: <words>" after the label, [manifest reference](manifest-reference.md)).
-Levels 21 to 37 are this fork's (35 is held by another open change); each level includes every level below it. Several seams
+Levels 21 to 37 are this fork's; each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it

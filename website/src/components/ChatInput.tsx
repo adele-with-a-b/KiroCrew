@@ -75,7 +75,7 @@ import { NO_VOICE, useDictationControls, useHoldToTalk } from './chat-input/voic
 import { HoldToTalkBar, MicButton, VoiceCaptureStatus } from './chat-input/VoiceControls'
 import { AgentChip, ContextUsageControl, ModelChip, SessionControlChips, useContextPopover, useShelfMeasure } from './chat-input/ContextShelf'
 import { useAutoCompactThreshold } from './chat-input/autoCompact'
-import { useOfflinePlaceholder } from './chat-input/offlinePlaceholder'
+import { useComposerOffline } from './chat-input/offlinePlaceholder'
 import { AttachMenu, isUploadFileChord, usePlusMenu } from './chat-input/attach'
 import { ComposerActionMenuItems, useComposerActionMenu } from './chat-input/composerActions'
 import { PromptStashStatusRegion } from './PromptStashStatusLine'
@@ -296,7 +296,7 @@ function ChatInput({
   inlineToolbarWhileFits = false,
   promptStash: promptStashEnabled = true,
   collapsible = false,
-  connected = true,
+  connected: connectedProp = true,
   onOptimizeResult,
   onOptimizingChange,
 }: ChatInputProps) {
@@ -373,7 +373,7 @@ function ChatInput({
   // each streamed frame. useAppStore returns the Provider-injected store, the
   // same pattern ChatPane uses for its at-send reads.
   const chatStore = useAppStore()
-  const offlinePlaceholder = useOfflinePlaceholder()
+  const { connected, placeholder: offlinePlaceholder } = useComposerOffline(connectedProp)
   const terminal = useTerminalCommand({
     value, slotId, project, target: terminalCommands,
     hasAttachments: pendingFiles.length > 0 || pendingDirs.length > 0 || pendingSessions.length > 0 || !!knowledgeChip,

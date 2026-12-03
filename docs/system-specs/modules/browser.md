@@ -374,6 +374,7 @@ auto-install (see the driver section).
 | Windows without Chrome | Edge | same |
 | Server, no display, remote gateway | Kiro's Chromium, `--headless=new --remote-debugging-pipe --user-data-dir=<data-home>/browser-profile` (`--remote-debugging-port=0` on Windows only) | none |
 | Chrome's `RemoteDebuggingAllowed` policy is off | Kiro's Chromium | none |
+| Windows without Chrome, Edge's own `RemoteDebuggingAllowed` policy (`SOFTWARE\Policies\Microsoft\Edge`) is off | Kiro's Chromium, with a window | none |
 
 A snap-packaged Chromium is skipped: snap confinement breaks the debugging port.
 
@@ -420,10 +421,13 @@ overrides the order by hand.
 
 Under `auto`, each start first checks that the person's Chrome or Edge accepts
 debugging connections (a live `DevToolsActivePort`). When it does not (remote
-debugging is off), the start uses Kiro's Chromium, with a window, instead of
-failing, and status reports Kiro's Chromium until a later start finds the
-person's browser usable. If Kiro's Chromium is not downloaded yet, the start
-fails saying so, and Settings shows Install on the main card. A hand pick of
+debugging is off), the start moves on instead of failing: on Windows a refused
+Chrome is followed by Edge, checked the same way; a refused Edge, no Edge, or
+any other platform goes to Kiro's Chromium, with a window. While a browser is
+held, status reports it. Otherwise status makes the same choice again, skipping
+the browsers the last start refused, and every start checks the person's
+browsers again. If Kiro's Chromium is not downloaded yet, the start fails
+saying so, and Settings shows Install on the main card. A hand pick of
 `user_chrome` never falls back: it fails with the remote-debugging step.
 
 A Kiro's Chromium that exits before its debugging port opens, or before the
@@ -588,9 +592,58 @@ whose response redirected (or of the page the tab is on, for a script that went 
 the sign-in host itself), never the sign-in URL, and it must be `https`, in both
 domain lists, not a sign-in host, and either a host the agent asked for in the
 op now running (its `navigate` URL, or a `tabs new` URL for the tab it opens; a
-`tabs new` that reuses a blank current tab counts for that tab). A redirect to
-another host, even a listed one, gets nothing unless that host was signed before or a host already
-signed in that browser context (`origin_not_requested` otherwise). The sign is
+`tabs new` that reuses a blank current tab counts for that tab), a host an HTTP
+redirect of that `navigate` led to, or a host already signed in that browser
+context (`origin_not_requested` otherwise). A redirect adds the host it leads to
+only while it is part of the navigation the agent started: a main-frame
+`Document` answer of 301, 302, 303, 307 or 308 with a `Location` (the redirect
+signal `Fetch.requestPaused` carries), where both hosts are `https` and each passes
+the same check a sign makes now (both domain lists, not a sign-in host, the live
+settings, the governance ceiling). The chain is one request at a time: its first
+answer is the one to the URL the op asked for, and each next one is the answer to
+the exact URL the last redirect named, always a `GET`. A paused request's URL is
+compared as the browser sent it, never rewritten; the op's URL and each resolved
+`Location` are first spelled as the browser sends them (`sign_in_guard._as_sent`:
+ends trimmed, tab and newlines removed, no fragment, lowercase scheme and host, no
+default port, `/` for an empty path, an empty `?` kept, a control character, space
+or non-ASCII character in the path or query percent-encoded as UTF-8). So two
+requests the browser sent differently never match, and a spelling it would rewrite
+in another way matches no request and fails closed. Any other answer (another URL,
+a `POST`, a navigation the earlier page's script starts before the agent's own
+request goes out) is not this navigation's and adds nothing. So only a listed host,
+answering this navigation's own request, picks which listed host is signed. The
+first answer of the chain that does not extend it ends it for the rest of the op:
+a page that loads (whatever its script does next, a form it posts or the same URL
+loaded again included), a redirect from or to a host off the lists, or one over
+plain `http`. Only the op's own re-open of its URL after a sign
+(`SignInGuard.restart_chain`) starts it again. The redirect to a sign-in host
+leaves the chain as it is, since it is failed and the navigation goes nowhere. A
+page that moves itself by script, a frame, a `tabs new`, any other op, and the next
+op add nothing.
+A page's own `fetch` or XHR to a sign-in host is always failed. It signs nothing
+unless the provider has the optional `page_request_origin(sign_in_url)`, which
+reads the bare `https://host` origin that URL would sign in (a console's API host,
+named in the sign-in URL). Then that origin is signed for itself
+(`SignInGuard._sign_page_request`), under the owner's decision
+`docs/decisions/2026-12-01-a-page-request-signs-the-listed-origin-it-names.md`, when
+every one of these holds: the request is
+the tab's main frame's, from any page; the caller's URL gate passes both the page
+and the named origin; and the named
+origin passes the same check a sign makes now (both domain lists, not a sign-in
+host, the live settings, the governance ceiling). There is no limit on how many
+origins one page names. The provider gets `target.reason` `page_request` and an
+empty sign-in URL, never the page's: the page built that URL, so the provider starts
+its own sign-in at the origin. Each (context, host) is asked at most once per 30 s,
+signed or not, and one at a time. The request stays failed and nothing is
+re-opened: the page's own retry carries the new cookie. A request it refuses (no
+origin named, an origin off the lists or the gate, the ceiling, a held tab) is
+reported as below; a host asked within the window, or in flight, is not. A sign
+that ran is recorded on the tab and in SEL with `via=page_request`. The
+public Default has no such method, so there it signs nothing. Without the method,
+or when it refuses, the request is reported on the tab's next op as `not_signed` with reason
+`page_request_blocked` and the sign-in host (once per host until an op reads it,
+since such a page retries; no SEL row, since nothing is signed); a sign reported for
+the same op outranks it. A frame's request is not reported. The sign is
 registered before its request is answered, so the op that waits for it
 (`settle`) always sees it. One sign runs per context and host; a host
 signed under 30 s ago that bounces again is not signed again
@@ -598,7 +651,7 @@ signed under 30 s ago that bounces again is not signed again
 on that sign and is opened again with it. The provider gets the origin, the sign-in URL and the site's
 own cookies for that host (the context's jar plus the failed redirect's
 `Set-Cookie`, which the failure would otherwise lose), in a worker thread bounded
-at 15 s; `target.reason` is `navigate` or `renew`. Its cookies are kept only when
+at 15 s; `target.reason` is `navigate`, `renew` or `page_request`. Its cookies are kept only when
 each names the origin's host exactly or no domain (`cross_host` when none is
 left), written host-only (`url=origin`), `secure`, as session cookies into that
 tab's browser context, then read back by name, host, path and value: every cookie must have landed and
@@ -622,7 +675,10 @@ loads, a main-frame document the caller's gate refuses (a redirect off its sites
 is failed, as an op's committed-URL check would refuse it; a `navigate` (`browser_harness/sign_in.py`)
 opens its URL again through `navigate_to` (bounded by `budgets.SIGN_IN_NAV_S`), so
 the agent gets a judged landing; only a sign whose bounce happened during that
-navigate re-runs it, never a renewal already in flight.
+navigate re-runs it, never a renewal already in flight. It re-runs once, since the
+route's budget holds one sign and one re-open: a sign the re-open itself bounced
+for (a second site that redirect led to) is reported `signed_in` with `nav_failed`,
+and the agent opens the page again.
 After every op and every sign, each cookie on a sign-in host, or a parent-domain cookie
 one would be sent on a domain outside both domain lists, is deleted from every
 context (`SignInGuard.sweep`), and the bulk `cookies()` pull never sets one, nor a
@@ -632,9 +688,12 @@ op result carries `sign_in: {outcome, reason, provider, host, note}`: `outcome`
 is `signed_in`, `not_signed` or `held` (the person holds the tab or a tab it was
 opened from; nothing is asked); `reason` is a provider code (`not_signed_in`, `device_check_failed`,
 `signer_missing`, `signer_timeout`, `refused`, `other`; anything else reads as
-`other`) or a core one (`origin_not_requested`, `provider_timeout`,
-`provider_failed`, `provider_bad_shape`, `cross_host`, `readback_missing`,
-`still_redirected`, `nav_failed`, `moved_on`, `resubmit`: a bounced form post is
+`other`) or a core one (`origin_not_requested`, whose note tells the agent to open
+that host itself and then the page again only when the host was neither asked for
+nor signed in that context, while a refusal by the domain lists, the governance
+ceiling, the caller's URL gate or the switch keeps the plain note,
+`page_request_blocked`, `provider_timeout`, `provider_failed`, `provider_bad_shape`,
+`cross_host`, `readback_missing`, `still_redirected`, `nav_failed`, `moved_on`, `resubmit`: a bounced form post is
 never re-sent as a GET); `note` is a fixed sentence or the
 provider's
 `message`, through the exfiltration-URL and credential redactors whole, then cut
