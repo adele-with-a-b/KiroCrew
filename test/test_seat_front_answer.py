@@ -18,7 +18,6 @@ model stubbed. The stub writes the rows a test scripts for a turn:
 from __future__ import annotations
 
 import asyncio
-import inspect
 import re
 from unittest.mock import AsyncMock
 
@@ -34,12 +33,14 @@ from session_control_helpers import (  # noqa: F401 -- the autouse fixtures regi
 from test_conductor_owner_cut import OPENER_TEXT, _a_restart_hands_back
 from test_owner_steer_delivered_again import BOUND, GO
 from test_seat_front_delivery import TEXT, _answered, _Seat, _settled
+from turn_harness import APPROVED, TurnScript, run_turn
 
 from kiro_crew import history_consolidation_span, session_summary
 from kiro_crew import work_ledger as wl
 from kiro_crew.acp.client import AcpError, _raise_acp_error
 from kiro_crew.acp.types import (
     EVENT_COMPLETE,
+    EVENT_PERMISSION_REQUEST,
     EVENT_TEXT_CHUNK,
     STOP_REASON_CANCELLED,
     AcpEvent,
@@ -53,7 +54,7 @@ from kiro_crew.dashboard.chat_persistence import (
     _save_slot_to_history,
 )
 from kiro_crew.dashboard.chat_runner import CRON_NOTIFICATION_KIND, SYNTHETIC_RECOVERY_KIND
-from kiro_crew.dashboard.chat_turn import permission_prompt, turn_marker
+from kiro_crew.dashboard.chat_turn import turn_marker
 from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY as RERUN_OF
 from kiro_crew.dashboard.chat_utils import TRANSIENT_RETRY_KIND as RETRY_KIND
 from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item, slot_history_key
@@ -697,16 +698,40 @@ async def test_a_tool_approval_in_the_answer_is_pointed_to_and_stays_in_the_seat
     assert [m["role"] for m in live.front.messages] == ["user"] + ["notice"] * 4
 
 
-def test_the_approval_prompt_tells_the_front_after_its_wait_exists_and_reads_nothing_back() -> None:
-    """The one call in the approval prompt: after the row and the wait are registered,
-    inside its own ``try``, a plain call whose answer nothing reads."""
-    source = inspect.getsource(permission_prompt)
-    registered = source.index("slot.register_approval(")
-    told = source.index("approval_waits(slot, _safe_title)")
-    assert registered < told
-    call = source[source.rindex("try:", 0, told) : source.index("\n", told)]
-    assert "await" not in call and "= approval_waits" not in call
-    assert source.count("approval_waits(") == 1
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "told", [None, "rejected", RuntimeError("the front is gone")], ids=["none", "word", "raises"]
+)
+async def test_the_approval_prompt_tells_the_front_after_its_wait_exists_and_reads_nothing_back(
+    monkeypatch, told
+) -> None:
+    """The real approval prompt tells once, when the card's row and wait are registered;
+    whatever the tell answers or raises, the card is decided and the turn goes on."""
+    seen: list[tuple[str, bool]] = []
+
+    def _tell(slot, title: str):
+        seen.append((title, slot.approval_instance("req-1") is not None))
+        if isinstance(told, Exception):
+            raise told
+        return told
+
+    monkeypatch.setattr(answer, "approval_waits", _tell)
+    ask = AcpEvent(
+        kind=EVENT_PERMISSION_REQUEST,
+        request_id="req-1",
+        title="Run: git push origin main",
+        tool_kind="execute",
+    )
+    after = AcpEvent(kind=EVENT_TEXT_CHUNK, text="pushed")
+    script = TurnScript(
+        events=[ask, after, AcpEvent(kind=EVENT_COMPLETE)], answers={"req-1": APPROVED}
+    )
+    record = await run_turn(script)
+
+    assert seen == [("Run: git push origin main", True)], "once, after the row and the wait"
+    assert [d["decision"] for d in record.approval_decisions] == ["approved"]
+    assert [call.args for call in record.calls("approve_tool")] == [("req-1",)]
+    assert any("pushed" in r["content"] for r in record.history_rows), "the turn went on"
 
 
 def test_the_approval_call_never_raises_and_reads_no_row_when_nothing_is_owed(monkeypatch) -> None:
