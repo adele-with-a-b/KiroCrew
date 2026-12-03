@@ -982,7 +982,9 @@ function cardControls(invocation) {
     open: () => send('open', { invocation }),
     close: () => send('close', { invocation }),
     resize: (size) => send('resize', { invocation, width: clampNum(size && size.width), height: clampNum(size && size.height) }),
-    pin: (pinned) => send('pin', { invocation, pinned: pinned === true }),
+    // `card.pin(false, { keepOpen: true })` lets a block go without closing it;
+    // nothing else of the second argument is sent.
+    pin: (pinned, opts) => send('pin', { invocation, pinned: pinned === true, ...(pinned !== true && opts && opts.keepOpen === true ? { keepOpen: true } : {}) }),
     dragBy: (dx, dy) => send('drag', { invocation, dx: clampNum(dx), dy: clampNum(dy) }),
     dock: (edge) => send('dock', { invocation, edge: edge === 'left' || edge === 'right' ? edge : null }),
     // This app's own side-panel tab, or its own session control (the chip's

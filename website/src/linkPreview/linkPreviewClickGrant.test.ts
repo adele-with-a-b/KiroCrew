@@ -136,14 +136,65 @@ describe('FrameHost: the click grant', () => {
     expect(opened).toHaveLength(3)
   })
 
-  it('a hidden card, or one past the bound, opens nothing', async () => {
+  it('a click show opens one tab with its card never shown; one past the bound opens nothing, shown or not', async () => {
     const frame = await readyFrame()
     await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
     askTab(frame)
+    askTab(frame)
+    expect(frame.visible).toBe(false)
+    expect(opened).toEqual([['refs-app', { kind: 'panelTab', id: 'questions' }, 1, SCOPE]])
     await showOpen(frame, 'click')
     vi.advanceTimersByTime(3_001)
     askTab(frame)
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    vi.advanceTimersByTime(3_001)
+    askTab(frame)
+    expect(opened).toHaveLength(1)
+  })
+
+  // What a card with no card on screen still cannot do: each road is the click's
+  // grant gone, so the hidden card is refused as before.
+  const noGrant: [string, (frame: PreviewFrame) => Promise<void>][] = [
+    ['a hover showed it', async (f) => { await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'hover', scope: SCOPE }) }],
+    ['the pointer went on', async (f) => { await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE }); host.leave(KEY) }],
+    ...(['escape', 'click', 'blur', 'other-provider'] as const).map((why): [string, (f: PreviewFrame) => Promise<void>] => [
+      `it was dismissed (${why})`, async (f) => { await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE }); host.hideUnpinned(why) },
+    ]),
+    ['a newer hover show came', async (f) => {
+      await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+      await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'hover', scope: SCOPE })
+    }],
+    ['the card closed itself', async (f) => {
+      await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+      host.handle(f, { type: 'close', invocation: f.invocation })
+    }],
+    ['the card pinned itself', async (f) => {
+      await host.show(f, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+      host.handle(f, { type: 'pin', invocation: f.invocation, pinned: true })
+    }],
+  ]
+  for (const [why, before] of noGrant) {
+    it(`a card not on screen opens nothing and is told not_shown when ${why}`, async () => {
+      const frame = await readyFrame()
+      await before(frame)
+      host.handle(frame, { type: 'openSessionControl', invocation: frame.invocation, control: 'questions', payload: null, request: 9 })
+      expect(frame.visible).toBe(false)
+      expect(opened).toEqual([])
+      expect(sentTo(frame.el).filter((m) => m.type === 'opened')).toEqual([expect.objectContaining({ request: 9, ok: false, reason: 'not_shown' })])
+    })
+  }
+
+  it('a click show not on screen opens only for its own show, and only in the chat it names', async () => {
+    const frame = await readyFrame()
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    const first = frame.invocation
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: { ...SCOPE, slot: undefined } })
+    askTab(frame, first)
+    host.handle(frame, { type: 'openPanelTab', invocation: frame.invocation, tab: 'questions', payload: 1, request: 4 })
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: { ...SCOPE, messages: false } })
+    host.handle(frame, { type: 'openPanelTab', invocation: frame.invocation, tab: 'questions', payload: 1, request: 5 })
     expect(opened).toEqual([])
+    expect(sentTo(frame.el).filter((m) => m.type === 'opened').map((m) => m.reason)).toEqual(['not_on_screen', 'not_approved'])
   })
 })
 
@@ -184,9 +235,9 @@ describe('FrameHost: the click grant opens one target, a tab or a session contro
     expect(answers(frame)).toEqual([expect.objectContaining({ request: 4, ok: false, reason: 'no_click' })])
   })
 
-  it('names why: a hidden card is not_shown, an unapproved one not_approved, the chat page its own refusal', async () => {
+  it('names why: a hidden card with no grant is not_shown, an unapproved one not_approved, the chat page its own refusal', async () => {
     const frame = await readyFrame()
-    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'hover', scope: SCOPE })
     askControl(frame, 1)
     await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: { ...SCOPE, messages: false } })
     host.handle(frame, { type: 'open', invocation: frame.invocation })
@@ -202,6 +253,64 @@ describe('FrameHost: the click grant opens one target, a tab or a session contro
     expect(sentTo(other.el).filter((m) => m.type === 'opened')).toEqual([expect.objectContaining({ request: 3, ok: false, reason: 'not_declared' })])
     refusing.disposeAll()
     expect(opened).toEqual([])
+  })
+
+  it('a click show opens the control once with its card never shown, as a shown one does (the level-38 order still opens)', async () => {
+    const frame = await readyFrame()
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    askControl(frame, 1)
+    askControl(frame, 2)
+    await showOpen(frame, 'click')
+    askControl(frame, 3)
+    expect(answers(frame)).toEqual([
+      expect.objectContaining({ request: 1, ok: true }),
+      // Spent, the card off screen is refused as any card off screen with no grant.
+      expect.objectContaining({ request: 2, ok: false, reason: 'not_shown' }),
+      expect.objectContaining({ request: 3, ok: true }),
+    ])
+    expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE], ['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
+  })
+
+  // The card's own close keeps the click's grant; only an open with that show
+  // closed and off screen is refused, and it spends the grant.
+  it('closed by the card, an open off screen is not_shown and spends the click, as the base answers', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    askControl(frame, 1)
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    askControl(frame, 2)
+    expect(answers(frame).map((m) => m.reason)).toEqual(['not_shown', 'no_click'])
+    expect(opened).toEqual([])
+  })
+
+  it('open, close, open again: the click still opens once, as the base answers', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    askControl(frame, 1)
+    askControl(frame, 2)
+    expect(answers(frame)).toEqual([
+      expect.objectContaining({ request: 1, ok: true }),
+      expect.objectContaining({ request: 2, ok: false, reason: 'no_click' }),
+    ])
+    expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
+  })
+
+  it('after a closed show, the next click show opens once with its card never shown (the base: not_shown both times)', async () => {
+    const frame = await readyFrame()
+    await showOpen(frame, 'click')
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    await host.show(frame, { text: '[Q4a]' }, rect(50), undefined, { trigger: 'click', scope: SCOPE })
+    askControl(frame, 1)
+    askControl(frame, 2)
+    expect(frame.visible).toBe(false)
+    expect(answers(frame)).toEqual([
+      expect.objectContaining({ request: 1, ok: true }),
+      expect.objectContaining({ request: 2, ok: false, reason: 'not_shown' }),
+    ])
+    expect(opened).toEqual([['refs-app', CONTROL, { label: '[Q4a]' }, SCOPE]])
   })
 
   it('a control payload over 4 KB is refused too_large and leaves the click its open', async () => {

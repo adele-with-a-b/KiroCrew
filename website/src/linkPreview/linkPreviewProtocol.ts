@@ -38,7 +38,9 @@
  * - `ready`, `failed { message }` the module activated, or did not
  * - `open`, `close` show or hide this frame
  * - `resize { width, height }` the card's size; the dashboard clamps it
- * - `pin { pinned }` a pinned card stays when the pointer leaves or the chat scrolls
+ * - `pin { pinned, keepOpen? }` a pinned card stays when the pointer leaves or the
+ *   chat scrolls. `keepOpen: true` on an unpin lets a block go without closing it
+ *   (`FrameHost`'s `pin`); read only as exactly `true`, and only on an unpin.
  * - `drag { dx, dy }` move the card by this much
  * - `dock { edge }` stick the card to the left or right edge, or `null` to undock
  * - `textPatternsOff { ids }`, `escape`, `capabilityExpired`
@@ -171,7 +173,7 @@ export type FromFrame =
   | { type: 'open'; invocation: number }
   | { type: 'close'; invocation: number }
   | { type: 'resize'; invocation: number; width: number; height: number }
-  | { type: 'pin'; invocation: number; pinned: boolean }
+  | { type: 'pin'; invocation: number; pinned: boolean; keepOpen?: true }
   | { type: 'drag'; invocation: number; dx: number; dy: number }
   | { type: 'dock'; invocation: number; edge: 'left' | 'right' | null }
   | { type: 'textPatternsOff'; ids: string[] }
@@ -237,7 +239,7 @@ export function readFrameMessage(data: unknown): FromFrame | null {
     case 'resize':
       return { type: 'resize', invocation, width: finite(m.width), height: finite(m.height) }
     case 'pin':
-      return { type: 'pin', invocation, pinned: m.pinned === true }
+      return { type: 'pin', invocation, pinned: m.pinned === true, ...(m.pinned !== true && m.keepOpen === true ? { keepOpen: true as const } : {}) }
     case 'drag':
       return { type: 'drag', invocation, dx: finite(m.dx), dy: finite(m.dy) }
     case 'dock':

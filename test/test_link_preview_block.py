@@ -108,3 +108,48 @@ def test_the_show_names_the_block_and_its_width_only_together():
         {"placement": None, "width": None},
         {"placement": "below", "width": None},
     ]
+
+
+_PIN_DRIVER = r"""
+const deliver = (data) => (listeners.message || []).forEach((f) => f({ source: parent, data: { 'kirocrew-app-frame': 1, ...data } }));
+deliver({ type: 'init', capability: 'c' });
+for (let i = 0; i < 50 && !posted.some((m) => m.type === 'ready'); i++) await new Promise((r) => setTimeout(r, 10));
+deliver({ type: 'show', invocation: 4, text: '[Q4a]', rect: { left: 0, top: 0, width: 1, height: 1 }, theme: 'dark' });
+const card = shows[0].card;
+card.pin(true);
+card.pin(false);
+card.pin(false, { keepOpen: true });
+card.pin(true, { keepOpen: true });
+card.pin(false, { keepOpen: 'true' });
+card.pin(false, { keepOpen: 1 });
+card.pin(false, { keepOpen: true, close: false, extra: 1 });
+card.pin(false, { extra: 1 });
+console.log(JSON.stringify(posted.filter((m) => m.type === 'pin').map((m) => JSON.stringify(m))));
+"""
+
+
+def test_the_unpin_carries_keep_open_only_as_true_and_nothing_else():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", _HARNESS + lpf._BOOTSTRAP + _PIN_DRIVER],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=FALLBACK_TIMEOUT_SECS,
+        check=True,
+    )
+    pin = '{"kirocrew-app-frame":1,"type":"pin","invocation":4,"pinned":%s}'
+    keep = '{"kirocrew-app-frame":1,"type":"pin","invocation":4,"pinned":false,"keepOpen":true}'
+    # The one-argument calls post exactly what they always did, byte for byte.
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == [
+        pin % "true",
+        pin % "false",
+        keep,
+        pin % "true",
+        pin % "false",
+        pin % "false",
+        keep,
+        pin % "false",
+    ]

@@ -123,6 +123,10 @@ export interface PreviewFrame {
   /** The latest show was the host's own click or tap on the link: that show may
    *  open its app's tab once, until `CLICK_GRANT_MS` after `at` (`performance.now()`). */
   clickGrant: { invocation: number; at: number } | null
+  /** The show the card last closed itself (its own `close`). The click's grant
+   *  outlives that close, but opens such a show only while it is on screen
+   *  (`openScope`); a new show has a new invocation, so this is never cleared. */
+  closedShow: number | null
   /** The latest show was one the host made for the person's act on the app's own
    *  session control (`show`'s `byAct`): that show's card may ask for the
    *  answering mode once without a press in the card, until `CLICK_GRANT_MS`
@@ -257,6 +261,11 @@ export class FrameHost {
       this.endBlock(have, 'other')
       have = this.hover.get(key)
     }
+    // Its block is pinned away: the floating frame it parked is the one to use.
+    if (!have) {
+      this.unpark(key, true)
+      have = this.hover.get(key)
+    }
     if (have && have.state !== 'failed') return have
     const frame = this.create(key, appName)
     this.hover.set(key, frame)
@@ -299,6 +308,12 @@ export class FrameHost {
   isBlock(key: string): boolean {
     const frame = this.hover.get(key)
     return Boolean(frame && this.boxes.has(frame))
+  }
+
+  /** The provider's block still stands for its click: in the hover slot, or
+   *  pinned out of it with nothing in the slot since. A scroll is not its end. */
+  holdsBlock(key: string): boolean {
+    return this.isBlock(key) || (!this.hover.has(key) && this.blocks.get(key)?.pinned === true)
   }
 
   /** The provider's block frame for `holder`, made on first use. One whose box
@@ -345,10 +360,11 @@ export class FrameHost {
     this.changed()
   }
 
-  /** The provider's floating frame takes its hover slot back once the block frame left it. */
-  private unpark(key: string): void {
+  /** The provider's floating frame takes its hover slot back once the block frame
+   *  left it; while the block is pinned, only when it is asked for (`asked`). */
+  private unpark(key: string, asked = false): void {
     const floating = this.parked.get(key)
-    if (!floating || this.hover.has(key)) return
+    if (!floating || this.hover.has(key) || (!asked && this.blocks.get(key)?.pinned)) return
     this.parked.delete(key)
     this.hover.set(key, floating)
   }
@@ -580,7 +596,7 @@ export class FrameHost {
       key, appName, el, state: 'loading', ready, visible: false, pinned: false, moved: false, dock: null,
       left: 0, top: 0, width: DEFAULT_SIZE.width, height: DEFAULT_SIZE.height, anchor: null,
       overlay: false, regions: [], invocation: 0, scopes: new Map(), rate: freshRate(),
-      below: 0, placement: null, toldPlacement: null, clickGrant: null, enterGrant: null, clickPendingUntil: 0,
+      below: 0, placement: null, toldPlacement: null, clickGrant: null, closedShow: null, enterGrant: null, clickPendingUntil: 0,
     }
     if (box) this.boxes.set(frame, box)
     const fail = (why: string, cause: FailureCause) => {
@@ -799,11 +815,14 @@ export class FrameHost {
   }
 
   /** `scopeOf` for an open, approved for `sessionKey`, or why not, so the card
-   *  can be told. */
+   *  can be told. The click's grant, for the latest show (`takeClickGrant`), also
+   *  opens with the card not on screen: a label with nothing to show opens the
+   *  app's box without a card shown first, so nothing in the chat moves. Not for
+   *  a show the card closed itself (`closedShow`): that one opens only shown. */
   private openScope(frame: PreviewFrame, invocation: number, granted: boolean): ShowScope | OpenRefusal {
-    if (!frame.visible) return 'not_shown'
+    if (!frame.visible && (!granted || frame.closedShow === invocation)) return 'not_shown'
     if (!(granted || hasGesture(frame.el))) return 'no_click'
-    const scope = this.scopeOf(frame, invocation, granted)
+    const scope = frame.visible ? this.scopeOf(frame, invocation, granted) : frame.scopes.get(invocation)
     if (!scope) return 'not_shown'
     return scope.messages ? scope : 'not_approved'
   }
@@ -1010,10 +1029,13 @@ export class FrameHost {
     const block = this.boxes.has(frame)
     switch (msg.type) {
       case 'open':
+        // A parked floating frame is in no list a dismissal walks: it stays hidden.
+        if (this.parked.get(frame.key) === frame) return
         this.place(frame)
         this.setVisible(frame, true)
         return
       case 'close':
+        frame.closedShow = frame.invocation
         if (block) this.endBlock(frame)
         else if (this.detached.includes(frame)) this.destroy(frame)
         else {
@@ -1030,8 +1052,21 @@ export class FrameHost {
       case 'pin': {
         // An unpin closes a block: unpinned, it would be a clicked card again,
         // which the next scroll of a floating card's chat ends; a block's chat
-        // scrolls all the time.
-        if (block && frame.pinned && !msg.pinned) { this.endBlock(frame); return }
+        // scrolls all the time. With `keepOpen`, a block pinned during its click's
+        // show, that click still the latest (`clickPins`), is that click's card
+        // again, back in the hover slot, unless a newer hover or click of its
+        // provider holds the slot: Crew's Escape, a click elsewhere and a blur end it.
+        if (block && frame.pinned && !msg.pinned) {
+          const at = this.detached.indexOf(frame)
+          if (!msg.keepOpen || !this.clickPins.has(frame) || this.hover.has(frame.key) || at < 0) { this.endBlock(frame); return }
+          this.detached.splice(at, 1)
+          this.opts.onCardGone?.(frame)
+          frame.pinned = false
+          this.hover.set(frame.key, frame)
+          this.clickPins.set(frame, false)
+          this.changed()
+          return
+        }
         const hovering = this.hover.get(frame.key) === frame
         // A pinned card leaves the hover, out of reach of `leave` and dismissal:
         // it keeps no click grant. One pinned during its click's or tap's show
@@ -1042,9 +1077,9 @@ export class FrameHost {
         } else if (frame.pinned) this.opts.onCardGone?.(frame)
         frame.pinned = msg.pinned
         if (msg.pinned && hovering) {
+          // The slot stays empty, so a pinned block holds no hover back; its
+          // floating frame takes the slot at the next ask for it (`hoverFrame`).
           this.hover.delete(frame.key)
-          // A pinned block left the slot: the floating frame has it again.
-          this.unpark(frame.key)
           this.detached.push(frame)
           while (this.detached.filter((f) => f.pinned).length > MAX_PINNED) {
             const oldest = this.detached.find((f) => f.pinned)
