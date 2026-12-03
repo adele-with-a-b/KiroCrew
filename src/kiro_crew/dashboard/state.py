@@ -306,6 +306,7 @@ from kiro_crew.dashboard.state_parts.slot_todo import (  # noqa: E402,F401 -- re
     _todo_canonical_text,
 )
 from kiro_crew.dashboard.state_parts.slot_transcript import (  # noqa: E402,F401 -- re-exported; see state_parts
+    _LAST_MESSAGE_PREVIEW_CHARS,
     _LAZY_WINDOW_LOCK,
     _MAX_SLOT_MESSAGES,
     _OPTIONS_RE,
