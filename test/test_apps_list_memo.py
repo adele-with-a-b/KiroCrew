@@ -371,9 +371,9 @@ async def test_a_startup_approval_lists_no_folder_above_the_data_home(
 ):
     """Hashing opens ``/`` and each folder down to ``ui/`` as path anchors.
 
-    A folder opened on the way is noted by its own stat; only a folder the build
-    lists is watched entry by entry, so a new temp file or device elsewhere on the
-    disk keeps the rows.
+    Only ``/`` is opened by an absolute path, and it is noted by its own stat; only
+    a folder the build lists is watched entry by entry, so a new temp file or device
+    elsewhere on the disk keeps the rows.
     """
     _approve_startup(tmp_path, "ghost")
     await _get("owner")
@@ -539,6 +539,69 @@ async def test_a_change_made_outside_the_gateway_gives_a_new_build(
     await _get("owner")
 
     assert len(walks) == 2, f"{change}: the kept rows were served"
+
+
+# A list built while a cache file was missing never opened it, and its folder is
+# one nothing else in the build opens: only the cache writer's clear can show it.
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_cache_written_where_none_was_gives_a_new_build(
+    app_home, tmp_path, monkeypatch
+):
+    _install(tmp_path, "alpha")
+    official_catalog._cache_path().parent.mkdir(parents=True, exist_ok=True)
+    assert not official_catalog._cache_path().exists()
+    walks = _count_builds(monkeypatch)
+    await _get()
+    await _assert_kept(walks)
+
+    official_catalog._write_cache({"apps": [{"name": "alpha", "version": "2.0.0"}]})
+    await _get()
+
+    assert len(walks) == 2, "the kept rows were served past the catalog cache's first write"
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_cache_written_after_forget_cache_gives_a_new_build(
+    app_home, tmp_path, monkeypatch
+):
+    _install(tmp_path, "alpha")
+    official_catalog._write_cache({"apps": []})
+    walks = _count_builds(monkeypatch)
+    await _get()
+    official_catalog.forget_cache()
+    await _get()
+    assert len(walks) == 2, "the removed cache file was not seen"
+    await _assert_kept(walks)
+
+    official_catalog._write_cache({"apps": [{"name": "alpha", "version": "2.0.0"}]})
+    await _get()
+
+    assert len(walks) == 3, "the kept rows were served past the write after the refresh"
+
+
+@pytest.mark.asyncio
+async def test_a_registry_cache_written_where_none_was_gives_a_new_build(
+    app_home, tmp_path, monkeypatch
+):
+    from kiro_crew.apps import update_status
+    from kiro_crew.apps.registry_pipeline import caches
+
+    _install(tmp_path, "alpha")
+    path = _registry(monkeypatch)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert not path.exists()
+    walks = _count_builds(monkeypatch)
+    await _get()
+    await _assert_kept(walks)
+
+    identity = caches._external_registry_cache_identity(update_status._effective_registries()[0])
+    caches._write_external_registry_cache(identity, [{"name": "alpha", "version": "2.0.0"}])
+    await _get()
+
+    assert path.is_file()
+    assert len(walks) == 2, "the kept rows were served past the registry cache's first write"
 
 
 @pytest.mark.asyncio

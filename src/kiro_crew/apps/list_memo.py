@@ -9,8 +9,10 @@ it while nothing the build read has changed.
 is noted with the stat taken BEFORE the read, and every folder it lists, by path or
 through a descriptor, with each entry's stat (an audit hook, idle outside a build). A later request stats the same
 paths again and rebuilds on the first difference. So a reader added to the listing
-tomorrow is watched with no change here. A folder that is only opened (a path
-anchor on the way to a file) is noted by its own stat, never entry by entry. The
+tomorrow is watched with no change here. Of the folders the pinned walk opens on
+its way to a ``ui/`` file, only ``/`` is opened by an absolute path: it is noted by
+its own stat, never entry by entry. Each folder below it is opened by name beside
+the one above and is not noted. The
 folder of each opened path is noted by its entries' names and kinds, so a name a
 reader only stats (``exists()``) that appears or goes later shows, and a write that
 keeps every name, such as a rename over a file the build never read, does not.
