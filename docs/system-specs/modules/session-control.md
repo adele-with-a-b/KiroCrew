@@ -3916,6 +3916,26 @@ when the write ended in a pointer row. A `retry` pointer row is the exception:
 `continuing` true and `needs_input` false. Not sent while a turn of the front's
 own runs.
 
+**The seat's own frame names the front.** The copies a seat's turn makes at its
+retirement that ring the front (a copy of the answer, or the error pointer row)
+are counted for that turn (`seat_front_answer._Rang`, keyed by the seat and its
+`_turn_generation`). The seat's turn-end `chat_done`, read in
+`chat_turn/queue_cycle._finish_queue_cycle` while the turn still holds the chat,
+waits for them to be written (at most `FRAME_WAIT_SECS`, 5 s) and then carries
+`answered_in_front`: the front's chat key, a string, when one of them was
+written into the front. It is set only on the frame whose `turn` is that turn.
+It is not set for a turn no owed line is in, a turn that ended with its re-run
+queued (the frame of the run that settles the line carries it), a turn whose
+copy was not written (the link stopped holding, or a condition of a front failed
+during the turn), a `retry`, card or approval pointer row, or a chat with no
+link, whose frame is unchanged. What a turn rang is forgotten at the seat's next
+admission, and a frame that ends another turn never reads it. Nothing else on
+the frame changes: `continuing`, `needs_input`, `run_seconds` and the idle wake
+read the same values. A fault in the read leaves the frame as it was without the
+field. The page reads `answered_in_front` beside its quiet rule for a Crew
+worker's turn (`website/src/hooks/websocket/turnCompletion.ts`): the seat's frame
+that carries it rings nothing, and the front's own frame rings once.
+
 **Across a restart** the owed list is empty. A line the restart hands back keeps
 `frontChat` and `frontSend` on its durable queue entry and so on its row; when
 its turn is admitted it is owed again, and the copy is written only when the
@@ -3932,8 +3952,9 @@ id in the durable queue view. A message handed back by a restart is a waiting
 card, as every restored entry is. `/front` is typed by hand: no composer menu
 offers it. A long seat turn shows nothing new in the front until it ends or
 stops on a card or an approval. A blocking card and an approval are not answered
-from the front. The seat still chimes for a turn whose answer went to its front,
-and a question in a copy still counts on the seat's row of the list. The copier
+from the front. A question in a copy still counts on the seat's row of the list.
+A copy written more than `FRAME_WAIT_SECS` after its turn ended leaves the seat's
+frame without `answered_in_front`, so that turn rings in both chats. The copier
 starts observing turns at the first send this process handles, so a restored
 line released before any send is not copied. Pinned by
 `test/test_seat_front_link.py`, `test/test_seat_front_delivery.py` and
