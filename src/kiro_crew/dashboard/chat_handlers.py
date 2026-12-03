@@ -903,6 +903,11 @@ RESERVED_ROW_META_KEYS = frozenset(
         # Redirects a pin or link on a superseded row (`_retire_superseded_steer_row`).
         "supersededBy",
         REQUEUED_STEER_ROW_MID_META,
+        # The gateway's stamps on a line typed in a seat's front (`seat_front_delivery`).
+        # A caller-supplied one would have the seat's reply to it copied into a front.
+        "frontChat",
+        "frontSend",
+        "sentToSeat",
     }
 )
 

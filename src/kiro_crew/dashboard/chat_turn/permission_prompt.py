@@ -442,6 +442,15 @@ async def _on_permission_prompt(
     # slot dict reflects pending_approval=true and Board cards
     # move into the Blocked lane without a browser refresh.
     state.push_slots_update()
+    if "resolved" not in perm_meta:
+        # A seat that waits here while it answers a line typed in its front: the
+        # front says so. Told only; the approval is decided on this card alone.
+        try:
+            from kiro_crew.dashboard.seat_front_answer import approval_waits
+
+            approval_waits(slot, _safe_title)
+        except Exception:
+            logger.warning("approval not told to a front", exc_info=True)
     # Mirror the prompt to the linked Slack thread so a user driving
     # this session from Slack can actually answer it. Without this,
     # the prompt only renders in the dashboard and a Slack-only user

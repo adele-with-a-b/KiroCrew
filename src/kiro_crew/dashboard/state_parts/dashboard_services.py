@@ -664,9 +664,13 @@ def mark_question_pending(
         self.notify_dashboard_card(slot, "question")
     # Opening a question can land after its tool call's log growth settled (a
     # retried open POST), so tell the feed directly, as retiring one does.
-    from kiro_crew.dashboard import crewmate_feed
+    from kiro_crew.dashboard import crewmate_feed, seat_front_answer
 
     crewmate_feed.question_retired(slot_key)
+    # A seat that asks while it answers a line typed in its front: the front says so.
+    seat_front_answer.card_waits(
+        self, slot_key, blocking=blocking, card_id=card_id, questions=questions
+    )
 
 
 def clear_question_pending(

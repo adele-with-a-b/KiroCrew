@@ -151,6 +151,7 @@ from kiro_crew.dashboard.chat_turn.acp_recovery import (  # noqa: F401
     _on_process_died,
 )
 from kiro_crew.dashboard.chat_turn.agent_started import (  # noqa: F401
+    AGENT_ORIGIN_META_KEY,
     _ask_the_owed_cancel_answered,
     _close_agent_turn_stream,
     _send_owed_agent_cancel,
@@ -215,6 +216,7 @@ from kiro_crew.dashboard.chat_turn.queue_cycle import (
     note_message_failed_before_start,
 )
 from kiro_crew.dashboard.chat_turn.queue_drain import (  # noqa: F401
+    _RECOVERY_TURN_META_KEY,
     _RESTORED_DRAIN_IDS,
     _STARTED_QUEUE_IDS,
     _arm_queued_delivery_settlement,
@@ -244,6 +246,7 @@ from kiro_crew.dashboard.chat_turn.regenerate_swap import (  # noqa: F401
     release_regenerate_on_done,
 )
 from kiro_crew.dashboard.chat_turn.segment_flush import (
+    REPLY_END_META_KEY,
     _commit_reveals,
     _flush_segment,
     _redact_segment_text,

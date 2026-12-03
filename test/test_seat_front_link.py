@@ -36,11 +36,13 @@ def _notice(slot) -> str:
     return slot.messages[-1]["content"]
 
 
-async def _refused(live: _Seat, typed_in, text: str, code: str) -> None:
+async def _refused(live: _Seat, typed_in, text: str, code: str, linked: str = "") -> None:
+    """*linked* is the key of the chat a link already holds, which the line names."""
     before = dict(seat_front.load())
     receipt = await live.type_in(typed_in, text)
     assert receipt["seat_front"] == {"command": True, "refused": code}, receipt
-    assert _notice(typed_in) == delivery.REFUSALS[code], "the plain line"
+    line = delivery.REFUSALS[code].format(linked=f"the chat with the key {linked}")
+    assert _notice(typed_in) == line, "the plain line"
     assert seat_front.load() == before, "a refusal writes nothing"
     assert typed_in.task is None and live.turns == [], "no agent turn ran for it"
 
@@ -303,10 +305,10 @@ async def test_a_second_front_for_a_seat_and_a_second_seat_for_a_front_are_refus
 ) -> None:
     live = _Seat(tmp_path, monkeypatch)
     live.state.get_or_create_slot("chat-3")
-    await _refused(live, live.slot, "/front chat-3", "seat_front_seat_taken")
+    await _refused(live, live.slot, "/front chat-3", "seat_front_seat_taken", linked=FRONT)
 
     seat_front.write({SEAT: None, "chat-8": (FRONT, "t8", live.front._tab_id)})
-    await _refused(live, live.slot, f"/front {FRONT}", "seat_front_front_taken")
+    await _refused(live, live.slot, f"/front {FRONT}", "seat_front_front_taken", linked="chat-8")
 
 
 @pytest.mark.asyncio

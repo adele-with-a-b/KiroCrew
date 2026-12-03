@@ -3632,7 +3632,16 @@ Every worker report and every check-in opens a turn in it, so the owner's own
 lines are hard to find there. A **front** is a small second chat the owner types
 in. The owner's own typed message in a front reaches its seat as if typed in the
 seat: with the same rights, the same handling, and no agent in between. No agent
-turn runs in the front for it.
+turn runs in the front for it. What the seat's agent says to that line is copied
+into the front by the gateway, as rows the owner reads and no model ever does
+(the seat's answer, below).
+
+**What the owner reads.** "Seat" and "front" are this spec's and the code's words.
+No notice uses them, the command `/front` aside. Every notice and pointer line
+names the linked chat by its title and its key (`the chat "Release board", key
+chat-1`; the key alone when the chat is not open or has no title), calls the chat
+it is read in "this chat", and gives a reason in words, never as a code
+(`seat_front_delivery._names`, `_say`).
 
 **The link** (`dashboard/seat_front.py`). One record names one front for one seat
 and one seat for one front. It lives in `<data home>/crew-log/seat_fronts.json`,
@@ -3699,6 +3708,7 @@ and nothing is queued on any chat. The answer's `seat_front` block carries
 | `refused` | The line went nowhere because |
 |---|---|
 | `seat_front_command` | it is a slash command (below) |
+| `seat_front_files_only` | it carries files and no words. The send handler refuses every send with no text, so nothing ran; in a recorded front the owner's row (with its file list) stays and the notice says to type a line with the files or to add them in the linked chat. A line with words takes its files along in its `meta` |
 | `seat_front_seat_closed` | the seat's chat is not open (archived by the idle sweep, not yet reopened) |
 | `seat_front_stale` | the record's tab ids do not match the two open chats |
 | `seat_front_seat_closed_meanwhile` | the seat closed while the line was on its way: nothing is queued on a chat that is not open, and the notice says to look in the reopened seat before typing it again, because a copy saved with the closing chat can come back there |
@@ -3723,12 +3733,16 @@ would have run against the seat; a command is the seat's to be given directly.
 
 **Delivery** (`seat_front_delivery.deliver`), in this order:
 
-1. The owner's line is written as the owner's row in the front (`sentToSeat` names
-   the seat). The gateway writes it with the transcript's own row append, as it
+1. The gateway mints the delivery's id (`front-` and 16 random hex digits), the
+   one name of this line in both chats, and writes the owner's line as the
+   owner's row in the front (`sentToSeat` names the seat, `frontSend` the
+   delivery). The gateway writes it with the transcript's own row append, as it
    does the notice in step 6, so both are kept on disk and a reload shows what
-   the open page was sent.
+   the open page was sent. From here the seat owes the front its answer to that
+   id (`seat_front_answer.owe`).
 2. The message is held as owed on the seat
-   (`chat_delivery_owner_steer.hold_front_message`): the durable queue lists it as
+   (`chat_delivery_owner_steer.hold_front_message`, with `frontChat` and
+   `frontSend` in its meta): the durable queue lists it as
    the owner's queued message, under the same id an unread steer of the owner's
    has, until the seat's own records carry it. A gateway restart in between hands
    it back once, by the restore that hands back an unread steer. The end of the
@@ -3755,8 +3769,11 @@ would have run against the seat; a command is the seat's to be given directly.
    owner's cut is armed; the owner's own running turn takes it as it takes a
    second typed message today (steered in, nothing cut); an idle seat starts a
    turn that holds the owner's mark; a turn that cannot take a steer leaves it
-   queued as the owner's next turn. The seat's row carries `frontChat`, the key
-   of the front it was typed in (written by the gateway; display only).
+   queued as the owner's next turn. The seat's row, or its queued entry, carries
+   `frontChat`, the key of the front it was typed in, and `frontSend`, the
+   delivery's id (both written by the gateway). No send can set `frontChat`,
+   `frontSend` or `sentToSeat`: they are reserved row meta keys
+   (`chat_handlers.RESERVED_ROW_META_KEYS`), dropped where a send's `meta` enters.
 5. A send the open seat refuses, or one that fails, becomes the owner's queued
    message there (`queue_for_next_turn`, the call the delivered-again path makes),
    and runs at the seat's next turn end. A seat that closed meanwhile is queued
@@ -3771,13 +3788,140 @@ would have run against the seat; a command is the seat's to be given directly.
    `queued` or `steered`: the page confirms the row it drew. One `chat_done`
    frame for the front follows its rows, the frame a turn refused at its entry
    sends after its row, so the message box is not left waiting on a turn. The
-   frame is not sent while a turn of the front's own runs. The link command is
-   answered the same way.
+   frame says `continuing`: nothing finished in the front, so no chime, toast or
+   banner rings for it. The frame is not sent while a turn of the front's own
+   runs. The link command and a line that went nowhere are answered the same way.
 
 **No check-in in a front.** The one seam every patrol and auto-nudge is armed
 through (`autonudge_service.mutations.add`) refuses a recorded front
 (`seat_front.NO_CHECK_IN`), and the link command refuses a front that already has
 one armed. A front owns no ledger, so no patrol is owed to it.
+
+### The seat's answer shows in the front
+
+`dashboard/seat_front_answer.py`. The seat's agent answers the line in the seat's
+own chat. The gateway copies that answer into the front; no tool and no route
+writes it, and no agent turn runs in the front.
+
+**The copy is display only.** It is a `notice` row with `meta.kind =
+"seat_answer"`, written with the transcript's own row append. `notice` is a
+display-only role (`history_projection.DISPLAY_ONLY_ROLES`): replay and
+compression, `get_chat_session`, history search, cross-session citation, the
+session summary, memory consolidation and channel migration each read
+conversation roles only or skip that set. So nothing copied reaches a model, in
+the front or anywhere else, also after `/front off` when the front runs turns of
+its own again. Its `meta`: `seat` (the seat's key), `frontSend` (the delivery),
+`answers` (the `mid` of the owner's row in the front), `rows` (the `mid`s of the
+seat rows copied), `mixed: true` when the line was read inside a turn Crew
+started, `cut: true` when the text was cut.
+
+**What is owed.** One entry per delivery id, in process memory, per seat, added
+at delivery step 1 and dropped when the seat did not take the line (a Stop, a
+seat that closed). The copier acts only on an entry: a turn Crew started, a
+worker's report, a check-in and a line typed in the seat itself copy nothing.
+A seat row is a line's own row only by the gateway's stamp `frontSend`, a
+reserved key no caller can set; `sendId`, which a caller may set, names nothing.
+The stamp lands when the seat's send returns, so a turn admitted before that
+finds its line by the gateway's own hold for that delivery
+(`chat_delivery_owner_steer.front_messages_held`): same text, same id.
+
+**Which rows answer a line.** The copier observes the seat's turns through the
+turn observer of `chat_turn/turn_marker.py` (admitted, retired). The stretch of a
+line is the seat's rows after its anchor, up to the first row another sender
+opened: a `nudge`, a `subagent` or an `inject` row, or a `user` row the turn read.
+A `user` row the turn did not read (an unread steer, a queued message's row
+written where it was sent) ends nothing.
+
+| How the line landed | Anchor | Rows copied |
+|---|---|---|
+| It opened its turn (an idle seat, the owner's turn after the cut, a queued or restored line) | the last row of the window when that turn is admitted, so text the cut turn wrote during the grace is outside | what the seat's own chat keeps in view when the turn's steps are folded away |
+| A running turn read it (its steer row is marked `consumed`): the owner's own turn, or a Crew-started turn that read it within the grace | the line's own row | every spoken row of the stretch, because nothing says which one answers it |
+
+A spoken row is an `assistant` row that is speech (`system_notices.is_speech_row`),
+carries no system-notice kind and no agent-origin mark. Tool rows, permission
+rows, cards, thinking, notices, notes, check-ins, completions and queued rows are
+never copied.
+
+"Kept in view" is the backend's own rule, stated here and not taken from the
+page's code. The **conclusion** is the last spoken row with at least 50 visible
+characters, or the last spoken row when none is that long. Copied are the
+conclusion, every spoken row after it, and each earlier spoken row the agent
+marked: the keep-visible comment as its last line, an `[OPTIONS:]` line, or a
+reply the model ended on (`meta.reply_end`). An unmarked working line before the
+conclusion stays in the seat. For a turn that ends on one answer this is that
+answer, as on the page.
+
+**When.** Once, when the turn that holds the line retires. Before that, at an ask
+card (`mark_question_pending`) or a tool approval (`chat_turn/permission_prompt.py`,
+after the approval's row and wait exist) raised inside the stretch: the copy so
+far, then one pointer row (`meta.kind = "seat_pointer"`, `waits`: `card`,
+`approval`, `error` or `retry`) that names the linked chat and says where it waits. A card
+is quoted by its first words, cleaned and cut as a needs-you ask is; a blocking
+card and an approval are answered in the seat, a non-blocking card also by typing
+in the front. A stretch that holds an error row gets a pointer row and never the
+error's text. Each entry records the seat rows it took, so no row is copied
+twice. The call in the approval prompt is one plain call in its own `try`: it
+awaits nothing, returns nothing the prompt reads, and with nothing owed it is one
+dictionary read; the approval is decided on its own card alone.
+
+**A turn that ends with its own re-run queued settles nothing.** Every recovery
+(a throttle, a dropped connection, a stall, a stale turn, an empty reply, a model
+fallback) queues the re-run through `chat_turn/turn_ledgers._queue_recovery`: an
+entry of the recovery kind whose `meta.recoveryTurnId` names the turn it repeats.
+The turn retires before the queue is drained, so at retirement the entry is
+still queued. The copier notes at admission which re-runs are queued already; one
+queued since is the retiring turn's own. One line waits for it: the newest owed
+line whose stretch is in that turn, the one whose stretch runs to the turn's last
+row. An older line of that turn, whose stretch the next line's read row ended, is
+answered at once, as in a turn that queued no re-run. So one turn id names at most
+one waiting line, at its retirement, at the re-run's admission and at its end, and
+no seat row is kept or copied for two lines. For the line that waits:
+
+- nothing is copied, no error row is written and nothing rings; the line stays
+  owed and what the agent said to it so far is kept;
+- once, the front gets one pointer row with `waits: "retry"`: "<the linked chat>
+  is running the turn again by itself. Its answer shows here when it is done."
+  A re-run is also queued where nothing failed (a reply that ended on a promise
+  to act, a compaction, a first empty reply), so the line names no error. Its
+  frame says `continuing` true, so it does not ring;
+- the re-run is the turn whose opening row is an `inject` row of kind `recovery`
+  or `user_replay` that carries the same `recoveryTurnId` (the drain writes the
+  entry's meta onto the row). The line is anchored at that turn's admission, as a
+  line that opened its turn, and the same holds again if that turn ends with a
+  re-run queued, through as many retries as the recovery makes;
+- until then the line is in no turn's stretch: a cron's notice, a worker's note,
+  a check-in or another message that runs in between copies nothing and settles
+  nothing;
+- when the last run retires with no re-run queued the copy is written once, by
+  the rule above over what was kept and what the last run said, with the one
+  ring. A last run that holds an error row (the recovery gave up) gets the error
+  pointer row and its ring instead, once;
+- a re-run that left the queue without opening a turn, however it left, is told
+  at the seat's next admission or retirement as the error it was: what was kept,
+  then the error pointer row.
+
+A recovery entry is not kept across a restart, so no re-run exists after one and
+the waiting line is not copied; the front keeps the `retry` row as its last word
+on it.
+
+**Before each write** the link is asked again (`_link_state`, as at a delivery)
+and the front must hold the gateway's own row for that delivery. When either
+fails nothing is written and the answer stays in the seat. One copy holds at most
+20,000 characters; past that one line says the rest is in the linked chat. The
+front is saved at once after a write.
+
+**The frame.** After a write one `chat_done` goes out for the front with
+`continuing` false, so the answer's arrival rings once, and `needs_input` true
+when the write ended in a pointer row. A `retry` pointer row is the exception:
+`continuing` true and `needs_input` false. Not sent while a turn of the front's
+own runs.
+
+**Across a restart** the owed list is empty. A line the restart hands back keeps
+`frontChat` and `frontSend` on its durable queue entry and so on its row; when
+its turn is admitted it is owed again, and the copy is written only when the
+record still names that front for this seat and the front holds the gateway's
+own row with that id. A seat turn that ended before a restart whose copy was not
+yet saved is not copied: the reply stays in the seat.
 
 Known limits. A seat that is not open (archived by the idle sweep) takes nothing:
 the line stays in the front under the notice, and the owner reopens the seat and
@@ -3786,8 +3930,14 @@ treated as one and not passed on. An identical text
 already unread in the seat and typed again in the front is listed twice under one
 id in the durable queue view. A message handed back by a restart is a waiting
 card, as every restored entry is. `/front` is typed by hand: no composer menu
-offers it. Pinned by `test/test_seat_front_link.py` and
-`test/test_seat_front_delivery.py`.
+offers it. A long seat turn shows nothing new in the front until it ends or
+stops on a card or an approval. A blocking card and an approval are not answered
+from the front. The seat still chimes for a turn whose answer went to its front,
+and a question in a copy still counts on the seat's row of the list. The copier
+starts observing turns at the first send this process handles, so a restored
+line released before any send is not copied. Pinned by
+`test/test_seat_front_link.py`, `test/test_seat_front_delivery.py` and
+`test/test_seat_front_answer.py`.
 
 ## Configuration
 
