@@ -1355,7 +1355,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         _hold_attachments = attachment_meta(user_meta)
         _hold_knowledge = knowledge_meta(user_meta)
         _hold_meta.update({**_hold_attachments, **quote_meta(user_meta), **_hold_knowledge})
-        _hold_meta.update(answers_of(user_meta, person_send=_person_send))
+        _hold_meta.update(answers_of(user_meta, person_send=_person_send, text=message))
         if _hold_pastes := paste_meta(user_meta, message):
             _hold_meta[PASTES_META_KEY] = _hold_pastes
         if banner:

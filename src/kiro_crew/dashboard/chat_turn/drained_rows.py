@@ -187,6 +187,7 @@ def _write_drained_row(
             **answers_of(
                 item.get("meta"),
                 person_send=queue_entry_is_user_origin(item) and len(consumed) == 1,
+                text=_pop["content"],
             ),
         }
         from kiro_crew.dashboard.chat_delivery import normalize_send_id
@@ -444,8 +445,10 @@ def _write_drained_row(
         )
     # The "N answers sent" fold names one send's words: a row that merges several
     # entries, or one that is not the human's own, holds more than those and is
-    # drawn whole, so the union's copy is checked again rather than passed through.
-    _row_answers = answers_of(_drained_meta, person_send=deliver_as_typed and len(consumed) == 1)
+    # drawn whole, so the union's copy is checked again, against this row's text.
+    _row_answers = answers_of(
+        _drained_meta, person_send=deliver_as_typed and len(consumed) == 1, text=next_msg
+    )
     _drained_meta.pop(ANSWERS_META_KEY, None)
     _drained_meta.update(_row_answers)
     if superseded_steer_row is not None:
