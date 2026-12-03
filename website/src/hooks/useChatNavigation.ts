@@ -5,6 +5,7 @@ import { extractChatLinks, type ExtractedLink } from '../utils/extractChatLinks'
 import { api } from '../api/client'
 import { isSystemNoticeKind } from '../lib/systemNotice'
 import { TURN_OPENER_ROLES } from '../pages/chat/groupDisplayItems'
+import { isPersonRow } from '../pages/chat/turnOwner'
 
 export interface ChatSection {
   /** Stable identity for the turn: the message's `meta.clientTs` / `meta.mid` / `ts`, falling back to its index. */
@@ -77,6 +78,8 @@ export function resetNavLinkLabelsForTest(): void {
 export function useChatNavigation(
   messages: ChatMessage[],
   messageToDisplayIdx: Map<number, number>,
+  /** Mark only the turns the person opened ("Only my messages" on). */
+  personOnly = false,
 ): ChatNavigationData {
   const links = useMemo(() => extractChatLinks(messages), [messages])
 
@@ -132,6 +135,7 @@ export function useChatNavigation(
     const seen = new Map<string, number>()
     for (let i = 0; i < messages.length; i++) {
       if (messages[i].role !== 'user') continue
+      if (personOnly && !isPersonRow(messages[i])) continue
       const content = messages[i].content || ''
       if (!content.trim()) continue
       const displayIdx = messageToDisplayIdx.get(i) ?? -1
@@ -168,7 +172,7 @@ export function useChatNavigation(
       })
     }
     return result
-  }, [messages, messageToDisplayIdx])
+  }, [messages, messageToDisplayIdx, personOnly])
 
   return { links: resolvedLinks, sections, resolving }
 }

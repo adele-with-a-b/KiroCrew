@@ -88,7 +88,7 @@ export type AnsweringEvent =
   | { kind: 'draft'; text: string; rev: number }
   | { kind: 'key'; key: string }
   | { kind: 'button'; id: string }
-  | { kind: 'ended'; why: EndReason }
+  | { kind: 'ended'; why: EndReason; unconfirmed?: true }
 
 export type AnsweringMessage =
   | { type: 'answering'; op: 'enter'; invocation: number; setup: AnsweringSetup; request?: number }

@@ -1627,7 +1627,7 @@ export function activate(ctx: {
     | { kind: 'draft' | 'kept'; text: string; rev: number }
     | { kind: 'key'; key: string }
     | { kind: 'button'; id: string }
-    | { kind: 'ended'; why: 'sent' | 'escaped' | 'left' | 'chat' | 'closed' }): void
+    | { kind: 'ended'; why: 'sent' | 'escaped' | 'left' | 'chat' | 'closed'; unconfirmed?: true }): void   // unconfirmed: level 40
   // AnsweringSetup = { place?: string; hint?: string; keys?: { key: string; label?: string }[];
   //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
   //   question?: string;    // your own key for the question the card is at (level 34)
@@ -1830,6 +1830,11 @@ answer kept so far in one press:
   folded as "N answers sent" with the app's name, the whole message behind "Show
   full message". With nothing kept, or while the card has not yet handed a message
   for the line as it stands, Shift+Enter sends nothing and the line says why.
+  When Crew could not learn whether the send went (its answer was lost), the end
+  also carries `unconfirmed: true` (level 40): `{ kind: 'ended', why: 'sent',
+  unconfirmed: true }`. The message may or may not be in the chat, so keep your
+  answers rather than dropping them as sent. A confirmed send never carries the
+  field, and a dashboard older than level 40 never sends it.
 - Moving while the person answers (level 33). Focus is in Crew's line, not in your
   card, so a `card.step` or `card.jumpTo` would be `no_click`. Instead, each
   `kept`, `key` or `button` event Crew tells you about is the person's press for

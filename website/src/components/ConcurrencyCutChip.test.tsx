@@ -494,4 +494,18 @@ describe('phone top bar', () => {
     await waitFor(() => expect(spawnAdaptive).toHaveBeenCalledTimes(2))
     expect(screen.queryByTestId('concurrency-cut-dot')).toBeNull()
   })
+
+  it('draws the caller\'s own mark while no cut is in force, and its own dot in place of it once one is', async () => {
+    const mark = <span data-testid="caller-mark" />
+    answer({ cut: false })
+    const { unmount } = renderWithProviders(<ConcurrencyCutDot fallback={mark} />)
+    await waitFor(() => expect(spawnAdaptive).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('caller-mark')).toBeTruthy()
+    expect(screen.queryByTestId('concurrency-cut-dot')).toBeNull()
+    unmount()
+    answer(execCut)
+    renderWithProviders(<ConcurrencyCutDot fallback={mark} />)
+    expect(await screen.findByTestId('concurrency-cut-dot')).toBeTruthy()
+    expect(screen.queryByTestId('caller-mark')).toBeNull()
+  })
 })

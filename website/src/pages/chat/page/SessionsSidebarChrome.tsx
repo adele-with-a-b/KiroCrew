@@ -120,6 +120,8 @@ interface SessionsSidebarChromeProps {
   promoting: boolean
   /** Opens the chat's history search, from the phone bar's ⋯ menu. */
   onOpenSearch: () => void
+  /** The "Only my messages" switch, a row of the phone bar's ⋯ menu. */
+  ownTurns?: { on: boolean; onToggle: () => void } | null
   /** Split View's "show this session in that pane"; unset outside it. */
   showSessionInPane?: (leafId: string, slot: string) => void
 }
@@ -149,7 +151,7 @@ export default function SessionsSidebarChrome({
   canStageSessionRef, chatPaneEl, stageSessionRef, openSlotInNewTab, ownsSessionTabs, activePoppedOut, focusActivePopout, openActivePopout, splitFeatureEnabled, currentSlot, effectiveMode, title,
   activeIsSplitAnchor, editingTitle, enterSplit, setEditingTitleSlot, setSidebarDragging, setSidebarWidth, sidebarAutoHidden, sidebarDragging, splitAnchorForActive, effectiveSidebarWidth, toggleAct,
   winW, closeSidebar, containerH, drawerDragging, drawerMounted, drawerPanelRef, drawerScrim, drawerScrimRef, drawerX, expandFrom, expandSidebar, flyout, flyoutEligible, flyoutSurfaceRef,
-  flyoutTriggerRef, openSidebar, revealSourceLink, sidebarOnScreen, sidebarOpen, flyoutSwitch, flyoutNew, mobileNewSessionItem, topbarSessionsToggle, onPromote, promoting, onOpenSearch,
+  flyoutTriggerRef, openSidebar, revealSourceLink, sidebarOnScreen, sidebarOpen, flyoutSwitch, flyoutNew, mobileNewSessionItem, topbarSessionsToggle, onPromote, promoting, onOpenSearch, ownTurns,
   showSessionInPane,
 }: SessionsSidebarChromeProps) {
   const sessionsPane = (
@@ -420,6 +422,7 @@ export default function SessionsSidebarChrome({
         onPromote={onPromote}
         promoting={promoting}
         onOpenSearch={onOpenSearch}
+        ownTurns={ownTurns}
         personSlots={personSlots}
         dispatch={dispatch}
       />

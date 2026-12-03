@@ -50,6 +50,7 @@ from kiro_crew.dashboard.state_parts.notification_log import (
 from kiro_crew.dashboard.state_parts.transcript_rows import _mark_permission_resolved
 from kiro_crew.dashboard.websocket_hub import WebSocketHub
 from kiro_crew.messaging.link import is_channel_session_key
+from kiro_crew.notifications.bridge import NEEDS_YOU_CHANNEL
 from kiro_crew.notifications.bus import NotificationValidationError, payload_from_legacy
 from kiro_crew.preview_text import masked_preview
 from kiro_crew.safety_override import safety_override
@@ -85,6 +86,24 @@ _PUSH_URL_BYTES = 384
 #: How many notes wait for Web Push while the drain sends. A longer burst keeps
 #: the newest: a closed device needs the latest state, not every step to it.
 _WEB_PUSH_QUEUE_MAX = 20
+#: The whole body of a push for a ``system.needs_you`` note while
+#: ``dashboard.needs_you_push_hide_words`` is on: the phone says that a chat
+#: waits, and no word of the chat leaves the host.
+NEEDS_YOU_HIDDEN_PUSH_BODY = "Open Kiro Crew to read the question."
+
+
+def _needs_you_words_hidden() -> bool:
+    """Whether a push for a ``system.needs_you`` note leaves the chat's words out.
+
+    Read from the config snapshot in memory at each push, so a change holds for
+    the next push with no restart, and nothing is parsed or read from disk on the
+    serving loop. Only a stored ``false`` sends the words: with no snapshot, or a
+    value that is not a boolean, the push says less, never more.
+    """
+    from kiro_crew.config import live
+
+    dashboard = getattr(live.snapshot(), "dashboard", None)
+    return getattr(dashboard, "needs_you_push_hide_words", None) is not False
 
 
 def _truncate_bytes(text: str, byte_limit: int) -> str:
@@ -127,17 +146,25 @@ def _web_push_payload(note: dict[str, Any]) -> dict[str, Any]:
     because a cut link or id would point nowhere.
     """
     title = _truncate_bytes(note.get("title") or "Kiro Crew", _PUSH_TITLE_BYTES)
-    # The body is markdown; an OS banner shows text literally. Flatten it the
-    # way the open tab's banner does (stripMd) before the byte cut, so the push
-    # banner that replaces the tab's one under the shared tag reads the same.
-    # Flattening drops format characters and markup, which can JOIN a credential
-    # that a zero-width character or emphasis had split past the delivery-time
-    # redaction, so the flattened text is redacted again before it leaves the
-    # host (strip before redact: preview_text.drop_format_chars), before and after
-    # its lines are joined (preview_text.masked_preview).
-    raw_body = note.get("body")
-    flat_body = masked_preview(raw_body, _redact_note_value) if isinstance(raw_body, str) else ""
-    body = _truncate_bytes(flat_body, _PUSH_BODY_BYTES)
+    if note.get("channel") == NEEDS_YOU_CHANNEL and _needs_you_words_hidden():
+        # The note's title is the chat's name and " needs you"; its body is the
+        # ask's words, which the person asked to keep off the phone. The bell
+        # note keeps them.
+        body = NEEDS_YOU_HIDDEN_PUSH_BODY
+    else:
+        # The body is markdown; an OS banner shows text literally. Flatten it the
+        # way the open tab's banner does (stripMd) before the byte cut, so the push
+        # banner that replaces the tab's one under the shared tag reads the same.
+        # Flattening drops format characters and markup, which can JOIN a credential
+        # that a zero-width character or emphasis had split past the delivery-time
+        # redaction, so the flattened text is redacted again before it leaves the
+        # host (strip before redact: preview_text.drop_format_chars), before and
+        # after its lines are joined (preview_text.masked_preview).
+        raw_body = note.get("body")
+        flat_body = (
+            masked_preview(raw_body, _redact_note_value) if isinstance(raw_body, str) else ""
+        )
+        body = _truncate_bytes(flat_body, _PUSH_BODY_BYTES)
     navigate = str(note.get("url") or "/")
     if _serialized_bytes(navigate) > _PUSH_URL_BYTES:
         navigate = "/"

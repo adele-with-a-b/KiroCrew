@@ -313,6 +313,57 @@ describe("a crew's tab off a local address", () => {
   })
 })
 
+describe("each chat's latest line in a crew's chat list", () => {
+  const LINE = 'The proof is rising well, shape it at four.'
+  const row = (title: string) => screen.getByText(title).closest('[data-session-row]') as HTMLElement
+  const listWith = async (slot: Record<string, unknown>) => {
+    offLocalAddress()
+    mocks.instanceChatSlots.mockResolvedValue([{ ...SLOTS[0], ...slot }])
+    mount()
+    await screen.findByText('Sourdough schedule')
+    return row('Sourdough schedule')
+  }
+
+  it('shows an idle chat\'s latest line in place of "Click to open here"', async () => {
+    const r = await listWith({ last_message: LINE })
+    expect(r.querySelector('[data-session-preview]')).toHaveTextContent(LINE)
+    expect(r).not.toHaveTextContent('Click to open here')
+  })
+
+  it('keeps "Click to open here" on a chat with no line', async () => {
+    const r = await listWith({})
+    expect(r).toHaveTextContent('Click to open here')
+    expect(r.querySelector('[data-session-preview]')).toBeNull()
+  })
+
+  it('reads "Needs approval" before the line while an approval waits', async () => {
+    const r = await listWith({ last_message: LINE, pending_approval: true })
+    expect(r).toHaveTextContent(`Needs approval · ${LINE}`)
+  })
+
+  it('reads "Needs your answer" alone while a question waits: the line is from before it', async () => {
+    const r = await listWith({ last_message: LINE, needs_input: true })
+    expect(r).toHaveTextContent('Needs your answer')
+    expect(r).not.toHaveTextContent(LINE)
+  })
+
+  it('keeps "Working…" on a running chat', async () => {
+    const r = await listWith({ last_message: LINE, running: true })
+    expect(r).toHaveTextContent('Working…')
+    expect(r).not.toHaveTextContent(LINE)
+  })
+
+  it.each([
+    ['a number', 42],
+    ['an object', { text: LINE }],
+    ['a list', [LINE]],
+  ])('draws no line, and keeps the row, when the line is %s', async (_name, value) => {
+    const r = await listWith({ last_message: value })
+    expect(r.querySelector('[data-session-preview]')).toBeNull()
+    expect(r).toHaveTextContent('Click to open here')
+  })
+})
+
 describe("Back and Forward over a tap in a crew's chat list", () => {
   it("Back after a tap shows the crew's list again, with the crew window closed", async () => {
     offLocalAddress()

@@ -9,7 +9,11 @@ import type { NeedsYouRow } from '../../../lib/needsYou'
 import { requestOwnTurnsToggle } from '../../../lib/ownTurnsToggle'
 import type { ChatMessage } from '../../../types'
 import type { DisplayItem, OwnTurnsFold } from '../types'
+import { groupDisplayItems } from '../groupDisplayItems'
+import { createOwnTurnsFolder } from '../ownTurnsFold'
 import { useOwnTurnsPlaceHold, useOwnTurnsView, type OwnTurnsView } from './useOwnTurnsView'
+import { saveScrollAnchor } from '../../../hooks/virtualizer/ScrollAnchorCache'
+import { clearGap, setGap } from '../../../linkPreview/linkPreviewGaps'
 
 const msg = (role: string, ts: string, meta?: Record<string, unknown>) =>
   ({ role, content: ts, ts, cls: '', ...(meta ? { meta } : {}) }) as ChatMessage
@@ -121,6 +125,117 @@ describe('fold lines', () => {
     localStorage.setItem(KEY('chat-b'), '1')
     view.rerender({ activeSlot: 'chat-b', messages: withCheckIn, shown: true, slot: null })
     expect([...view.result.current.rows!.openIds]).toEqual([])
+  })
+})
+
+describe('a jump to a row inside a closed line', () => {
+  it('opens the line by every turn of its run, holding no reading place, and leaves the switch on', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    const view = mount()
+    const hold = vi.fn()
+    view.result.current.beforeChangeRef.current = hold
+    act(() => view.result.current.revealFold({ id: 'own-fold:t2', members: ['t2', 't6'], count: 2, open: false, needs: null }))
+    expect([...view.result.current.rows!.openIds].sort()).toEqual(['t2', 't6'])
+    expect(view.result.current.chip?.on).toBe(true)
+    expect(hold).not.toHaveBeenCalled()
+  })
+
+  it('fills the page\'s opener, and empties it on unmount', () => {
+    const revealRef = { current: null as ((fold: OwnTurnsFold) => void) | null }
+    const view = renderHook(() => useOwnTurnsView({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null, revealRef }))
+    expect(revealRef.current).toBe(view.result.current.revealFold)
+    view.unmount()
+    expect(revealRef.current).toBeNull()
+  })
+})
+
+describe('the reading place a chat is entered at', () => {
+  it('on: a row inside a fold line opens that line from the first rows drawn', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40, alt: 'l-t3' })
+    const view = mount()
+    expect([...view.result.current.rows!.openIds]).toEqual(['t2'])
+  })
+
+  it('waits for the chat\'s rows when they are not loaded yet', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40 })
+    const view = mount({ messages: [] })
+    view.rerender({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null })
+    expect([...view.result.current.rows!.openIds]).toEqual(['t2'])
+  })
+
+  describe('in a turn nobody typed that is drawn in full', () => {
+    const older = [...typedOnly, msg('nudge', 't2'), msg('assistant', 't3')]
+    const lines = (messages: ChatMessage[], openIds: ReadonlySet<string>) =>
+      createOwnTurnsFolder()(groupDisplayItems(messages).turns, messages, { openIds, msgKey: m => m.ts as string, needs: null })
+        .flatMap(item => (item.kind === 'turn' && item.ownFold ? [item.ownFold] : []))
+    // Entered with the place in the turn of t5, then the turn joins the run of t2.
+    const enter = (first: ChatMessage[], later: ChatMessage[]) => {
+      localStorage.setItem(KEY('chat-a'), '1')
+      saveScrollAnchor('chat-a', { key: 'a-t6', top: 40, alt: 'l-t6' })
+      const view = mount({ messages: first })
+      expect([...view.result.current.rows!.openIds]).toEqual([])
+      view.rerender({ activeSlot: 'chat-a', messages: later, shown: true, slot: null })
+      const openIds = view.result.current.rows!.openIds
+      expect([...openIds]).toEqual([])
+      const now = lines(later, openIds)
+      expect(now.map(l => l.open)).toEqual([false])
+      expect(now[0].members).toEqual(expect.arrayContaining(['t2', 't5']))
+    }
+
+    it('the newest: opens nothing, and once the next turn starts the run above is still closed', () => {
+      const entry = [...older, msg('nudge', 't5'), msg('assistant', 't6')]
+      enter(entry, [...entry, msg('nudge', 't7')])
+    })
+
+    it('one with an approval still waiting: opens nothing, and once it is answered the run is still closed', () => {
+      const waiting = (meta: Record<string, unknown>) =>
+        [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('permission', 't7', meta), msg('user', 't8', { human: true }), msg('assistant', 't9')]
+      enter(waiting({ approval_id: 'a1' }), waiting({ approval_id: 'a1', resolved: 'allow' }))
+    })
+
+    it('one whose error had no recovery: opens nothing, and once a recovery follows the run is still closed', () => {
+      const failed = [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('error', 't7')]
+      const after = [msg('user', 't8', { human: true }), msg('assistant', 't9')]
+      enter([...failed, ...after], [...failed, msg('inject', 't7r', { injectKind: 'recovery' }), ...after])
+    })
+  })
+
+  it('off: opens nothing, and the place is not read', () => {
+    saveScrollAnchor('chat-a', { key: 'a-t3', top: 40 })
+    const read = vi.spyOn(Storage.prototype, 'getItem')
+    const view = mount()
+    expect(read.mock.calls.map(([k]) => k)).not.toContain('vc_anchor3_chat-a')
+    act(() => view.result.current.chip!.onToggle())
+    expect([...view.result.current.rows!.openIds]).toEqual([])
+  })
+})
+
+describe('a label\'s card block open on a reply', () => {
+  const target = (ts: string, id?: string) => ({ slot: 'chat-a', message: id ? { ts, id } : { ts }, text: 'Q2a', nth: 0 })
+  afterEach(() => { clearGap('test-a'); clearGap('test-b') })
+
+  it('on: the rows keep the reply it stands under, until it closes', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    const view = mount()
+    expect(view.result.current.rows!.keep).toEqual([])
+    act(() => setGap('test-a', target('t3', 'm-3'), 120))
+    expect(view.result.current.rows!.keep).toEqual([{ ts: 't3', id: 'm-3' }])
+    // A block of another chat is not this chat's.
+    act(() => setGap('test-b', { ...target('t9'), slot: 'chat-b' }, 80))
+    expect(view.result.current.rows!.keep).toEqual([{ ts: 't3', id: 'm-3' }])
+    act(() => clearGap('test-a'))
+    expect(view.result.current.rows!.keep).toEqual([])
+  })
+
+  it('off: a block opening and closing draws nothing again', () => {
+    let renders = 0
+    renderHook(() => { renders += 1; return useOwnTurnsView({ activeSlot: 'chat-a', messages: withCheckIn, shown: true, slot: null }) })
+    const before = renders
+    act(() => setGap('test-a', target('t3'), 120))
+    act(() => clearGap('test-a'))
+    expect(renders).toBe(before)
   })
 })
 
