@@ -37,7 +37,9 @@ import { store as globalStore } from '../store'
 import chatReducer, { setActiveSlot, clearMessages, sseChatMessage, sseActivityEvent, resolveNativeApprovalRows } from '../store/chatSlice'
 import { sseSlots, addSlotOptimistic, armConfirmedCloseHold, removeSlotOptimistic } from '../store/dashboardSlice'
 import { addNotification, deleteNotification, approvalDecisionSettled } from '../store/notificationsSlice'
-import type { ChatSlot } from '../types'
+import type { ChatMessage, ChatSlot } from '../types'
+import { foldableRows } from '../pages/chat/ownTurnsFold'
+import { turnOpenerOwner } from '../pages/chat/turnOwner'
 import { i18nT } from '../i18n/t'
 import { ACTIVE, BACKGROUND, WS_INSTANCES, MockWebSocket, MockAudio } from './UseWebSocketCoverageTestUtils'
 
@@ -1473,6 +1475,19 @@ describe('useWebSocket frame router', () => {
     expect(folded?.meta?.steerState).toBe('consumed')
     expect(plain?.content).toBe('plain')
     expect(plain?.meta?.answers).toBeUndefined()
+  })
+
+  it('an answer steered from a card\'s answering line draws as the person\'s row live, so it never folds', () => {
+    const { ws } = mount()
+    act(() => {
+      ws.simulateMessage({ type: 'steer_push', data: { slot: ACTIVE, content: 'Q1a go.', ts: '40', mid: 'm-answer', steerState: 'consumed', meta: { answers: { count: 1, app: 'Answer Cards' } } } })
+    })
+    const answer = chat().messages.find(m => m.meta?.mid === 'm-answer') as ChatMessage
+    expect(turnOpenerOwner(answer)).toBe('person')
+    // Steered into a check-in nobody typed, with a later turn started: the
+    // check-in may fold, the answer and what follows it may not.
+    const all = [{ role: 'nudge', content: 'check in', ts: '38' }, { role: 'assistant', content: 'pick one', ts: '39' }, answer, { role: 'assistant', content: 'done', ts: '41' }, { role: 'nudge', content: 'again', ts: '42' }, { role: 'assistant', content: 'ok', ts: '43' }] as ChatMessage[]
+    expect(foldableRows(all).foldable).toEqual([true, true, false, false, false, false])
   })
 
   it('a teammate steer echo keeps its server-named author, so it draws as theirs', () => {

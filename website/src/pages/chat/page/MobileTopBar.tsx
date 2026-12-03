@@ -1,6 +1,6 @@
 import { type ComponentProps, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { Columns2, ExternalLink, EyeOff, MoreHorizontal, Pin, Rows2, Search, VenetianMask } from 'lucide-react'
+import { Check, Columns2, ExternalLink, EyeOff, ListFilter, MoreHorizontal, Pin, Rows2, Search, VenetianMask } from 'lucide-react'
 
 import { generateSlotTitle } from '../../../hooks/slotTitleGeneration'
 import type { SplitDir } from '../../../hooks/useSessionGrid'
@@ -74,6 +74,9 @@ interface MobileTopBarProps {
   onOpenSearch: () => void
   /** The Sessions list's rows (`personChatPageSlots`). */
   personSlots: ChatSlot[]
+  /** The "Only my messages" switch (`useOwnTurnsView`'s `chip`); null or unset
+   *  in a chat with nothing to fold, where the menu has no row for it. */
+  ownTurns?: { on: boolean; onToggle: () => void } | null
 }
 
 /**
@@ -114,6 +117,7 @@ export default function MobileTopBar({
   dispatch,
   onOpenSearch,
   personSlots,
+  ownTurns = null,
 }: MobileTopBarProps) {
   const explore = useExplorePreview()
   const slackLink = slackLinkTarget(currentSlot)
@@ -228,7 +232,8 @@ export default function MobileTopBar({
         <DropdownMenuTrigger asChild>
           <button type="button" className="relative mc-touch-hit w-8 h-8 rounded-md flex items-center justify-center text-text hover:text-text-strong hover:bg-bg-hover bg-transparent border-none cursor-pointer shrink-0" aria-label={i18nT('pages.chatPage.more_actions')} title={i18nT('pages.chatPage.more_actions')} data-testid="mobile-topbar-more">
             <MoreHorizontal size={18} />
-            <ConcurrencyCutDot />
+            {/* "Only my messages" is on: seen without opening the menu. */}
+            <ConcurrencyCutDot fallback={ownTurns?.on ? <span aria-hidden data-testid="mobile-topbar-own-turns-dot" className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full ring-1 ring-bg bg-accent" /> : null} />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-[220px]">
@@ -247,6 +252,13 @@ export default function MobileTopBar({
           <DropdownMenuItem className="[@media(hover:none)]:min-h-10" onSelect={onOpenSearch} data-testid="mobile-topbar-search">
             <span className="flex items-center gap-2"><Search size={14} className="shrink-0 text-muted" /><span>{i18nT('components.chatHistorySearch.open')}</span></span>
           </DropdownMenuItem>
+          {/* The title row's "Only my messages" switch, which the phone draws no row for. */}
+          {ownTurns && (
+            <DropdownMenuItem role="menuitemcheckbox" aria-checked={ownTurns.on} className="[@media(hover:none)]:min-h-10" onSelect={ownTurns.onToggle} data-testid="mobile-topbar-own-turns">
+              <span className="flex items-center gap-2"><ListFilter size={14} className="shrink-0 text-muted" aria-hidden="true" /><span>{i18nT('pages.chat.ownTurns.label')}</span></span>
+              {ownTurns.on && <Check size={14} className="ml-auto shrink-0 text-accent" aria-hidden="true" />}
+            </DropdownMenuItem>
+          )}
           {/* The session header's Slack link (code channel or thread), which
               the phone draws no header for. */}
           {slackLink && (

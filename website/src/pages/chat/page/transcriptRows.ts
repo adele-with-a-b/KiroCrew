@@ -7,7 +7,7 @@ import { mcpAppKey } from '../../../store/chatSlice'
 import type { ChatMessage } from '../../../types'
 import { anchorAltIdFor, stableAnchorIdFor, uniqueRowKeys, virtualKeyFor } from '../ChatPageMessageContent'
 import { applyRunningState, createTurnGrouper, isTurnEnd, opensDisplayTurn, opensRunTurn } from '../groupDisplayItems'
-import { createOwnTurnsFolder, ownFoldKey, ownFoldTailKey, type FoldNeeds } from '../ownTurnsFold'
+import { createOwnTurnsFolder, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from '../ownTurnsFold'
 import type { DisplayItem, TurnItem } from '../types'
 import { useBubbleVanishProbe } from '../useBubbleVanishProbe'
 import type { useScrollManager } from '../useScrollManager'
@@ -92,6 +92,8 @@ interface TranscriptRowsOptions {
     openIds: ReadonlySet<string>
     /** What waits on the person in this chat, as the sessions list shows it. */
     needs: FoldNeeds | null
+    /** Replies a label's card block is open on. */
+    keep?: readonly KeptReply[]
   }
 }
 
@@ -218,6 +220,7 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
   const foldNeedsRow = foldNeeds?.rowId ?? null
   const foldNeedsWords = foldNeeds?.words ?? ''
   const foldNeedsCount = foldNeeds?.count ?? 0
+  const foldKeep = ownTurns?.keep
   const hasFoldNeeds = foldNeeds !== null
   const renderedMessages = renderedTranscript.messages
   const renderedDisplayItems = useMemo<DisplayItem[]>(() => {
@@ -226,8 +229,9 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
       openIds: foldOpenIds,
       msgKey: foldMsgKey,
       needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords, count: foldNeedsCount } : null,
+      keep: foldKeep,
     })
-  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount])
+  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount, foldKeep])
 
   // Keep the ref in sync so handleRangeChanged / updatePinnedPrompt
   // read the latest displayItems. useLayoutEffect (not useEffect): the DOM's

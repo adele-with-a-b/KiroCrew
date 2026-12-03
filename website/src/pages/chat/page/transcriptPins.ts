@@ -89,6 +89,8 @@ interface TranscriptPinsOptions {
   markStep: MarkStep
   /** The landing highlight a `link` jump draws instead of the flash. */
   markJump: MarkJump
+  /** "Only my messages" is on: the navigator and the turn keys count the person's turns only. */
+  personTurnsOnly?: boolean
   splitFeatureEnabled: boolean
   regenerating: boolean
   setEditLast: Dispatch<SetStateAction<{ seq: number; ts: string; index: number; } | null>>
@@ -112,7 +114,7 @@ interface TranscriptPinsOptions {
 export function useTranscriptPins({
   embedded, dispatch, isMobile, activeSlot, messages, messagesRef, slotRunning, splitMode, crewWindow, slotHasMore, slotOldestIndex, cursorIsForActiveSlot, loadingOlder, activeViewIsBoundedPage,
   isWelcomeState, activeSlotRemoteBound, scrollerRef, search, navToDisplayIndex, navToMessage, pinnedJumpChrome, scrollToPinnedPrompt, markStep, markJump, splitFeatureEnabled, regenerating, setEditLast, editSeqRef,
-  renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer,
+  renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer, personTurnsOnly = false,
 }: TranscriptPinsOptions) {
   // Search, pins, tool focus, and deep links navigate the rows the virtualizer
   // actually renders, including post-defer MCP App coalescing.
@@ -135,7 +137,7 @@ export function useTranscriptPins({
   // Navigation tab. Both read the deferred snapshot, so the link list trails a
   // landing history page by one deferred commit -- deliberate, and harmless for
   // a side panel.
-  const chatNav = useChatNavigation(renderedTranscript.messages, messageToDisplayIdx)
+  const chatNav = useChatNavigation(renderedTranscript.messages, messageToDisplayIdx, personTurnsOnly)
   // Alt+↑ / Alt+↓ step through the same turns by way of the pinned-prompt jump.
   // Single chat only: split view draws its sessions as panes, a crew window
   // covers this transcript, and an embedded chat is not the page the keyboard

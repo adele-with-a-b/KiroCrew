@@ -57,18 +57,24 @@ it was given when nothing folds.
   the next turn starts, never under the reader's eyes.
 - A turn that holds an approval or a form still waiting for an answer, or an
   error no recovery followed, never folds.
+- A run that holds a reply with a label's card block open on it
+  (`linkPreview/linkPreviewGaps.ts`, `openBlockMessages`) stays unfolded while
+  the block is open, and folds as above once it closes: a turn that starts while
+  the person reads a block does not take the block away.
 - A question that waits on the person is read from the sessions list's own
   answer for the chat (`needsYouOf`, `lib/needsYou.ts`): no second count and no
   parse. The answer names the row of the oldest waiting ask and how many wait.
   With one ask waiting, when its row sits inside a run, that run's line says
-  **Needs you** in the list's colour with the list's words. With more than one
-  question waiting in a chat, the turns from the oldest waiting question on stay
-  unfolded until the questions are answered. When the list reports a wait but
+  **Needs you** in the list's colour with the list's words. While two or more
+  wait, the whole run that holds the oldest one stays unfolded, the turns before
+  the question inside that run included, and so does every run after it; once
+  one is left, the run that holds it folds again and its line names it. When the
+  list reports a wait but
   names no row (an approval, a question card), or names a row that is not
   loaded, no turn folds until the wait is over.
 
 A fold line is a display row of kind `turn` carrying `ownFold`. Closed, it holds
-every row of its run, so a jump to one of them lands on the line. Open, it is a
+every row of its run. Open, it is a
 header with no rows of its own and the run's rows follow it as ordinary rows:
 opening a line adds rows below it and moves nothing above it. A line is open
 while the reader has opened any turn of its run, so a run that grows at either
@@ -78,6 +84,29 @@ open lines are not remembered across chats.
 The line's row key is named by the run's first turn, which holds while turns
 join the run at its end; its scroll-anchor identity is named by the run's last
 turn, which holds while an older page of history feeds the run's head.
+
+## Every jump opens its fold
+
+Every road that scrolls the chat to a message goes through `navToMessage`
+(`pages/chat/useNavToDisplayIndex.ts`): a hit of Search all chats, a `?msg=`
+link, "Show in chat", a pin, a quote, a label's card jump and its Back pill, the
+turn navigator. With the switch on, a jump to a message inside a closed line
+opens that line (`revealFold`, no reading place held) and lands on the message;
+the switch stays on. The reading place a chat is restored to on entry or after a
+reload opens the line it lies in from the first rows drawn
+(`foldMemberOf`), so the restore finds its row. A place in a turn that is drawn
+in full (the newest, one still waiting, an error no recovery followed) opens
+nothing, then or once that turn joins a run; a place in a foldable turn whose run
+the wait or a card block holds open still names that run, which then opens once
+it would close. The pinned prompt and the turn
+keys only ever aim at a drawn prompt, never at a closed line.
+
+## The turn navigator and the turn keys
+
+Off, the navigator and Alt+Up / Alt+Down are as without the feature. On, they
+mark and step through the turns the person opened only (`isPersonRow`), and
+"Turn n of N" counts those: a run nobody typed has no mark, so no step lands
+inside a closed line.
 
 ## Live equals reloaded
 
@@ -92,10 +121,13 @@ mark at all, so no road by which a person's message becomes a row can lose one.
 ## The switch and the key
 
 `pages/chat/page/OwnTurnsChip.tsx` is a `role="switch"` button, first in the
-title row's trailing group. It is drawn only where that row is (not while the
-title sits in the top bar, not on a worker chat's breadcrumb header) and only in
-a chat that holds a turn nobody typed; the view folds nothing where the switch
-is not drawn, so no chat can be left folded with no way back. In a narrow row it
+title row's trailing group. While the title sits in the phone's top bar, the
+switch is a `menuitemcheckbox` row of the bar's More actions menu, under Search,
+with a check while on, and an accent dot on the menu's button says it is on (the
+concurrency dot wins when both are due; `pages/chat/page/MobileTopBar.tsx`).
+Either is drawn only in a chat that holds a turn nobody typed, and neither on a
+worker chat's breadcrumb header; the view folds nothing where no switch is
+drawn, so no chat can be left folded with no way back. In a narrow row the chip
 is an icon tile, and its tip then names the switch.
 
 The key is the registry action `toggle-own-turns` (`lib/shortcutRegistry.ts`,
@@ -127,11 +159,25 @@ messages of the person's appear as earlier pages load.
   message becomes a row, each kind of row nobody typed as stored and as it
   arrives live, the stretches.
 - `website/src/pages/chat/ownTurnsFold.test.ts`: what folds, what never does,
-  the waiting question, opened lines, the line's identity.
+  the waiting question (the named row first, in the middle and last in its
+  run), opened lines, the line's identity, a reply with a card block open, the
+  turn a saved reading place names.
 - `website/src/pages/chat/page/transcriptRows.ownTurns.test.ts`: off is the same
   array and the same keys; on, the line's row and key.
 - `website/src/pages/chat/page/useOwnTurnsView.test.tsx`: the per-chat memory,
-  the key, opened lines, the wait read from the sessions list, the reading place.
+  the key, opened lines, the wait read from the sessions list, the reading place,
+  the line a jump opens, the line a reload's reading place opens, a card block
+  keeping its run.
+- `website/src/pages/chat/page/ownTurnsJumps.test.tsx`: every road that jumps to
+  a message opens the closed line it is in, and only that.
+- `website/src/pages/chat/page/ownTurnsNavigator.test.tsx`: the turn navigator's
+  marks off and on.
+- `website/src/test/MobileTopBar.ownTurns.test.tsx`: the phone's menu row and
+  the dot on its button.
+- `website/src/store/chat/queue.ownTurnsAnswers.test.ts`,
+  `website/src/test/UseWebSocketCoverage.test.tsx`: an answer from a card's
+  answering line, queued or steered, live and after a reload, is the person's
+  row.
 - `website/src/pages/chat/page/OwnTurnsChip.test.tsx`,
   `website/src/pages/chat/OwnTurnsFoldLine.test.tsx`: roles, names, tips, the
   Needs-you colour.

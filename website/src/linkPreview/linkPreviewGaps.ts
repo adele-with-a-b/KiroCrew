@@ -90,15 +90,35 @@ export function gapOf(key: string): { target: BlockTarget; px: number } | undefi
   return gaps.get(key)
 }
 
+const gapListeners = new Set<() => void>()
+/** Told when a block opens, moves to another message or closes; not when its height changes. */
+export function onGapsChange(listener: () => void): () => void {
+  gapListeners.add(listener)
+  return () => { gapListeners.delete(listener) }
+}
+const tellGaps = () => { for (const l of [...gapListeners]) l() }
+
+/** The messages of `slot` that hold an open block, as one string (`ts`, then
+ *  `id`, per message), so a reader can compare two snapshots by value. */
+export function openBlockMessages(slot: string | null): string {
+  const out: string[] = []
+  for (const { target } of gaps.values()) {
+    if (target.slot === slot) out.push(`${target.message.ts}\n${target.message.id ?? ''}`)
+  }
+  return out.sort().join('\n')
+}
+
 /** Open the provider's gap under `target`, move it there, or change its height. */
 export function setGap(key: string, target: BlockTarget, px: number): void {
+  const was = gaps.get(key)?.target
   gaps.set(key, { target, px })
   writeMarks()
+  if (!was || was.slot !== target.slot || was.message.ts !== target.message.ts || was.message.id !== target.message.id) tellGaps()
 }
 
 /** Close the provider's gap. */
 export function clearGap(key: string): void {
-  if (gaps.delete(key)) writeMarks()
+  if (gaps.delete(key)) { writeMarks(); tellGaps() }
 }
 
 /** Write the marks the store asks for, and take off every other one. */

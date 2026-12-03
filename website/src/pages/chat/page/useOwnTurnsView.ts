@@ -7,20 +7,31 @@
  * left folded with no way back. Open fold lines are not remembered: they reset
  * with the chat, and opening one does not turn the switch off.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from 'react'
+import { useStableMessageKey } from '../../../chat-core/transcript/useStableMessageKey'
+import { loadScrollAnchor, type ScrollAnchor } from '../../../hooks/virtualizer/ScrollAnchorCache'
 import { needsYouOf, type NeedsYouRow } from '../../../lib/needsYou'
 import { OWN_TURNS_TOGGLE_EVENT } from '../../../lib/ownTurnsToggle'
 import type { ChatMessage } from '../../../types'
 import { safeGetItem, safeRemoveItem, safeSetItem } from '../../../utils/safeStorage'
-import { hasTurnNobodyTyped, type FoldNeeds } from '../ownTurnsFold'
+import { onGapsChange, openBlockMessages } from '../../../linkPreview/linkPreviewGaps'
+import { foldMemberOf, hasTurnNobodyTyped, type FoldNeeds, type KeptReply } from '../ownTurnsFold'
 import { isPersonRow } from '../turnOwner'
 import type { DisplayItem, OwnTurnsFold } from '../types'
 
 const STORAGE_PREFIX = 'mc-own-turns:'
 const NO_OPEN_LINES: ReadonlySet<string> = new Set()
+const NO_SUBSCRIPTION = () => () => {}
 
 function storedOn(slot: string | null): boolean {
   return !!slot && safeGetItem(STORAGE_PREFIX + slot) === '1'
+}
+
+/** A chat as it is entered: its remembered switch, no line open, and, with the
+ *  switch on, the reading place its restore goes back to. */
+function entered(slot: string | null): { slot: string | null; on: boolean; openIds: ReadonlySet<string>; entry: ScrollAnchor | null } {
+  const on = storedOn(slot)
+  return { slot, on, openIds: NO_OPEN_LINES, entry: on && slot ? loadScrollAnchor(slot) : null }
 }
 
 /** Which row the reading place is held by across a change. */
@@ -30,14 +41,16 @@ export interface OwnTurnsView {
   /** The title row's switch, or null where there is none to draw. */
   chip: { on: boolean; onToggle: () => void } | null
   /** What the transcript's rows take; undefined leaves them as they are. */
-  rows: { on: boolean; openIds: ReadonlySet<string>; needs: FoldNeeds | null } | undefined
+  rows: { on: boolean; openIds: ReadonlySet<string>; needs: FoldNeeds | null; keep: readonly KeptReply[] } | undefined
   /** Open or close one fold line. */
   toggleFold: (fold: OwnTurnsFold) => void
+  /** Open a closed fold line for a jump to a row inside it, holding no place. */
+  revealFold: (fold: OwnTurnsFold) => void
   /** Filled by `useOwnTurnsPlaceHold`; called right before a change. */
   beforeChangeRef: MutableRefObject<((hold: OwnTurnsHold) => void) | null>
 }
 
-export function useOwnTurnsView({ activeSlot, messages, shown, slot }: {
+export function useOwnTurnsView({ activeSlot, messages, shown, slot, revealRef }: {
   /** The open chat; null while none is. */
   activeSlot: string | null
   messages: readonly ChatMessage[]
@@ -45,10 +58,19 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot }: {
   shown: boolean
   /** The chat's row in the sessions list: where "Needs you" is read from. */
   slot: NeedsYouRow | null | undefined
+  /** Filled with `revealFold`, for the page's jumps (`useNavToDisplayIndex`). */
+  revealRef?: MutableRefObject<((fold: OwnTurnsFold) => void) | null>
 }): OwnTurnsView {
-  const [state, setState] = useState(() => ({ slot: activeSlot, on: storedOn(activeSlot), openIds: NO_OPEN_LINES }))
+  const [state, setState] = useState(() => entered(activeSlot))
   // Another chat: its own remembered switch, and no line open.
-  const current = state.slot === activeSlot ? state : { slot: activeSlot, on: storedOn(activeSlot), openIds: NO_OPEN_LINES }
+  let current = state.slot === activeSlot ? state : entered(activeSlot)
+  // The reading place the chat is restored to: a row inside a fold line opens
+  // that line, from the first rows drawn, so the restore finds the row.
+  const msgKey = useStableMessageKey()
+  if (current.entry && messages.length) {
+    const id = foldMemberOf(messages, current.entry, msgKey)
+    current = { ...current, entry: null, openIds: id ? new Set([...current.openIds, id]) : current.openIds }
+  }
   if (current !== state) setState(current)
 
   const available = useMemo(() => shown && !!activeSlot && hasTurnNobodyTyped(messages), [shown, activeSlot, messages])
@@ -64,6 +86,16 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot }: {
     else safeRemoveItem(STORAGE_PREFIX + activeSlot)
     setState(s => (s.slot === activeSlot ? { ...s, on } : s))
   }, [activeSlot, wasOn])
+
+  const revealFold = useCallback((fold: OwnTurnsFold) => {
+    setState(s => (s.slot !== activeSlot || fold.open ? s : { ...s, openIds: new Set([...s.openIds, ...fold.members]) }))
+  }, [activeSlot])
+
+  useLayoutEffect(() => {
+    if (!revealRef) return
+    revealRef.current = revealFold
+    return () => { revealRef.current = null }
+  }, [revealRef, revealFold])
 
   const toggleFold = useCallback((fold: OwnTurnsFold) => {
     beforeChangeRef.current?.({ kind: 'fold', id: fold.id })
@@ -95,10 +127,20 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot }: {
   )
 
   const on = available && current.on
+  // The replies a label's card block is open on: their runs stay open. Read
+  // only while the switch is on, so with it off a block redraws nothing here.
+  const blocks = useSyncExternalStore(on ? onGapsChange : NO_SUBSCRIPTION, () => (on ? openBlockMessages(activeSlot) : ''))
+  const keep = useMemo<KeptReply[]>(() => {
+    const parts = blocks ? blocks.split('\n') : []
+    const out: KeptReply[] = []
+    for (let i = 0; i + 1 < parts.length; i += 2) out.push(parts[i + 1] ? { ts: parts[i], id: parts[i + 1] } : { ts: parts[i] })
+    return out
+  }, [blocks])
+
   const openIds = current.openIds
   const chip = useMemo(() => (available ? { on, onToggle: toggle } : null), [available, on, toggle])
-  const rows = useMemo(() => (on ? { on, openIds, needs } : undefined), [on, openIds, needs])
-  return { chip, rows, toggleFold, beforeChangeRef }
+  const rows = useMemo(() => (on ? { on, openIds, needs, keep } : undefined), [on, openIds, needs, keep])
+  return { chip, rows, toggleFold, revealFold, beforeChangeRef }
 }
 
 /** How many frames after a change the held row is put back: rows that entered
