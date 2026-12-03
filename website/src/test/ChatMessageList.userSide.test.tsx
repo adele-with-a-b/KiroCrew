@@ -47,4 +47,13 @@ describe('ChatMessageList user row side', () => {
     const agent = getByText('agent')
     expect(agent.closest('.items-end')).toBeNull()
   })
+
+  it("a user row's body stretches across the column when the row marks the answers fold; an agent reply's never", () => {
+    const STRETCH = 'has-[[data-message-answers-fold]]:self-stretch'
+    const { getByText } = render(
+      <ChatMessageList messages={[msg('user', 'mine'), msg('assistant', 'agent')]} running={false} />,
+    )
+    expect((getByText('mine').closest('.chat-message-body') as HTMLElement).classList.contains(STRETCH)).toBe(true)
+    expect((getByText('agent').closest('.chat-message-body') as HTMLElement).classList.contains(STRETCH)).toBe(false)
+  })
 })
