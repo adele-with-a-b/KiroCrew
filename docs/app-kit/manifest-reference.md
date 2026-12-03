@@ -978,6 +978,8 @@ row does; that box reads it with `via: 'control'`, and `useStatusGoBack()` is th
 way back. No manifest field: the SDK's `useSessionControlGo()`, in the
 [API reference](api-reference.md#session-control-go). Needs `APP_SDK_LEVEL >= 28`.
 
+**Showing its app's card at a label.** On the person's act on it (its chip, its key, a key or click in its box), the control can show its own app's link-preview card at one of that app's labels in its chat, as a click on the label shows it, and that card may then ask for the answering mode once without a press in it. One call per act; another app's label reads as not found. No manifest field: a key that should do it is one of the control's `keys` with an `arg`, and the box calls the SDK's `useSessionControlShowCard()` in that open, in the [API reference](api-reference.md#session-control-show-card). Needs `APP_SDK_LEVEL >= 35`; feature-detect it by name.
+
 **`composerInsert` — putting text in the message box.** A docked control may put text in its chat's message box, for an Inbox whose rows answer a question, say. Declare it on the control, with `dock`:
 
 ```json

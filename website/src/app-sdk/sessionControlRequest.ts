@@ -15,14 +15,16 @@
  * `useSessionControlGo()`: open its own box in another chat, on a click in it,
  * through the route a status item's go takes; and `useInsertIntoComposer()`:
  * put text in its chat's message box from a docked box, through the composer's
- * own app-text write.
+ * own app-text write; and `useSessionControlShowCard()`: show its own app's
+ * link-preview card at one of its labels in its chat, on the person's act on
+ * the control, through the path a click on that label takes.
  *
  * @module app-sdk/sessionControlRequest
  */
 import { createContext, createElement, useCallback, useContext, useMemo, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { PanelTabRequest } from './panelTabRequest'
-import { sendAppNav } from '../linkPreview/linkPreviewNav'
-import { readMessageRef } from '../linkPreview/linkPreviewProtocol'
+import { sendAppNav, sendShowCard } from '../linkPreview/linkPreviewNav'
+import { MAX_STEP_TEXT_CHARS, readMessageRef } from '../linkPreview/linkPreviewProtocol'
 import { useClickGrant } from '../components/appFileOpen'
 import { isTrustedClick, isTrustedKey } from '../components/trustedClick'
 import { readOfferedText } from '../composerActions/literalInsert'
@@ -63,6 +65,8 @@ interface Scope extends Where {
   insert?: ScopeComposerInsert
 }
 
+const SESSION_KEY_PREFIX = 'dashboard:'
+
 const requests = new Map<string, SessionControlRequest>()
 const listeners = new Set<() => void>()
 let seq = 0
@@ -87,14 +91,31 @@ const actIsRecent = (sessionKey: string, control: string): boolean => {
   return age >= 0 && age <= INSERT_ACT_MS
 }
 
+/** The person's acts on each chat's control that no show has spent yet
+ *  (`useSessionControlShowCard`), by when they were. Apart from `lastActs`: a
+ *  show takes its act, an insert only reads one, and neither spends the other's. */
+const showActs = new Map<string, number>()
+/** Spend the act a show stands on: true once per act, within `INSERT_ACT_MS` of it. */
+const takeShowAct = (sessionKey: string, control: string): boolean => {
+  const key = keyOf(sessionKey, control)
+  const at = showActs.get(key)
+  if (at === undefined) return false
+  showActs.delete(key)
+  const age = insertActClock.now() - at
+  return age >= 0 && age <= INSERT_ACT_MS
+}
+
 /** Host only: the person acted on control `control` of chat `sessionKey`, so its
- *  insert window restarts. Called only for a trusted event of the person: a click
+ *  insert window restarts and one show of its card may follow. Called only for a
+ *  trusted event of the person: a click
  *  on the control's chip or a press of its key that opens the box or hands it a
  *  request, and a key or click inside the box (`SessionControlRequestScope`). An
  *  open the app asked for (a card, a status go, `useSessionControlGo`), the box
  *  mounting, and an open the host restores on its own are no act. */
 export function noteSessionControlAct(sessionKey: string, control: string): void {
-  lastActs.set(keyOf(sessionKey, control), insertActClock.now())
+  const at = insertActClock.now()
+  lastActs.set(keyOf(sessionKey, control), at)
+  showActs.set(keyOf(sessionKey, control), at)
 }
 
 /** Host only: record `payload` for control `control` (`<app>:<id>`) of chat `sessionKey`. */
@@ -113,6 +134,7 @@ export function sessionControlRequestSeq(sessionKey: string, control: string): n
  *  payload, and a box the app opens again does not inherit the person's last act. */
 export function clearSessionControlRequest(sessionKey: string, control: string): void {
   lastActs.delete(keyOf(sessionKey, control))
+  showActs.delete(keyOf(sessionKey, control))
   if (requests.delete(keyOf(sessionKey, control))) emit()
 }
 
@@ -202,6 +224,60 @@ export function useSessionControlJump(): ((message: { ts: string; id?: string })
   }, [where])
 }
 
+/** How a session control's ask to show its app's card at a label ended. `ok`: the
+ *  label is in view and the card was shown at it as a click on it shows it.
+ *  Else, tested in this order, so a refused call costs the person's act last:
+ *  `not_found`: the message or the label is not usable (`text` is a string of 1
+ *  to 128 characters), the label is another app's or no app's, or this chat
+ *  holds no such message or label, in one word, so a call learns nothing about
+ *  another app's labels; `not_granted`: the owner did not approve this app's
+ *  provider for the chat; `not_on_screen`: the control's chat is not the one
+ *  drawn (Split View, or it was left); `busy`: a card's step is still settling,
+ *  or an answering mode is on in this chat; `no_click`: no act of the person on
+ *  this control in the last `INSERT_ACT_MS` that an earlier call has not spent;
+ *  `load_failed`: a page of older history, or the card's frame, failed to load;
+ *  `replaced`: a newer call, or a click of the person on a label, took its place.
+ *  Treat a reason you do not know as a refusal. */
+export type SessionControlShowCardResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'not_granted' | 'not_on_screen' | 'busy' | 'no_click' | 'load_failed' | 'replaced' }
+
+/** Show this control's own app's link-preview card at the label `text` (as
+ *  `card.step` names it) in message `{ ts, id? }` of the control's chat, the way
+ *  a click on that label shows it: `trigger: 'click'`, kept through scrolls as a
+ *  clicked card is. A label out of view is scrolled to first, as a `card.step`
+ *  does, paging older history and leaving the Back pill. Only on the person's
+ *  act on this control (the chip's click or the control's key that opened the
+ *  box, a key or click in the box), one call per act; a show does not spend the
+ *  insert's window. The card then asks for the answering mode itself, if it
+ *  wants it: this neither enters the mode nor says whether the card did. Null
+ *  outside a session control. */
+export function useSessionControlShowCard(): ((label: { message: { ts: string; id?: string }; text: string }) => Promise<SessionControlShowCardResult>) | null {
+  const where = useContext(WhereContext)
+  return useMemo(() => {
+    // The host builds the key as `<appName>:<id>`, and an app name holds no `:`.
+    const cut = where ? where.control.indexOf(':') : -1
+    if (!where || cut <= 0) return null
+    const { sessionKey, control } = where
+    const appName = control.slice(0, cut)
+    const slot = sessionKey.startsWith(SESSION_KEY_PREFIX) ? sessionKey.slice(SESSION_KEY_PREFIX.length) : ''
+    return (label: { message: { ts: string; id?: string }; text: string }) => new Promise<SessionControlShowCardResult>((resolve) => {
+      const l = label as { message?: unknown; text?: unknown } | null | undefined
+      const m = l && typeof l === 'object' ? l.message as { ts?: unknown; id?: unknown } | null | undefined : null
+      const target = m && typeof m === 'object' ? readMessageRef(m.ts, m.id) : null
+      const text = l && typeof l === 'object' && typeof l.text === 'string' && l.text.length >= 1 && l.text.length <= MAX_STEP_TEXT_CHARS ? l.text : null
+      if (!target || text === null) { resolve({ ok: false, reason: 'not_found' }); return }
+      // The layer owns the frames and the label's click path; it tests the rest
+      // in order and takes the act last.
+      sendShowCard({
+        appName, slot, target, text,
+        takeAct: () => takeShowAct(sessionKey, control),
+        done: (o) => resolve(o === true ? { ok: true } : { ok: false, reason: o }),
+      })
+    })
+  }, [where])
+}
+
 /** What an insert answers, and all it answers: never the draft, the caret or a
  *  send. For text that passes the rules on its own, a refusal says one thing about
  *  the box at that moment: `stale`, that it could not take text then; `not_literal`,
@@ -243,8 +319,6 @@ export function useInsertIntoComposer(): ((text: string) => ComposerInsertResult
 export type SessionControlGoResult =
   | { ok: true }
   | { ok: false; reason: 'no_click' | 'bad_chat' | 'not_json' | 'too_large' }
-
-const SESSION_KEY_PREFIX = 'dashboard:'
 
 /** Open THIS control's box in chat `sid` (its slot key, or its session key
  *  `dashboard:<slot>`), handing it `payload` as a request with `via: 'control'`,

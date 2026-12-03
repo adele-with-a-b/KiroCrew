@@ -10,6 +10,9 @@
  * card can never reach another chat. Each listener answers whether it took the
  * request, or, for an open it owns, why it refused it.
  *
+ * The other way round, a session control asks the layer to show its app's card
+ * at one of its labels (`sendShowCard`).
+ *
  * @module linkPreview/linkPreviewNav
  */
 import type { MessageRef } from './linkPreviewProtocol'
@@ -107,6 +110,42 @@ export function setClickOpenProbe(fn: () => number): () => void {
 export function clickOpenTimeLeft(): number {
   const end = clickOpenProbe?.() ?? 0
   return Math.max(0, end - performance.now())
+}
+
+/** How a session control's ask to show its app's card at a label ended
+ *  (`useSessionControlShowCard`): `true` the card was shown there as a click
+ *  shows it; else why not, in the order the layer tests them. `not_found` is one
+ *  word for a label of another app, of no app, and one this chat does not hold. */
+export type ShowCardOutcome = true | 'not_found' | 'not_granted' | 'not_on_screen' | 'busy' | 'no_click' | 'load_failed' | 'replaced'
+
+/** One such ask: the control's app, its chat's slot, the message and the label's text. */
+export interface ShowCardAsk {
+  appName: string
+  slot: string
+  target: MessageRef
+  text: string
+  /** Spend the person's act on the control: true once per act. The layer calls it
+   *  last, after every refusal that costs the person nothing. */
+  takeAct: () => boolean
+  /** Told once how it ended. */
+  done: (outcome: ShowCardOutcome) => void
+}
+
+// The layer that owns the frames and the label handlers shows the card; the
+// hook only hands it the ask (the pattern of `setClickOpenProbe`).
+let showCardHandler: ((ask: ShowCardAsk) => void) | null = null
+
+/** The layer's handler for a show-card ask; returns the unregister. */
+export function setShowCardHandler(fn: (ask: ShowCardAsk) => void): () => void {
+  showCardHandler = fn
+  return () => { if (showCardHandler === fn) showCardHandler = null }
+}
+
+/** Hand `ask` to the layer. With no layer listening no app's labels are served,
+ *  so the label is no app's: `not_found`. */
+export function sendShowCard(ask: ShowCardAsk): void {
+  if (showCardHandler) showCardHandler(ask)
+  else ask.done('not_found')
 }
 
 /** Hand `req` to the chat page; true when one took it. */
