@@ -8075,6 +8075,9 @@
         "send_answers_many": "invia {{count}} risposte",
         "send_answers_other": "invia {{count}} risposte",
         "kept_not_sent": "Tenuto, non inviato. Premi ⇧↵ per inviare.",
+        "mark_kept": "tenuto: {{words}}",
+        "mark_sent": "Tu: {{words}}",
+        "mark_sent_said": "Inviato. Tu: {{words}}",
         "grant_staged": "Le sue schede fissate possono avviare una modalità risposta: le tue risposte partono come tuo messaggio quando premi Maiusc+Invio."
       },
       "copied": "Copiato",

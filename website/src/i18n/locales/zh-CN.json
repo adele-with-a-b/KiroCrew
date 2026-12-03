@@ -7663,6 +7663,9 @@
         "answers_sent_other": "已发送 {{count}} 条回答",
         "send_answers_other": "发送 {{count}} 条回答",
         "kept_not_sent": "已保留，未发送。按 ⇧↵ 发送。",
+        "mark_kept": "已保留：{{words}}",
+        "mark_sent": "你：{{words}}",
+        "mark_sent_said": "已发送。你：{{words}}",
         "grant_staged": "其置顶卡片可开启回答模式：按下 Shift+Enter 时，回答即作为你的消息发出。"
       },
       "copied": "已复制",

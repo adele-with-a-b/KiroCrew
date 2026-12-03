@@ -874,6 +874,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   useAnswersPage({
     slot: (splitMode && splitFeatureEnabled) || !activeSlot ? null : activeSlot,
     chatTitle: currentSlot ? sessionDisplayTitle(currentSlot) : '',
+    messages,
     canSend: (slot) => slot === activeSlotRef.current && composerSlotRef.current === slot && connected && !crewModeSwitching && !crewRootClosed && currentSlot?.stop_state !== 'killing',
     steerFlag: (slot) => busySteerFlag({ slotKey: slot, busy: composerBusy, turnRunning: !!slotRunning, stopState: currentSlot?.stop_state, jevAutoConsented, busyMode: currentCrewRoot && currentSlot ? 'steer-only' : undefined }),
     send,

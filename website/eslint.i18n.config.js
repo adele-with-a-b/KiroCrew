@@ -981,6 +981,14 @@ export default [
               // splits into `data:`, `;base64,` and `` — the first matches the data-URI
               // pattern above, the second needs this.
               '[;,]?base64,?$',
+              // The same split for a CSS `url()` around an SVG data URI,
+              // `url("data:image/svg+xml,${encoded}")` (the sent mark's check mask in
+              // `linkPreview/answering/AnswerMarks.tsx`): the value goes to the CSS
+              // parser, never read as words. Its closing `")` is letterless, but the
+              // opening quasi ends at the comma, so neither the data-URI pattern above
+              // (it starts with `url(`) nor the closed `url(...)` one matches it.
+              // EXACT, the one quasi, so no other text opened in a `url(` passes.
+              '^url\\("data:image/svg\\+xml,$',
               // The `U+` of Unicode code-point notation (`U+${hex}`), which every
               // locale writes the same way. Only the bare two-character quasi is
               // exempt, so no sentence can pass as one.

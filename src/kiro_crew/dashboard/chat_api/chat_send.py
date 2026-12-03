@@ -358,7 +358,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         # The answering mode's "N answers sent" fold: a person's own send only.
         from kiro_crew.dashboard.answers_meta import fold_answers_meta
 
-        fold_answers_meta(user_meta, person_send=_person_send)
+        fold_answers_meta(user_meta, person_send=_person_send, text=message)
         # The whole-message quote is bounded HERE, once, for every path below:
         # the immediate row persists `user_meta` verbatim, so a bound applied
         # only where the queue paths read it would leave that row unbounded.
