@@ -32,14 +32,27 @@ saved by a task that writes off the loop.
 **What the person was already told of** lives on the chat's own slot
 (``needs_you.TOLD_ATTR``), saved on the metadata line so a restart keeps it::
 
-    {"ids": {"<base id>": <person stamp>}, "note": bool, "person": float}
+    {"ids": {"<base id>": <person stamp>}, "note": bool, "person": float, "reply": float}
 
 ``ids`` maps each told ask id, without the ``#n`` of a store's later record of
 one label, to the stamp of the person's newest message when it was told; at
-most :data:`TOLD_MAX`, the oldest told dropped first. Approval ids are never
-kept: an approval has its own alert and never raises this note. ``note`` says a
-waiting note is up; ``person`` is the newest stamp among the asks that last
-waited, which a settle compares to say whether the person answered.
+most :data:`TOLD_MAX`, an id that stopped waiting dropped before one that
+still waits, the oldest told first. Approval ids are never kept: an approval has its own
+alert and never raises this note. ``note`` says a waiting note is up.
+``person`` is the stamp of the person's newest message at the last pass the
+chat waited. ``reply``, kept only once it is set, is the stamp of the newest
+reply a store's ask was told for.
+
+A settled note says "Answered" only where the rows can tell: the person's
+message first shows in the pass in which the asks left, so nothing waited
+after it, or the store marks each ask that last waited answered. Every other
+ending reads :data:`BODY_NO_LONGER_WAITING`.
+
+An app's store alone never shouts. Its ask raises only when the store ties it
+to an agent's reply in this chat (``needs_you.person_facts``) that is later
+than ``reply``; however many labels a store adds for one reply, that reply
+shouts once. A store ask with no such tie is told quietly: counted, shown in
+the bell, no alert.
 
 Ask ids recur (a label is used again, ``options`` is one id per chat), so an id
 in the record does not silence it for ever. An ask is new when its id is not in
@@ -103,6 +116,8 @@ class _Held:
     shown: tuple[str, str, str | None] | None = None
     #: Whether the asks it showed included one that can go out of sight.
     soft: bool = True
+    #: The base ids of the asks, approvals apart, that waited at the last waiting pass.
+    bases: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -122,8 +137,8 @@ def note_key(slot_key: str) -> str:
 
 
 def base_id(ask_id: str) -> str:
-    """*ask_id* without the ``#n`` of a store's later record of one label."""
-    return ask_id.split("#", 1)[0] if ask_id.startswith("label:") else ask_id
+    """*ask_id* without a store's ``#n``, cut to :data:`TOLD_ID_MAX` characters."""
+    return (ask_id.split("#", 1)[0] if ask_id.startswith("label:") else ask_id)[:TOLD_ID_MAX]
 
 
 def clean_told(value: Any) -> dict[str, Any] | None:
@@ -141,7 +156,15 @@ def clean_told(value: Any) -> dict[str, Any] | None:
     if not ids and not note:
         return None
     person = value.get("person")
-    return {"ids": ids, "note": note, "person": float(person) if _is_stamp(person) else 0.0}
+    told: dict[str, Any] = {
+        "ids": ids,
+        "note": note,
+        "person": float(person) if person is not None and _is_stamp(person) else 0.0,
+    }
+    reply = value.get("reply")
+    if reply is not None and _is_stamp(reply) and reply > 0:
+        told["reply"] = float(reply)
+    return told
 
 
 def _is_stamp(value: Any) -> bool:
@@ -212,7 +235,15 @@ def _pass(state: Any, rows: list[dict[str, Any]] | None) -> None:
         for slot in list(slots.values()):
             told = clean_told(getattr(slot, TOLD_ATTR, None))
             if told is not None and told["note"]:
-                _remember(state, slot, told, dict(told["ids"]), note=False, person=told["person"])
+                _remember(
+                    state,
+                    slot,
+                    told,
+                    dict(told["ids"]),
+                    note=False,
+                    person=told["person"],
+                    reply=told.get("reply", 0.0),
+                )
         memory.started = False
         return
     if rows is None:
@@ -225,16 +256,18 @@ def _pass(state: Any, rows: list[dict[str, Any]] | None) -> None:
     cold = not memory.started
     noted: set[str] = set()
     for row in rows:
-        key = row.get("key")
-        slot = slots.get(key) if isinstance(key, str) else None
+        row_key = row.get("key")
+        slot = slots.get(row_key) if isinstance(row_key, str) else None
         # A Crew Mode worker asks its conductor, and a chat that runs on another
         # computer is that computer's to note.
-        if slot is None or row.get(WORKER_FIELD) or row.get("executor") == "remote":
+        if not isinstance(row_key, str) or slot is None:
             continue
-        noted.add(key)
-        held = memory.held.get(key)
+        if row.get(WORKER_FIELD) or row.get("executor") == "remote":
+            continue
+        noted.add(row_key)
+        held = memory.held.get(row_key)
         if held is not None and held.incarnation not in (None, row.get("incarnation")):
-            _dismiss(state, memory, key)
+            _dismiss(state, memory, row_key)
         _chat(state, memory, slot, row, cold=cold, banner_on=banner_on, push_on=push_on)
     for key in [key for key in memory.held if key not in noted]:
         _dismiss(state, memory, key)
@@ -264,8 +297,16 @@ def _chat(
     facts = facts if isinstance(facts, dict) else {}
     person_ts = float(facts["person_ts"]) if _is_stamp(facts.get("person_ts")) else 0.0
     standing = set(facts.get("standing_ids") or ())
+    raw_replies = facts.get("store_replies")
+    # Each waiting store ask's id, and the stamp of the agent's reply it names (0.0: none).
+    store_replies = {
+        ask_id: float(stamp)
+        for ask_id, stamp in (raw_replies.items() if isinstance(raw_replies, dict) else ())
+        if _is_stamp(stamp)
+    }
     before = clean_told(getattr(slot, TOLD_ATTR, None)) or {"ids": {}, "note": False, "person": 0.0}
     told: dict[str, float] = dict(before["ids"])
+    reply_told: float = before.get("reply", 0.0)
     waiting = [ask_id for ask_id in ask_ids if not ask_id.startswith(_APPROVAL_PREFIX)]
     bases = {base_id(ask_id) for ask_id in waiting}
     # A card is never out of sight: one that left the value has ended.
@@ -279,16 +320,22 @@ def _chat(
         if not before["note"] or held is None:
             # Nothing is up to settle: no note was raised, or the bell holds none
             # for the chat (dismissed while the note setting was off, or cleared).
-            _remember(state, slot, before, told, note=False, person=before["person"])
+            _remember(
+                state, slot, before, told, note=False, person=before["person"], reply=reply_told
+            )
             return
-        answered = person_ts > before["person"]
+        # Answered only where the rows can tell: the person's message first shows
+        # in the pass the asks left in, or the store marks each of them answered.
+        answered = person_ts > before["person"] or (
+            bool(held.bases) and held.bases <= set(facts.get("store_answered") or ())
+        )
         if row.get("running") and held.soft and not answered:
             # A turn the person did not start hides a reply's ask and may ask it
             # again: the note stays as it is until that turn ends.
             return
         body = BODY_ANSWERED if answered else BODY_NO_LONGER_WAITING
         _publish(state, memory, row, title, body, "passive", quiet=True, settled=True)
-        _remember(state, slot, before, told, note=False, person=person_ts)
+        _remember(state, slot, before, told, note=False, person=person_ts, reply=reply_told)
         return
 
     new = [
@@ -297,20 +344,29 @@ def _chat(
         if base_id(ask_id) not in told
         or (ask_id not in standing and person_ts > told[base_id(ask_id)])
     ]
+    # A store's ask shouts only for a reply of this chat later than the newest
+    # one a store ask was told for; any other new one is told quietly.
+    loud = [
+        ask_id
+        for ask_id in new
+        if ask_id not in store_replies or store_replies[ask_id] > reply_told
+    ]
     for ask_id in new:
         # Told again: it moves to the newest end, the last to be dropped.
         told.pop(base_id(ask_id), None)
         told[base_id(ask_id)] = person_ts
+        reply_told = max(reply_told, store_replies.get(ask_id, 0.0))
     while len(told) > TOLD_MAX:
-        del told[next(iter(told))]
+        # An id that stopped waiting goes first: one that waits would shout again.
+        del told[next((told_id for told_id in told if told_id not in bases), next(iter(told)))]
     count = len(ask_ids)
-    words = str(value.get("first_words") or "")
+    words = str(value.get("first_words") or "") if isinstance(value, dict) else ""
     more = f" · and {count - 1} more" if count > 1 else ""
     body = f"{words}{more}" if words else more.removeprefix(" · ")
     # A muted chat's note and an approval's (it has its own alert) are history only.
     passive = row.get("muted") is True or not waiting
     priority = "passive" if passive else None
-    shout = bool(new) and not cold and not passive
+    shout = bool(loud) and not cold and not passive
     shown = (title, body, priority)
     if shout or held is None or held.shown != shown:
         _publish(
@@ -325,8 +381,9 @@ def _chat(
             push_on=push_on,
             soft=any(not base.startswith(_QUESTION_PREFIX) for base in bases),
         )
-    person = max((told[base] for base in bases if base in told), default=0.0)
-    _remember(state, slot, before, told, note=True, person=person)
+    if key in memory.held:
+        memory.held[key].bases = frozenset(bases)
+    _remember(state, slot, before, told, note=True, person=person_ts, reply=reply_told)
 
 
 def _title(row: dict[str, Any]) -> str:
@@ -431,9 +488,12 @@ def _remember(
     *,
     note: bool,
     person: float,
+    reply: float,
 ) -> None:
     """Put the told record on *slot* and save it, only when it changed."""
     after = {"ids": told, "note": note, "person": person}
+    if reply:
+        after["reply"] = reply
     if after == before and list(told) == list(before["ids"]):
         return
     setattr(slot, TOLD_ATTR, after if told or note else None)

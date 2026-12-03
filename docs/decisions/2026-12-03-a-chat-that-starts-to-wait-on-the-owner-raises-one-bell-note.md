@@ -23,11 +23,22 @@ note settles by itself into one dimmed row.
    back, not when an ask set aside is brought back. A new ask does shout, also
    under an id used before, once the earlier ask has ended. An ask that is only
    out of sight is still told. Where the list cannot tell an ended ask from a
-   hidden one, the note stays quiet.
-4. **An approval never raises this note.** A chat whose only waiting ask is an
+   hidden one, the note stays quiet. Quiet means quiet on every surface: no
+   sound, no banner in the open dashboard, no desktop banner, no phone push
+   and no post to a chat route.
+4. **An app's store alone never shouts.** An ask that an installed app's store
+   of waiting asks holds raises the note only when the store ties it to a
+   reply Crew wrote in that chat, and each such reply shouts once, however
+   many questions the store adds for it. Any other ask of a store is counted
+   and shown in the note, quietly.
+5. **The settled row says "Answered" only when Crew can tell.** That is when
+   the ask stopped waiting at the owner's own message, or when the app's store
+   records the question as answered. In every other case it says "No longer
+   waiting".
+6. **An approval never raises this note.** A chat whose only waiting ask is an
    approval gets a row in the bell and nothing else from this note; an
    approval that joins a waiting chat updates its note without an alert.
-5. **Two surface switches.** The owner can turn off the banner and the phone
+7. **Two surface switches.** The owner can turn off the banner and the phone
    push of this note separately, and the note itself. A switch that is off wins
    also where the owner raised the channel's priority.
 
@@ -42,7 +53,12 @@ note settles by itself into one dimmed row.
   chat), so "told once, told for ever" would silence a new question, and
   "told on every change" would shout again for a question the owner already
   knows of. The record of what was told therefore follows each wait.
-- Point 4 keeps the recorded decision on approvals as it is. That entry,
+- An app writes its store without Crew seeing a reply: a store that could
+  shout by itself could push the owner's phone at will, past the rate limit
+  of the app's own notes and past the owner's mute of that app.
+- A settled row that says "Answered" for a question that was withdrawn or
+  expired tells the owner something untrue about their own chat.
+- Point 6 keeps the recorded decision on approvals as it is. That entry,
   `2026-10-29-crew-member-approvals-notify.md`, says: "A Crew Mode crew
   member's tool approval raises the chime, the unread mark, the bell note, the
   in-app banner and the OS toast like any chat's." An approval already alerts

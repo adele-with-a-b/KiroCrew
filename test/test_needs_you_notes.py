@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import sys
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +28,7 @@ from aiohttp.streams import StreamReader
 from aiohttp.test_utils import make_mocked_request
 from waiting_asks_helpers import Store
 
-from kiro_crew.dashboard import slot_projection, waiting_asks_store
+from kiro_crew.dashboard import needs_you_notes, slot_projection, waiting_asks_store
 from kiro_crew.dashboard.handlers.messaging import (
     api_notification_agent_dismiss,
     api_notification_agent_push,
@@ -60,8 +61,10 @@ def _stamp(at: float) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _frozen(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
-    ManualClock(NOW).install(_floor_monkeypatch, slot_projection)
+def _frozen(_floor_monkeypatch: pytest.MonkeyPatch) -> ManualClock:
+    clock = ManualClock(NOW)
+    clock.install(_floor_monkeypatch, slot_projection)
+    return clock
 
 
 @pytest.fixture
@@ -241,6 +244,16 @@ def _is_quiet(payload: NotificationPayload) -> bool:
     )
 
 
+def _stays_quiet(note: dict) -> bool:
+    """A stored note the open page neither sounds, banners nor toasts: it reads ``quiet``."""
+    return note.get("quiet") is True and note["no_banner"] is True and note["no_push"] is True
+
+
+def _alerts(note: dict) -> bool:
+    """A stored note the open page sounds, banners and toasts."""
+    return not {"quiet", "silenced", "no_banner"} & set(note) and note["priority"] != "passive"
+
+
 def _is_raise(payload: NotificationPayload) -> bool:
     return (
         payload.priority is None
@@ -324,7 +337,7 @@ async def test_a_second_different_ask_raises_again_on_the_one_note(bell: Bell, s
     _asked_q7a(store)
     await bell.show(slot)
     assert len(bell.pushed) == 1
-    store.ask(KEY, "Q8a", NOW - 150, crew_mid="m-later")
+    store.ask(KEY, "Q8a", NOW - 150, crew_mid="m-last")
     assert store.read()
     await bell.show(slot)
     assert len(bell.published) == 2 and _is_raise(bell.published[1])
@@ -481,8 +494,8 @@ async def test_a_renumbered_second_record_of_a_label_does_not_shout(bell: Bell, 
     await bell.warm()
     slot = _moved_on()
     store.chat(KEY, NOW - 200)
-    store.ask(KEY, "Q1a", NOW - 450, epoch=1)
-    store.ask(KEY, "Q1a", NOW - 350, epoch=2)
+    store.ask(KEY, "Q1a", NOW - 450, epoch=1, crew_mid="m-ask")
+    store.ask(KEY, "Q1a", NOW - 350, epoch=2, crew_mid="m-ask")
     assert store.read()
     rows = await bell.show(slot)
     assert rows[0]["needs_you"]["ask_ids"] == ["label:Q1a", "label:Q1a#2"]
@@ -602,7 +615,11 @@ async def test_a_question_that_was_waiting_when_the_person_wrote_does_not_shout_
     slot._needs_you_set_aside = ""
     rows = await bell.show(slot)
     assert rows[0]["needs_you"]["ask_ids"] == ["label:Q7a"]
-    assert rows[0]["needs_you_person"] == {"person_ts": NOW - 100, "standing_ids": ["label:Q7a"]}
+    assert rows[0]["needs_you_person"] == {
+        "person_ts": NOW - 100,
+        "standing_ids": ["label:Q7a"],
+        "store_replies": {"label:Q7a": NOW - 400},
+    }
     assert len(bell.pushed) == 1
 
 
@@ -1071,3 +1088,334 @@ async def test_only_a_raise_reaches_a_chat_route_and_no_other_channel_changes(be
     await _drain()
     other = [note for note in bell.state._notification_log if note["channel"] == "system.agent"]
     assert bridge.routes(other[0]) == ("slack",)
+
+
+# ── quiet on every surface: the field of the stored note the open page reads ──
+
+
+@pytest.mark.asyncio
+async def test_a_raise_stores_a_note_the_page_alerts_on(bell: Bell):
+    await bell.warm()
+    await bell.show(_asking())
+    assert _alerts(bell.note())
+    assert len(bell.pushed) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_start_with_a_chat_waiting_stores_a_note_the_page_does_not_alert_on(bell: Bell):
+    await bell.show(_asking())
+    note = bell.note()
+    assert _stays_quiet(note) and note["priority"] == "default"
+    assert bell.pushed == []
+    # Its place in the bell is the same: one unread row.
+    assert unread_count(bell.state._notification_log) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_note_switch_off_and_on_alerts_for_no_waiting_chat(bell: Bell):
+    await bell.warm()
+    first, second = _asking(), _asking("Q2a", key="chat-2")
+    await bell.show(first, second)
+    assert all(_alerts(note) for note in bell.notes()) and len(bell.pushed) == 2
+    assert bell.settings is not None
+    bell.settings["note"] = False
+    await bell.show(first, second)
+    bell.settings["note"] = True
+    await bell.show(first, second)
+    assert len(bell.notes()) == 2 and all(_stays_quiet(note) for note in bell.notes())
+    assert len(bell.pushed) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_ask_set_aside_and_brought_back_stores_a_quiet_note(bell: Bell, store: Store):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    await bell.show(slot)
+    assert _alerts(bell.note())
+    slot._needs_you_set_aside = "m-ask"
+    await bell.show(slot)
+    assert bell.note()["body"] == NO_LONGER and _stays_quiet(bell.note())
+    slot._needs_you_set_aside = ""
+    await bell.show(slot)
+    note = bell.note()
+    assert note["body"] == "Q7a Ship tonight? I would." and note["priority"] == "default"
+    assert _stays_quiet(note)
+    assert len(bell.pushed) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_store_only_ask_whose_store_comes_back_stores_a_quiet_note(
+    bell: Bell, store: Store
+):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    await bell.show(slot)
+    store.declared = []  # the app stopped
+    store.reader.forget_declaration()
+    store.read()
+    await bell.show(slot)
+    assert bell.note()["body"] == NO_LONGER
+    store.declared = [store.declaration()]
+    store.reader.forget_declaration()
+    assert store.read()
+    await bell.show(slot)
+    note = bell.note()
+    assert note["body"] == "Q7a Ship tonight? I would." and note["priority"] == "default"
+    assert _stays_quiet(note)
+    assert len(bell.pushed) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_chat_unmuted_stores_a_quiet_note(bell: Bell):
+    await bell.warm()
+    slot = _asking()
+    slot.muted = True
+    await bell.show(slot)
+    assert _stays_quiet(bell.note()) and bell.note()["priority"] == "passive"
+    slot.muted = False
+    await bell.show(slot)
+    assert _stays_quiet(bell.note()) and bell.note()["priority"] == "default"
+    assert bell.pushed == []
+
+
+@pytest.mark.asyncio
+async def test_an_options_ask_that_settled_and_is_asked_again_by_a_turn_nobody_typed_stays_quiet(
+    bell: Bell, _frozen: ManualClock
+):
+    await bell.warm()
+    slot = _slot(
+        _person("Refresh the docs.", NOW - 300),
+        _reply("Done.\n\nDrop the old page?\n[OPTIONS: Drop it | Keep it]", NOW - 280, "m-a"),
+    )
+    await bell.show(slot)
+    assert _alerts(bell.note())
+    # Past the options cutoff the ask stops waiting, and nobody answered it.
+    _frozen.advance(slot_projection.OPTIONS_WAITING_MAX_AGE_SECS)
+    rows = await bell.show(slot)
+    assert rows[0]["needs_you"] is None and bell.note()["body"] == NO_LONGER
+    later = NOW + slot_projection.OPTIONS_WAITING_MAX_AGE_SECS
+    slot.messages += [
+        _wake(later - 20),
+        _reply("Drop it?\n[OPTIONS: Drop | Keep]", later - 10, "m-b"),
+    ]
+    rows = await bell.show(slot)
+    assert rows[0]["needs_you"]["ask_ids"] == ["options"]
+    note = bell.note()
+    assert note["body"] == "Drop it?" and note["priority"] == "default"
+    assert _stays_quiet(note)
+    assert len(bell.pushed) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_other_channels_note_is_made_quiet_by_the_needs_you_fields(bell: Bell):
+    def publish(key: str | None) -> None:
+        bell.state.notification_bus.push(
+            NotificationPayload(
+                source="system",
+                channel="system.agent",
+                title="An agent's note",
+                body="",
+                key=key,
+                meta={"needs_you_quiet": True},
+                no_banner=True,
+                no_push=True,
+            )
+        )
+
+    for key in (None, "job-1"):
+        publish(key)
+        await _drain()
+    notes = [note for note in bell.state._notification_log if note["channel"] == "system.agent"]
+    assert len(notes) == 2 and all("quiet" not in note for note in notes)
+    # Its keyed replacement is stamped by the rule every keyed note has.
+    publish("job-1")
+    await _drain()
+    (again,) = [note for note in bell.state._notification_log if note.get("key") == "job-1"]
+    assert again["quiet"] is True and again["replaced"] is True
+
+
+# ── an app's store alone never shouts ──
+
+
+@pytest.mark.asyncio
+async def test_store_rows_with_fresh_labels_and_no_reply_of_the_chat_never_shout(
+    bell: Bell, store: Store
+):
+    await bell.warm()
+    slot = _moved_on()
+    store.chat(KEY, NOW - 200)
+    # No row id, an id no row has, and the id of a row the person wrote.
+    slot.messages[2].setdefault("meta", {})["mid"] = "m-person"
+    for n, mid in enumerate((None, None, "m-nowhere", "m-person", None), start=1):
+        store.ask(KEY, f"Q{n}a", NOW - 190 + n, crew_mid=mid)
+        assert store.read()
+        rows = await bell.show(slot)
+        assert rows[0]["needs_you"]["count"] == n
+        assert bell.pushed == []
+        assert _stays_quiet(bell.note())
+    assert len(bell.notes()) == 1
+    assert bell.note()["body"] == "Q1a Is Q1a right? · and 4 more"
+    assert unread_count(bell.state._notification_log) == 1
+    assert set(bell.told(slot)["ids"]) == {f"label:Q{n}a" for n in range(1, 6)}
+    assert "reply" not in bell.told(slot)
+
+
+@pytest.mark.asyncio
+async def test_a_store_ask_shouts_once_per_reply_of_the_chat(bell: Bell, store: Store):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)  # tied to the reply "m-ask"
+    await bell.show(slot)
+    assert len(bell.pushed) == 1 and _alerts(bell.note())
+    # Two more labels the store adds for that same reply update the note quietly.
+    for label in ("Q7b", "Q7c"):
+        store.ask(KEY, label, NOW - 400, crew_mid="m-ask")
+        assert store.read()
+        await bell.show(slot)
+        assert len(bell.pushed) == 1
+        assert _stays_quiet(bell.note())
+    assert bell.note()["body"] == "Q7a Ship tonight? I would. · and 2 more"
+    assert bell.told(slot)["reply"] == NOW - 400
+    # A later reply's store row shouts again.
+    store.ask(KEY, "Q8a", NOW - 200, crew_mid="m-last")
+    assert store.read()
+    await bell.show(slot)
+    assert len(bell.pushed) == 2 and _alerts(bell.note())
+    assert bell.told(slot)["reply"] == NOW - 200
+    assert len(bell.notes()) == 1
+
+
+def test_the_told_reply_stamp_is_cleaned_on_read_like_the_other_fields():
+    ids = {"label:Q1a": 1.0}
+    for bad in ("soon", True, -1.0, float("nan"), float("inf"), None, 0):
+        assert "reply" not in (needs_you_notes.clean_told({"ids": ids, "reply": bad}) or {})
+    assert needs_you_notes.clean_told({"ids": ids, "reply": 5})["reply"] == 5.0
+    assert needs_you_notes.clean_told({"reply": 5.0}) is None  # nothing told: no record
+
+
+# ── what the settled note says ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["withdrawn", "expired", "set aside"])
+async def test_the_person_wrote_of_something_else_and_the_ask_then_ended_unanswered(
+    bell: Bell, store: Store, how: str
+):
+    await bell.warm()
+    slot = _moved_on()
+    store.chat(KEY, NOW - 200)
+    store.ask(KEY, "Q7a", NOW - 400, expires_at=NOW + 60, crew_mid="m-ask")
+    assert store.read()
+    await bell.show(slot)
+    slot.messages += [_person("And bump the version.", NOW - 100), _reply("Bumped.", NOW - 90)]
+    store.chat(KEY, NOW - 90)
+    assert store.read()
+    rows = await bell.show(slot)
+    assert rows[0]["needs_you"]["ask_ids"] == ["label:Q7a"]  # it still waits
+    if how == "withdrawn":
+        store.set_status(KEY, "Q7a", "withdrawn")
+    elif how == "expired":
+        store.run("UPDATE questions SET expires_at = ? WHERE label = ?", NOW - 1, "Q7a")
+    else:
+        store.set_status(KEY, "Q7a", "aside")
+    assert store.read()
+    await bell.show(slot)
+    assert bell.note()["body"] == NO_LONGER
+    assert bell.published[-1].meta["needs_you_settled"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrote", [False, True])
+async def test_a_question_the_store_records_as_answered_settles_as_answered(
+    bell: Bell, store: Store, wrote: bool
+):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    await bell.show(slot)
+    if wrote:
+        # The store reads the person's message a pass after the row shows it.
+        slot.messages += [_person("Ship it.", NOW - 100), _reply("Shipping.", NOW - 90)]
+        store.chat(KEY, NOW - 90)
+        assert store.read()
+        await bell.show(slot)
+        assert bell.note()["body"] == "Q7a Ship tonight? I would."
+    store.set_status(KEY, "Q7a", "answered")
+    assert store.read()
+    await bell.show(slot)
+    assert bell.note()["body"] == ANSWERED
+    assert _stays_quiet(bell.note()) and len(bell.pushed) == 1
+
+
+@pytest.mark.asyncio
+async def test_one_answered_and_one_withdrawn_question_settle_as_no_longer_waiting(
+    bell: Bell, store: Store
+):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    store.ask(KEY, "Q7b", NOW - 400, crew_mid="m-ask")
+    assert store.read()
+    await bell.show(slot)
+    store.set_status(KEY, "Q7a", "answered")
+    store.set_status(KEY, "Q7b", "withdrawn")
+    assert store.read()
+    await bell.show(slot)
+    assert bell.note()["body"] == NO_LONGER
+
+
+# ── the hook's guard and the record's bounds ──
+
+
+@pytest.mark.asyncio
+async def test_a_producer_that_cannot_be_loaded_does_not_cost_the_broadcast(
+    bell: Bell, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setitem(sys.modules, "kiro_crew.dashboard.needs_you_notes", None)
+    sent: list[Any] = []
+    monkeypatch.setattr(bell.state, "_emit_member_slot_transitions", lambda: sent.append(1))
+    await bell.show(_asking())  # the import fails inside the pass
+    assert sent == [1] and bell.notes() == []
+
+
+@pytest.mark.asyncio
+async def test_the_bound_drops_an_id_that_no_longer_waits_before_one_that_does(bell: Bell):
+    await bell.warm()
+    slot = _asking()
+    gone = {f"label:Q{n}b": 1.0 for n in range(2, needs_you_notes.TOLD_MAX + 1)}
+    slot._needs_you_told = {
+        "ids": {"label:Q1a": NOW - 300, **gone},  # the waiting ask is the oldest told
+        "note": True,
+        "person": NOW - 300,
+    }
+    await bell.show(slot)
+    assert bell.pushed == []
+    _card(slot)
+    await bell.show(slot)
+    kept = bell.told(slot)["ids"]
+    assert len(kept) == needs_you_notes.TOLD_MAX and len(bell.pushed) == 1
+    assert "label:Q1a" in kept and "label:Q2b" not in kept
+    assert list(kept)[-1] == "question:card-1"
+    slot._question_pending = {}
+    await bell.show(slot)
+    assert len(bell.pushed) == 1  # the ask that still waits did not shout again
+
+
+@pytest.mark.asyncio
+async def test_a_long_ask_id_is_cut_when_it_is_told_and_is_still_told_after_a_read(bell: Bell):
+    await bell.warm()
+    slot = _slot(_person("Deploy it.", NOW - 200))
+    _card(slot, card_id="c" * 300)
+    await bell.show(slot)
+    assert len(bell.pushed) == 1
+    (told_id,) = bell.told(slot)["ids"]
+    assert len(told_id) == needs_you_notes.TOLD_ID_MAX
+    # What a restart reads back is the same record.
+    slot._needs_you_told = needs_you_notes.clean_told(json.loads(json.dumps(bell.told(slot))))
+    assert list(bell.told(slot)["ids"]) == [told_id]
+    _permission(slot, "r1", NOW - 50)  # the words change, so the note is published again
+    slot.register_approval("r1", asyncio.get_running_loop().create_future(), slot.messages[-1])
+    await bell.show(slot)
+    assert len(bell.pushed) == 1

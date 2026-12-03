@@ -678,7 +678,12 @@ def note_is_up(slot: Any) -> bool:
     return isinstance(told, dict) and told.get("note") is True
 
 
-def person_facts(asks: Sequence[Ask], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def person_facts(
+    asks: Sequence[Ask],
+    rows: Sequence[Mapping[str, Any]],
+    store: StoreView | None = None,
+    told: Any = None,
+) -> dict[str, Any]:
     """When the person last wrote in the chat, and which of *asks* were waiting by then.
 
     ``{person_ts, standing_ids}``: the stamp of the newest row a person sent,
@@ -687,6 +692,12 @@ def person_facts(asks: Sequence[Ask], rows: Sequence[Mapping[str, Any]]) -> dict
     that is not standing began after the person's newest message. The note
     producer (``dashboard/needs_you_notes.py``) reads the two to tell a new
     ask under an id used before from the ask it already told the person of.
+
+    With an app's *store* two more keys, each only when it holds something:
+    ``store_replies`` maps each lit store ask's id to the stamp of the agent's
+    reply its ``crew_mid`` names among those rows (``0.0`` when it names none),
+    and ``store_answered`` lists the ids of the chat's *told* record whose
+    label the store's newest record marks answered.
     """
     # Imported here for the reason ``started_by_person`` gives.
     from kiro_crew.memory_origin_gate import TURN_HUMAN, classify_turn
@@ -702,7 +713,30 @@ def person_facts(asks: Sequence[Ask], rows: Sequence[Mapping[str, Any]]) -> dict
         for ask_id, began in zip(ask.ids, ask.since or (ask.ts,) * len(ask.ids))
         if began <= person_ts
     )
-    return {"person_ts": person_ts, "standing_ids": standing}
+    facts: dict[str, Any] = {"person_ts": person_ts, "standing_ids": standing}
+    if store is None:
+        return facts
+    if store.lit:
+        from kiro_crew.dashboard.state import row_mid
+
+        replies = {
+            row_mid(row): ask_epoch(row.get("ts"))
+            for row in rows[-STARTER_SCAN_ROWS:]
+            if row.get("role") == "assistant" and row_mid(row)
+        }
+        facts["store_replies"] = {
+            ask_id: _or(replies.get(lit.crew_mid), 0.0)
+            for ask_id, lit in zip(store.lit_ids, store.lit)
+        }
+    told_ids = told.get("ids") if isinstance(told, dict) else None
+    answered = sorted(
+        ask_id
+        for ask_id in (told_ids if isinstance(told_ids, dict) else ())
+        if ask_id.removeprefix("label:") in store.chat.answered_labels
+    )
+    if answered:
+        facts["store_answered"] = answered
+    return facts
 
 
 def _asks_of_value(value: Any) -> list[Ask]:

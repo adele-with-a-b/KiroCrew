@@ -465,9 +465,12 @@ def _after_slots_pass(self: DashboardState, rows: list[dict[str, Any]] | None = 
     then only drop those of chats that are gone.
     """
     self._emit_member_slot_transitions()
-    # Imported here: the module is needed only once a pass has run.
-    from kiro_crew.dashboard.needs_you_notes import after_broadcast
-
+    try:
+        # Imported here: the module is needed only once a pass has run.
+        from kiro_crew.dashboard.needs_you_notes import after_broadcast
+    except Exception:  # noqa: BLE001 -- a note must never surface into the broadcast
+        logger.warning("needs-you notes not loaded", exc_info=True)
+        return
     after_broadcast(self, rows)
 
 

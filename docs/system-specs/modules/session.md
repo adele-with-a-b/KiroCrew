@@ -315,9 +315,16 @@ changed (one `save_slot_off_loop` task, off the loop).
 `needs_you.person_facts`: `null`, or `{person_ts, standing_ids}`: the epoch
 seconds of the newest row a person sent in the chat within
 `STARTER_SCAN_ROWS` rows of the end (`0.0` when there is none), and the sorted
-ids of the waiting asks that began at or before it. The projection fills it
-only while the chat waits or its told record says a note is up, so no other
-chat pays the scan. `needs_you` itself is unchanged.
+ids of the waiting asks that began at or before it. With an app's store of
+waiting asks it holds two more keys, each only when it has something to say:
+`store_replies` maps the id of each of the store's lit asks to the epoch
+seconds of the agent's reply its `crew_mid` names among those rows (`0.0` when
+it names no such row), and `store_answered` lists the ids of the told record
+whose label the store's newest record marks `answered`
+(`ChatAsks.answered_labels`, from the status column the reader already
+reads). The projection fills the field only while the chat waits or its told
+record says a note is up, so no other chat pays the scan. `needs_you` itself
+is unchanged.
 
 **What the person was already told of** is kept on the chat's own slot
 (`_needs_you_told`, saved on the metadata line as `needs_you_told`, slot-owned
@@ -325,21 +332,23 @@ so absence clears it), so a restart, a reload and a restore keep it and a key
 reused by a new chat starts empty:
 
 ```json
-{"ids": {"label:Q7a": 1800000000.0}, "note": true, "person": 1800000000.0}
+{"ids": {"label:Q7a": 1800000000.0}, "note": true, "person": 1800000000.0, "reply": 1799999900.0}
 ```
 
 `ids` maps each told ask id, without the `#n` of a store's later record of one
-label, to `person_ts` as it was when the ask was told; at most 64 entries, the
-oldest told dropped first; an id longer than 200 characters is not kept.
-Approval ids are never kept. `note` says a waiting note is up. `person` is the
-newest stamp among the asks that last waited. A malformed record on the line
-reads as none (`needs_you_notes.clean_told`).
+label and cut to 200 characters, to `person_ts` as it was when the ask was
+told; at most 64 entries, an id that no longer waits dropped before one that
+does, the oldest told first. Approval ids are never kept. `note` says a
+waiting note is up. `person` is `person_ts` as the last pass in which the chat
+waited saw it. `reply`, present only once it is set, is the stamp of the
+newest reply a store's ask was told for. A malformed record on the line reads
+as none, and a malformed field as unset (`needs_you_notes.clean_told`).
 
 | Pass sees | Action |
 |---|---|
-| a waiting ask the record does not hold, or one that is not in `standing_ids` while `person_ts` is later than the stamp the record holds for it | **raise**: the chat's held note is dismissed and the note is published at the channel's priority (a keyed replacement no more urgent than the note it replaces is delivered without a banner or a push, so a raise never replaces) |
-| the chat waits and no ask is new | **update in place**: published again only when its title, body or priority changed, with `no_banner`, `no_push` and `needs_you_quiet` |
-| nothing waits and the record says a note is up | **settle**: one last replacement at `passive`, with `needs_you_settled`; the body is `Answered · note settled on its own` when `person_ts` is later than the record's `person`, else `No longer waiting · note settled on its own` |
+| a waiting ask the record does not hold, or one that is not in `standing_ids` while `person_ts` is later than the stamp the record holds for it; when the ask is a store's, also only when its `store_replies` stamp is later than the record's `reply` | **raise**: the chat's held note is dismissed and the note is published at the channel's priority (a keyed replacement no more urgent than the note it replaces is delivered without a banner or a push, so a raise never replaces) |
+| the chat waits and no ask raises | **update in place**: published again only when its title, body or priority changed, with `no_banner`, `no_push` and `needs_you_quiet` |
+| nothing waits and the record says a note is up | **settle**: one last replacement at `passive`, with `needs_you_settled`; the body is `Answered · note settled on its own` when `person_ts` is later than the record's `person` (the person's message first shows in the pass in which the asks left, so nothing waited after it) or when every ask that last waited is in `store_answered`, else `No longer waiting · note settled on its own` |
 | nothing waits, no note up | nothing |
 
 So an ask is told once per wait: a later reply that names it again, a restart,
@@ -361,7 +370,22 @@ while a turn runs that the person did not start, a note whose asks included a
 reply's or a store's is held as it is until the turn ends. A note that showed
 only question cards and approvals settles at once. Known limits: a question
 card answered on its card writes no row of the person, so it settles as "No
-longer waiting"; a told id pushed out by the bound of 64 can shout again.
+longer waiting", as does every ending the rows cannot read as an answer (a
+withdrawal, an expiry, a set-aside, an unreadable store, a note found in the
+bell at a start), whatever the person wrote in between; a told id can be
+pushed out by the bound of 64 and shout again only when 64 newer ids all
+still wait.
+
+**An app's store alone never shouts.** A store's ask raises only when the
+store ties it to a reply the gateway wrote in that chat: its `crew_mid` names
+an `assistant` row within `STARTER_SCAN_ROWS` rows of the end, and that
+reply's stamp is later than the record's `reply`. A raise moves `reply` to
+that stamp, and so does a store ask told quietly, so however many labels a
+store adds for one reply, that reply shouts once. A store ask with no such tie
+(no `crew_mid`, one that names no row, or a row a person wrote) is counted,
+shown in the note and recorded as told, with no alert. A labelled question
+Crew reads from a reply itself, a question card and an approval keep the rules
+above.
 
 **Quiet cases.** The first pass after the gateway starts, and the first after
 `dashboard.needs_you_note` is turned on, publish every waiting chat's note

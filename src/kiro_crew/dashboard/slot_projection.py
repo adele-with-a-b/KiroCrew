@@ -12,6 +12,7 @@ from kiro_crew.clear_command import CLEAR_COMMAND, is_clear_command_row  # noqa:
 from kiro_crew.dashboard.agent_welcome import welcome_preview
 from kiro_crew.dashboard.needs_you import PERSON_FIELD as NEEDS_YOU_PERSON_FIELD
 from kiro_crew.dashboard.needs_you import (
+    TOLD_ATTR,
     approval_asks,
     ask_epoch,
     needs_you_of,
@@ -563,7 +564,11 @@ class SlotProjection:
         needs_you = needs_you_of(asks)
         # Read only while the chat waits or its note is up: the one reader is the
         # note producer, which needs it for no other chat.
-        needs_you_person = person_facts(asks, rows) if asks or note_is_up(slot) else None
+        needs_you_person = (
+            person_facts(asks, rows, store, getattr(slot, TOLD_ATTR, None))
+            if asks or note_is_up(slot)
+            else None
+        )
 
         durable_rows = sum(1 for message in rows if message.get("role") not in transient_roles)
         title, crew_mode_agent = memo_redacted(

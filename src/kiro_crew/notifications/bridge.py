@@ -51,6 +51,12 @@ DELIVER_MIN_PRIORITIES: tuple[str, ...] = ("critical", "default", "all")
 NEEDS_YOU_CHANNEL = "system.needs_you"
 NEEDS_YOU_QUIET_FIELD = "needs_you_quiet"
 
+
+def is_quiet_needs_you(note: Mapping[str, Any]) -> bool:
+    """Whether *note* is a needs-you publish its producer meant to alert nowhere."""
+    return note.get("channel") == NEEDS_YOU_CHANNEL and bool(note.get(NEEDS_YOU_QUIET_FIELD))
+
+
 #: The floor a route gets when ``deliver_to`` is set without one.
 DEFAULT_DELIVER_MIN_PRIORITY = "critical"
 
@@ -199,7 +205,7 @@ class BridgeDispatcher:
             return ()
         # The needs-you producer's own quiet publishes (an update in place, a
         # settled note, a muted chat's note) alert nowhere, whatever the floor.
-        if note.get("channel") == NEEDS_YOU_CHANNEL and note.get(NEEDS_YOU_QUIET_FIELD):
+        if is_quiet_needs_you(note):
             return ()
         rule = self.rule_for(note.get("channel"))
         if not rule.transports or not rule.admits(note.get("priority")):

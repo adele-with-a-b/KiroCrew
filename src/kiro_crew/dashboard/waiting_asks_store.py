@@ -55,6 +55,7 @@ ROW_ID_MAX = 200
 BUSY_TIMEOUT_MS = 50
 
 STATUS_WAITING = "waiting"
+STATUS_ANSWERED = "answered"
 _LABEL_RE = re.compile(r"Q\d{1,9}[a-z]")
 _APP_KEY = "waiting_asks_runner"
 
@@ -88,6 +89,8 @@ class ChatAsks(NamedTuple):
     waiting_labels: frozenset[str]
     #: Labels whose newest record is answered, withdrawn or set aside.
     closed_labels: frozenset[str]
+    #: The closed labels whose newest record is answered.
+    answered_labels: frozenset[str] = frozenset()
 
 
 class Snapshot(NamedTuple):
@@ -200,6 +203,9 @@ def build_chats(
             waiting_labels=frozenset(row.label for row in rows),
             closed_labels=frozenset(
                 label for label, (_, status) in newest[key].items() if status != STATUS_WAITING
+            ),
+            answered_labels=frozenset(
+                label for label, (_, status) in newest[key].items() if status == STATUS_ANSWERED
             ),
         )
     return chats
