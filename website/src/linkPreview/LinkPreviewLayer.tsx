@@ -31,6 +31,7 @@ import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff, whe
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
 import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe, setShowCardHandler, type ShowCardAsk, type ShowCardOutcome } from './linkPreviewNav'
 import { findStepLabel, runStep, wholeInView } from './linkPreviewStep'
+import { blockSpot } from './linkPreviewBlock'
 import { isTrustedEvent } from '../components/trustedClick'
 import { answersPage } from './answering/answersPage'
 import { currentAnsweringMode } from './answering/answeringLayer'
@@ -183,7 +184,7 @@ export default function LinkPreviewLayer() {
       onStep: (key, ask, hooks) => runStep({ key, ...ask }, hooks),
       // A card's answering-mode messages; none of them sends (`answeringMode.ts`).
       onAnswering: (frame, msg, gate, reply) => answering.onFrameMessage(frame, msg, gate, reply),
-      onCardGone: (frame) => answering.cardGone(frame),
+      onCardGone: (frame, keepLine) => answering.cardGone(frame, keepLine),
       // A step or jump of the card whose answering mode is on, right after Crew
       // relayed the person's Enter, declared key or button to it: one move a press.
       relayedPress: (frame) => answering.takePress(frame),
@@ -357,8 +358,15 @@ export default function LinkPreviewLayer() {
         if (forAct) { failed(); forAct('load_failed') } else timer = window.setTimeout(failed, delay)
         return
       }
+      // A `block` provider's card, in the chat on screen: a click, a tap or an
+      // asked show stands it in the chat under its label (`linkPreviewBlock.ts`);
+      // a hover only makes that frame, so the click that follows does not wait.
+      const spot = hit.p.block && approved && hit.slot && hit.message && hit.url === undefined && answersPage()?.slot === hit.slot
+        ? blockSpot(hit.a, hit.slot, hit.message) : null
+      if (spot && trigger === 'hover') host.warmBlock(key, hit.p.appName, spot.holder)
+      const inChat = spot && trigger !== 'hover' ? host.blockFrame(key, hit.p.appName, spot.holder) : null
       // Create the frame during the delay, so the first card is not late by the load.
-      const frame = host.hoverFrame(key, hit.p.appName)
+      const frame = inChat ?? host.hoverFrame(key, hit.p.appName)
       const a = hit.a
       const modifiers = e ? { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey } : undefined
       const fire = () => {
@@ -369,7 +377,7 @@ export default function LinkPreviewLayer() {
         // `byAct` only here, and only for the show `showCard` made after it took
         // the person's act on the control: that show's card may enter the
         // answering mode once (`FrameHost.takeEnterGrant`).
-        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers, { trigger, scope, ...(forAct ? { byAct: true } : {}) }).then((ok) => {
+        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers, { trigger, scope, ...(forAct ? { byAct: true } : {}), ...(inChat && spot ? { nth: spot.target.nth } : {}) }).then((ok) => {
           if (ok) failedAt.current.delete(key)
           forAct?.(ok ? true : frame.state === 'failed' ? 'load_failed' : 'replaced')
         })
@@ -556,6 +564,8 @@ export default function LinkPreviewLayer() {
       onOver(e)
     }
     const hideAll = (reason: string) => {
+      // A block scrolls with its chat: a scroll neither closes it nor ends its click.
+      if (reason === 'scroll' && stuck && current && host.isBlock(current.key)) { host.hideUnpinned('scroll', current.key); return }
       // Not a scroll: the asked show's own jump scrolls the chat.
       if (reason !== 'scroll') endByPerson()
       setNotice(null)

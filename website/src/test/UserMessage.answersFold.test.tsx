@@ -89,6 +89,9 @@ describe('UserMessage answers fold (panel 5b)', () => {
     // draws no bubble and its rule spans the column.
     const { unmount } = renderRow({ ...FOLD, steer: true })
     expect(screen.getByTestId('user-message-answers-row')).toBeTruthy()
+    // It keeps its steer badge, above the rule.
+    const badge = screen.getByText('Steered into the running turn')
+    expect(badge.compareDocumentPosition(screen.getByTestId('user-message-answers-row')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(bubbleBox().classList.contains('w-full')).toBe(true)
     expect(bubbleBox().closest('.relative.w-fit')).toBeNull()
     unmount()

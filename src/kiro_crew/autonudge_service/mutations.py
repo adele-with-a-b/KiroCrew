@@ -129,6 +129,11 @@ async def add(
     #: ``MonitorUpdateConflict`` and changes nothing. Only a wake's arm passes one.
     precondition: Callable[[NudgeLoop | None], bool] | None = None,
 ) -> NudgeLoop:
+    from kiro_crew.dashboard import seat_front
+
+    # Read from memory after the first call, as the session managers' record is.
+    if seat_front.is_front(slot_key):
+        raise MonitorUpdateConflict(seat_front.NO_CHECK_IN)
     # A stale stop file that cannot be removed saves the new loop finished, which is
     # a second write in this transaction, so only that add takes a multi-write lease.
     admission = self._admit_mutation(

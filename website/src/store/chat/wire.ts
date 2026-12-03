@@ -10,6 +10,7 @@ import { findTokenRanges, readStoredPasteForSend, type PasteBlock } from '../../
 import { readRelay, type RelaySender } from '../../pages/chat/sessionRelay'
 import type { KnowledgeEnvelopeMark } from '../../utils/knowledgeEnvelope'
 import { queueEntryAuthor } from '../../api/sharedCrewUi'
+import { readAnswersFold, type AnswersFold } from '../../linkPreview/answering/answersFold'
 import type { PublicPrincipal } from '../../api/sharedCrew'
 
 const SKIP_ROLES = new Set(['chunk', 'done'])
@@ -116,6 +117,14 @@ export function queueEntryBanner(meta: unknown): { banner?: string } {
   const b = meta && typeof meta === 'object' ? (meta as Record<string, unknown>).banner : undefined
   // Code points, as the server's `len` counts them; `.length` counts UTF-16 units.
   return typeof b === 'string' && b.trim() && [...b].length <= 500 ? { banner: b } : {}
+}
+
+/** The "N answers sent" fold of a person's answering send (`meta.answers`, kept
+ *  by the gateway's `answers_of` on every road a send takes), read the way the
+ *  row reads it, so a row rebuilt from a frame folds as the reload draws it. */
+export function queueEntryAnswers(meta: unknown): { answers?: AnswersFold } {
+  const answers = readAnswersFold(meta)
+  return answers ? { answers } : {}
 }
 
 /** Why a steer fell back to this queued row (`meta.steerRefusal`, a

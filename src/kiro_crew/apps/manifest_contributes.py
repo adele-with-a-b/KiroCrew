@@ -664,6 +664,11 @@ class LinkPreviewConfig:
     answering: bool = False
     #: ``answering`` present but not a boolean. Not serialized.
     bad_answering: bool = False
+    # Optional: a clicked card stands as a block in the chat, under its label's
+    # text and as wide as Crew says. Needs ``sessionKey``; no grant of its own.
+    block: bool = False
+    #: ``block`` present but not a boolean. Not serialized.
+    bad_block: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {}
@@ -683,6 +688,8 @@ class LinkPreviewConfig:
             d["sessionKey"] = True
         if self.answering:
             d["answering"] = True
+        if self.block:
+            d["block"] = True
         return d
 
     @classmethod
@@ -722,6 +729,8 @@ class LinkPreviewConfig:
             bad_session_key="sessionKey" in data and not isinstance(data.get("sessionKey"), bool),
             answering=data.get("answering") is True,
             bad_answering="answering" in data and not isinstance(data.get("answering"), bool),
+            block=data.get("block") is True,
+            bad_block="block" in data and not isinstance(data.get("block"), bool),
         )
 
     def validate(self) -> list[str]:
@@ -753,6 +762,11 @@ class LinkPreviewConfig:
         elif self.answering and not self.sessionKey:
             # The mode acts in the card's chat, which only a sessionKey card knows.
             errors.append(f"{where}: answering needs sessionKey: true")
+        if self.bad_block:
+            errors.append(f"{where}: block must be true or false")
+        elif self.block and not self.sessionKey:
+            # A block is found by its chat and message, which only a sessionKey card is told.
+            errors.append(f"{where}: block needs sessionKey: true")
         if self.bad_text_patterns:
             errors.append(
                 f"{where}: textPatterns must be an array of "

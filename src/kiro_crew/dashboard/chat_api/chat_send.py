@@ -43,13 +43,13 @@ if TYPE_CHECKING:
         _emit_agent_assignment,
         _forwards_harness_command,
         _history_key_for,
-        _loading_refusal,
         _maybe_auto_title,
         _normalize_slot_key,
         _person_crew_worker_root,
         _record_explicit_agent_selection,
         _redact_meta,
         _run_chat,
+        _seat_gate,
         _send_id_of,
         _send_writes_persona,
         _start_next_queued_turn,
@@ -333,6 +333,8 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
     agent = body.get("agent", "")
     slot_name = body.get("slot")
     color_theme = body.get("color_theme", "")
+    from kiro_crew.dashboard.answers_meta import answers_of, fold_answers_meta
+
     user_meta = body.get("meta")  # knowledge/files/pastes metadata from frontend
     if not isinstance(user_meta, dict):
         user_meta = None
@@ -356,8 +358,6 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             if k not in RESERVED_ROW_META_KEYS and k != MESSAGE_AUTHOR_META_KEY
         }
         # The answering mode's "N answers sent" fold: a person's own send only.
-        from kiro_crew.dashboard.answers_meta import fold_answers_meta
-
         fold_answers_meta(user_meta, person_send=_person_send, text=message)
         # The whole-message quote is bounded HERE, once, for every path below:
         # the immediate row persists `user_meta` verbatim, so a bound applied
@@ -439,7 +439,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         )
         if denied is not None:
             return denied
-    if _requested_key and (_refused := await _loading_refusal(request, state, _requested_key)):
+    if (_refused := await _seat_gate(request, _requested_key, body, _owner_sent)) is not None:
         return _refused
     # A tab restored as a sidebar row loads its window here, with the transcript
     # read off the loop, before anything below reads its rows. The live slot is
@@ -1259,6 +1259,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             author=_author_meta(_queued_actor_of(request)) if _person_send else None,
             queued_work=_queued_admission,
             steer_refused=_steer_refused,
+            answers_from=user_meta,
         )
         channel_prompt.stamp_queued(slot, qid, body)
         _send_race.commit_request(request, message_id=qid)
@@ -1352,10 +1353,9 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         if _hold_sid:
             _hold_meta["sendId"] = _hold_sid
         _hold_attachments = attachment_meta(user_meta)
-        _hold_meta.update(_hold_attachments)
-        _hold_meta.update(quote_meta(user_meta))
         _hold_knowledge = knowledge_meta(user_meta)
-        _hold_meta.update(_hold_knowledge)
+        _hold_meta.update({**_hold_attachments, **quote_meta(user_meta), **_hold_knowledge})
+        _hold_meta.update(answers_of(user_meta, person_send=_person_send, text=message))
         if _hold_pastes := paste_meta(user_meta, message):
             _hold_meta[PASTES_META_KEY] = _hold_pastes
         if banner:

@@ -5,6 +5,7 @@ import type { UseVirtualChatReturn, VirtualItem } from '../../../hooks/virtualiz
 import type { ChatSlot, ChatMessage } from '../../../types'
 import type { PinnedPromptState } from '../../../utils/pinnedPrompt'
 import type { TurnItem, DisplayItem } from '../types'
+import { holdsMessage } from '../groupDisplayItems'
 import { isHiddenInvisibleAssistantRow } from '../../../utils/invisibleText'
 import { ChatTranscriptSkeleton } from '../../../components/ChatTranscriptSkeleton'
 import { RunInTerminalOriginSlot } from '../../../components/runInTerminalScope'
@@ -234,6 +235,11 @@ export default function ChatTranscriptView({
         // pinned prompt band is up and paints over the sign's place.
         spinnerBelow={jumpLooking ? pinnedPromptBand : undefined}
         announcement={announcement}
+        // The chat page's own transcript can hold a card as a block under its
+        // label; an embed and a popout have no answering page, so their cards float.
+        cardBlockToBottom={embedded || popout ? undefined : () => virt.scrollToBottom('auto')}
+        // While the chat loads, what it holds is not known: a block waits.
+        cardBlockHas={(ts) => slotLoading || holdsMessage(renderedDisplayItems, ts)}
         // The strip of the scroller the floating dock covers, plus
         // DOCK_CLEARANCE_PX, alongside TRANSCRIPT_TAIL_SPACER_PX. Unlike
         // the tail spacer this one also applies to a transcript short

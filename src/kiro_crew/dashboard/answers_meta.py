@@ -15,7 +15,7 @@ The fold may also name the labels the message answers, as ``items``: each one's
 ``message`` (``{ts, id?}``), its label ``text`` and the ``words`` of its answer,
 from which the dashboard draws "You: <words>" after each label again after a
 reload (``answerMarksStore.ts``). An item is kept only in that shape and only when
-the sent text holds its words, at most ``count`` of them and
+the text of its row holds its words, at most ``count`` of them and
 :data:`MAX_ANSWER_MARKS`; the others are dropped, and the fold stays.
 """
 
@@ -85,11 +85,26 @@ def fold_answers_meta(user_meta: dict[str, Any], *, person_send: bool, text: str
         user_meta[ANSWERS_META_KEY] = folded
 
 
+def answers_of(meta: object, *, person_send: bool, text: str) -> dict[str, dict[str, Any]]:
+    """``{"answers": fold}`` to carry from *meta* onto a row, frame or queue entry, or ``{}``.
+
+    Every road a send takes after the send handler's gate -- a steer into the
+    running turn, a queued or held entry, the row a drain writes -- carries the
+    fold through this, so each sink checks it again with the same rule and the
+    same bounds, and *person_send* says whose send the sink is writing. *text*
+    is the text that sink stores: an item is kept only when it holds its words.
+    """
+    raw = meta.get(ANSWERS_META_KEY) if isinstance(meta, dict) else None
+    folded = answers_meta(raw, person_send=person_send, text=text)
+    return {ANSWERS_META_KEY: folded} if folded is not None else {}
+
+
 __all__ = [
     "ANSWERS_META_KEY",
     "MAX_ANSWERS",
     "MAX_ANSWER_MARKS",
     "MAX_APP_CHARS",
     "answers_meta",
+    "answers_of",
     "fold_answers_meta",
 ]

@@ -980,6 +980,7 @@ import sys as _sys  # noqa: E402
 from typing import TYPE_CHECKING  # noqa: E402
 
 from kiro_crew import _facade_mirror  # noqa: E402
+from kiro_crew.work_ledger_orders import ORDER_ID_KIND, apply_order  # noqa: E402, F401
 from kiro_crew.work_ledger_plan import (  # noqa: E402, F401
     _A,
     _LEVEL_ABOVE,
@@ -1285,6 +1286,7 @@ _OWNERS = (
     "kiro_crew.work_ledger_store",
     "kiro_crew.work_ledger_rules",
     "kiro_crew.work_ledger_plan",
+    "kiro_crew.work_ledger_orders",
     "kiro_crew.work_ledger_writes",
     "kiro_crew.work_ledger_purge",
     "kiro_crew.work_ledger_undelivered",
@@ -1346,12 +1348,14 @@ if TYPE_CHECKING:  # the project names this module imported that only its owners
         WORK_MAX_DEPTH_SETTING,
         WORK_MAX_INSTANCE_ID_CHARS,
         WORK_MAX_PEER_SLOT_CHARS,
+        WORK_ORDER_TEXT_CHARS,
         WORK_REASON_STATUSES,
         WORK_STORED_ITEM_LIMIT,
         WORK_VERDICTS,
         WORK_WORKER_STATUSES,
         coerce_ask,
         coerce_discussion,
+        coerce_orders,
         coerce_retired_bindings,
         discussion_problem,
         work_event_id,
