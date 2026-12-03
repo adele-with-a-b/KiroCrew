@@ -512,9 +512,16 @@ the store removes it. No sandbox seal is added for it.
 
 **Known limits.** After the person answers, the chat stays lit until the store
 marks the record answered. A chat keeps its key across `/clear`, so its waiting
-records keep waiting. Two rows that share one session key both light.
+records keep waiting. Two rows that share one session key both light. A chat
+deleted for good sends one `history_deleted` frame (`{key, session_key, at}`,
+[app-kit-platform](app-kit-platform.md)) to its store's app only when that app
+could see the chat by the slot rule, so the store can drop that chat's records; an
+app that could not see it, or a store that does not act on it, keeps them. A
+closed channel or cron chat whose row saved no link names no session key, so its
+delete sends no frame.
 
-Tests: `test/test_needs_you_store.py`, `test/test_waiting_asks_store.py`.
+Tests: `test/test_needs_you_store.py`, `test/test_waiting_asks_store.py`,
+`test/test_history_deleted_frame.py`.
 
 ### Not now: setting a reply ask aside
 

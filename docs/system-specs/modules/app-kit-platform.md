@@ -2887,7 +2887,11 @@ that would silently cut existing apps off from the upgrade signal. Tier 1 is slo
 the slot's `SlotOrigin` and the app's `slots:*` declarations (`slots:own` is the
 default, then `slots:user`, `slots:app:<name>`, `slots:all`), with `subagent:*` an
 independent dimension so an app can watch subagent status without receiving chat
-content. Tier 2 is global and needs an explicit declaration; notifications split
+content. `history_deleted` (`{key, session_key, at}`) follows the same rule for a
+chat whose history a delete removed for good: the slot is gone by then, so the delete
+reads the chat's owner app and origin before the unlink and the gate judges those as
+it judges a live slot (`history_deleted_frame`). It reaches exactly the sockets that
+could see the chat, a revoked app never, and it rides the WebSocket only. Tier 2 is global and needs an explicit declaration; notifications split
 by source, so `notification` covers the app's own pushes while gateway-internal
 ones (cron output, `send_message`, watchlist results) require
 `notification:system` — bundling them would make one declaration a broad grant.
@@ -12996,7 +13000,15 @@ so the app proxy refuses it from a page, an app token or an agent with
 declared memory provider route. An app's own page therefore cannot call that route
 through the proxy.
 
-Tests: `test/test_app_waiting_asks_manifest.py`, `test/test_waiting_asks_route_auth.py`.
+**A deleted chat's rows go on `history_deleted`.** A close and a delete both drop a
+chat from the `slots` list, so the store cannot tell them apart there. When a delete
+removes a chat's history for good, each socket that could see the chat gets one
+`history_deleted` frame (the Tier 1 rule above): `session_key` is the key the store
+keeps rows under, and `at` is the epoch seconds of the delete, so the store drops the
+rows of that key asked before `at` and keeps those of a later chat on the same key.
+
+Tests: `test/test_app_waiting_asks_manifest.py`, `test/test_waiting_asks_route_auth.py`,
+`test/test_history_deleted_frame.py`.
 
 ## Windows stale-backend cleanup capacity
 
