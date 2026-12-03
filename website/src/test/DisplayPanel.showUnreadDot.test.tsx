@@ -114,8 +114,12 @@ describe('DisplayPanel → Sidebar unread dot pointer', () => {
     const row = await screen.findByTestId('display-unread-dot-pointer')
     const link = within(row).getByRole('link')
     expect(link.getAttribute('href')).toBe('/settings/notifications/needs-you?highlight=notifications.unread-dot')
-    // Where the control lives, in words: the tab's name and the block's title, no config key.
-    expect(link).toHaveTextContent('Notifications › Needs you')
+    // Where the control lives, in words: the tab's name, then the block's title as
+    // the link, each its own element; no config key.
+    expect(link).toHaveTextContent(/^Needs you$/)
+    const place = within(row).getByTestId('display-unread-dot-place')
+    expect(place.firstElementChild).toHaveTextContent(/^Notifications$/)
+    expect(place.lastElementChild).toBe(link)
     expect(row).not.toHaveTextContent('dashboard.show_unread_dot')
   })
 

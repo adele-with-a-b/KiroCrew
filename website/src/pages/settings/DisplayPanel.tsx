@@ -1,4 +1,4 @@
-import { Loader2, Eye, Type, SquareTerminal, FileCode, Palette, PanelLeft, Monitor, Sun, Moon, FolderOpen, Clock } from 'lucide-react'
+import { Loader2, Eye, Type, SquareTerminal, FileCode, Palette, PanelLeft, Monitor, Sun, Moon, FolderOpen, Clock, ChevronRight } from 'lucide-react'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useZoomCtx } from '../../hooks/ZoomProvider'
@@ -1573,12 +1573,17 @@ export function DisplayPanel({ basePath }: { basePath?: string } = {}) {
           <ErrorNotice message={tintError} variant="inline" />
           {/* The unread dot is set in Notifications › Needs you, its one control;
               this row only names that place, in the tab's and the block's own
-              words, as a link to the dot's row. */}
+              words, as a link to the dot's row. Each name is its own element, the
+              way a path is drawn, so no catalog string is glued to another. */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 py-1.5" data-testid="display-unread-dot-pointer">
-            <span className="min-w-0 text-[13px] font-semibold text-text">{i18nT('pages.settings.displayPanel.show_unread_dot')}</span>
-            <SettingsLink tab="notifications" sub="needs-you" highlight="notifications.unread-dot" className="text-[13px] text-accent hover:underline">
-              {i18nT('components.instanceTabBar.chain_via', { via: i18nT('settings.tabs.notifications.label'), name: i18nT('pages.settings.notificationsPanel.needs_you_title') })}
-            </SettingsLink>
+            <div className="min-w-0 text-[13px] font-semibold text-text">{i18nT('pages.settings.displayPanel.show_unread_dot')}</div>
+            <div className="flex items-center gap-1 text-[13px] text-muted" data-testid="display-unread-dot-place">
+              <div>{i18nT('settings.tabs.notifications.label')}</div>
+              <ChevronRight size={12} className="shrink-0" aria-hidden="true" />
+              <SettingsLink tab="notifications" sub="needs-you" highlight="notifications.unread-dot" className="text-accent hover:underline">
+                {i18nT('pages.settings.notificationsPanel.needs_you_title')}
+              </SettingsLink>
+            </div>
           </div>
           {/* Color swatches use raw buttons — circular color dots don't fit SettingsButtonGroup's text-button pattern */}
           <div className="flex flex-col gap-1.5 py-1.5" data-setting-label={i18nT('pages.settings.displayPanel.default_for_new_sessions')}>
