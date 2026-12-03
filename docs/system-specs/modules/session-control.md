@@ -3772,8 +3772,9 @@ would have run against the seat; a command is the seat's to be given directly.
    queued as the owner's next turn. The seat's row, or its queued entry, carries
    `frontChat`, the key of the front it was typed in, and `frontSend`, the
    delivery's id (both written by the gateway). No send can set `frontChat`,
-   `frontSend`, `sentToSeat` or `gatewayAnswered` (step 7): they are reserved row meta keys
-   (`chat_handlers.RESERVED_ROW_META_KEYS`), dropped where a send's `meta` enters.
+   `frontSend`, `sentToSeat` or `gatewayAnswered` ("The chat is left ready",
+   below): they are reserved row meta keys (`chat_handlers.RESERVED_ROW_META_KEYS`),
+   dropped where a send's `meta` enters.
 5. A send the open seat refuses, or one that fails, becomes the owner's queued
    message there (`queue_for_next_turn`, the call the delivered-again path makes),
    and runs at the seat's next turn end. A seat that closed meanwhile is queued
@@ -3814,9 +3815,19 @@ close), and the add of a monitor with a subject
 its restart, `monitor_start` and `monitor_watch` with a subject). The link command
 refuses a front that has a loop running. A loop stopped before the link stays
 stopped across a restart: the restore brings each loop back as it was stored.
-Known limit: such a loop can still be resumed (`mutations.update` with
-`active=True`: the owner's resume, the restart after a failure stand-down), and it
-then runs in the front. A front owns no ledger, so no patrol is owed to it.
+While a record names the chat as a front, no road makes such a loop active again:
+`mutations.update` declines `active=True` on a stopped loop of a recorded front,
+beside its other declined revivals. The owner's resume press, the restart after a
+failure stand-down (`timers._resume_after_standdown`, on an ok turn of the front's
+own that another sender started) and the default patrol's retry
+(`patrol_standdown_retry`) all leave it stopped, so the owner's lines typed in the
+front keep reaching the seat. The press is answered with the loop as it is: still
+stopped, with its reason. Nothing is deleted and the record is not changed at the
+link: once the link is removed, the same press resumes the loop as before. Known
+limit: a monitor put back after a failed close of the front
+(`monitor_records.restore_monitor_after_failed_session_close`) is made active
+there directly, not through `update`, so a record that stood down before the link
+can come back active. A front owns no ledger, so no patrol is owed to it.
 
 ### The seat's answer shows in the front
 

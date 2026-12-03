@@ -967,10 +967,12 @@ async def _update_unserialized(
             loop.max_cycles = max(0, int(max_cycles))
         if max_runtime_secs is not None:
             loop.max_runtime_secs = max(0, int(max_runtime_secs))
-        #: Set when ``active=True`` reached a FINISHED row, or a row with an
-        #: unreadable stored bound, and was declined.
+        #: Set when ``active=True`` reached a FINISHED row, a row with an unreadable
+        #: stored bound, or a stopped loop on a recorded front, and was declined.
         refused_revival = False
         if active is not None:
+            from kiro_crew.dashboard import seat_front
+
             if (
                 active
                 and loop.monitor is not None
@@ -1021,6 +1023,11 @@ async def _update_unserialized(
                     loop.id,
                     unreadable_bound_field(loop),
                 )
+                refused_revival = True
+            elif active and not loop.active and seat_front.is_front(loop.slot_key):
+                # A recorded front runs no check-in, so no road revives a loop stopped
+                # on it: a press, the stand-down restart or the patrol's retry. The
+                # loop is kept as it is and resumes once the link is removed.
                 refused_revival = True
             # TERMINAL-TRANSITION ATOMICITY: a bound-tagged deactivation (the timer's
             # cycle_cap / runtime_budget, with stopped_reason) must never OVERWRITE one
