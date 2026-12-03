@@ -129,6 +129,15 @@ describe('NotificationBanner: arrival', () => {
     expect(region.getAttribute('aria-live')).toBe('polite')
   })
 
+  it('raises no card for a note its producer stamped no_banner, and a card for the next note', () => {
+    renderBanner()
+    arrive(mkN({ title: 'Asked quietly', no_banner: true }))
+    expect(cards()).toHaveLength(0)
+    arrive(mkN({ title: 'Digest ready', no_banner: false }))
+    expect(cards()).toHaveLength(1)
+    expect(screen.queryByText('Asked quietly')).toBeNull()
+  })
+
   it('stacks host `after` content in flow below a live card, in the same fixed region', () => {
     // The file-menu result toast shares this corner; rendering it inside the region
     // (not as a second fixed overlay) is what keeps it from covering a feed card.
@@ -282,6 +291,7 @@ describe('shouldBannerNote / targetsCurrentView (pure)', () => {
     expect(shouldBannerNote(n, { ...base, pathname: '/notifications' })).toBe(false)
     expect(shouldBannerNote(mkN({ priority: 'passive' }), base)).toBe(false)
     expect(shouldBannerNote(mkN({ silenced: true }), base)).toBe(false)
+    expect(shouldBannerNote(mkN({ no_banner: true }), base)).toBe(false)
   })
   it('treats a deep link to the current route as already on screen', () => {
     expect(targetsCurrentView(mkN({ url: '/schedule?job=1' }), { pathname: '/schedule', activeSlot: null, windowFocused: true })).toBe(true)

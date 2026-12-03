@@ -55,8 +55,9 @@ import { nativeNotificationPermitted, postNativeNotification } from '../lib/nati
 import { i18nT } from '../i18n/t'
 
 /** An unread note this hook may toast. A quiet replacement is left out: it is
- *  a keyed note moving along its lifecycle, which lands in the bell unannounced. */
-const announcesToOs = (n: Notification): boolean => !n.acked && !isSilencedNote(n) && !n.quiet
+ *  a keyed note moving along its lifecycle, which lands in the bell unannounced.
+ *  So is a note its producer asked to raise no banner (`no_banner`). */
+const announcesToOs = (n: Notification): boolean => !n.acked && !isSilencedNote(n) && !n.quiet && !n.no_banner
 
 export function useNativeNotification(botName: string, avatar: string) {
   // The notes that may toast, kept whole so the effect can read the unseen
