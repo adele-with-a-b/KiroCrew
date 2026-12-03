@@ -51,6 +51,7 @@ export const SURFACES = [
   { id: 'settings-privacy', url: '/settings?tab=privacy' },
   { id: 'settings-computer-use', url: '/settings?tab=computer-use' },
   { id: 'settings-security', url: '/settings?tab=security' },
+  { id: 'settings-notifications-needs-you', url: '/settings/notifications/needs-you', sourceFile: 'src/pages/settings/NotificationsNeedsYouSection.tsx' },
   { id: 'settings-notifications-sources', url: '/settings/notifications/sources' },
   { id: 'settings-notifications-alerts', url: '/settings/notifications/alerts' },
   { id: 'settings-notifications-sound', url: '/settings/notifications/sound' },
