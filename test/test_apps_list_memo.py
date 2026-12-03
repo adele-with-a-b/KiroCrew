@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import json
 import os
 import shutil
@@ -41,6 +42,8 @@ from kiro_crew.apps.manager import (
     uninstall_app,
 )
 from kiro_crew.config.loader import config_dir
+from kiro_crew.dashboard import conditional_get
+from kiro_crew.shared_crew.contracts import SSM_REQUEST_KEY
 from kiro_crew.testing.wait import default_timeout
 
 
@@ -747,6 +750,129 @@ async def test_the_answer_is_a_fresh_builds_bytes_for_each_caller(
         "state": "denied",
         "reason": "only the owner's dashboard runs it",
     }
+
+
+# --- the answer's validator (dashboard.conditional_get) ---------------------------
+
+
+async def _list(user: str = "guest", **headers: str) -> web.Response:
+    return await app_routes.handle_list_apps(_request(user, headers=headers))
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_sends_the_answers_validator_gets_not_modified_and_no_body(
+    app_home, tmp_path
+):
+    _install(tmp_path, "alpha")
+    first = await _list()
+    tag = first.headers["ETag"]
+
+    again = await _list(**{"If-None-Match": tag})
+
+    assert again.status == 304
+    assert not again.body
+    assert again.headers["ETag"] == tag
+
+
+@pytest.mark.asyncio
+async def test_a_changed_list_answers_whole_with_a_new_validator(app_home, tmp_path, monkeypatch):
+    _install(tmp_path, "alpha")
+    _install(tmp_path, "beta")
+    tag = (await _list()).headers["ETag"]
+    assert disable_app("beta").ok
+
+    changed = await _list(**{"If-None-Match": tag})
+
+    assert changed.status == 200
+    assert changed.headers["ETag"] != tag
+    rows = {row["name"]: row["enabled"] for row in json.loads(changed.body)}
+    assert rows == {"alpha": True, "beta": False}
+
+    # A backend's live status is not in the kept rows, and still moves the validator.
+    proc = {"app_name": "alpha", "running": True, "port": 0, "healthy": True, "pid": 1}
+    monkeypatch.setattr(app_routes, "list_app_processes", lambda: [proc])
+    running = await _list()
+    monkeypatch.setattr(app_routes, "list_app_processes", lambda: [{**proc, "running": False}])
+
+    exited = await _list(**{"If-None-Match": running.headers["ETag"]})
+
+    assert exited.status == 200
+    assert exited.headers["ETag"] != running.headers["ETag"]
+    status = {row["name"]: row.get("backend_status") for row in json.loads(exited.body)}
+    assert status["alpha"]["running"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_read_with_no_validator_gets_the_whole_answer_carrying_one(app_home, tmp_path):
+    _install(tmp_path, "alpha")
+
+    response = await _list()
+
+    assert response.status == 200
+    assert response.body == _fresh_answer(owner=False)
+    assert response.headers["ETag"].startswith('W/"')
+
+
+@pytest.mark.asyncio
+async def test_the_answer_is_compressed_when_asked_and_plain_when_not(app_home, monkeypatch):
+    rows = [
+        {"name": f"app-{n:02d}", "enabled": True, "description": "listed " * 40} for n in range(40)
+    ]
+    monkeypatch.setattr(app_routes, "list_apps", lambda: [dict(row) for row in rows])
+    monkeypatch.setattr(app_routes, "list_app_processes", lambda: [])
+
+    plain = await _list()
+    packed = await _list(**{"Accept-Encoding": "gzip"})
+
+    assert len(plain.body) >= conditional_get.GZIP_MIN_BYTES, "too small to be compressed"
+    assert "Content-Encoding" not in plain.headers
+    assert packed.headers["Content-Encoding"] == "gzip"
+    assert gzip.decompress(packed.body) == plain.body
+    assert packed.headers["ETag"] == plain.headers["ETag"], "one tag over the uncompressed body"
+    assert "Accept-Encoding" in packed.headers["Vary"]
+
+
+@pytest.mark.asyncio
+async def test_two_callers_who_see_different_lists_never_share_a_validator(
+    app_home, tmp_path, no_confinement
+):
+    _approve_startup(tmp_path, "ghost")
+    owner = await _list("owner")
+    guest = await _list("guest")
+    assert owner.body != guest.body, "the two callers' answers do not differ here"
+    assert owner.headers["ETag"] != guest.headers["ETag"]
+
+    # Each one's validator gets the other the other's own whole answer.
+    crossed = await _list("guest", **{"If-None-Match": owner.headers["ETag"]})
+    assert (crossed.status, crossed.body) == (200, guest.body)
+    back = await _list("owner", **{"If-None-Match": guest.headers["ETag"]})
+    assert (back.status, back.body) == (200, owner.body)
+
+    # A caller the route cuts to nothing (the SSM listener, not an invite guest).
+    cut_request = _request("owner", headers={"If-None-Match": owner.headers["ETag"]})
+    cut_request[SSM_REQUEST_KEY] = True
+    cut = await app_routes.handle_list_apps(cut_request)
+    assert (cut.status, json.loads(cut.body)) == (200, [])
+    assert cut.headers["ETag"] != owner.headers["ETag"]
+
+
+@pytest.mark.asyncio
+async def test_the_list_may_be_kept_and_revalidated_and_other_api_routes_stay_no_store(
+    app_home, tmp_path
+):
+    from kiro_crew.dashboard.server import _apply_security_headers
+
+    _install(tmp_path, "alpha")
+    app = web.Application()
+    app["state"] = SimpleNamespace(instances_manager=None)
+    listed = await _list()
+    other = web.json_response({"ok": True})
+
+    _apply_security_headers(listed, app, "/api/apps")
+    _apply_security_headers(other, app, "/api/status")
+
+    assert listed.headers["Cache-Control"] == "private, no-cache"
+    assert other.headers["Cache-Control"] == "no-store, no-cache, must-revalidate, max-age=0"
 
 
 @pytest.mark.asyncio

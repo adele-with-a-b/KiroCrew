@@ -4910,6 +4910,21 @@ said, an install resolves its source from a fresh catalog fetch, and an app toke
 checked against the record on disk. Every other caller of `list_apps` reads fresh.
 Pinned by `test/test_apps_list_memo.py`.
 
+**Each answer carries a validator.** `handle_list_apps` sends the caller's final
+answer, after all three of those (the Session Manager cut's empty list included),
+through `conditional_json_response` (`dashboard/conditional_get.py`), the helper the
+chat page and the crew routes answer through: a weak `ETag` that is a digest of the
+uncompressed bytes, `304` with no body when the request's `If-None-Match` matches it,
+gzip when the client accepts it and the body is at least `GZIP_MIN_BYTES`, and
+`Cache-Control: private, no-cache`. So two callers whose answers differ (the owner and
+everyone else once a startup module is approved, the Session Manager listener, a
+backend that started or stopped in between) never share a tag, and a tag answers 304
+only for the bytes the asking request would get. The kept rows decide nothing here:
+the tag is taken after the per-request parts. A browser keeps the answer and sends the
+tag back by itself, so the dashboard's plain `fetch` of the list gains with no code of
+its own; a client that keeps no HTTP cache gains the compression, and the 304 only
+once it keeps the tag and the body itself.
+
 **Text files go gzip-encoded.** A `_GZIP_EXTENSIONS` file (`.mjs`/`.js`/`.css`/`.json`/
 `.svg`/`.map`) of at least `_GZIP_MIN_BYTES` is sent `Content-Encoding: gzip` when
 `Accept-Encoding` admits gzip with a non-zero weight (`_accepts_gzip`): an explicit
