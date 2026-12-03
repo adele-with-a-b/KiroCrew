@@ -562,7 +562,9 @@ def durable_queue(slot: Any) -> list[dict[str, Any]]:
     (behind the owner's waiting entries and ahead of those sent after them, in send
     order, :func:`owner_steers_at`): one the turn has read that a
     refusal owes a second run (:func:`refused_for_owner_rights`), labelled as that
-    message again, then one the turn has not read yet. Read with nothing owed, it
+    message again, then one the turn has not read yet, then one typed in this
+    chat's front that its send path does not have yet (:func:`hold_front_message`).
+    Read with nothing owed, it
     leaves this view; once the turn's end queues it, the queue itself carries it.
     Either way it is on disk once. Called from the save's executor thread, so it
     reads copies.
@@ -591,7 +593,55 @@ def durable_queue(slot: Any) -> list[dict[str, Any]]:
         for message in list(getattr(slot, "_pending_steers", None) or ())
         if owner.get(message) and user.get(message) and not channel.get(message)
     ]
-    if not owed and not unread:
+    held = [
+        {"id": _durable_id(message), "content": message, "meta": dict(meta)}
+        for message, meta in front_messages_held(slot).items()
+    ]
+    if not owed and not unread and not held:
         return queue
     at = owner_steers_at(queue)
-    return queue[:at] + owed + unread + queue[at:]
+    return queue[:at] + owed + unread + held + queue[at:]
+
+
+#: The owner's messages typed in a seat's front that the gateway has recorded and not
+#: yet handed to the seat's own send path (``seat_front_delivery``): the seat's slot
+#: (by identity, held so the identity cannot be reused) and, per message text, its row
+#: meta, in typed order. Process memory, emptied as each hold ends; the durable queue
+#: carries each (:func:`durable_queue`).
+_FRONT_HELD: dict[int, tuple[Any, dict[str, dict[str, Any]]]] = {}
+
+
+def front_messages_held(slot: Any) -> dict[str, dict[str, Any]]:
+    """A copy of what *slot* is owed from its front: message text to row meta."""
+    record = _FRONT_HELD.get(id(slot))
+    return dict(record[1]) if record is not None and record[0] is slot else {}
+
+
+def hold_front_message(state: Any, slot: Any, message: str, meta: dict[str, Any]) -> None:
+    """Owe *slot* the owner's *message* typed in its front, until its send path has it.
+
+    From here a gateway restart hands it back as the owner's queued message, once,
+    as it does an unread steer of the owner's: the durable write starts at once.
+    """
+    record = _FRONT_HELD.get(id(slot))
+    if record is None or record[0] is not slot:
+        record = _FRONT_HELD[id(slot)] = (slot, {})
+    record[1][message] = dict(meta)
+    # circular import: chat_delivery imports this module at module level.
+    from kiro_crew.dashboard.chat_delivery import start_queue_persist
+
+    start_queue_persist(state, slot)
+
+
+def release_front_message(slot: Any, message: str) -> bool:
+    """Drop the hold on *message*: the chat's own records carry it now, or its queue does.
+
+    Answers whether it was held.
+    """
+    record = _FRONT_HELD.get(id(slot))
+    if record is None or record[0] is not slot:
+        return False
+    was = record[1].pop(message, None) is not None
+    if not record[1]:
+        del _FRONT_HELD[id(slot)]
+    return was

@@ -43,13 +43,13 @@ if TYPE_CHECKING:
         _emit_agent_assignment,
         _forwards_harness_command,
         _history_key_for,
-        _loading_refusal,
         _maybe_auto_title,
         _normalize_slot_key,
         _person_crew_worker_root,
         _record_explicit_agent_selection,
         _redact_meta,
         _run_chat,
+        _seat_gate,
         _send_id_of,
         _send_writes_persona,
         _start_next_queued_turn,
@@ -439,7 +439,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
         )
         if denied is not None:
             return denied
-    if _requested_key and (_refused := await _loading_refusal(request, state, _requested_key)):
+    if (_refused := await _seat_gate(request, _requested_key, body, _owner_sent)) is not None:
         return _refused
     # A tab restored as a sidebar row loads its window here, with the transcript
     # read off the loop, before anything below reads its rows. The live slot is

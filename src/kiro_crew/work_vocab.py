@@ -586,6 +586,9 @@ class WorkBoardConductor(TypedDict):
     #: renders the key, empty on a board that never planned; the store's header and
     #: the board read carry it only while the board has one.
     releases: NotRequired[list[dict[str, Any]]]
+    #: The owner's orders (:func:`coerce_orders`), oldest first. Rendered like
+    #: ``releases``: always by the fold, by the store only while the board has one.
+    orders: NotRequired[list[dict[str, Any]]]
     entries: int
     first_entry_at: str
     #: When the board's NEWEST accepted entry landed. Board metadata like
@@ -628,6 +631,44 @@ class WorkBoardForgotten(TypedDict):
     #: Ids of forgotten items a later baseline could name (their tombstones are
     #: protected), so a rebuild counts such a record once. Not a count.
     baseline_ids: NotRequired[list[str]]
+
+
+#: Newest orders a board keeps. An order is the owner's own message typed in the
+#: board's front chat (``dashboard/seat_front.py``); only the gateway writes one.
+WORK_ORDER_LIMIT: int = 20
+#: Longest order text, the event text cap.
+WORK_ORDER_TEXT_CHARS: int = 500
+_ORDER_KEY_CHARS: int = 200
+
+
+def coerce_orders(raw: Any) -> list[dict[str, str]]:
+    """*raw* as a board's order list: ``{id, ts, front, text}`` rows, newest kept.
+
+    Never raises. A row without an id is dropped, a repeated id keeps its first
+    row, and only the newest :data:`WORK_ORDER_LIMIT` rows stay. The store, the
+    fold and the rebuild all read orders through this one shape.
+    """
+    if not isinstance(raw, list):
+        return []
+    rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        order_id = row.get("id")
+        if not isinstance(order_id, str) or not order_id or order_id in seen:
+            continue
+        seen.add(order_id)
+        ts, front, text = row.get("ts"), row.get("front"), row.get("text")
+        rows.append(
+            {
+                "id": order_id[:_ORDER_KEY_CHARS],
+                "ts": ts[:_ORDER_KEY_CHARS] if isinstance(ts, str) else "",
+                "front": front[:_ORDER_KEY_CHARS] if isinstance(front, str) else "",
+                "text": text[:WORK_ORDER_TEXT_CHARS] if isinstance(text, str) else "",
+            }
+        )
+    return rows[-WORK_ORDER_LIMIT:]
 
 
 def work_event_id(ts: str, item_id: str, kind: str, text: str, *, status: str | None = None) -> str:

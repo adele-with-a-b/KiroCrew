@@ -487,6 +487,24 @@ A person's steer outranks the conductor's decision. It is written when your
 message reaches the crew member, whether you typed it in the side panel's steer
 box or in the crew member's own chat.
 
+## The owner's order
+
+A board can carry `orders`: the newest 20, each the time, the key of the front chat
+it was typed in, and the owner's own text, redacted and cut to 500 characters. An
+order records that the owner typed a message in the board's front chat and that the
+gateway handed it to the board's own chat as the owner's message. It is written
+before the message is delivered, one per message.
+
+Only the gateway writes an order. No tool action, no worker report and no route an
+agent can call does: `work_ledger_record` has no such action. `work_ledger_read`
+shows the orders in the board's header (`conductor.orders`), oldest first. An order
+moves no item and no field; read it as the owner's own instruction to you, which
+your chat has been handed as a turn or a steer.
+
+In the crew log an order is a person's `steer` entry that names no item: the text
+is its `event`, its id and time are `event_id` and `event_ts`, and the front chat
+is `artifacts.front`. A rebuild restores the board's orders from those entries.
+
 ## Why `done` is a claim
 
 A worker's `done` never closes an item. The conductor runs the acceptance

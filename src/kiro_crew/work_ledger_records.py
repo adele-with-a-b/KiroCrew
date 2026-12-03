@@ -28,6 +28,7 @@ from kiro_crew.work_vocab import (
     WORK_WORKER_STATUSES,
     coerce_ask,
     coerce_discussion,
+    coerce_orders,
     coerce_retired_bindings,
 )
 
@@ -317,6 +318,11 @@ class ConductorRecord:
     #: action; an item names the one it ships in with ``plan.release``. Serialized
     #: only when non-empty, so a board with no release is stored as before.
     releases: list[dict[str, Any]] = field(default_factory=list)
+    #: The owner's orders, oldest first (``work_vocab.coerce_orders``): each
+    #: ``{id, ts, front, text}``, the owner's own message typed in this board's
+    #: front chat. Only the gateway writes one (``work_ledger_orders.apply_order``);
+    #: no conductor action does. Serialized only when non-empty.
+    orders: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def goal_items_used(self) -> int:
@@ -329,6 +335,8 @@ class ConductorRecord:
         out = self._base_dict()
         if self.releases:
             out["releases"] = [dict(r) for r in self.releases]
+        if self.orders:
+            out["orders"] = [dict(o) for o in self.orders]
         return out
 
     def _base_dict(self) -> dict[str, Any]:
@@ -381,6 +389,7 @@ class ConductorRecord:
             goal_id=_as_str(raw.get("goal_id")),
             round_started_at=_as_str(raw.get("round_started_at")),
             releases=coerce_releases(raw.get("releases")),
+            orders=coerce_orders(raw.get("orders")),
         )
 
 

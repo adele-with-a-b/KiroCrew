@@ -646,6 +646,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         WORK_ITEM_LIMIT,
         WORK_PARKED_LIMIT,
         _work_add_event,
+        _work_add_order,
         _work_apply,
         _work_apply_event,
         _work_apply_header,
@@ -923,5 +924,6 @@ if TYPE_CHECKING:  # names it serves from outside the fold family, from their ho
         WorkBoardView,
         coerce_ask,
         coerce_discussion,
+        coerce_orders,
         coerce_retired_bindings,
     )
