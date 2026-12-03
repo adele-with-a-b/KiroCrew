@@ -12799,6 +12799,7 @@
         "copied": "已复制！",
         "copy": "复制",
         "copy_link_to_message": "复制消息链接",
+        "copied_from_chat": "来自对话“{{title}}”",
         "fork_conversation_from_here": "从此处分叉对话",
         "next_version": "下一个版本",
         "previous_version": "上一个版本",

@@ -13415,6 +13415,7 @@
         "copied": "Copiato!",
         "copy": "Copia",
         "copy_link_to_message": "Copia il link al messaggio",
+        "copied_from_chat": "Dalla chat «{{title}}»",
         "fork_conversation_from_here": "Dirama la conversazione da qui",
         "next_version": "Versione successiva",
         "previous_version": "Versione precedente",

@@ -12799,6 +12799,7 @@
         "copied": "コピーしました！",
         "copy": "コピー",
         "copy_link_to_message": "メッセージへのリンクをコピー",
+        "copied_from_chat": "チャット「{{title}}」から",
         "fork_conversation_from_here": "ここから会話をフォーク",
         "next_version": "次のバージョン",
         "previous_version": "前のバージョン",

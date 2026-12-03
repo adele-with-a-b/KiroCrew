@@ -29,6 +29,7 @@ import type { useChatPageResourcesController } from '../useChatPageResourcesCont
 import { MessageSearchScope } from '../../../hooks/SearchHighlightContext'
 import { isJumpTarget } from '../../../hooks/JumpRevealContext'
 import { UserMessage, AssistantMessage } from '..'
+import SeatAnswerReply, { isSeatAnswerRow } from '../SeatAnswerReply'
 import { warmBriefBodyOf } from '../../../components/chat/WarmBriefCard'
 import { grillRowId } from '../../../components/chat/GrillCard'
 import { grillKeysSentAfter } from '../../../app-sdk/protocol/grillMarker'
@@ -480,6 +481,8 @@ export function useTranscriptRendering({
                 {chatConfig.showTimestamps && msgTime && <span className="text-muted text-[12px] leading-4 tabular-nums px-1" title={msgTimeFull}>{msgTime}</span>}
               </>
             })()
+          ) : isSeatAnswerRow(m) ? (
+            <SeatAnswerReply message={m} titles={sessionTitles} sessions={connected ? sessionTitles : undefined} onSessionOpen={selectSessionTab} activeSession={activeSlot || undefined} onFileOpen={handleFileOpen} onFolderOpen={handleFolderOpen} onArtifactOpen={handleArtifactOpen} onQuote={handleQuote} onAsk={handleAsk} copyOnSelect={copyOnSelect} linkPreviews={linkPreviewsOn} slotKey={activeSlot || undefined} slotTitle={activeSlotTitle} mode={mode} pinned={m.ts && messageId ? isPinned(messageId) : false} onTogglePin={m.ts && messageId ? rowHandlersFor(m, 'assistant').togglePin : undefined} onQuoteMessage={activeSlot && !activeSlotRemoteBound ? rowHandlersFor(m, 'assistant').quote : undefined} />
           ) : (
             <div className={`flex flex-col gap-0${beingReplaced ? ' opacity-60' : ''}`} data-testid={beingReplaced ? 'regenerate-previous-reply' : undefined}>
               {beingReplaced && <span className="text-muted text-[11px] leading-4 font-medium px-1 mb-1">{i18nT(newReplyStarted ? 'pages.chatPage.regenerate_previous_reply_kept_as_version' : 'pages.chatPage.regenerate_previous_reply')}</span>}
@@ -552,6 +555,9 @@ export function useTranscriptRendering({
       activeSession: activeSlot || undefined,
     })
     const renderers = mergeRenderers([
+      // Ahead of the shared entry of the same id: this page draws a seat's
+      // answer in its own reply row, with the row's pin and quote.
+      { id: 'seat_answer', roles: ['notice'], match: isSeatAnswerRow, render: bubble.render },
       ...shared,
       {
         // Approval flow: the permission cards own it; grouped, never a standalone row.

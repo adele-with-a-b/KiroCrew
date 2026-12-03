@@ -13107,6 +13107,7 @@
         "copied": "कॉपी किया गया!",
         "copy": "कॉपी करें",
         "copy_link_to_message": "संदेश का लिंक कॉपी करें",
+        "copied_from_chat": "चैट \"{{title}}\" से",
         "fork_conversation_from_here": "यहाँ से बातचीत फ़ोर्क करें",
         "next_version": "अगला संस्करण",
         "previous_version": "पिछला संस्करण",

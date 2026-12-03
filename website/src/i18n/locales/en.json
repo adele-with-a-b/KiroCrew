@@ -7096,6 +7096,7 @@
         "applied_to_tasks": "Applied to Tasks",
         "copy": "Copy",
         "copy_link_to_message": "Copy link to message",
+        "copied_from_chat": "From the chat \"{{title}}\"",
         "fork_conversation_from_here": "Fork conversation from here",
         "next_version": "Next version",
         "previous_version": "Previous version",

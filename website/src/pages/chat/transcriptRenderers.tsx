@@ -51,6 +51,7 @@ import CrewDispatchNoticeCard from './CrewDispatchNoticeCard'
 import CrewPausedNoticeCard from './CrewPausedNoticeCard'
 import McpSignInNeededNotice, { isMcpSignInNeededNotice } from './McpSignInNeededNotice'
 import TrustResetNoticeCard, { type LostMode } from './TrustResetNoticeCard'
+import SeatAnswerReply, { isSeatAnswerRow } from './SeatAnswerReply'
 import WorkflowRunCard, { extractWorkflowRunId, isWorkflowRunTool } from './WorkflowRunCard'
 import SubagentRunCard, { extractSpawnRunLaunch, isSpawnRunTool } from './SubagentRunCard'
 import WorkflowCompletionCard from './WorkflowCompletionCard'
@@ -526,6 +527,27 @@ export function createTranscriptRenderers(
         && (m.meta?.approval_mode === 'trust' || m.meta?.approval_mode === 'trust_reads'),
       render: (m, ctx) => ctx.row(
         <TrustResetNoticeCard key={ctx.key} slot={o.slot} mode={m.meta?.approval_mode as LostMode} />,
+      ),
+    },
+    {
+      // A seat's answer copied into its front: drawn as a reply, kept a notice.
+      // ChatPage draws it through its own bubble row (same component).
+      id: 'seat_answer',
+      roles: ['notice'],
+      match: isSeatAnswerRow,
+      render: (m, ctx) => ctx.wrapper(
+        <SeatAnswerReply
+          key={ctx.key}
+          message={m}
+          titles={o.sessions}
+          sessions={o.onSessionOpen ? o.sessions : undefined}
+          onSessionOpen={o.sessions ? o.onSessionOpen : undefined}
+          activeSession={o.activeSession}
+          onFileOpen={ctx.onFileOpen}
+          onFolderOpen={ctx.onFolderOpen}
+          onArtifactOpen={ctx.onArtifactOpen}
+          onQuoteMessage={quoteMessageFor(m, ctx, 'assistant')}
+        />,
       ),
     },
     // ── Shape-matched rows, ahead of anything keyed only by role ──

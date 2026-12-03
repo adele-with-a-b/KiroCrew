@@ -13107,6 +13107,7 @@
         "copied": "Kopiert!",
         "copy": "Kopieren",
         "copy_link_to_message": "Link zur Nachricht kopieren",
+        "copied_from_chat": "Aus dem Chat „{{title}}“",
         "fork_conversation_from_here": "Unterhaltung ab hier verzweigen",
         "next_version": "Nächste Version",
         "previous_version": "Vorherige Version",

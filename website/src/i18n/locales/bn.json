@@ -13107,6 +13107,7 @@
         "copied": "কপি হয়েছে!",
         "copy": "কপি করুন",
         "copy_link_to_message": "মেসেজের লিঙ্ক কপি করুন",
+        "copied_from_chat": "\"{{title}}\" চ্যাট থেকে",
         "fork_conversation_from_here": "এখান থেকে কথোপকথন ফর্ক করুন",
         "next_version": "পরবর্তী সংস্করণ",
         "previous_version": "পূর্ববর্তী সংস্করণ",

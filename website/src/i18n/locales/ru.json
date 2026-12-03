@@ -13723,6 +13723,7 @@
         "copied": "Скопировано!",
         "copy": "Копировать",
         "copy_link_to_message": "Копировать ссылку на сообщение",
+        "copied_from_chat": "Из чата «{{title}}»",
         "fork_conversation_from_here": "Создать ответвление диалога отсюда",
         "next_version": "Следующая версия",
         "previous_version": "Предыдущая версия",

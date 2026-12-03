@@ -170,6 +170,8 @@ export function deriveFollowUpOptions(
   let sawError = false
   // A row newer than the offering row that shows the running turn moved on.
   let movedOn = false
+  // A seat's pointer line newer than the row being read: it closes a copied answer's choices.
+  let pastPointer = false
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (movedOnRow?.(m)) { movedOn = true; continue }
@@ -207,6 +209,15 @@ export function deriveFollowUpOptions(
         return { followUpOptions: parsed.options, followUpSourceKey: rowIdentity(m, i), followUpMulti: parsed.multi }
       }
       continue
+    }
+    // A seat's answer the gateway copied into its front offers its choices as a reply does.
+    // A newer pointer line (the seat now waits on a card, an approval or an error) closes
+    // them; to every other row it is a notice like any other.
+    if (m.role === 'notice' && m.meta?.kind === 'seat_pointer') { pastPointer = true; continue }
+    if (m.role === 'notice' && m.meta?.kind === 'seat_answer' && m.content) {
+      const { options, multi } = parseOptions(m.content)
+      if (!options.length || movedOn || pastPointer) return NONE
+      return { followUpOptions: options, followUpSourceKey: rowIdentity(m, i), followUpMulti: multi }
     }
     if (m.role === 'assistant' && m.content) {
       // A marker inside an inline `<thinking>` block is the model planning

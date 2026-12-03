@@ -12799,6 +12799,7 @@
         "copied": "복사했습니다!",
         "copy": "복사",
         "copy_link_to_message": "메시지 링크 복사",
+        "copied_from_chat": "‘{{title}}’ 채팅에서",
         "fork_conversation_from_here": "여기서 대화 분기",
         "next_version": "다음 버전",
         "previous_version": "이전 버전",

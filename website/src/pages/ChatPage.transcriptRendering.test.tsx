@@ -23,6 +23,7 @@ import type { DisplayItem, TurnItem } from './chat/types'
 import type { ChatMessage } from '../types'
 import { useTranscriptRendering } from './chat/page/transcriptRendering'
 import { UserMessage, AssistantMessage } from './chat'
+import SeatAnswerReply from './chat/SeatAnswerReply'
 import { KIRO_SIGN_IN_NOTICE_POLL_MS } from '../components/KiroSignInNotice'
 import { __resetGatewayConnectedForTests, setGatewayConnected } from '../utils/errorReport'
 
@@ -404,5 +405,27 @@ describe('a signed-out row on the dashboard and in an embed or popout frame (#34
     status.mockResolvedValue(signedIn)
     await act(() => vi.advanceTimersByTimeAsync(KIRO_SIGN_IN_NOTICE_POLL_MS))
     expect(screen.getByTestId('error-card-continue')).toBeInTheDocument()
+  })
+})
+
+describe('a seat answer copied into its front', () => {
+  const copied = msg('notice', 'Task 3 has 41 rows.\n[OPTIONS: Send it | Wait]', 's1', { kind: 'seat_answer', seat: 'chat-2', mid: 'm-copy' })
+
+  it('draws in the page reply row as a reply, naming the seat, with none of a turn\'s own actions', () => {
+    const { result } = render({ messages: [copied], messagesRef: { current: [copied] }, sessionTitles: new Map([['chat-2', 'Release board']]) })
+    const node = result.current.renderMessage(0, copied)
+    const reply = findByType(node, SeatAnswerReply)!
+    expect(reply).not.toBeNull()
+    // The page's own row: it carries the page's slot, which the shared entry has no way to know.
+    expect(reply.props.slotKey).toBe('slot-a')
+    expect((reply.props.titles as Map<string, string>).get('chat-2')).toBe('Release board')
+    for (const key of ['onRegenerate', 'onFork', 'onForkWithModel', 'onApplyPlan', 'onReplyInThread', 'turnStats', 'versions']) {
+      expect(reply.props[key], key).toBeUndefined()
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderDom(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+    expect(screen.getByTestId('copied-from').textContent).toBe('From the chat "Release board"')
+    expect(screen.queryByTestId('notice-card')).toBeNull()
+    expect(screen.queryByText(/\[OPTIONS:/)).toBeNull()
   })
 })
