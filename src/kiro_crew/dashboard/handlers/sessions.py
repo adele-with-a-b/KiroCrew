@@ -115,6 +115,7 @@ if TYPE_CHECKING:
         _delete_history_session,
         _exclude_slot_units,
         _history_delete_candidate_keys,
+        _is_transcript_of,
         _ledger_rollback_refusal,
         _linkable_stems_for_history_key,
         _linked_session_key_for_history_key,

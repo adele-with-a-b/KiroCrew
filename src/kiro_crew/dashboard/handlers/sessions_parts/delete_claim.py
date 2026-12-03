@@ -437,8 +437,9 @@ def _deleted_chat_facts(
     closed chat answers from its metadata line: the link it carries, or the
     dashboard key's own session key. A closed channel or cron row with no link
     names no session key that can be proved, so it answers None and sends nothing.
-    Nor does a row that is not that session's own transcript, such as a stacked
-    ``dashboard_dashboard_<name>`` leftover beside the chat it is spelled like.
+    Nor does a row that is not the file that session key resolves to now, such as a
+    stacked ``dashboard_dashboard_<name>`` leftover beside the chat it is spelled
+    like, or a bare Slack file beside its canonical one.
     """
 
     def text(value: object) -> str:
@@ -457,15 +458,17 @@ def _deleted_chat_facts(
     from kiro_crew.dashboard.chat_utils import session_key_for
 
     session_key = linked or session_key_for(key)
-    # The link check's own test (_linked_session_key_for_history_key): a row names
-    # only the session whose transcript it IS.
-    if transcript_stem(key) not in transcript_stems(session_key):
-        return None
     try:
+        # The resolve step's own test: a row names only the session whose transcript
+        # it IS.
+        if not _is_transcript_of(log, key, session_key):
+            return None
         meta = log.get_metadata(key)
     except Exception:
         # The frame is not worth refusing the delete over: this row sends none.
-        logger.warning("History delete: metadata read failed for %s", key, exc_info=True)
+        logger.warning(
+            "History delete: transcript or metadata read failed for %s", key, exc_info=True
+        )
         return None
     meta = meta if isinstance(meta, dict) else {}
     return session_key, text(meta.get("app")), text(meta.get("origin"))
@@ -558,6 +561,16 @@ def _capture_history_delete_claim(state: DashboardState, key: str) -> _HistoryDe
     return _HistoryDeleteClaim(None, None, None, None, 0, True, True)
 
 
+def _is_transcript_of(log: Any, key: str, transcript_key: str) -> bool:
+    """Whether the row *key* is the file *transcript_key* resolves to right now.
+
+    Reads the disk: ``ConversationLog._path`` falls back to a pre-migration bare Slack
+    file only while the canonical one is absent, so run it under the transcript hold.
+    A failed read raises; each caller decides what that means.
+    """
+    return bool(log._path(key).stem == log._path(transcript_key).stem)
+
+
 def _resolve_history_delete_claim(
     log: ConversationLog,
     key: str,
@@ -579,7 +592,7 @@ def _resolve_history_delete_claim(
             acp_session_id=None,
         )
     try:
-        matches = log._path(key).stem == log._path(claim.history_key).stem
+        matches = _is_transcript_of(log, key, claim.history_key)
     except Exception:
         logger.warning(
             "History delete: could not resolve pre-unlink transcript ownership for %s",

@@ -275,6 +275,15 @@ _TS = "1785370199.000300"
         (((_TS, {"linked_session_key": f"slack:{_TS}"}),), _TS, "", [f"slack:{_TS}"]),
         (
             (
+                (_TS, {"linked_session_key": f"slack:{_TS}"}),
+                (f"slack_{_TS}", {"linked_session_key": f"slack:{_TS}"}),
+            ),
+            _TS,
+            "",
+            [],
+        ),
+        (
+            (
                 ("dashboard:forger", {"linked_session_key": "dashboard:victim"}),
                 ("dashboard:victim", {}),
             ),
@@ -291,6 +300,7 @@ _TS = "1785370199.000300"
         "channel-leftover-tab-link-not-its-own",
         "cron-row-with-no-saved-link",
         "bare-thread-row-by-its-link",
+        "bare-thread-row-beside-its-canonical-file",
         "dashboard-row-linking-another-chat",
     ],
 )
@@ -331,6 +341,44 @@ def test_a_deleted_row_names_only_its_own_chat(
         *named,
         "dashboard:control",
     ]
+
+
+def test_a_canonical_file_deleted_beside_a_bare_one_is_named(tmp_path: Path) -> None:
+    """At the delete, ``slack:<ts>`` resolves to the canonical file, so that row is named.
+
+    Afterwards the key falls back to the bare file that is left; the frame's ``at`` is
+    what tells a store the rows before the delete went.
+    """
+    log = ConversationLog(base_dir=tmp_path)
+    _chat(log, f"slack_{_TS}", origin=SlotOrigin.USER, linked_session_key=f"slack:{_TS}")
+    _chat(log, _TS, origin=SlotOrigin.USER, linked_session_key=f"slack:{_TS}")
+    dash = _socket()
+    state, wire = _wired_state(log, [dash])
+    assert log._path(f"slack:{_TS}").name == f"slack_{_TS}.jsonl"
+
+    assert _delete(state, f"slack_{_TS}") == (200, {"ok": True})
+
+    assert log._path(f"slack:{_TS}").name == f"{_TS}.jsonl"
+    assert [frame["session_key"] for frame in _frames(wire, dash)] == [f"slack:{_TS}"]
+
+
+def test_a_transcript_read_that_fails_sends_none_and_still_deletes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(_log: object, _key: str, _transcript_key: str) -> bool:
+        raise OSError("disk")
+
+    # Through the facade, the family's patch surface, which lands it in the owner.
+    monkeypatch.setattr(sessions_mod, "_is_transcript_of", unreadable, raising=False)
+    log = ConversationLog(base_dir=tmp_path)
+    _chat(log, "dashboard:gone", origin=SlotOrigin.USER)
+    dash = _socket()
+    state, wire = _wired_state(log, [dash])
+
+    assert _delete(state, "dashboard_gone") == (200, {"ok": True})
+
+    assert not log.has_log("dashboard:gone")
+    assert _frames(wire, dash) == []
 
 
 def test_a_close_sends_none_and_the_event_stream_never_carries_it(tmp_path: Path) -> None:
