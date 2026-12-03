@@ -480,8 +480,11 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     )
     from kiro_crew.apps.routes_listing import (  # noqa: F401
         APP_RELEASED_CODE,
+        _asks_the_catalog,
         _installed_app_detail,
+        _kept_app_rows,
         _listed_apps_with_trust,
+        _memo_app_rows,
         _provider_is_configured,
         _read_config_bytes,
         _stamp_installed_trust_repository,

@@ -115,6 +115,55 @@ def _listed_apps_with_trust() -> list[dict[str, Any]]:
     return attach_updates(installed)
 
 
+def _asks_the_catalog(app: dict[str, Any]) -> bool:
+    """Whether *app*'s trust repository came from a catalog lookup, not its record.
+
+    A registry install recorded before ``sourceUrl`` existed is resolved through
+    ``get_registry_app``, which may fetch and whose answer ages with the catalog's
+    own cache. Such a list is built on every request, as it always was.
+    """
+    from kiro_crew.apps.registry_pipeline.catalog import is_registry_source
+    from kiro_crew.apps.registry_pipeline.git_targets import _normalize_git_target
+
+    source, url = app.get("source"), app.get("sourceUrl")
+    if not (isinstance(source, str) and is_registry_source(source)):
+        return False
+    return not (isinstance(url, str) and _normalize_git_target(url))
+
+
+def _kept_app_rows() -> tuple[list[dict[str, Any]], bool]:
+    """Everything in the list that is the same for every caller, and whether to keep it.
+
+    The rows carry the OWNER's startup state; the handler turns it into the other
+    callers' on its own copy. Blocking: the whole read the list ever does.
+    """
+    from kiro_crew import member_records
+    from kiro_crew.apps import list_memo
+    from kiro_crew.apps.startup_modules import stamp_startup
+    from kiro_crew.config import load_memo
+
+    list_memo.depends_on(load_memo.config_signature)
+    list_memo.watch(apps_dir(), children=True)
+    # The owner's per-app records: some readers only stat one (the disable mark).
+    records = member_records.records_root()
+    for kind in member_records.RECORD_KINDS:
+        if kind.startswith("app-"):
+            list_memo.watch(records / kind)
+    apps = _listed_apps_with_trust()
+    stamp_startup(apps, owner=True)
+    return apps, not any(_asks_the_catalog(app) for app in apps)
+
+
+def _memo_app_rows() -> list[dict[str, Any]]:
+    """This caller's own copy of the kept rows. Blocking: stats, or one build."""
+    from kiro_crew.apps import list_memo
+
+    # The readers are part of the key so a replaced one (a test double) never
+    # serves, or is served, another reader's rows; so is the data home.
+    key = (list_apps, _listed_apps_with_trust, str(apps_dir()))
+    return list_memo.rows(key, _kept_app_rows)
+
+
 async def handle_list_apps(request: web.Request) -> web.Response:
     """GET /api/apps — list all installed apps."""
     from kiro_crew.dashboard.origin import is_ssm_request
@@ -127,19 +176,28 @@ async def handle_list_apps(request: web.Request) -> web.Response:
     # request gets the empty list that hides every app action.
     if is_ssm_request(request) and not is_ssm_guest_request(request):
         return web.json_response([])
-    # list_apps() walks the apps dir and reads two files per installed app, and
-    # this endpoint re-runs it on every dashboard refresh — so the walk goes off
-    # the loop (its cost scales with installed app count).
-    apps = await asyncio.to_thread(_listed_apps_with_trust)
-    # Each app's `ui.startup` state, recomputed on every read (apps.startup_modules).
-    from kiro_crew.apps.startup_modules import stamp_startup
+    # Every file the list reads (each app's record and manifest, the owner's
+    # records, the store's caches, an approved startup module's ui/) is read in
+    # ONE hop on the list's own pool, and only when something it read last time
+    # has changed (apps.list_memo). The copy that comes back is this request's.
+    import contextvars
+
+    from kiro_crew.executors import apps_list_executor
+
+    apps = await asyncio.get_running_loop().run_in_executor(
+        apps_list_executor(), contextvars.copy_context().run, _memo_app_rows
+    )
+    from kiro_crew.apps.startup_modules import owner_only
     from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
 
     try:
         owner = is_owner_dashboard_request(request)
     except KeyError:  # an application with no dashboard state has no owner to match
         owner = False
-    await asyncio.to_thread(stamp_startup, apps, owner=owner)
+    # Who asks is decided here, per request, never in the kept rows: they hold
+    # the owner's startup state, and every other caller is told ``denied``.
+    if not owner:
+        owner_only(apps)
     # Enrich with backend process status
     procs = {p["app_name"]: p for p in list_app_processes()}
     # ...and with in-process hook wiring health, which has no process to inspect:
