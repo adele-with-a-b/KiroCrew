@@ -48,7 +48,7 @@
  *
  * @module linkPreview/answering/answeringMode
  */
-import { readOfferedText } from '../../composerActions/literalInsert'
+import { cleanOfferedText, readOfferedText } from '../../composerActions/literalInsert'
 import type { PreviewFrame, ShowScope } from '../linkPreviewFrames'
 import type { StepRefusal, ToFrame } from '../linkPreviewProtocol'
 import { resolveTextPreview } from '../textPatterns'
@@ -86,11 +86,18 @@ export interface Handed {
   left?: number
 }
 
+/** The words of Crew's line in the form a handed text is read in: cleaned as
+ *  `readOfferedText` cleans it (`cleanOfferedText`), then trimmed. '' when the
+ *  line holds nothing the cleaning keeps but blanks. */
+function lineWords(line: string): string {
+  return cleanOfferedText(line).trim()
+}
+
 /**
  * How many answers the person's Enter would send as the mode stands, or 0 when
  * Enter only keeps. More than 0 only while the card says it is at the last open
- * question (`setup.last`), the line holds words to keep, and what the card last
- * handed agrees: nothing handed yet (these words are the first answer), or
+ * question (`setup.last`), the line holds words to keep (`lineWords`), and what
+ * the card last handed agrees: nothing handed yet (these words are the first answer), or
  * `left` 1 (these words answer the one open question) or 0 (none is open).
  * Crew's words and the arming in `keep` both read this, so Enter sends only
  * where the mode line said it would.
@@ -98,7 +105,7 @@ export interface Handed {
  * answer a question set aside as "Later"; have the card say the count if seen.
  */
 export function enterSends(s: ModeState): number {
-  if (s.status !== 'on' || s.setup.last !== true || !s.line.trim()) return 0
+  if (s.status !== 'on' || s.setup.last !== true || !lineWords(s.line)) return 0
   const h = s.handed
   if (!h) return 1
   if (h.left === undefined || h.left > 1) return 0
@@ -152,8 +159,9 @@ export class AnsweringMode {
   private press: number | null = null
   /** The person's own Enter at the last open question, until the card's `hand`
    *  for the line number that keep made (`rev`) uses it up, or anything else
-   *  they do drops it: when it was pressed and the words it kept. Written only
-   *  in `keep`, from a real press; null with none. */
+   *  they do drops it: when it was pressed and the words it kept (`lineWords`,
+   *  the form the handed text is read in). Written only in `keep`, from a real
+   *  press; null with none. */
   private armed: { rev: number; at: number; words: string } | null = null
   /** The words the person kept in Crew's line, by the question key the card had
    *  named (`setup.question`) when they kept them. Written only from the line, in
@@ -390,7 +398,7 @@ export class AnsweringMode {
     else this.keptLines.delete(question)
     this.drafts.delete(question)
     const lineRev = s.lineRev + 1
-    this.armed = sends ? { rev: lineRev, at: this.now(), words: s.line.trim() } : null
+    this.armed = sends ? { rev: lineRev, at: this.now(), words: lineWords(s.line) } : null
     this.patch({ line: '', lineRev, note: null })
     this.relay(s, { kind: 'kept', text: s.line, rev: lineRev }, by)
   }

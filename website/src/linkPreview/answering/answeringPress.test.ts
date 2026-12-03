@@ -599,6 +599,71 @@ describe('the answering mode: Enter at the last open question sends every kept a
     await ownEnterSends(frame)
   })
 
+  // The card builds its text from the words it was told (`kept`), and Crew reads
+  // that text cleaned (`readOfferedText`): a character the cleaning drops is gone
+  // from the text, so the kept words are compared in that same form.
+  it.each<[string, string]>([
+    ['a zero-width space', 'after\u200b lunch'],
+    ['a direction mark', 'after \u202elunch'],
+    ['a control character', 'after\u0007 lunch'],
+  ])('a line with %s inside sends on Enter, as the same line without it does', async (_name, line) => {
+    const frame = await atLast()
+    mode.setLine(line)
+    hand(frame, BEFORE, 1, { left: 1 })
+    expect(enterSends(state())).toBe(2)
+    mode.keep(press())
+    hand(frame, `${BEFORE} Q2a ${line}.`, 2, { left: 0 })
+    await settle()
+    expect(sends).toEqual([SENT])
+    expect(mode.state).toBeNull()
+  })
+
+  it.each<[string, string]>([
+    ['a zero-width space alone', '\u200b'],
+    ['dropped characters and spaces', ' \u200b \u202e\u0007 '],
+  ])('Enter on a line of %s arms nothing, as on an empty line', async (_name, line) => {
+    const frame = await atLast()
+    mode.setLine(line)
+    hand(frame, BEFORE, 1, { left: 1 })
+    expect(enterSends(state())).toBe(0)
+    mode.keep(press())
+    hand(frame, BEFORE, 1, { left: 0 })
+    await settle()
+    expect(sends).toEqual([])
+    expect(state().note).toBeNull()
+    await ownEnterSends(frame)
+  })
+
+  it.each<[string, string]>([
+    ['a tab', 'after\tlunch'],
+    ['a line feed', 'after\nlunch'],
+  ])('a line with %s inside still sends on Enter: the cleaning keeps it', async (_name, line) => {
+    const frame = await atLast()
+    mode.setLine(line)
+    hand(frame, BEFORE, 1, { left: 1 })
+    mode.keep(press())
+    hand(frame, `${BEFORE} Q2a ${line}.`, 2, { left: 0 })
+    await settle()
+    expect(sends).toEqual([{ text: `${BEFORE} Q2a ${line}.`, count: 2, app: KEY }])
+  })
+
+  it('a clean line is armed as typed, trimmed: its words must be in the text as typed', async () => {
+    const frame = await atLast()
+    mode.setLine('  after  lunch ')
+    hand(frame, BEFORE, 1, { left: 1 })
+    mode.keep(press())
+    hand(frame, WHOLE, 2, { left: 0 })
+    await settle()
+    expect(sends).toEqual([])
+    expect(state().note).toBe('kept')
+    mode.setLine('  after  lunch ')
+    hand(frame, BEFORE, 1, { left: 1 })
+    mode.keep(press())
+    hand(frame, 'Q1a yes. Q2a after  lunch.', 2, { left: 0 })
+    await settle()
+    expect(sends).toEqual([{ text: 'Q1a yes. Q2a after  lunch.', count: 2, app: KEY }])
+  })
+
   it('entered at the last question with nothing handed yet, Enter sends the one answer', async () => {
     const frame = await pinnedCard()
     clickedIn(frame)
