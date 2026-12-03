@@ -59,10 +59,13 @@ it was given when nothing folds.
   error no recovery followed, never folds.
 - A question that waits on the person is read from the sessions list's own
   answer for the chat (`needsYouOf`, `lib/needsYou.ts`): no second count and no
-  parse. When the row it names sits inside a run, that run's line says **Needs
-  you** in the list's colour with the list's words. When the list reports a wait
-  but names no row (an approval, a question card), the newest run stays open
-  rather than hide it.
+  parse. The answer names the row of the oldest waiting ask and how many wait.
+  With one ask waiting, when its row sits inside a run, that run's line says
+  **Needs you** in the list's colour with the list's words. With more than one
+  question waiting in a chat, the turns from the oldest waiting question on stay
+  unfolded until the questions are answered. When the list reports a wait but
+  names no row (an approval, a question card), or names a row that is not
+  loaded, no turn folds until the wait is over.
 
 A fold line is a display row of kind `turn` carrying `ownFold`. Closed, it holds
 every row of its run, so a jump to one of them lands on the line. Open, it is a

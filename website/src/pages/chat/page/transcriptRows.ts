@@ -217,6 +217,7 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
   const foldNeeds = ownTurns?.needs ?? null
   const foldNeedsRow = foldNeeds?.rowId ?? null
   const foldNeedsWords = foldNeeds?.words ?? ''
+  const foldNeedsCount = foldNeeds?.count ?? 0
   const hasFoldNeeds = foldNeeds !== null
   const renderedMessages = renderedTranscript.messages
   const renderedDisplayItems = useMemo<DisplayItem[]>(() => {
@@ -224,9 +225,9 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
     return foldOwnTurns(promotedDisplayItems, renderedMessages, {
       openIds: foldOpenIds,
       msgKey: foldMsgKey,
-      needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords } : null,
+      needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords, count: foldNeedsCount } : null,
     })
-  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords])
+  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount])
 
   // Keep the ref in sync so handleRangeChanged / updatePinnedPrompt
   // read the latest displayItems. useLayoutEffect (not useEffect): the DOM's

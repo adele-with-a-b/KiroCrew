@@ -81,6 +81,16 @@ describe('switch on', () => {
     expect([keys[0], keys[1], keys[3], keys[4]]).toEqual([off.keys[0], off.keys[1], off.keys[6], off.keys[7]])
   })
 
+  it('takes how many asks wait into the fold: with more than one, the run that holds the oldest stays open', () => {
+    const asked = chat.map(m => (m.ts === 't3' ? { ...m, meta: { mid: 'm-ask' } } : m))
+    const needs = (count: number): FoldNeeds => ({ rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count })
+    const one = mount(asked, { on: true, openIds: NONE, needs: needs(1) }).result.current.items
+    expect(one.map(isFold)).toEqual([false, false, true, false, false])
+    expect((one[2] as DisplayItem & { kind: 'turn' }).ownFold?.needs).toBe('Q3a · Should I restart the job?')
+    const two = mount(asked, { on: true, openIds: NONE, needs: needs(2) }).result.current.items
+    expect(two.some(isFold)).toBe(false)
+  })
+
   it('hands back the very rows of a chat with nothing to fold', () => {
     const personOnly = chat.filter(m => m.ts === 't0' || m.ts === 't1' || m.ts === 't6' || m.ts === 't7')
     const view = mount(personOnly, { on: true, openIds: NONE, needs: null })

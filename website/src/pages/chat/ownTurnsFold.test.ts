@@ -143,22 +143,46 @@ describe('what never folds', () => {
 describe('a question that waits on the person', () => {
   const ask = () => row('assistant', '[Q3a] Should I restart the job?', { mid: 'm-ask' })
   const messages = () => [checkIn(), reply(), typed(), reply(), checkIn('report'), ask(), typed('later'), reply()]
+  const one = (rowId: string | null, words = 'Q3a · Should I restart the job?'): FoldNeeds => ({ rowId, words, count: 1 })
 
   it('is named on the line that holds it, with the words the sessions list shows', () => {
-    const { lines } = fold(messages(), { needs: { rowId: 'm-ask', words: 'Q3a · Should I restart the job?' } })
+    const { lines } = fold(messages(), { needs: one('m-ask') })
     expect(lines.map(l => l.needs)).toEqual([null, 'Q3a · Should I restart the job?'])
   })
 
-  it('leaves every line plain when the row it names is outside every fold', () => {
-    const { lines } = fold(messages(), { needs: { rowId: 'm-elsewhere', words: 'Q9a · Unrelated' } })
-    expect(lines.map(l => l.needs)).toEqual([null, null])
+  it('one ask whose row is loaded, or nothing waiting: the lines are drawn as before', () => {
+    const typedAsk = row('assistant', '[Q4a] Ship it?', { mid: 'm-typed' })
+    const all = [checkIn(), reply(), typed(), typedAsk, checkIn('report'), reply(), typed('later'), reply()]
+    const asked = fold(all, { needs: one('m-typed', 'Q4a · Ship it?') })
+    const idle = fold(all, { needs: null })
+    for (const { out, lines } of [asked, idle]) {
+      expect(lines.map(l => [l.count, l.needs])).toEqual([[1, null], [1, null]])
+      expect(shown(out)).toEqual([all[2], typedAsk, all[6], all[7]])
+    }
   })
 
-  it('keeps the newest run open when the record names no row, rather than hide the wait', () => {
-    const all = messages()
-    const { out, lines } = fold(all, { needs: { rowId: null, words: 'Approve the deploy' } })
-    expect(lines.map(l => l.count)).toEqual([1])
+  it('more than one waiting: every run from the oldest ask\'s row on stays open', () => {
+    const oldest = ask()
+    const second = row('assistant', '[Q4a] And the cache?', { mid: 'm-ask-2' })
+    const all = [checkIn('early'), reply(), typed(), reply(), checkIn('report'), oldest, typed('later'), reply(), checkIn('again'), second, typed('last'), reply()]
+    const { out, lines } = fold(all, { needs: { rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count: 2 } })
+    expect(shown(out)).toContain(second)
+    expect(lines.map(l => [l.count, l.needs])).toEqual([[1, null]])
     expect(shown(out)).toEqual(all.slice(2))
+  })
+
+  it('the oldest ask\'s row is not loaded: every run stays open', () => {
+    const all = messages()
+    const { out, lines } = fold(all, { needs: one('m-on-an-older-page') })
+    expect(lines).toEqual([])
+    expect(shown(out)).toEqual(all)
+  })
+
+  it('the record names no row: every run stays open', () => {
+    const all = messages()
+    const { out, lines } = fold(all, { needs: one(null, 'Approve the deploy') })
+    expect(lines).toEqual([])
+    expect(shown(out)).toEqual(all)
   })
 })
 

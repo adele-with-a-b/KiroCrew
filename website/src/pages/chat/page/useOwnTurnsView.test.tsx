@@ -131,14 +131,14 @@ describe('what waits on the person', () => {
     return mount({ slot }).result.current.rows!.needs
   }
 
-  it('is the sessions list\'s own answer for the chat: its row and its words', () => {
+  it('is the sessions list\'s own answer for the chat: its row, its words and how many wait', () => {
     expect(on(row({ count: 2, oldest_ts: 5, first_words: 'Q3a · Should I restart the job?', row_id: 'm-ask', kinds: ['labelled'] })))
-      .toEqual({ rowId: 'm-ask', words: 'Q3a · Should I restart the job?' })
+      .toEqual({ rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count: 2 })
   })
 
   it('names no row when the list knows of none (an approval, a question card)', () => {
-    expect(on(row({ count: 1, oldest_ts: 5, first_words: '', row_id: null, kinds: ['approval'] }))).toEqual({ rowId: null, words: '' })
-    expect(on({ key: 'chat-a', pending_approval: true } as unknown as NeedsYouRow)).toEqual({ rowId: null, words: '' })
+    expect(on(row({ count: 1, oldest_ts: 5, first_words: '', row_id: null, kinds: ['approval'] }))).toEqual({ rowId: null, words: '', count: 1 })
+    expect(on({ key: 'chat-a', pending_approval: true } as unknown as NeedsYouRow)).toEqual({ rowId: null, words: '', count: 1 })
   })
 
   it('is nothing when the chat waits on nobody', () => {

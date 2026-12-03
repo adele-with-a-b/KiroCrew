@@ -88,9 +88,10 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot }: {
   const waits = needsYouOf(slot)
   const needsRow = waits ? waits.row_id : undefined
   const needsWords = waits ? waits.first_words : ''
+  const needsCount = waits ? waits.count : 0
   const needs = useMemo<FoldNeeds | null>(
-    () => (needsRow === undefined ? null : { rowId: needsRow, words: needsWords }),
-    [needsRow, needsWords],
+    () => (needsRow === undefined ? null : { rowId: needsRow, words: needsWords, count: needsCount }),
+    [needsRow, needsWords, needsCount],
   )
 
   const on = available && current.on

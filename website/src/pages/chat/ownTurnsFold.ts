@@ -17,8 +17,10 @@
  * A question that waits on the person inside a folded run is named on the
  * line. Which question waits, and its words, come from the caller (the same
  * record the sessions list draws its "Needs you" from): this module reads no
- * message text and counts nothing of its own. A wait that record cannot place
- * on a row keeps the newest run open instead of being hidden.
+ * message text and counts nothing of its own. The record names the row of the
+ * oldest ask only, so when more than one ask waits every run from that row on
+ * stays open, and when it names no row, or one that is not loaded, every run
+ * stays open: a wait is never inside a closed line that does not name it.
  *
  * @module pages/chat/ownTurnsFold
  */
@@ -38,6 +40,8 @@ export interface FoldNeeds {
   rowId: string | null
   /** The ask's label and first words, as the sessions list shows them. */
   words: string
+  /** How many asks wait; only the oldest one's row is named. */
+  count: number
 }
 
 export interface FoldOptions {
@@ -145,18 +149,27 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
     const { foldable, turnStarts } = foldableRows(messages)
     const runs: { from: number; to: number }[] = []
     let from = -1
+    let askAt = -1
     for (let i = 0; i < items.length; i++) {
       let draws = false
       let all = true
-      eachMessageIndex(items[i], (idx) => { draws = true; if (!foldable[idx]) all = false })
+      eachMessageIndex(items[i], (idx) => {
+        draws = true
+        if (!foldable[idx]) all = false
+        if (askAt < 0 && needs?.rowId && messages[idx].meta?.mid === needs.rowId) askAt = i
+      })
       const folds = draws && all
       if (folds && from < 0) from = i
       if (!folds && from >= 0) { runs.push({ from, to: i }); from = -1 }
     }
     if (from >= 0) runs.push({ from, to: items.length })
-    // A wait the sessions list shows but names no row for cannot be said on a
-    // line, so the newest run stays open rather than hide it.
-    if (needs && needs.rowId === null) runs.pop()
+    // A line names one ask: the oldest, by its row. Asks after it, or an ask
+    // whose row is unknown or not loaded, could sit in any later run, so those
+    // runs stay open rather than hide them.
+    if (needs && (needs.count > 1 || askAt < 0)) {
+      const keep = askAt < 0 ? 0 : runs.findIndex(run => run.to > askAt)
+      if (keep >= 0) runs.length = keep
+    }
     if (runs.length === 0) { prev = new Map(); return items }
 
     const next = new Map<string, DisplayItem & { kind: 'turn' }>()
