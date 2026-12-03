@@ -151,8 +151,9 @@ _NOT_SENT_WHY = {
 _NOT_SENT_OTHER = ("the front does not meet the conditions of a front", _UNLINK)
 _NOT_SENT = "This line did not reach the seat: {why}. No turn ran for it here. {then}"
 _COMMAND_NOT_SENT = (
-    "Commands are not passed on to the seat, and this one did nothing here. Type it "
-    "in the seat's own chat. Only /front works in a front."
+    "A line that starts with / is not passed on to the seat, and this one did nothing "
+    "here. If it is a command, type it in the seat's own chat; if not, start the line "
+    "with another word. Only /front works in a front."
 )
 
 # The link command's refusals: code -> the plain line the owner reads.

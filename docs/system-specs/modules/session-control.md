@@ -3715,10 +3715,11 @@ chat that fails one forwards nothing, and the notice names the reason and
 **Slash commands are not passed on.** A line that starts with `/` typed in a
 recorded front is handed to nobody and acts on nothing: not on the seat (its
 transcript is not cleared or compacted, no goal is armed, no steer and no cut)
-and not on the front. One notice says commands are not passed on and that they
-are typed in the seat's own chat. `/front` is the one exception. The seat's own
-turn path reads a line's first word as a command, so a passed-on `/clear` would
-have run against the seat; a command is the seat's to be given directly.
+and not on the front. One notice says a line that starts with `/` is not passed
+on and did nothing here: a command is typed in the seat's own chat, and any
+other line starts with another word. `/front` is the one exception. The seat's
+own turn path reads a line's first word as a command, so a passed-on `/clear`
+would have run against the seat; a command is the seat's to be given directly.
 
 **Delivery** (`seat_front_delivery.deliver`), in this order:
 

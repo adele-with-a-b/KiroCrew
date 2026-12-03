@@ -608,12 +608,12 @@ async def test_a_held_board_lock_does_not_hold_up_the_delivery(
     the order is written when the lock frees. A write that then fails adds a notice."""
     live = _Seat(tmp_path, monkeypatch)
     await live.open_with("wake")
-    monkeypatch.setattr(delivery, "ORDER_WAIT_S", 0.05, raising=False)
+    monkeypatch.setattr(delivery, "ORDER_WAIT_S", 0, raising=False)
     if write == "fails late":
         monkeypatch.setattr(crew_log_emit, "on_work_recorded", lambda *a, **k: False)
 
     async with routes._board_lock(delivery._board_key(live.slot)):
-        receipt = await asyncio.wait_for(live.type_in(live.front, GO), 20)
+        receipt = await asyncio.wait_for(live.type_in(live.front, GO), BOUND)
 
         assert receipt["seat_front"]["taken"] == delivery.TAKEN_CUT
         assert GO in live.slot._pending_steers, "delivered while the lock is held"
