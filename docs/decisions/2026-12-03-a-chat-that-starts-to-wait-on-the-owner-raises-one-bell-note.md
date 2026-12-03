@@ -28,9 +28,11 @@ note settles by itself into one dimmed row.
    and no post to a chat route.
 4. **An app's store alone never shouts.** An ask that an installed app's store
    of waiting asks holds raises the note only when the store ties it to a
-   reply Crew wrote in that chat, and each such reply shouts once, however
-   many questions the store adds for it. Any other ask of a store is counted
-   and shown in the note, quietly.
+   reply Crew wrote in that chat, and the store's asks shout once for each
+   such reply, however many questions the store adds for it. A reply that
+   reuses an old label beside a fresh one can shout twice: once for the fresh
+   label Crew reads, once for the store's ask of the old one. Any other ask of
+   a store is counted and shown in the note, quietly.
 5. **The settled row says "Answered" only when Crew can tell.** That is when
    the ask stopped waiting at the owner's own message, or when the app's store
    records the question as answered. In every other case it says "No longer

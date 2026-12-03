@@ -309,7 +309,8 @@ transcript, and touches no file on the serving loop. A pass that built no rows
 only dismisses the notes of chats that left the registry. A chat with nothing
 waiting, nothing told and no note costs a few dictionary reads; a note is published only when
 its words or priority changed, and the told record is saved only when it
-changed (one `save_slot_off_loop` task, off the loop).
+changed (the slot is marked `_dirty` and the periodic flush writes it, off the
+loop, with no forced full save).
 
 **`needs_you_person`** is a row field beside `needs_you`, built by
 `needs_you.person_facts`: `null`, or `{person_ts, standing_ids}`: the epoch
@@ -381,7 +382,10 @@ store ties it to a reply the gateway wrote in that chat: its `crew_mid` names
 an `assistant` row within `STARTER_SCAN_ROWS` rows of the end, and that
 reply's stamp is later than the record's `reply`. A raise moves `reply` to
 that stamp, and so does a store ask told quietly, so however many labels a
-store adds for one reply, that reply shouts once. A store ask with no such tie
+store adds for one reply, its asks shout once for that reply. A label Crew
+reads from the reply itself does not move `reply`, so a reply that reuses an
+old label beside a fresh one can shout twice: once for the fresh label Crew
+reads, once for the store's ask of the old one. A store ask with no such tie
 (no `crew_mid`, one that names no row, or a row a person wrote) is counted,
 shown in the note and recorded as told, with no alert. A labelled question
 Crew reads from a reply itself, a question card and an approval keep the rules

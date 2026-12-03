@@ -26,8 +26,8 @@ notification bus:
   is off.
 
 The rows are the one source. This module reads no store of waiting asks and no
-transcript, and touches no file on the serving loop: a changed told record is
-saved by a task that writes off the loop.
+transcript, and touches no file on the serving loop: a changed told record
+marks the slot dirty, and the periodic flush writes it off the loop.
 
 **What the person was already told of** lives on the chat's own slot
 (``needs_you.TOLD_ATTR``), saved on the metadata line so a restart keeps it::
@@ -101,7 +101,7 @@ _TITLE_MAX = 400
 #: The state attribute holding this module's process memory.
 _MEMORY_ATTR = "_needs_you_notes_memory"
 
-# Strong references to in-flight saves and dismissals: the event loop keeps only
+# Strong references to in-flight note writes and dismissals: the event loop keeps only
 # weak ones, so an unreferenced task can be collected before it runs.
 _pending: set[asyncio.Task[Any]] = set()
 
@@ -490,23 +490,16 @@ def _remember(
     person: float,
     reply: float,
 ) -> None:
-    """Put the told record on *slot* and save it, only when it changed."""
+    """Put the told record on *slot*, owed to the periodic flush, only when it changed."""
     after = {"ids": told, "note": note, "person": person}
     if reply:
         after["reply"] = reply
     if after == before and list(told) == list(before["ids"]):
         return
     setattr(slot, TOLD_ATTR, after if told or note else None)
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        # No loop to save on: the periodic flush writes a dirty slot.
-        slot._dirty = True
-        return
-    # Deferred: the persistence facade imports the dashboard state.
-    from kiro_crew.dashboard.chat_persistence import save_slot_off_loop
-
-    _track(loop.create_task(save_slot_off_loop(state, slot, force=True)))
+    # The periodic flush writes a dirty slot. It skips a closing or replaced
+    # slot, so the record never rewrites a chat's close.
+    slot._dirty = True
 
 
 def _dismiss(state: Any, memory: _Memory, key: str) -> None:

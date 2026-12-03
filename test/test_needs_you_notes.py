@@ -299,12 +299,35 @@ async def test_a_new_waiting_ask_raises_one_note_with_a_banner_and_a_push(bell: 
 async def test_a_pass_that_changes_nothing_publishes_and_saves_nothing(bell: Bell):
     await bell.warm()
     slot = _asking()
+    marked = slot._dirty_gen
     await bell.show(slot)
-    assert len(bell.published) == 1 and bell.saved == ["chat-1"]
+    assert len(bell.published) == 1 and slot._dirty_gen == marked + 1
     for _ in range(3):
         await bell.show(slot)
     assert len(bell.published) == 1
-    assert bell.saved == ["chat-1"]
+    assert slot._dirty_gen == marked + 1
+
+
+@pytest.mark.asyncio
+async def test_the_told_record_reaches_disk_through_the_periodic_flush_unforced(
+    bell: Bell, monkeypatch: pytest.MonkeyPatch
+):
+    """A forced full save can erase a close it races; the flush skips a closing slot."""
+    written: list[tuple[dict, bool]] = []
+
+    def write(state: Any, slot: Any, **kwargs: Any) -> None:
+        written.append((copy.deepcopy(bell.told(slot)), kwargs.get("force", False)))
+
+    monkeypatch.setattr("kiro_crew.dashboard.chat._save_slot_to_history", write)
+    monkeypatch.setattr(bell.state, "conversation_log", object())
+    await bell.warm()
+    slot = _asking()
+    slot._dirty = False  # its rows are on disk already
+    await bell.show(slot)
+    bell.state.flush_slot_now(slot)
+    told = {"ids": {"label:Q1a": NOW - 300}, "note": True, "person": NOW - 300}
+    assert written == [(told, False)]
+    assert bell.saved == []
 
 
 @pytest.mark.asyncio
