@@ -6,12 +6,13 @@
  * The bundle import is the one seam stood in (`appBundleImport`), so the test
  * decides when it settles. `AppHostCoverage.test.tsx` keeps the import real.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { act, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { renderWithProviders } from './helpers'
 import type { AppHostProps } from '../components/AppHost'
 import { APP_LOADING_DELAY_MS } from '../components/AppLoadingFallback'
+import { __resetLoadMarksForTests } from '../lib/loadMarks'
 
 vi.mock('../app-sdk', () => ({
   AppApiProvider: (props: { children: ReactNode }) => <div data-testid="sdk-provider">{props.children}</div>,
@@ -159,5 +160,31 @@ describe('AppHost — delayed loading fallback', () => {
     unmount()
     expect(t.cleared()).toEqual(t.ids)
     t.restore()
+  })
+})
+
+describe('AppHost — the side-panel tab load marks', () => {
+  function spyMarks() {
+    __resetLoadMarksForTests()
+    const mark = vi.spyOn(performance, 'mark')
+    onTestFinished(() => mark.mockRestore())
+    return () => mark.mock.calls.map(([name]) => String(name)).filter(name => name.startsWith('kc:'))
+  }
+
+  it('marks the import as it starts and the drawn moment after the app first commits', async () => {
+    const marks = spyMarks()
+    renderWithProviders(<AppHost app={app(undefined, false)} entry="panel.mjs" marksAppTabLoad />)
+    expect(marks()).toEqual(['kc:app-tab:import'])
+    await land()
+    expect(screen.getByTestId('the-app')).toBeTruthy()
+    expect(marks()).toEqual(['kc:app-tab:import', 'kc:app-tab:drawn'])
+  })
+
+  it('sets neither mark for a host that does not ask for them', async () => {
+    const marks = spyMarks()
+    renderWithProviders(<AppHost app={app(undefined, false)} />)
+    await land()
+    expect(screen.getByTestId('the-app')).toBeTruthy()
+    expect(marks()).toEqual([])
   })
 })

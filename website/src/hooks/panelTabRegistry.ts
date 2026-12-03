@@ -17,6 +17,7 @@ import { useMemo } from 'react'
 import type { InstalledApp } from '../components/appstore/types'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { readKeptPanelTabApps } from './panelTabKeptApps'
 
 /** One `contributes.panelTabs[]` entry as it arrives from the manifest. */
 export interface AppPanelTabDecl {
@@ -259,7 +260,26 @@ export function useInstalledAppsWhen(fetch: boolean): {
   }
 }
 
+/**
+ * The contributed side-panel tabs. Until the shared `['apps']` list has its first
+ * answer they resolve from the last visit's rows (`panelTabKeptApps.ts`), so a
+ * restored tab is in the strip and starts its bundle import without waiting for the
+ * list; from the first answer on, only the fresh list counts. A failed first load
+ * resolves none, as before.
+ */
 export function usePanelTabDescriptors(): PanelTabDescriptor[] {
-  const { apps } = useInstalledApps()
-  return useMemo(() => resolvePanelTabs(apps as unknown as PanelTabAppRecord[]), [apps])
+  const { apps, isPending } = useInstalledApps()
+  return useMemo(
+    () => resolvePanelTabs(isPending ? readKeptPanelTabApps() : (apps as unknown as PanelTabAppRecord[])),
+    [apps, isPending],
+  )
+}
+
+/**
+ * The descriptor of one restored tab from the last visit's rows alone, while the
+ * shared list has no answer yet (*pending*); `undefined` otherwise. The tab body reads
+ * it to start the bundle import before `GET /api/apps` answers.
+ */
+export function keptPanelTabDescriptor(kind: string, pending: boolean): PanelTabDescriptor | undefined {
+  return pending ? panelTabDescriptor(kind, resolvePanelTabs(readKeptPanelTabApps())) : undefined
 }

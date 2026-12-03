@@ -1457,7 +1457,11 @@ show the real product UI; the detail page renders both when both are declared.
 A body-owning tab in the chat side panel, declared like a page and mounted through
 the **same in-process ESM app host `ui.pages` use** (never an iframe). The
 frontend keys the tab on `app:<app_name>:<id>` and persists it as metadata, so it
-survives a reload and re-mounts its `entry`.
+survives a reload and re-mounts its `entry`. On a reload the tab is in the strip from
+the last visit's copy of these fields, and its `entry` is imported at once, so the
+module's top-level code can run before the app list answers. Its component mounts
+when the fresh list answers, and that list wins: a tab whose app is gone or disabled
+closes.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
