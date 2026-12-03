@@ -7869,6 +7869,9 @@
         "send_answers_one": "{{count}} Antwort senden",
         "send_answers_other": "{{count}} Antworten senden",
         "kept_not_sent": "Behalten, nicht gesendet. Mit ⇧↵ senden.",
+        "mark_kept": "behalten: {{words}}",
+        "mark_sent": "Du: {{words}}",
+        "mark_sent_said": "Gesendet. Du: {{words}}",
         "grant_staged": "Seine angehefteten Karten dürfen einen Antwortmodus starten: Deine Antworten gehen als deine Nachricht hinaus, wenn du Umschalt+Enter drückst."
       },
       "copied": "Kopiert",

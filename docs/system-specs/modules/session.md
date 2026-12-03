@@ -195,13 +195,14 @@ beside `pending_approval`, `needs_input` and `has_options`, so it rides the same
 frames and `slots_diff` deltas the sidebar already applies; no route or poll is
 added, and the client counts the waiting chats from the list. The value is
 `null` when nothing in the chat waits on the owner, else
-`{count, oldest_ts, first_words, row_id, kinds}`: the number of open asks, the
-epoch seconds at which the oldest began, that ask's first words (markdown
-stripped, then redacted with the display battery, then cut to 80 characters
-with `…`; `""` when the ask has none), the `meta.mid` of the transcript row
-holding it (`null` for a question card, a coordinator approval, or an approval
-shown on another chat's row), and the open kinds in the order `approval`,
-`question`, `options`, `labelled`. `dashboard/needs_you.py` owns the rule:
+`{count, oldest_ts, first_words, row_id, kinds, ask_ids}`: the number of open
+asks, the epoch seconds at which the oldest began, that ask's first words
+(markdown stripped, then redacted with the display battery, then cut to 80
+characters with `…`; `""` when the ask has none), the `meta.mid` of the
+transcript row holding it (`null` for a question card, a coordinator approval,
+or an approval shown on another chat's row), the open kinds in the order
+`approval`, `question`, `options`, `labelled`, and one id per open ask, sorted.
+`dashboard/needs_you.py` owns the rule:
 
 | Kind | Counts while | Clears when |
 |---|---|---|
@@ -261,6 +262,31 @@ The words of an `[OPTIONS:]` ask are its last paragraph's lines, each redacted
 before they are joined into one line, as an approval's tool and purpose are, so
 a credential the redactor matches at a line's start is masked in `first_words`
 as it is in the chat.
+
+**Which ask is which** (`ask_ids`). Each open ask carries an id that names it,
+never its words, built where the asks are listed: `count` is the number of ids
+(`needs_you.needs_you_of`), so the two cannot disagree. The list is sorted, so
+it changes only when the set of asks does.
+
+| Ask | Id |
+|---|---|
+| a pending approval | `approval:<request id>`, redacted as the approval card's `request_id` is; a live approval with no permission row in the window uses its future's key |
+| a question card | `question:<card id>` |
+| a labelled question | `label:<label>`, the same whether the newest reply or an app's store holds it; a store's second waiting record of a label (a label used again) is `label:<label>#2`, numbered among the chat's counting records of that label, quiet ones included |
+| an options line no label answers | `options`, fixed |
+
+So the same ask keeps its id through a recompute, a later reply that asks it
+again, a restart, the store one reply behind, and the store unreadable and
+back. An ask that is set aside, by the app's mark or the chat's own "Not now",
+gives no id; brought back, it has the one it had. The ids are derived like the
+rest of the value: no disk read, and no part of the row summary's memo key, since
+the labels they come from are already in the memoized summary. Known limits: an
+approval or question card that ends and is asked again under the same id has
+the same id; a store that numbers a label's records `#2` renumbers the later one
+once the earlier record stops counting. A peer's row carries no `needs_you`, so
+no ids (`handlers_instances_peer._clean_peer_slot`).
+
+Tests: `test/test_needs_you_ask_ids.py`.
 
 ### Labelled questions from an app's store
 

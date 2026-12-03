@@ -308,8 +308,8 @@ FACADE_LOGGER = "kiro_crew.context"
 #: composition, so the set is spelled out rather than globbed.
 OWNER_MODULES = frozenset(
     """agent_spec aws_access budget delivery_records inclusion markers mcp_servers member
-    member_gates output_contract replay sections session_start store_admission tool_names
-    turn turn_message worker_mcp""".split()
+    member_gates output_contract replay reply_style sections session_start store_admission
+    tool_names turn turn_message worker_mcp""".split()
 )
 
 

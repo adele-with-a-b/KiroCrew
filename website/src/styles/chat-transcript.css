@@ -536,3 +536,31 @@ file-tree-container{
 .link-preview-text[data-tone="warn"]{--lp-tone:var(--warn)}
 .link-preview-text[data-tone="danger"]{--lp-tone:var(--danger)}
 .link-preview-text[data-tone="muted"]{--lp-tone:var(--muted)}
+/* A card standing in the chat under its label's block of text (linkPreview/linkPreviewGaps.ts): the mark is one
+   attribute and one custom property on that block. The room the card takes is drawn inside the block, under its
+   text, so the text after it moves down and no node is added to the message. Every rule asks for the attribute
+   together with `style`: the page writes both (the property is an inline style), and an agent's own HTML keeps
+   `data-*` but loses `style` (components/markdown/sanitize.ts), so a reply cannot light itself. */
+[data-link-preview-gap][style]::after{content:"";display:block;height:var(--link-preview-gap,0px)}
+/* The block is lit while its card is open: a soft accent ground and a bar at its left, over the text only
+   (both stop where the card's room begins). */
+[data-link-preview-gap][style]{background-image:linear-gradient(var(--accent),var(--accent)),linear-gradient(color-mix(in srgb,var(--accent) 10%,transparent),color-mix(in srgb,var(--accent) 10%,transparent));background-repeat:no-repeat;background-size:2px calc(100% - var(--link-preview-gap,0px)),100% calc(100% - var(--link-preview-gap,0px));border-radius:6px 6px 0 0}
+/* A paragraph or a heading is lit a little wider than its text; its text does not move. */
+:is(p,h1,h2,h3,h4,h5,h6)[data-link-preview-gap][style]{margin-inline:-10px;padding-inline:10px}
+/* A surfaceless reply clips at its text's edge, which would cut that wider ground and the bar: while a block is
+   open in it, they paint into the row's gutter, as its table does (styles/content-fit.css). `flow-root` keeps the
+   bubble's margins and its height as they were. A framed reply keeps its clip: its padding holds them. */
+.chat-container .chat-message-body:has([data-role="assistant"]>.message-bubble:not([data-bordered]) [data-link-preview-gap][style]),
+.chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap][style]){overflow:visible}
+.chat-container [data-role="assistant"]>.message-bubble:not([data-bordered]):has([data-link-preview-gap][style]){display:flow-root}
+/* An answer's mark after its label (linkPreview/answering/AnswerMarks.tsx): Crew's small words, drawn, never the message's text.
+   The second `content` gives the words an empty alt text, so a screen reader hears them once, from the label's aria-description. */
+.link-preview-text[data-answer-mark]::after{content:attr(data-answer-mark-text);content:attr(data-answer-mark-text) / "";display:inline-block;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;margin-left:.4em;font-size:.85em;color:var(--muted)}
+/* Sent: the label dimmed, and lucide's check before the words. */
+.link-preview-text[data-answer-mark="sent"],.link-preview-text[data-tone][data-answer-mark="sent"]{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+/* The check is the icon's own markup (--answer-mark-check, written by AnswerMarks.tsx) used as a MASK, so its colour is the --ok token
+   rather than the icon file's: an icon drawn as an image would ignore the theme. The mask has two layers, because the same ::after
+   carries the words: the first is the check, in the 1em box the padding opens before the text; the second is opaque from there on, so
+   the words are painted as they are. The icon box itself is filled by the --ok background under it. With no icon written, the first
+   layer is transparent and only the words show. */
+.link-preview-text[data-answer-mark="sent"]::after{padding-left:1.15em;background-image:linear-gradient(var(--ok),var(--ok));background-position:0 50%;background-size:1em 1em;background-repeat:no-repeat;-webkit-mask-image:var(--answer-mark-check,linear-gradient(transparent,transparent)),linear-gradient(currentColor,currentColor);mask-image:var(--answer-mark-check,linear-gradient(transparent,transparent)),linear-gradient(currentColor,currentColor);-webkit-mask-position:0 50%,1.15em 0;mask-position:0 50%,1.15em 0;-webkit-mask-size:1em 1em,100% 100%;mask-size:1em 1em,100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}

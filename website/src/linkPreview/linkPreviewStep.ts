@@ -17,6 +17,7 @@
  */
 import { sayStepLine } from '../pages/chat/turnStep'
 import { attachUserScrollIntent, drawnClock, pollRowSettled, scrollRangeToCenter } from '../utils/searchScroll'
+import { centreBlockFor } from './linkPreviewBlock'
 import { sendAppNav } from './linkPreviewNav'
 import type { AnchorRect, MessageRef, PreviewLink, StepRefusal } from './linkPreviewProtocol'
 import { resolveTextPreview } from './textPatterns'
@@ -62,6 +63,9 @@ export function findStepLabel(ask: StepAsk): HTMLElement | null {
     if (scope.getAttribute('data-link-preview-ts') !== ask.target.ts) continue
     const mid = scope.getAttribute('data-link-preview-mid')
     if (ask.target.id && mid && mid !== ask.target.id) continue
+    // The measure farm's copy of a message is laid out (its spans have client
+    // rects) and is no place for a card.
+    if (scope.closest('[data-farm-index]')) continue
     for (const span of scope.querySelectorAll<HTMLElement>('[data-link-preview-text]')) {
       if (span.closest('[data-link-preview-scope]') !== scope) continue
       const text = span.textContent ?? ''
@@ -126,9 +130,13 @@ export function runStep(ask: StepAsk, hooks: StepHooks): () => void {
       },
       step: () => {
         if (!span) return
-        const range = document.createRange()
-        range.selectNodeContents(span)
-        scrollRangeToCenter(range)
+        // A card that stands as a block: its label's block is brought to where
+        // it will stand with the card under it, not the label alone to the centre.
+        if (!centreBlockFor(ask.key, span)) {
+          const range = document.createRange()
+          range.selectNodeContents(span)
+          scrollRangeToCenter(range)
+        }
         hooks.land(rectOf(span), link)
         if (!landed) {
           landed = true

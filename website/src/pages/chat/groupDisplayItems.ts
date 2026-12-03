@@ -729,3 +729,12 @@ export function buildMessageToDisplayIdx(items: DisplayItem[]): Map<number, numb
   })
   return map
 }
+
+/** Whether `items` hold a message stamped `ts`: a row of its own, one of a tool
+ *  group, or one inside a turn. Asked by a link-preview card that stands as a
+ *  block under a reply (`linkPreview/linkPreviewBlock.ts`) once that reply is
+ *  not drawn: out of the list's window, or gone from the chat. */
+export function holdsMessage(items: DisplayItem[], ts: string): boolean {
+  const inItem = (it: TurnItem) => (it.kind === 'single' ? it.msg.ts === ts : it.msgs.some((m) => m.ts === ts))
+  return items.some((it) => (it.kind === 'turn' ? it.items.some(inItem) : inItem(it)))
+}

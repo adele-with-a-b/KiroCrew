@@ -534,6 +534,7 @@ def deliver_again(state: "DashboardState", slot: "_ChatSlot") -> int:
             attachments=attachment_meta(meta) or None,
             quote=meta.get("quote"),
             knowledge=knowledge_meta(meta) or None,
+            answers_from=meta,
         )
         first = _first_row_mid(slot.messages, record["delivery_id"]) or True
         item = next(item for item in slot._queue if item.get("id") == qid)

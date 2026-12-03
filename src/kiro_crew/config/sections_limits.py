@@ -267,6 +267,46 @@ SESSION_SORT_MODES: tuple[str, ...] = (
 # loader normalizes to this set, ``PUT /api/config/theme`` accepts exactly it, and
 # the frontend's ``liquidGlass.ts`` mirrors the two non-empty values.
 TRANSLUCENT_PANELS_VALUES: tuple[str, ...] = ("", "on", "off")
+# The ``dashboard`` keys behind Settings > Notifications > Needs you. Each field's
+# ``enum`` is its list here, so validation drops a word off the list and the PATCH
+# route's schema-derived rule accepts exactly it; the readers below take anything
+# else as the field's default. Kept here, with the help text, so the dashboard DTO
+# stays under its line budget.
+TAB_TITLE_COUNT_MODES: tuple[str, ...] = ("needs_you", "unread", "off")
+UNREAD_DOT_STYLES: tuple[str, ...] = ("quiet", "bright")
+NEEDS_YOU_KEYS: tuple[str, ...] = (
+    "dashboard.needs_you_group",
+    "dashboard.tab_title_count",
+    "dashboard.unread_dot_style",
+    "dashboard.needs_you_count_labelled",
+    "dashboard.needs_you_note",
+    "dashboard.needs_you_banner",
+    "dashboard.needs_you_push",
+    "dashboard.needs_you_push_hide_words",
+)
+NEEDS_YOU_HELP: dict[str, str] = {
+    "needs_you_group": (
+        "Gather the sessions that wait on you (an approval, a question, a choice) into "
+        "one Needs you group at the top of the sessions list."
+    ),
+    "tab_title_count": (
+        "What the number in the browser tab title counts: 'needs_you' the sessions "
+        "that wait on you, 'unread' the sessions with a result you have not read, "
+        "'off' no number."
+    ),
+    "unread_dot_style": (
+        "How a session card's unread dot is drawn: 'quiet' or 'bright'. To hide the "
+        "dot, set dashboard.show_unread_dot to false."
+    ),
+    "needs_you_count_labelled": ("Show words beside the Needs you count, not the number alone."),
+    "needs_you_note": "Add a bell note when a session starts to wait on you.",
+    "needs_you_banner": "Show a desktop banner when a session starts to wait on you.",
+    "needs_you_push": ("Send a push to your paired phone when a session starts to wait on you."),
+    "needs_you_push_hide_words": (
+        "Leave the session's words out of a Needs you push, so the phone shows only "
+        "that a session waits on you."
+    ),
+}
 SESSION_TIMEOUT_MIN = 0
 SESSION_TIMEOUT_MAX = 86400
 POOL_TTL_SECS_MIN = 0
@@ -372,6 +412,16 @@ def read_warm_task_brief_away_minutes(section: "SectionReader") -> int:
         WARM_TASK_BRIEF_AWAY_MINUTES_MIN,
         WARM_TASK_BRIEF_AWAY_MINUTES_MAX,
     )
+
+
+def tab_title_count_from(raw: object, default: str) -> str:
+    """``dashboard.tab_title_count`` as stored; anything off its list is *default*."""
+    return raw if isinstance(raw, str) and raw in TAB_TITLE_COUNT_MODES else default
+
+
+def unread_dot_style_from(raw: object, default: str) -> str:
+    """``dashboard.unread_dot_style`` as stored; anything off its list is *default*."""
+    return raw if isinstance(raw, str) and raw in UNREAD_DOT_STYLES else default
 
 
 # Keys whose out-of-domain value has already been reported, so a knob read once

@@ -27,12 +27,16 @@ import { resolveLinkPreviews, providerFor, setServedLinkPreviews, type ResolvedL
 import { withoutQuery } from '../appFrame/hosts'
 import { currentTheme } from '../appFrame/sandboxFrame'
 import { FrameHost, mintFrame, READY_TIMEOUT_MS, type FailureCause, type FrameHostOptions, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
-import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff } from './textPatterns'
+import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff, whenTextPatternsAnswered } from './textPatterns'
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
-import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe } from './linkPreviewNav'
-import { runStep, wholeInView } from './linkPreviewStep'
+import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe, setShowCardHandler, type ShowCardAsk, type ShowCardOutcome } from './linkPreviewNav'
+import { findStepLabel, runStep, wholeInView } from './linkPreviewStep'
+import { blockSpot } from './linkPreviewBlock'
+import { isTrustedEvent } from '../components/trustedClick'
+import { answersPage } from './answering/answersPage'
 import { currentAnsweringMode } from './answering/answeringLayer'
 import AnsweringBar from './answering/AnsweringBar'
+import AnswerMarks from './answering/AnswerMarks'
 
 const HOVER_DELAY_MS = 300
 /** The scope attribute's session key is `dashboard:<slot>` (`MarkdownRenderer`). */
@@ -180,7 +184,7 @@ export default function LinkPreviewLayer() {
       onStep: (key, ask, hooks) => runStep({ key, ...ask }, hooks),
       // A card's answering-mode messages; none of them sends (`answeringMode.ts`).
       onAnswering: (frame, msg, gate, reply) => answering.onFrameMessage(frame, msg, gate, reply),
-      onCardGone: (frame) => answering.cardGone(frame),
+      onCardGone: (frame, keepLine) => answering.cardGone(frame, keepLine),
       // A step or jump of the card whose answering mode is on, right after Crew
       // relayed the person's Enter, declared key or button to it: one move a press.
       relayedPress: (frame) => answering.takePress(frame),
@@ -253,35 +257,40 @@ export default function LinkPreviewLayer() {
     // (the app closed its window): that click shows it again.
     const stuckDrawn = () => stuckUp() && current !== null && !host.drawsNoRegions(current.key)
 
+    // Which chat and message the text in `scope` is in: told to an app the owner
+    // approved for it, and always the bound of what any card may ask of the chat.
+    const whereOf = (scope: HTMLElement) => {
+      const session = scope.getAttribute('data-link-preview-session') || undefined
+      return {
+        session,
+        slot: session?.startsWith(SESSION_PREFIX) ? session.slice(SESSION_PREFIX.length) || undefined : undefined,
+        message: readMessageRef(scope.getAttribute('data-link-preview-ts'), scope.getAttribute('data-link-preview-mid')) ?? undefined,
+      }
+    }
+    // A plain-text match, read from the span itself (a click on it, or a show a
+    // session control asked for): the owner is re-derived from the span's own
+    // text, and the provider gets that text and nothing else.
+    const textHit = (sp: HTMLElement, scope: HTMLElement) => {
+      const text = sp.textContent ?? ''
+      const hit = resolveTextPreview(text)
+      const p = hit ? providersRef.current.find((x) => x.key === hit.owner) : undefined
+      return p ? { a: sp, url: undefined as string | undefined, text: text as string | undefined, p, ...whereOf(scope) } : null
+    }
     const linkOf = (e: Event) => {
       const path = e.composedPath()
       // Chat messages only: a link elsewhere in the dashboard (Connections, an
       // OAuth approval, Settings) never reaches an app.
       const scope = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.hasAttribute('data-link-preview-scope'))
       if (!scope) return null
-      // Which chat and message the text is in: told to an app the owner approved
-      // for it, and always the bound of what any card may ask of the chat.
-      const session = scope.getAttribute('data-link-preview-session') || undefined
-      const where = {
-        session,
-        slot: session?.startsWith(SESSION_PREFIX) ? session.slice(SESSION_PREFIX.length) || undefined : undefined,
-        message: readMessageRef(scope.getAttribute('data-link-preview-ts'), scope.getAttribute('data-link-preview-mid')) ?? undefined,
-      }
       // composedPath, so a link inside an open shadow root (a rendered widget)
       // is seen, not only its retargeted host.
       const el = path.find((n): n is HTMLAnchorElement => n instanceof HTMLAnchorElement && Boolean(n.href))
       if (el) {
         const p = providerFor(el.href, providersRef.current)
-        return p ? { a: el as HTMLElement, url: (p.fullUrl ? el.href : withoutQuery(el.href)) as string | undefined, text: undefined as string | undefined, p, ...where } : null
+        return p ? { a: el as HTMLElement, url: (p.fullUrl ? el.href : withoutQuery(el.href)) as string | undefined, text: undefined as string | undefined, p, ...whereOf(scope) } : null
       }
-      // A plain-text match: the owner is re-derived from the span's own text, and
-      // the provider gets that text and nothing else.
       const sp = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.hasAttribute('data-link-preview-text'))
-      if (!sp) return null
-      const text = sp.textContent ?? ''
-      const hit = resolveTextPreview(text)
-      const p = hit ? providersRef.current.find((x) => x.key === hit.owner) : undefined
-      return p ? { a: sp, url: undefined as string | undefined, text: text as string | undefined, p, ...where } : null
+      return sp ? textHit(sp, scope) : null
     }
 
     const moved = (e: PointerEvent) => Math.abs(e.clientX - pointer.x) >= 1 || Math.abs(e.clientY - pointer.y) >= 1
@@ -302,11 +311,16 @@ export default function LinkPreviewLayer() {
     }
     /** Start showing `hit`'s card after `delay`: a hover's short wait, or none for a
      *  tap or click. `again`: show it even when this span's card is already up, so
-     *  a click on a hovered span still reaches the app as a click. */
-    const begin = (hit: NonNullable<ReturnType<typeof linkOf>>, e: MouseEvent, delay: number, trigger: ShowTrigger, again = false) => {
+     *  a click on a hovered span still reaches the app as a click. `forAct`: the
+     *  show a session control asked for on the person's act (`showCard`), with no
+     *  pointer event of its own: it runs at once, and is told how its show went. */
+    const begin = (hit: NonNullable<ReturnType<typeof linkOf>>, e: MouseEvent | null, delay: number, trigger: ShowTrigger, again = false, forAct?: (o: true | 'load_failed' | 'replaced') => void) => {
       // Back on a link (its own or another): a close pending from leaving goes.
       cancelGraceOf(graceRef)
       if (hit.a === current?.a && !again) return
+      // The person's own click or tap on a label is newer than a show a session
+      // control asked for that is still on its way.
+      if (!forAct && trigger !== 'hover') endByPerson()
       const key = hit.p.key
       const lastFailed = failedAt.current.get(key)
       const approved = Boolean(hit.p.sessionKey && hit.session)
@@ -327,7 +341,7 @@ export default function LinkPreviewLayer() {
       kept = false
       // No move seen yet (a link slid under a still pointer): this hover's own
       // spot is the baseline, so a later move still counts.
-      if (Number.isNaN(pointer.x)) pointer = { x: e.clientX, y: e.clientY }
+      if (e && Number.isNaN(pointer.x)) pointer = { x: e.clientX, y: e.clientY }
       watch(hit.a, key)
       window.clearTimeout(timer)
       pending = true
@@ -336,33 +350,135 @@ export default function LinkPreviewLayer() {
       if (lastFailed !== undefined && Date.now() - lastFailed.at < RETRY_AFTER_MS) {
         // A failed frame is not final, but it is not retried on every hover
         // either: the card says why it failed, and its Retry loads it now.
-        timer = window.setTimeout(() => {
+        const failed = () => {
           pending = false
           if (current?.a !== hit.a || !hit.a.isConnected) return
           setNotice({ key, cause: lastFailed.cause, ...spotFor(hit.a), retrying: false })
-        }, delay)
+        }
+        if (forAct) { failed(); forAct('load_failed') } else timer = window.setTimeout(failed, delay)
         return
       }
+      // A `block` provider's card, in the chat on screen: a click, a tap or an
+      // asked show stands it in the chat under its label (`linkPreviewBlock.ts`);
+      // a hover only makes that frame, so the click that follows does not wait.
+      const spot = hit.p.block && approved && hit.slot && hit.message && hit.url === undefined && answersPage()?.slot === hit.slot
+        ? blockSpot(hit.a, hit.slot, hit.message) : null
+      if (spot && trigger === 'hover') host.warmBlock(key, hit.p.appName, spot.holder)
+      const inChat = spot && trigger !== 'hover' ? host.blockFrame(key, hit.p.appName, spot.holder) : null
       // Create the frame during the delay, so the first card is not late by the load.
-      const frame = host.hoverFrame(key, hit.p.appName)
+      const frame = inChat ?? host.hoverFrame(key, hit.p.appName)
       const a = hit.a
-      const modifiers = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey }
-      timer = window.setTimeout(() => {
+      const modifiers = e ? { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey } : undefined
+      const fire = () => {
         pending = false
-        if (current?.a !== a || !a.isConnected) return
+        if (current?.a !== a || !a.isConnected) { forAct?.('replaced'); return }
         host.hideUnpinned('other-provider', key)
         const r = a.getBoundingClientRect()
-        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers, { trigger, scope }).then((ok) => {
+        // `byAct` only here, and only for the show `showCard` made after it took
+        // the person's act on the control: that show's card may enter the
+        // answering mode once (`FrameHost.takeEnterGrant`).
+        void host.show(frame, link, { left: r.left, top: r.top, width: r.width, height: r.height }, modifiers, { trigger, scope, ...(forAct ? { byAct: true } : {}), ...(inChat && spot ? { nth: spot.target.nth } : {}) }).then((ok) => {
           if (ok) failedAt.current.delete(key)
+          forAct?.(ok ? true : frame.state === 'failed' ? 'load_failed' : 'replaced')
         })
-      }, delay)
+      }
+      // A show for the person's act runs now, so no later hover's timer can drop
+      // it unanswered.
+      if (forAct) fire()
+      else timer = window.setTimeout(fire, delay)
+    }
+    // The show a session control asked for (`useSessionControlShowCard`) that is
+    // still on its way: one at a time. A newer one, the person's own click or tap
+    // on a label, Escape or the page losing focus replaces it.
+    let asked: { stop: () => void; done: (o: ShowCardOutcome) => void } | null = null
+    // These listeners are gone: an ask still waiting on the worker is answered, not run.
+    let closed = false
+    // How many times the person ended a show themselves: a click or tap on a
+    // label or one that closes a clicked card, Escape, the page losing focus.
+    // An ask that waits on the worker is not `asked` yet, so it reads this
+    // before the wait and is replaced when it has moved by the answer. A newer
+    // ask is not counted: asks that wait together are told oldest first, and
+    // the older must not cut the newer.
+    let ends = 0
+    const endAsked = (o: ShowCardOutcome) => {
+      const was = asked
+      if (!was) return
+      asked = null
+      // A show that landed keeps its scroll settling, as a step's does.
+      if (o !== true) was.stop()
+      was.done(o)
+    }
+    const endByPerson = () => {
+      ends += 1
+      endAsked('replaced')
+    }
+    /** `ask`'s label's provider, when the worker's answers say it is the asking app's. */
+    const ownerOf = (ask: ShowCardAsk) => {
+      const owner = resolveTextPreview(ask.text)?.owner
+      return owner ? providersRef.current.find((x) => x.key === owner && x.appName === ask.appName) : undefined
+    }
+    /** A session control of `ask.appName` asks for its own app's card at a label
+     *  of its chat. Refusals in this order, cheapest first: the person's act is
+     *  spent last, so a refused call costs them nothing. Then the label is brought
+     *  into view the way a card's step brings it (`runStep`), and shown through
+     *  the click's own path (`begin`). */
+    const showKnown = (ask: ShowCardAsk) => {
+      // Another app's label and no app's label read the same as a label that is
+      // not there, so a call learns nothing about another app's labels.
+      const p = ownerOf(ask)
+      if (!p) { ask.done('not_found'); return }
+      // The same test as `begin`'s `approved`: the owner approved the chat for it.
+      if (!p.sessionKey) { ask.done('not_granted'); return }
+      if (!ask.slot || answersPage()?.slot !== ask.slot) { ask.done('not_on_screen'); return }
+      if (host.stepOpen() || answering.state?.slot === ask.slot) { ask.done('busy'); return }
+      if (!ask.takeAct()) { ask.done('no_click'); return }
+      endAsked('replaced')
+      const step = { key: p.key, slot: ask.slot, target: ask.target, text: ask.text }
+      const mine = { stop: () => {}, done: ask.done }
+      asked = mine
+      const finish = (o: ShowCardOutcome) => { if (asked === mine) endAsked(o) }
+      let landed = false
+      const stop = runStep(step, {
+        land: () => {
+          // Later calls only say where the label is while the scroll settles; a
+          // clicked card is kept through that by `onScroll`.
+          if (landed) return
+          landed = true
+          const span = findStepLabel(step)
+          const scope = span?.closest<HTMLElement>('[data-link-preview-scope]')
+          const hit = span && scope ? textHit(span, scope) : null
+          if (!hit) { finish('not_found'); return }
+          begin(hit, null, 0, 'click', true, finish)
+        },
+        done: (r) => {
+          if (r !== true) finish(r === 'not_found' || r === 'load_failed' || r === 'not_on_screen' ? r : 'replaced')
+        },
+      })
+      // Already answered here when the label was in view or the chat refused at once.
+      if (asked === mine) mine.stop = stop
+    }
+    /** The handler for that ask. A label out of view may be in no drawn message
+     *  (older history, a row the list does not hold), so nothing has asked the
+     *  worker whose it is: ask it first, then test the refusals. Only for an app
+     *  that has text patterns, and never for a label known as its own. */
+    const showCard = (ask: ShowCardAsk) => {
+      if (ownerOf(ask) || !providersRef.current.some((x) => x.appName === ask.appName && x.textPatterns.length > 0)) { showKnown(ask); return }
+      // The wait is part of the ask's way: the person's own end during it
+      // replaces the ask before it takes the act, jumps or shows.
+      const at = ends
+      whenTextPatternsAnswered(ask.text, () => {
+        if (closed || ends !== at) ask.done('replaced')
+        else showKnown(ask)
+      })
     }
     // Touch: a tap on a matched span opens its card now, and the card stays until
     // the next tap (on it again, or anywhere else in this document). A link keeps
     // its own tap, which follows it. A drag that scrolls ends in `pointercancel`,
-    // never here.
+    // never here. The person's own tap only: an app's box runs in this document
+    // and could hand a label a tap of its own making, for a click grant no
+    // person made.
     const onTap = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch') return
+      if (e.pointerType !== 'touch' || !isTrustedEvent(e)) return
       // The failure card is this document's: its Retry is a tap on the card.
       if (e.target instanceof Node && cardRef.current?.contains(e.target)) return
       const hit = linkOf(e)
@@ -378,6 +494,9 @@ export default function LinkPreviewLayer() {
     let downType = ''
     const onDown = (e: PointerEvent) => { downType = e.pointerType }
     const onClick = (e: MouseEvent) => {
+      // The person's own click only, as for a tap: a scripted click on a label
+      // would walk past every refusal of `showCard`.
+      if (!isTrustedEvent(e)) return
       // The second click of a double-click (selecting the label) neither closes
       // the card the first opened nor opens it again.
       if (downType === 'touch' || e.button !== 0 || e.detail > 1) return
@@ -445,6 +564,10 @@ export default function LinkPreviewLayer() {
       onOver(e)
     }
     const hideAll = (reason: string) => {
+      // A block scrolls with its chat: a scroll neither closes it nor ends its click.
+      if (reason === 'scroll' && stuck && current && host.isBlock(current.key)) { host.hideUnpinned('scroll', current.key); return }
+      // Not a scroll: the asked show's own jump scrolls the chat.
+      if (reason !== 'scroll') endByPerson()
       setNotice(null)
       window.clearTimeout(timer)
       pending = false
@@ -545,7 +668,11 @@ export default function LinkPreviewLayer() {
     // pointer already resting on one when these listeners attach is not seen.
     // The document says when the layer is listening, so a hover can wait for it.
     doc.documentElement.setAttribute(LISTENING_ATTR, '')
+    const unshow = setShowCardHandler(showCard)
     return () => {
+      closed = true
+      unshow()
+      endAsked('replaced')
       doc.documentElement.removeAttribute(LISTENING_ATTR)
       window.clearTimeout(timer)
       cancelGraceOf(graceRef)
@@ -569,7 +696,7 @@ export default function LinkPreviewLayer() {
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('blur', onBlur)
     }
-  }, [providers])
+  }, [providers, answering])
 
   // The app list could not be read, so no provider is known. A hover on a chat
   // link says so, and asks for the list again (at most every RETRY_AFTER_MS).
@@ -672,6 +799,7 @@ export default function LinkPreviewLayer() {
     <>
       {chip}
       <AnsweringBar mode={answering} reserve={reserveBelow} />
+      <AnswerMarks />
       {notice ? (
         <div
           ref={cardRef}

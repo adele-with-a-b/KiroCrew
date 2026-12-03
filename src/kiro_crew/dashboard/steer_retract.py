@@ -416,6 +416,7 @@ def take_back(state: "DashboardState", slot: "_ChatSlot", record: SteerRetract) 
             # and its drained row still name the person who sent it.
             author=queue_author_meta(held).get("author"),
             admission=record.admission,
+            answers_from=held,
         )
         crew_steer_requeued(
             slot, record.message, next((e for e in slot._queue if e.get("id") == qid), None)

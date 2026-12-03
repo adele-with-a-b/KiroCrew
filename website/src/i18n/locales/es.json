@@ -8075,6 +8075,9 @@
         "send_answers_many": "enviar {{count}} respuestas",
         "send_answers_other": "enviar {{count}} respuestas",
         "kept_not_sent": "Guardado, no enviado. Pulsa ⇧↵ para enviar.",
+        "mark_kept": "guardado: {{words}}",
+        "mark_sent": "Tú: {{words}}",
+        "mark_sent_said": "Enviado. Tú: {{words}}",
         "grant_staged": "Sus tarjetas fijadas pueden iniciar un modo de respuesta: tus respuestas salen como tu mensaje cuando pulsas Mayús+Intro."
       },
       "copied": "Copiado",

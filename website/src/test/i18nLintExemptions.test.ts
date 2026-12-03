@@ -198,6 +198,21 @@ describe('the Unicode code-point prefix is exempt', () => {
   })
 })
 
+describe('a CSS url() around an SVG data URI is exempt', () => {
+  it('stays quiet on the url("data:image/svg+xml, quasi before an encoded value', async () => {
+    // Real site: linkPreview/answering/AnswerMarks.tsx builds the check mask this way.
+    expect(await lint('export const mask = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`')).toEqual([])
+  })
+
+  it('still reports copy after it, and any other text opened in a url(', async () => {
+    const messages = await lint([
+      `export const PROBE = ['url("data:image/svg+xml, then press Save']`,
+      'export const wrap = (u: string) => `url("${u}")`',
+    ].join('\n'))
+    expect(messages).toHaveLength(2)
+  })
+})
+
 describe('the goal loop kill-switch placeholder is exempt', () => {
   it('stays quiet on the exact wire token', async () => {
     expect(await lint(`export const STOP_FILE_TOKEN = '{{STOP_FILE}}'`)).toEqual([])

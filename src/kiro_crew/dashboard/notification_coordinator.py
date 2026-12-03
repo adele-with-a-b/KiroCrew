@@ -252,6 +252,10 @@ class NotificationCoordinator:
         # Urgency is what the producer asked for, read before the user's channel
         # settings reshape it: a blanket channel override must not exempt a mute.
         urgent = note.get("priority") == "critical" or note.get("channel") in PROTECTED_CHANNELS
+        if urgent:
+            # An urgent note alerts on every surface, an approval above all.
+            note.pop("no_banner", None)
+            note.pop("no_push", None)
         for key, value in note.items():
             if key != "ts":
                 note[key] = self._redact_value(value)
@@ -342,13 +346,19 @@ class NotificationCoordinator:
         write failed never reaches a closed device. A silenced (muted) note and a
         passive one are history only, the same gate the unread badge uses, and a
         quiet replacement lands in the bell unannounced, as the open tab's banner
-        leaves it out (``useNativeNotification``). Best-effort: the sink schedules
-        its own async delivery, so a failure to schedule is logged and never undoes
-        the local delivery that already landed.
+        leaves it out (``useNativeNotification``). A note its gateway producer
+        stamped ``no_push`` stays in the bell, unread. Best-effort: the sink
+        schedules its own async delivery, so a failure to schedule is logged and
+        never undoes the local delivery that already landed.
         """
         if self._web_push_fanout is None:
             return
-        if note.get("silenced") or note.get("priority") == "passive" or note.get("quiet"):
+        if (
+            note.get("silenced")
+            or note.get("priority") == "passive"
+            or note.get("quiet")
+            or note.get("no_push")
+        ):
             return
         from kiro_crew.dashboard.ws_event_scope import owner_only_note
 

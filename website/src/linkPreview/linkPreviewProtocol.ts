@@ -14,7 +14,10 @@
  *   the hovered link or text, where it is, the modifier keys held when the hover
  *   began, how the card was asked for (`hover`, a mouse `click`, a touch `tap`),
  *   and which side of the link the card is put on (`above` or `below`; absent in
- *   overlay mode).
+ *   overlay mode). For a provider that declares `block`, a click, a tap or a
+ *   step in a chat that can hold one says `placement: 'block'` and `width`: the
+ *   card stands under the label's block of text, as wide as Crew says, and
+ *   reports only its height.
  *   For an app the owner approved for `sessionKey`: the chat and the message
  *   (`{ ts, id? }`) the link or text sits in.
  *   `invocation` numbers the shows of one frame; a card message (`open`, `close`,
@@ -132,8 +135,9 @@ export type StepRefusal = 'no_click' | 'not_shown' | 'not_pinned' | 'not_approve
 export const MAX_STEP_TEXT_CHARS = 128
 export const MAX_STEP_LINE_CHARS = 160
 
-/** Which side of its link the dashboard put the card on. */
-export type Placement = 'above' | 'below'
+/** Which side of its link the dashboard put the card on; `block`: under the
+ *  label's block of text, in the chat itself (`linkPreviewBlock.ts`). */
+export type Placement = 'above' | 'below' | 'block'
 
 /** What one hover shows: a link's URL or a pattern's matched text, and, for an app
  *  the owner approved for it, the session key of the chat the message is in and
@@ -148,7 +152,7 @@ export type PreviewLink = {
 export type ToFrame =
   | { type: 'init'; capability: string | null; theme: 'dark' | 'light' }
   | { type: 'capability'; capability: string | null }
-  | ({ type: 'show'; invocation: number; rect: AnchorRect; theme: 'dark' | 'light'; modifiers?: Modifiers; trigger?: ShowTrigger; placement?: Placement } & PreviewLink)
+  | ({ type: 'show'; invocation: number; rect: AnchorRect; theme: 'dark' | 'light'; modifiers?: Modifiers; trigger?: ShowTrigger; placement?: Placement; width?: number } & PreviewLink)
   | { type: 'leave' }
   | { type: 'hide'; reason: string }
   | { type: 'theme'; theme: 'dark' | 'light' }

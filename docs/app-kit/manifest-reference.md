@@ -978,6 +978,8 @@ row does; that box reads it with `via: 'control'`, and `useStatusGoBack()` is th
 way back. No manifest field: the SDK's `useSessionControlGo()`, in the
 [API reference](api-reference.md#session-control-go). Needs `APP_SDK_LEVEL >= 28`.
 
+**Showing its app's card at a label.** On the person's act on it (its chip, its key, a key or click in its box), the control can show its own app's link-preview card at one of that app's labels in its chat, as a click on the label shows it, and that card may then ask for the answering mode once without a press in it. One call per act; another app's label reads as not found. No manifest field: a key that should do it is one of the control's `keys` with an `arg`, and the box calls the SDK's `useSessionControlShowCard()` in that open, in the [API reference](api-reference.md#session-control-show-card). Needs `APP_SDK_LEVEL >= 35`; feature-detect it by name.
+
 **`composerInsert` — putting text in the message box.** A docked control may put text in its chat's message box, for an Inbox whose rows answer a question, say. Declare it on the control, with `dock`:
 
 ```json
@@ -1520,6 +1522,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
+| `block` | boolean | Optional, needs `sessionKey: true` (level 38). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1579,7 +1582,11 @@ export function activate(ctx: {
     // Card mode: which side of the link the dashboard put the card on, from the
     // card's size at the time of the show; `placement` below says when the card's
     // own size moves it to the other side. Absent in overlay mode.
-    placement?: 'above' | 'below'
+    // 'block' (level 38, a provider that declares `block`): the card stands in
+    // the chat under its label's text, `width` px wide.
+    placement?: 'above' | 'below' | 'block'
+    // Only with `placement: 'block'`: the width Crew gives the card's frame.
+    width?: number
     rect: { left: number; top: number; width: number; height: number }
     modifiers?: { alt: boolean; shift: boolean; ctrl: boolean; meta: boolean }
     // Card mode: the controls for THIS show's card, placed next to its link.
@@ -1610,7 +1617,7 @@ export function activate(ctx: {
       answering: {
         enter(setup: AnsweringSetup): Promise<AnsweringResult>   // a click or key in this PINNED card
         update(setup: Partial<Omit<AnsweringSetup, 'keys'>>): Promise<AnsweringResult>
-        hand(h: { text: string; count: number; rev?: number; left?: number }): Promise<AnsweringResult>   // left: level 36
+        hand(h: { text: string; count: number; rev?: number; left?: number; answers?: AnsweredLabel[] }): Promise<AnsweringResult>   // left: level 36; answers: level 37
         leave(): void
       }
     }
@@ -1625,6 +1632,8 @@ export function activate(ctx: {
   //   buttons?: { id: string; label: string; hint?: string }[]; keepAt?: number | null;
   //   question?: string;    // your own key for the question the card is at (level 34)
   //   last?: boolean }      // true while that question is the last open one (level 36)
+  // AnsweredLabel = { message: { ts: string; id?: string }; text: string; words: string }
+  //   // a kept answer's label (its message and whole text) and its words (level 37)
   // AnsweringResult = { ok: true } | { ok: false; reason: 'no_click' | 'not_shown' | 'not_pinned' |
   //   'not_approved' | 'not_on_screen' | 'not_granted' | 'busy' | 'not_on' | 'not_literal' |
   //   'too_large' | 'bad_count' | 'stale' | 'not_json' | 'no_answer' }
@@ -1861,6 +1870,22 @@ answer kept so far in one press:
   says neither keeps Enter as at level 34, and a dashboard older than level 36
   ignores both, so the same card works there with Shift+Enter. Level 35 is not
   this seam's: another open change holds that number.
+- Marks after the labels (level 37). With each `hand`, add `answers`: one
+  entry per kept answer, `{ message, text, words }`, where `message` and `text`
+  name its label as `card.step` does (the label's message and whole text) and
+  `words` is the answer as your text holds it, on one line. Crew draws a small
+  mark after that label: "kept: <words>" while the mode is on and after Escape,
+  "Sending…" while the send goes, and after the send the label dimmed with a
+  check and "You: <words>". Crew drops an entry with no `message`, one whose
+  message is not loaded in the chat or does not hold the label, one whose label
+  is not your provider's, and one whose `words` your handed text does not hold,
+  so a mark never shows words that are not in the message; at most `count`
+  entries count. Each `hand` with `answers` replaces your kept marks; a `hand`
+  without it changes none. The sent marks ride on the sent row and are drawn
+  again after a reload; a "kept" mark lives in the page only, so it is gone
+  after a reload until your card hands again. The whole `hand` as JSON,
+  `answers` included, keeps the 40,000-character bound, and its `text` alone
+  keeps 32,000. A dashboard older than level 37 ignores `answers`.
 - No message from the card sends by itself: the card cannot press, and a key or
   click the card's own frame saw is never Crew's. A `hand` completes a send only
   as the answer to the person's own Enter at the last open question (above). The mode ends with nothing sent on Escape
@@ -1899,6 +1924,35 @@ failed frame and loads a new one for the same link, and a close button; Escape
 closes it too. Without Retry, the next hover at least 30 seconds later tries
 again. When the app is disabled the host sends `hide('disabled')`
 and `dispose`, then removes the frame.
+
+**A card as a block in the chat** (level 38, `block: true` with an approved
+`sessionKey`). A floating card covers the text it is about. With `block: true` the
+card a person asks for with a click or a tap on one of your labels, and the card a
+session control shows there, stands in the chat instead: under the paragraph, list
+item, quote, heading or table its label is in, as wide as the message, and the text
+after it moves down. It scrolls with the chat, and a scroll does not close it.
+Escape, a click elsewhere, your `card.close()` and an unpin close it. A hover card
+still floats. What your card does differently:
+
+- `show` says `link.placement === 'block'` and `link.width`, the width in px Crew
+  gives your frame. Lay out at the full width of your document (`width: 100%`), with
+  no fixed width of your own, no height limit and no sticky area: the chat scrolls,
+  not your card.
+- Report your height with `card.resize({ width, height })`, at the show and again
+  whenever your content's height changes (also on your window's `resize`: the row
+  can get narrower). Crew takes the height (24 to 800 px; above that your own
+  document scrolls) and ignores the width. Then `card.open()`, as before: the room
+  under the label opens only then, at the height you reported.
+- `card.pin`, `card.step` and `card.answering` work as on a floating card. A step
+  moves the block under the next label. In the answering mode Crew draws its bar in
+  the same block, under your card and as wide. `card.dragBy` and `card.dock` do
+  nothing.
+- Where the card cannot stand in the chat (a transcript embedded in another page, a
+  popped-out one, a label the chat has not laid out) the show has no
+  `placement: 'block'` and your card floats: keep the floating layout.
+
+`block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
+floats.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
 sends no cookie, so a proxy in front of the dashboard that signs every request in by

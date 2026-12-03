@@ -3,6 +3,8 @@ import { FrameHost, type FrameHostOptions, type PreviewFrame, type ShowScope, ty
 import { readFrameMessage, type FromFrame } from './linkPreviewProtocol'
 import { onLinkPreviewNav, type JumpOutcome, type LinkPreviewNav } from './linkPreviewNav'
 import { findStepLabel, runStep } from './linkPreviewStep'
+import { centreBlockFor } from './linkPreviewBlock'
+import { scrollRangeToCenter } from '../utils/searchScroll'
 import { registerTurnStepper } from '../pages/chat/turnStep'
 import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
@@ -10,6 +12,15 @@ import { installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
 vi.mock('./textPatterns', () => ({
   resolveTextPreview: (text: string) => (/^\[[A-Z]\d+\]$/.test(text) ? { owner: text.startsWith('[X') ? 'other:labels' : 'labels-app:labels' } : null),
 }))
+// No block is open in these tests unless one says so: the step centres the label itself.
+vi.mock('./linkPreviewBlock', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./linkPreviewBlock')>()),
+  centreBlockFor: vi.fn(() => false),
+}))
+vi.mock('../utils/searchScroll', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../utils/searchScroll')>()
+  return { ...real, scrollRangeToCenter: vi.fn(real.scrollRangeToCenter) }
+})
 
 installFrameWindows()
 
@@ -62,6 +73,8 @@ function clickedIn(frame: PreviewFrame) {
 beforeEach(() => {
   steps = []
   host = makeHost()
+  vi.mocked(scrollRangeToCenter).mockClear()
+  vi.mocked(centreBlockFor).mockReset().mockReturnValue(false)
 })
 afterEach(() => {
   host.disposeAll()
@@ -180,6 +193,16 @@ describe('runStep: the host side', () => {
     expect(findStepLabel({ ...ASK, slot: 'chat-8' })).toBeNull()
   })
 
+  it('never finds the measure farm\'s copy of the message, which is laid out too', () => {
+    const farm = document.createElement('div')
+    farm.setAttribute('data-farm-index', '0')
+    document.body.append(farm)
+    farm.append(message('t9', ['[A9]']))
+    expect(findStepLabel(ASK)).toBeNull()
+    const real = message('t9', ['[A9]'])
+    expect(findStepLabel(ASK)?.closest('[data-link-preview-scope]')).toBe(real)
+  })
+
   it('a label in view: the card lands there, nothing scrolls, and the line is said in the stepper\'s live region', () => {
     message('t9', ['[A9]'])
     const said: string[] = []
@@ -258,6 +281,21 @@ describe('a step whose message is reached and whose label never shows in it', ()
     expect(done.mock.calls).toEqual([[true]])
     expect(land).toHaveBeenCalled()
     expect(putBack).not.toHaveBeenCalled()
+    expect(scrollRangeToCenter).toHaveBeenCalled()
+  })
+
+  it('for a card that stands as a block, the label\'s block is brought into the room and the label is not centred', async () => {
+    const { done } = landingChat()
+    vi.mocked(centreBlockFor).mockReturnValue(true)
+    const land = vi.fn()
+    runStep(ASK, { land, done })
+    await vi.advanceTimersByTimeAsync(500)
+    const scope = message('t9', ['[A9]'])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(done.mock.calls).toEqual([[true]])
+    expect(land).toHaveBeenCalled()
+    expect(centreBlockFor).toHaveBeenCalledWith(KEY, scope.querySelector('[data-link-preview-text]'))
+    expect(scrollRangeToCenter).not.toHaveBeenCalled()
   })
 
   // Seen on a 480-message chat: the commit that draws the far page's rows held

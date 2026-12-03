@@ -22,9 +22,12 @@
  * @module linkPreview/answering/AnsweringBar
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Loader2 } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
+import { focusComposerNow } from '../../pages/chat/composerFocus'
 import { isEditableTarget } from '../../utils/editableTarget'
+import { blockBarRoot } from '../linkPreviewBlock'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
 import { enterSends, type AnsweringMode, type ModeState } from './answeringMode'
@@ -81,6 +84,18 @@ function takeKey(mode: AnsweringMode, e: KeyboardEvent, inLine: boolean): boolea
   return name !== null && mode.key(name, e)
 }
 
+/** Home or End in Crew's line: the caret goes to the line's start or end
+ *  (selecting to there with Shift). The line takes them itself because under a
+ *  card that stands as a block it is inside the chat's scroller, where on a Mac
+ *  those keys would scroll the chat. True when taken. */
+function lineEdge(line: HTMLInputElement, e: KeyboardEvent): boolean {
+  if ((e.key !== 'Home' && e.key !== 'End') || e.ctrlKey || e.altKey || e.metaKey) return false
+  const to = e.key === 'Home' ? 0 : line.value.length
+  const from = e.shiftKey ? (line.selectionDirection === 'backward' ? line.selectionEnd : line.selectionStart) ?? to : to
+  line.setSelectionRange(Math.min(from, to), Math.max(from, to), to < from ? 'backward' : 'forward')
+  return true
+}
+
 /** Tells the card's host how many px Crew draws under `frame`; 0 when none. */
 type Reserve = (frame: PreviewFrame, px: number) => void
 
@@ -116,17 +131,25 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
   }, [drawn, frame, reserve])
 
   // Focus moves to Crew's line when the mode starts; the message box's draft is
-  // left as it was. When the mode ends with focus in Crew's bar, it goes back to
-  // the message box rather than to nowhere.
-  useEffect(() => {
-    lineRef.current?.focus({ preventScroll: true })
+  // left as it was.
+  useEffect(() => { lineRef.current?.focus({ preventScroll: true }) }, [])
+  // When the mode ends, focus goes back to the message box from Crew's bar, and,
+  // for an end the person made (`escaped`, `sent`, `left`), also from the mode's
+  // own card or from nowhere. Read in a layout cleanup, while the bar is still in
+  // the page, and moved on the next frame, once Crew's line is gone.
+  const slot = s.slot
+  useLayoutEffect(() => {
     const bar = barRef.current
     return () => {
-      if (bar && bar.contains(document.activeElement)) {
-        document.querySelector<HTMLElement>('[data-composer-input]')?.focus({ preventScroll: true })
-      }
+      // Still on: the bar only went with the card's rect, or the card entered again.
+      if (mode.state) return
+      const active = document.activeElement
+      const why = mode.lastEnd
+      const own = why === 'escaped' || why === 'sent' || why === 'left'
+      const back = !!bar?.contains(active) || (own && (active === frame.el || !active || active === document.body))
+      if (back) requestAnimationFrame(() => focusComposerNow(slot))
     }
-  }, [])
+  }, [drawn, mode, frame, slot])
 
   // The mode's keys, in Crew's bar and on the page: everywhere but another text
   // field (the message box keeps its own Enter and Shift+Enter). Shift held
@@ -136,7 +159,8 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
       if (e.key === 'Shift') mode.setShift(true)
       const inBar = !!barRef.current?.contains(e.target as Node)
       if (!inBar && isEditableTarget(e)) return
-      if (takeKey(mode, e, e.target === lineRef.current)) { e.preventDefault(); e.stopPropagation() }
+      const line = e.target === lineRef.current ? lineRef.current : null
+      if (takeKey(mode, e, line !== null) || (line && lineEdge(line, e))) { e.preventDefault(); e.stopPropagation() }
     }
     const onUp = (e: KeyboardEvent) => { if (e.key === 'Shift') mode.setShift(false) }
     const onBlur = () => mode.setShift(false)
@@ -194,16 +218,23 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
   ))
   if (keepButton) row.splice(Math.min(s.setup.keepAt ?? 0, row.length), 0, keepButton)
 
+  // A card that stands as a block in the chat (`linkPreviewBlock.ts`): the bar
+  // is drawn in the block's own box, under the card's frame and as wide, so it
+  // scrolls with the chat and its height is part of the room the block takes.
+  const blockRoot = blockBarRoot(frame.el)
+  const placed = (bar: ReactNode) => (blockRoot && bar ? createPortal(bar, blockRoot) : bar)
+
   return (
     <>
-      {card ? (
+      {placed(card ? (
         <div
           ref={barRef}
           role="group"
           aria-label={i18nT('components.linkPreview.answering.bar_label', { app: s.appTitle })}
           data-testid="answering-bar"
-          className="fixed z-[2147482001] rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text shadow-lg"
-          style={{ left: card.left, top: card.top - 1, width: card.width }}
+          data-placement={blockRoot ? 'block' : 'floating'}
+          className={`${blockRoot ? '-mt-px' : 'fixed z-[2147482001] shadow-lg'} rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text`}
+          style={blockRoot ? undefined : { left: card.left, top: card.top - 1, width: card.width }}
         >
           <input
             ref={lineRef}
@@ -245,7 +276,7 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
           ) : null}
           {row.length ? <div className="mt-2 flex flex-wrap items-center gap-2">{row}</div> : null}
         </div>
-      ) : null}
+      ) : null)}
       <ModeLine s={s} box={modeLine} />
     </>
   )

@@ -11,10 +11,12 @@
  *   shows, and which question (the card's own key, never text) the card is at.
  *   `last: true`, in `enter` and in each `update` while it holds, says that
  *   question is the only open one, or that none is open.
- * - `hand { text, count, rev, left? }` the message the answers so far make, and how many
+ * - `hand { text, count, rev, left?, answers? }` the message the answers so far make, and how many
  *   answers it holds, built from the answer line's text number `rev`. `left` is
  *   how many waiting questions have neither a kept answer nor "Later", counted
- *   after the answers in that message.
+ *   after the answers in that message. `answers` names, per kept answer, its
+ *   label and the words it holds (`answerMarks.readAnswerItems`), for the small
+ *   marks Crew draws after the labels; read raw here, checked by the mode.
  * - `leave` end the mode; nothing is sent.
  *
  * Dashboard to frame: `answering { event }` (an `AnsweringEvent`), and
@@ -91,7 +93,7 @@ export type AnsweringEvent =
 export type AnsweringMessage =
   | { type: 'answering'; op: 'enter'; invocation: number; setup: AnsweringSetup; request?: number }
   | { type: 'answering'; op: 'update'; invocation: number; setup: Partial<AnsweringSetup>; request?: number }
-  | { type: 'answering'; op: 'hand'; invocation: number; text: unknown; count: unknown; rev: number; left?: number; request?: number }
+  | { type: 'answering'; op: 'hand'; invocation: number; text: unknown; count: unknown; rev: number; left?: number; answers?: unknown; request?: number }
   | { type: 'answering'; op: 'leave'; invocation: number }
 
 /** A short shown string: cleaned, trimmed, and dropped (to '') when over `max`. */
@@ -162,7 +164,9 @@ export function readAnsweringMessage(m: Record<string, unknown>, invocation: num
       const rev = typeof m.rev === 'number' && Number.isSafeInteger(m.rev) && m.rev >= 0 ? m.rev : -1
       // A whole number from 0, or the card said nothing: never a guess.
       const left = typeof m.left === 'number' && Number.isSafeInteger(m.left) && m.left >= 0 ? { left: m.left } : {}
-      return { type: 'answering', op: 'hand', invocation, text: m.text, count: m.count, rev, ...left, ...request }
+      // Present only when the card sent it: a hand without it changes no mark.
+      const answers = 'answers' in m ? { answers: m.answers } : {}
+      return { type: 'answering', op: 'hand', invocation, text: m.text, count: m.count, rev, ...left, ...answers, ...request }
     }
     case 'leave':
       return { type: 'answering', op: 'leave', invocation }
