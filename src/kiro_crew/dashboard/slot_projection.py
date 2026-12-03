@@ -22,6 +22,7 @@ from kiro_crew.dashboard.needs_you import (
 from kiro_crew.dashboard.needs_you_aside import ATTR as SET_ASIDE_ATTR
 from kiro_crew.dashboard.needs_you_aside import FIELD as REPLY_ASK_FIELD
 from kiro_crew.dashboard.needs_you_aside import split_set_aside
+from kiro_crew.dashboard.needs_you_front import note as note_asks
 from kiro_crew.dashboard.relay_archive import is_cron_run_read_only
 from kiro_crew.dashboard.slot_model_wait import model_wait_since_ms
 from kiro_crew.dashboard.slot_preparing import is_preparing, preparing_caption
@@ -545,16 +546,17 @@ class SlotProjection:
             turn_running=turn_in_flight,
             redact=redact,
         )
+        approvals = approval_asks(
+            slot, permission_rows, coordinator_pending, fallback_ts=fallback_ts, redact=redact
+        )
+        questions = question_asks(slot, fallback_ts=fallback_ts, redact=redact)
+        # Kept for a chat linked to a front, whose asks are settled once the list is
+        # built (``needs_you_front.settle_rows``).
+        note_asks(slot, approvals, questions, open_reply_asks, store, fallback_ts, redact)
         needs_you = needs_you_of(
             [
-                *approval_asks(
-                    slot,
-                    permission_rows,
-                    coordinator_pending,
-                    fallback_ts=fallback_ts,
-                    redact=redact,
-                ),
-                *question_asks(slot, fallback_ts=fallback_ts, redact=redact),
+                *approvals,
+                *questions,
                 *open_reply_asks,
                 *(store.asks(fallback_ts=fallback_ts, redact=redact) if store is not None else ()),
             ]

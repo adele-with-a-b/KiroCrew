@@ -96,6 +96,17 @@ def load() -> "dict[str, Any]":
         return _cache[1]
 
 
+def loaded() -> "dict[str, Any] | None":
+    """The records as last read or written, ``None`` before any read. No I/O.
+
+    For a reader that must not block (the slot list): it asks :func:`load` off the
+    loop when this answers ``None``, and it still asks :func:`seat_of_front` before
+    it acts on a record.
+    """
+    cached = _cache
+    return cached[1] if cached is not None else None
+
+
 def reset_cache() -> None:
     """Forget the cached records, so the next read comes from disk (a restart, in tests)."""
     global _cache

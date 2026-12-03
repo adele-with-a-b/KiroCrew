@@ -1200,7 +1200,7 @@ def _finish_rows(
     # root and each session a root dispatched names it (the person's list leaves workers out,
     # the side panel lists them); a mate's sessions get ``mate_root`` / ``mate_dispatched_by``.
     from kiro_crew import crew_mode
-    from kiro_crew.dashboard.needs_you import settle_crew_rows
+    from kiro_crew.dashboard.needs_you_front import settle_rows
 
     try:
         crew_mode.stamp_rows(
@@ -1212,7 +1212,7 @@ def _finish_rows(
         _attach_crew_work(self, out)
     except Exception:  # pragma: no cover - a summary fault must cost the summary only
         logger.warning("Crew Mode work summaries not attached", exc_info=True)
-    settle_crew_rows(self, out)
+    settle_rows(self, out)
     if dashboard_user or include_check_status:
         # Slack code channel badge: a person's dashboard only, never the bare
         # list (SSE, app tokens). See slack/code_channels/dashboard_view.py.
