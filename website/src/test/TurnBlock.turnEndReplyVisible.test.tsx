@@ -223,6 +223,79 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
   })
 })
 
+/**
+ * The agent answers, makes one more tool call, and the model stops. The runner
+ * reads that as a turn with no closing reply: it stamps nothing on the answer
+ * (`_turn_persist_and_settle` skips the footer while `_retrying_empty`), writes
+ * the continuing notice and queues one continuation, stored as a `recovery`
+ * inject. The continuation's short wrap-up is its own turn's stamped reply, so
+ * it is the block's conclusion.
+ */
+const EMPTY_END_NOTICE = 'ℹ️ The turn ended without a closing reply — continuing once from what already ran.'
+const CONTINUE = '[Empty response — automatic recovery]\nYour previous turn did work — it streamed text, called tools, or reasoned — but ended without a closing reply, so the request looks unanswered. Everything above already happened and its results are in the conversation: answer now from what is there. Do NOT restart the request, and do NOT re-run any tool or step that already completed.'
+const WRAP_UP = 'Checked once more: the PR is still green and nothing else is waiting on me.'
+
+/** The tool rows after the answer, then the runner's notice, its continuation and the wrap-up. */
+const emptyEnd = (...tools: ChatMessage[]): ChatMessage[] => [
+  ...tools,
+  row('notice', EMPTY_END_NOTICE, { kind: 'empty_turn', notice: 'empty_turn_continuing_after_work' }),
+  row('inject', CONTINUE, { injectKind: 'recovery' }),
+  row('assistant', WRAP_UP, STATS),
+]
+
+describe('TurnBlock — an answer a tool call and the runner continuation follow', () => {
+  it('keeps the answer open after one tool call, and folds the steps around it', () => {
+    const msgs = [...askedTurn({}), ...emptyEnd(tool('gh pr checks'))]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, '🔧 Running: gh pr checks')).toBe(true)
+    expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
+    expect(folded(container, CONTINUE)).toBe(true)
+  })
+
+  it('keeps the answer open after two tool calls', () => {
+    const msgs = [...askedTurn({}), ...emptyEnd(tool('gh pr checks'), tool('gh pr view'))]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: gh pr checks')).toBe(true)
+    expect(folded(container, '🔧 Running: gh pr view')).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+  })
+
+  it('keeps it open after a reload, when the rows come back from history', () => {
+    const msgs = [...askedTurn({}), ...emptyEnd(tool('gh pr checks'))]
+    const reloaded = msgs.map(m => ({ ...m, meta: m.meta ? { ...m.meta } : undefined }) as ChatMessage)
+    const { container } = render(<TurnBlock turn={blockWith(reloaded, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
+  })
+
+  it('pins nothing new when no text came before the tool call', () => {
+    const msgs = [row('user', Q), ...emptyEnd(tool('git push'))]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, WRAP_UP)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
+    expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
+    expect(folded(container, CONTINUE)).toBe(true)
+    expect(folded(container, WRAP_UP)).toBe(false)
+  })
+
+  it('still folds stamped narration a stall recovery resumed before the empty end', () => {
+    const msgs = [
+      row('user', Q),
+      row('assistant', STEP_NOTE, STATS),
+      tool('git push'),
+      row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' }),
+      row('inject', '[Interrupted turn — automatic recovery]\nContinue from where it stopped.', { injectKind: 'recovery' }),
+      ...emptyEnd(tool('gh pr create')),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, WRAP_UP)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, WRAP_UP)).toBe(false)
+  })
+})
+
 describe('TurnBlock — the cases that already kept the answer open', () => {
   it.each([
     ['a work-ledger wake (nudge row)', row('nudge', '[work-ledger wake] item=it_1 status=done')],
