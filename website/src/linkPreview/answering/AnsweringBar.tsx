@@ -131,16 +131,26 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
 
   // Focus moves to Crew's line when the mode starts; the message box's draft is
   // left as it was. When the mode ends with focus in Crew's bar, it goes back to
-  // the message box rather than to nowhere.
+  // the message box rather than to nowhere. Asked as the mode says it ended: by
+  // the time this is taken down React has the bar out of the page, and the
+  // focus with it. Two things take the focus from the bar before the mode
+  // says so, and not by the person's hand: a block's bar leaves the page with
+  // its chat, and a send disables the line. Then what the bar held when the
+  // mode last spoke counts, and the focus is moved only if it is nowhere.
+  const token = s.token
   useEffect(() => {
     lineRef.current?.focus({ preventScroll: true })
-    const bar = barRef.current
-    return () => {
-      if (bar && bar.contains(document.activeElement)) {
+    let held = !!barRef.current?.contains(document.activeElement)
+    return mode.subscribe(() => {
+      const bar = barRef.current
+      const inBar = !!bar?.contains(document.activeElement)
+      const taken = !bar?.isConnected || !!lineRef.current?.disabled
+      if (mode.getSnapshot()?.token === token) { if (!taken) held = inBar; return }
+      if (inBar || (held && taken && document.activeElement === document.body)) {
         document.querySelector<HTMLElement>('[data-composer-input]')?.focus({ preventScroll: true })
       }
-    }
-  }, [])
+    })
+  }, [mode, token])
 
   // The mode's keys, in Crew's bar and on the page: everywhere but another text
   // field (the message box keeps its own Enter and Shift+Enter). Shift held

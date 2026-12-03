@@ -507,3 +507,164 @@ describe('AnsweringBar at the last open question', () => {
     expect(sends).toEqual([SENT])
   })
 })
+
+describe('AnsweringBar gives the focus back to the message box when its line leaves', () => {
+  let box: HTMLTextAreaElement
+  beforeEach(() => {
+    box = document.createElement('textarea')
+    box.setAttribute('data-composer-input', '')
+    document.body.appendChild(box)
+  })
+  /** The card's frame in a block's box in a chat, as `FrameHost` puts it. */
+  function block(): BlockBox {
+    const holder = document.createElement('div')
+    document.body.append(holder)
+    const made = new BlockBox(holder, KEY, () => {})
+    made.frameRoot.append(frame.el)
+    onTestFinished(() => made.dispose())
+    return made
+  }
+  const gone = () => {
+    expect(mode.state).toBeNull()
+    expect(screen.queryByTestId('answering-line')).toBeNull()
+  }
+  /** As Chromium does at once with a field that is disabled while it holds the
+   *  focus: the focus falls to the page. (The test DOM leaves it on the field.) */
+  function focusFalls() {
+    const away = document.createElement('button')
+    document.body.appendChild(away)
+    away.focus()
+    away.blur()
+    away.remove()
+    expect(document.activeElement).toBe(document.body)
+  }
+
+  it('Escape in the line, under a floating card and under a block: the next key is typed in the message box', async () => {
+    enter()
+    expect(document.activeElement).toBe(line())
+    await press(line(), { key: 'Escape' })
+    gone()
+    expect(document.activeElement).toBe(box)
+    block()
+    enter()
+    expect(blockBarRoot(frame.el)?.contains(line())).toBe(true)
+    expect(document.activeElement).toBe(line())
+    await press(line(), { key: 'Escape' })
+    gone()
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('the card ends the mode, or the card goes from under the line (the line put by or not): the focus is in the message box', () => {
+    for (const end of [
+      () => mode.onFrameMessage(frame, { type: 'answering', op: 'leave', invocation: 1 }, null, () => {}),
+      () => mode.cardGone(frame),
+      () => mode.cardGone(frame, true),
+    ]) {
+      enter()
+      expect(document.activeElement).toBe(line())
+      act(end)
+      gone()
+      expect(document.activeElement).toBe(box)
+    }
+  })
+
+  it('a block that ends under the focused line: hidden where it stands, or taken out of the page with its frame', () => {
+    // As `FrameHost.endBlock`: the box is hidden first, then the mode is told.
+    const kept = block()
+    enter()
+    expect(document.activeElement).toBe(line())
+    act(() => { kept.close(); mode.cardGone(frame, true) })
+    gone()
+    expect(document.activeElement).toBe(box)
+    // As `FrameHost.destroy`: the mode is told, then the frame and its box leave the page at once.
+    const out = block()
+    enter()
+    expect(document.activeElement).toBe(line())
+    act(() => { mode.cardGone(frame); frame.el.remove(); out.dispose() })
+    gone()
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('a block that left the page with its chat before the mode was told: the focus, nowhere by then, goes to the message box', () => {
+    const made = block()
+    enter()
+    expect(document.activeElement).toBe(line())
+    // The chat goes: its holder leaves the page, the block and Crew's line in it. Only then does the page say so.
+    act(() => { made.holder.remove() })
+    expect(document.activeElement).toBe(document.body)
+    act(() => { clearPage() })
+    expect(mode.state).toBeNull()
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('the mode’s own send from the line: the disabled line loses the focus, and once it is sent the focus is in the message box', async () => {
+    let answer: (o: AnswersSendOutcome) => void = () => {}
+    clearPage()
+    clearPage = setAnswersPage({ slot: 'chat-7', chatTitle: 'garden-log', send: (req) => { sends.push(req); return new Promise<AnswersSendOutcome>((r) => { answer = r }) } })
+    enter()
+    hand('Q1a go', 1)
+    await press(line(), { key: 'Enter', shiftKey: true })
+    expect(mode.state?.status).toBe('sending')
+    expect(line().disabled).toBe(true)
+    focusFalls()
+    await act(async () => { answer({ kind: 'sent' }) })
+    expect(sends).toEqual([{ text: 'Q1a go', count: 1, app: 'Answer Cards' }])
+    gone()
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('a send that is refused leaves the mode on and the focus where it is: nothing is moved while the line stays', async () => {
+    let answer: (o: AnswersSendOutcome) => void = () => {}
+    clearPage()
+    clearPage = setAnswersPage({ slot: 'chat-7', chatTitle: 'garden-log', send: (req) => { sends.push(req); return new Promise<AnswersSendOutcome>((r) => { answer = r }) } })
+    enter()
+    hand('Q1a go', 1)
+    await press(line(), { key: 'Enter', shiftKey: true })
+    focusFalls()
+    await act(async () => { answer({ kind: 'refused', reason: 'not now' }) })
+    expect(mode.state?.status).toBe('on')
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('a button of Crew’s bar held the focus: it goes back too', () => {
+    enter()
+    screen.getByTestId('answering-keep').focus()
+    act(() => { mode.cardGone(frame) })
+    gone()
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('never takes the focus from where the person is: another field keeps it, and a focus that is nowhere stays nowhere', async () => {
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    enter()
+    other.focus()
+    act(() => { mode.cardGone(frame) })
+    gone()
+    expect(document.activeElement).toBe(other)
+    enter()
+    expect(document.activeElement).toBe(line())
+    line().blur()
+    expect(document.activeElement).toBe(document.body)
+    await press(document.body, { key: 'Escape' })
+    gone()
+    expect(document.activeElement).toBe(document.body)
+    // A block gone with its chat while they were in another field: left there too.
+    const made = block()
+    enter()
+    other.focus()
+    act(() => { made.holder.remove(); clearPage() })
+    expect(mode.state).toBeNull()
+    expect(document.activeElement).toBe(other)
+  })
+
+  it('while the mode goes on, the line keeps the focus: a hand, a kept answer and a step of the card do not move it', async () => {
+    enter()
+    hand('Q1a go', 1, 2)
+    await act(async () => { fireEvent.change(line(), { target: { value: 'both beds' } }) })
+    await press(line(), { key: 'Enter' })
+    act(() => { mode.onFrameMessage(frame, { type: 'answering', op: 'update', invocation: 1, setup: { ...setup, place: 'Q6a · 3 of 3' } }, null, () => {}) })
+    expect(mode.state).not.toBeNull()
+    expect(document.activeElement).toBe(line())
+  })
+})
