@@ -239,6 +239,17 @@ while the worker's conductor is a row of the list it moves the approvals onto
 the conductor's row, the one card they are decided on. With its conductor
 closed, the worker's own row keeps them.
 
+**Asked in a linked chat's answer.** On this fork, a chat linked to a front
+(`/front`, [session-control](session-control.md), "The owner's front chat")
+has its answer copied into the front. An ask that copy holds (the newest
+reply's labels or options line, a store record of a copied row, a card that
+does not block and that a pointer row names) counts on the front's row, with
+`row_id` naming the copy or pointer row there, and not on the chat that raised
+it. Approvals, blocking cards and every ask no copy holds stay where they are.
+`needs_you_front.settle_rows` is the one whole-list call: it runs this step and
+then `needs_you.settle_crew_rows`. The value's shape is unchanged, nothing is
+stored, and a chat with no link reads as above.
+
 `needs_you` is derived, never stored. A reply's labels and words are read
 inside the row summary (`slot_row_memo.summarize_rows`), memoized on the
 transcript tail, so an unchanged chat costs a compare; who started its turn is

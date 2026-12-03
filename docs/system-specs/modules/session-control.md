@@ -3932,12 +3932,72 @@ id in the durable queue view. A message handed back by a restart is a waiting
 card, as every restored entry is. `/front` is typed by hand: no composer menu
 offers it. A long seat turn shows nothing new in the front until it ends or
 stops on a card or an approval. A blocking card and an approval are not answered
-from the front. The seat still chimes for a turn whose answer went to its front,
-and a question in a copy still counts on the seat's row of the list. The copier
+from the front. The seat still chimes for a turn whose answer went to its front.
+The copier
 starts observing turns at the first send this process handles, so a restored
 line released before any send is not copied. Pinned by
 `test/test_seat_front_link.py`, `test/test_seat_front_delivery.py` and
 `test/test_seat_front_answer.py`.
+
+### A question in the copy counts on the front's row
+
+Each row of the slot list says how many asks wait on the owner there
+(`needs_you`, [session](session.md), "Needs you"). An ask the seat raised in an
+answer its front shows is read in the front and answered there by typing, so it
+counts on the front's row and not on the seat's. `dashboard/needs_you_front.py`
+owns the step; `settle_rows` is the one whole-list `needs_you` call of
+`serialize_slots` and runs it before the Crew Mode step.
+
+| The seat's ask | Counts on | Its `row_id` there |
+|---|---|---|
+| The newest reply's labels or `[OPTIONS:]` line, when a copy in the front names that reply's row in `meta.rows` | the front | the copy row |
+| A waiting record of an app's store whose asking row (`crew_mid`) is a copied row | the front | that copy row |
+| A question card that does not block the turn, when a pointer row in the front names its card id | the front | the pointer row |
+| A tool approval; a blocking question card | the seat | unchanged |
+| Any ask no copy holds: a turn nobody typed, a worker's report, a line typed in the seat itself, a store record of a row that was not copied | the seat | unchanged |
+
+Only `needs_you` on the two rows changes, and its shape does not:
+`{count, oldest_ts, first_words, row_id, kinds}`, summed as any row's is. The
+front's own asks stay its own. A waiting record of the front's own chat that
+names the row an ask moved onto in this list is the app's reading of that ask,
+so it is left out: one ask is one count across the two rows. Any other record
+of the front counts on the front as its own, also one that names a copy row
+whose ask the seat no longer raises. The seat's `reply_ask`, `has_options`,
+`needs_input` and `pending_approval` are untouched.
+
+Nothing is stored and no row is written. The row projection hands the step the
+asks each row was summed from (`needs_you_front.note`), only for a chat a link
+record names. The step reads those, and the front's rows for copies and
+pointers: at most the newest `SCAN_ROWS` (200) of the rows the sidebar summary
+already holds, never a pending window, memoized on that list's length and last
+row. A copy further back moves nothing. After a restart the restored rows give
+the same counts. When the owner answers by typing in the front, the line is a
+new row of the owner's in the seat, the seat's reply ask ends as it does for a
+line typed there, and both rows read nothing.
+
+**While the link holds.** The record and the two chats' tab ids are read from
+memory on every list (`seat_front.loaded`, `seat_front.seat_of_front`), so a
+removed link and a closed chat put the ask back on the seat on the next list.
+The conditions that read a file (who owns a board, who is a bound worker) are
+asked off the loop through `_link_state`, at most once per `RECHECK_SECS` (5
+seconds) per link; a list uses the last answer, and a changed answer pushes the
+list. Where the step cannot tell, the ask stays on the seat: the record not
+read yet (it is read off the loop and the list is pushed), no answer yet about
+the link, either chat's row missing from the list, either row a Crew Mode
+worker's, or a list built with no running loop. So after a cold start the ask
+counts on the seat for two lists (the first finds the record unread, the second
+has no answer yet), and for one list after either chat is reopened.
+
+With no link the step is one read of the records in memory. A fault costs the
+step only: every row keeps the value it was built with, and the Crew Mode step
+still runs. A fault in `needs_you_front.note` costs that note only: the row is
+built as it would be without it, and the ask stays on the row it was built on.
+
+Known limits. A failed file-read condition is seen up to `RECHECK_SECS` late,
+and only when a list is built. With the link removed, a record of the front's
+own chat that names a copy row counts on the front again, beside the seat's own
+count. The "Not now" control stays under the reply in the seat. Pinned by
+`test/test_needs_you_front.py`.
 
 ## Configuration
 
