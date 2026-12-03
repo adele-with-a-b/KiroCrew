@@ -74,7 +74,8 @@ class TestSeedSanitization:
             tmp_path / "s", {"dashboard": {"instance_label": "Live box", "theme_color": "emerald"}}
         )
         out = rt.sanitized_seed_config(seed)
-        assert out is not None and out["dashboard"] == {"theme_color": "emerald"}
+        assert out is not None
+        assert out["dashboard"] == {"theme_color": "emerald", "auto_open_browser": False}
 
     def test_the_boot_floor_keeps_a_pods_own_instance_label(self) -> None:
         """A scenario pod re-runs the floor on every boot; its own label survives."""

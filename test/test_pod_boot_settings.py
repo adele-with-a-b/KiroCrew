@@ -122,7 +122,7 @@ class TestBootTimeSettings:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         argv = self._booted_argv(tmp_path, monkeypatch, {"APPROVAL": "reads"})
-        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--approval", "reads"]
+        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--no-open", "--approval", "reads"]
 
     def test_boot_argv_unchanged_when_unset(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -131,7 +131,7 @@ class TestBootTimeSettings:
         # or created without it, boots with no --approval at all rather than
         # picking one.
         argv = self._booted_argv(tmp_path, monkeypatch, {})
-        assert argv == ["gateway", "--no-crons", "--no-tunnel"]
+        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--no-open"]
 
     def test_boot_always_refuses_to_publish_a_tunnel(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -197,6 +197,7 @@ class TestBootTimeSettings:
         assert (repo_root / "src" / "kiro_crew" / "cli.py").is_file(), repo_root
         assert rt.target_supports_flag(repo_root, "--no-tunnel") is True
         assert rt.target_supports_flag(repo_root, "--no-crons") is True
+        assert rt.target_supports_flag(repo_root, "--no-open") is True
         # A flag this repo does not declare must still read as unsupported, so the
         # probe is discriminating rather than trivially true.
         assert rt.target_supports_flag(repo_root, "--no-such-flag-exists") is False
@@ -250,7 +251,14 @@ class TestBootTimeSettings:
         # Dropping would be the LEAST restrictive outcome, so boot pins
         # interactive explicitly.
         argv = self._booted_argv(tmp_path, monkeypatch, {"APPROVAL": "--not-a-mode"})
-        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--approval", "interactive"]
+        assert argv == [
+            "gateway",
+            "--no-crons",
+            "--no-tunnel",
+            "--no-open",
+            "--approval",
+            "interactive",
+        ]
         assert "ignoring unknown APPROVAL" in capsys.readouterr().out
 
     def test_every_declared_mode_survives_boot(
@@ -420,7 +428,7 @@ class TestBootTimeSettings:
     ) -> None:
         # --no-crons is dropped, which is how the gateway turns the scheduler on.
         argv = self._booted_argv(tmp_path, monkeypatch, {"CRONS": "1"})
-        assert argv == ["gateway", "--no-tunnel"]
+        assert argv == ["gateway", "--no-tunnel", "--no-open"]
 
     def test_boot_accepts_alternative_truthy_spellings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -428,7 +436,7 @@ class TestBootTimeSettings:
         # The env file is hand-editable, so the obvious spellings are honoured.
         for i, raw in enumerate(("true", "YES", " on ")):
             argv = self._booted_argv(tmp_path / f"t{i}", monkeypatch, {"CRONS": raw})
-            assert argv == ["gateway", "--no-tunnel"], raw
+            assert argv == ["gateway", "--no-tunnel", "--no-open"], raw
 
     def test_boot_ignores_an_unrecognised_crons_value(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
@@ -436,14 +444,14 @@ class TestBootTimeSettings:
         # Falls back to the safer setting (scheduler off, the pre-existing
         # behavior) rather than guessing, and the pod still boots.
         argv = self._booted_argv(tmp_path, monkeypatch, {"CRONS": "maybe"})
-        assert argv == ["gateway", "--no-crons", "--no-tunnel"]
+        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--no-open"]
         assert "ignoring unrecognised CRONS" in capsys.readouterr().out
 
     def test_boot_combines_crons_and_approval(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         argv = self._booted_argv(tmp_path, monkeypatch, {"CRONS": "1", "APPROVAL": "reads"})
-        assert argv == ["gateway", "--no-tunnel", "--approval", "reads"]
+        assert argv == ["gateway", "--no-tunnel", "--no-open", "--approval", "reads"]
 
     def test_up_records_crons(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         c = self._prep_up(tmp_path, monkeypatch, active=False)
@@ -538,7 +546,7 @@ class TestBootTimeSettings:
         # --no-embeddings to receive. Pinned so a later change cannot quietly start
         # passing one to a target checkout that would reject the whole argv.
         argv = self._booted_argv(tmp_path, monkeypatch, {"EMBEDDINGS": "0"})
-        assert argv == ["gateway", "--no-crons", "--no-tunnel"]
+        assert argv == ["gateway", "--no-crons", "--no-tunnel", "--no-open"]
 
     def test_boot_combines_no_embeddings_with_the_other_settings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

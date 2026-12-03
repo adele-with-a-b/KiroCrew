@@ -109,5 +109,8 @@ def _ready_worktree(
     if flags:
         cli = co / "src" / "kiro_crew" / "cli.py"
         cli.parent.mkdir(parents=True, exist_ok=True)
-        cli.write_text('gw.add_argument("--no-crons")\ngw.add_argument("--no-tunnel")\n')
+        cli.write_text(
+            'gw.add_argument("--no-crons")\ngw.add_argument("--no-tunnel")\n'
+            'gw.add_argument("--no-open")\n'
+        )
     return co

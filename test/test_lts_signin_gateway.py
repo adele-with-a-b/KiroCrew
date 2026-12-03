@@ -670,12 +670,15 @@ def test_cli_opens_a_browser_only_where_the_gateway_would(
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    from kiro_crew import cli
+    from kiro_crew.dashboard import auto_open, urls
 
-    # Take the non-macOS branch on every host through `cli`'s own one-line helper. A faked
-    # `sys.platform` or `platform_compat` would be live while `_cli_gateway` imports
-    # `cli_server`, and every module imported then would see the fake value.
-    monkeypatch.setattr(cli, "_headless_ssh_skips_browser_here", lambda: True)
+    # Take the non-macOS branch on every host through the decision's own one-line helper.
+    # A faked `sys.platform` or `platform_compat` would be live while `_cli_gateway`
+    # imports `cli_server`, and every module imported then would see the fake value.
+    monkeypatch.setattr(auto_open, "_headless_skips_here", lambda: True)
+    # The test's own data home is a throwaway; this case is about the remote session.
+    monkeypatch.setattr(auto_open, "on_accounts_own_data_home", lambda: True)
+    monkeypatch.setattr(urls, "is_ssm_session", lambda: False)
     seen: dict[str, Any] = {}
 
     def sign_in_then_exit(_exc: BaseException, **kwargs: Any) -> None:

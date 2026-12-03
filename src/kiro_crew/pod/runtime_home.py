@@ -648,7 +648,8 @@ def write_pod_config(home_dir: Path, seed: str) -> None:
     if dst_cfg.exists():
         return
     sanitized = runtime.sanitized_seed_config(Path(seed)) if seed else None
-    cfg_data = sanitized if sanitized is not None else {"tunnel": {"enabled": False}}
+    blank = {"tunnel": {"enabled": False}, "dashboard": {"auto_open_browser": False}}
+    cfg_data = sanitized if sanitized is not None else blank
     # Create-only (the guard above): lock the temp down before any token-bearing
     # payload reaches the published name. write_text then chmod left the file at its
     # inherited DACL until the chmod returned, and the chmod itself was a no-op on

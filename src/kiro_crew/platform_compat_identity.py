@@ -938,6 +938,25 @@ def effective_uid() -> int | None:
     return os.geteuid()
 
 
+def account_home() -> Path | None:
+    """The home folder the account database names for this process's account.
+
+    Read from the password database by the effective uid, never from ``HOME``, so a
+    caller that substituted ``HOME`` does not move it. ``None`` where it cannot be
+    told: Windows (no such database is read here; ``USERPROFILE`` is caller-set) and
+    a uid with no row or an empty home in the database (a container's arbitrary uid).
+    """
+    if not IS_POSIX:
+        return None
+    import pwd
+
+    try:
+        home = pwd.getpwuid(os.geteuid()).pw_dir
+    except KeyError:
+        return None
+    return Path(home) if home else None
+
+
 #: Seconds before the ``ps`` start-time probe is abandoned. Only the BSD leg
 #: spawns anything; Linux reads /proc and Windows calls the kernel directly.
 _START_TIME_PS_TIMEOUT = 2

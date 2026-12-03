@@ -130,11 +130,6 @@ def _is_sign_in_command(args: argparse.Namespace) -> bool:
     )
 
 
-def _headless_ssh_skips_browser_here() -> bool:
-    """Whether an SSH session with no display skips the browser here (not on macOS)."""
-    return not platform_compat.IS_MACOS
-
-
 def _serve_sign_in_first(args: argparse.Namespace, exc: BaseException) -> None:
     """Gateway boot failed for *exc*: show the sign-in screen if nobody is signed in.
 
@@ -155,21 +150,19 @@ def _serve_sign_in_first(args: argparse.Namespace, exc: BaseException) -> None:
         return
     from kiro_crew.cli_gateway_boot import _resolve_gateway_args
     from kiro_crew.config.loader_credentials import CRED_OWNER_ID
+    from kiro_crew.dashboard import auto_open
     from kiro_crew.dashboard.urls import parse_dashboard_url
 
     # The same checked flags the gateway itself starts with: a bad `--port`
     # exits 2 with its usual message here too, before anything binds.
     gw = _resolve_gateway_args(args)
     cfg = KiroCrewConfig.load()
-    # Open a browser only when the normal gateway would: not with `--no-open` or
-    # `dashboard.auto_open_browser` off, and not on a headless SSH session, where
-    # a console browser would take over the terminal (service_boot.py).
-    is_ssh = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_CLIENT"))
-    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    # Open a browser only when the normal gateway would: the one decision.
     no_open = (
-        bool(gw["no_open"])
-        or not cfg.dashboard.auto_open_browser
-        or (is_ssh and not has_display and _headless_ssh_skips_browser_here())
+        auto_open.skip_reason(
+            no_open=bool(gw["no_open"]), auto_open_browser=cfg.dashboard.auto_open_browser
+        )
+        is not None
     )
     _host, port = parse_dashboard_url(cfg.dashboard.url)
     override = gw["port_override"]
