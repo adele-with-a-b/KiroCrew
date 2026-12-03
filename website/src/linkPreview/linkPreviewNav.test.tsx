@@ -335,14 +335,16 @@ describe('link-preview cards: a click on the span may open the tab once', () => 
     expect(heard).toEqual([tab])
   })
 
-  it('a card that is not open yet spends it for nothing; an ask for an older show leaves it', async () => {
+  it('a card that is not open yet spends it on its one open; an ask for an older show leaves it', async () => {
     const span = await mount([app(true)])
     fireEvent.click(span)
     let frame = await ready()
     ask(frame, 'openPanelTab', { tab: 'questions', payload: 1 })
+    expect(heard).toEqual([tab])
     fromFrame(frame, 'open')
     ask(frame, 'openPanelTab', { tab: 'questions', payload: 1 })
-    expect(heard).toEqual([])
+    expect(heard).toEqual([tab])
+    heard = []
     document.body.replaceChildren()
     resetTextPatternsForTest()
     frame = await opened('click')

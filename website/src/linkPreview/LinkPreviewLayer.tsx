@@ -565,7 +565,7 @@ export default function LinkPreviewLayer() {
     }
     const hideAll = (reason: string) => {
       // A block scrolls with its chat: a scroll neither closes it nor ends its click.
-      if (reason === 'scroll' && stuck && current && host.isBlock(current.key)) { host.hideUnpinned('scroll', current.key); return }
+      if (reason === 'scroll' && stuck && current && host.holdsBlock(current.key)) { host.hideUnpinned('scroll', current.key); return }
       // Not a scroll: the asked show's own jump scrolls the chat.
       if (reason !== 'scroll') endByPerson()
       setNotice(null)
@@ -624,9 +624,10 @@ export default function LinkPreviewLayer() {
     // (pinned, then unpinned) still goes on any scroll; the latest click's card
     // the app pinned for the answering mode is that click's card again once
     // unpinned (`linkPreviewFrames.ts`, `pin`).
-    // shortcut: a scroll that moves the link while the clicked card is pinned
-    // away still ends the click, so once unpinned that card goes on the next
-    // scroll; keep the click there too (`stuck`) if a mode is used mid-stream.
+    // shortcut: a scroll that moves the link while a floating clicked card is
+    // pinned away still ends the click, so once unpinned that card goes on the
+    // next scroll; keep the click there too (`stuck`) if a mode is used
+    // mid-stream. A pinned block keeps its click through a scroll (`hideAll`).
     const onScroll = () => {
       if (watched && watched.el.isConnected && !host.hasUnpinnedDetached()) {
         const r = watched.el.getBoundingClientRect()

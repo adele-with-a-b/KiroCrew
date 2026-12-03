@@ -1594,7 +1594,7 @@ export function activate(ctx: {
       open(): void
       close(): void
       resize(size: { width: number; height: number }): void
-      pin(pinned: boolean): void          // a pinned card stays on leave and chat scroll
+      pin(pinned: boolean, opts?: { keepOpen?: boolean }): void   // a pinned card stays on leave and chat scroll; keepOpen: level 39, a block below
       dragBy(dx: number, dy: number): void
       dock(edge: 'left' | 'right' | null): void
       // Open this app's own side-panel tab (a `contributes.panelTabs[].id`) in
@@ -1695,7 +1695,8 @@ past a burst of 120 messages refilled at 60 a second, is dropped unread.
 
 **Reaching into the chat.** Four card calls act outside the frame, and only on the
 chat the show came from, while that chat is the one on screen and the card is
-showing (in card mode, for the latest show only), and only for an app the owner
+showing (in card mode, for the latest show only; a click's open from level 39,
+below, excepted), and only for an app the owner
 approved for `sessionKey`. Each also needs the person's own click in the card a
 moment before: the dashboard has a live user activation and its focus is in the
 card's frame. So call them from a button's click handler. A call on hover, or with
@@ -1705,11 +1706,15 @@ passes to the card (focus is then not in the frame).
 One exception, for the two opens only: a show whose `trigger` is `'click'` or
 `'tap'` was the person's own click or tap on the link, so that show may open ONE
 target (a tab or the session control, never both) with no click in the card.
-Call `card.open()` first (the card must be showing), then `card.openPanelTab` or
-`card.openSessionControl`, within 3 seconds of the show: before any slow read,
-since the 3 seconds count from the show. The first open of either kind that
+Call `card.openPanelTab` or `card.openSessionControl` within 3 seconds of the
+show: before any slow read, since the 3 seconds count from the show. From level
+39 the card need not be showing: for a label with nothing to show, call the open
+right after the show, without `card.open()`, then `card.close()` to end the
+click, and nothing in the chat moves. On an older dashboard the card must be
+showing, so call `card.open()` first there: an open with the card not shown is
+refused `not_shown`. The first open of either kind that
 reaches the dashboard uses the allowance up whether it opens anything or not;
-so do `leave`, `hide`, pinning the card and the next show.
+so do `leave`, `hide`, pinning the card, your own `card.close()` and the next show.
 A hover show has no allowance, and `jumpTo`, `step` and links in the card always
 need a click (or a key) in the card. The one other press that counts, for `jumpTo`
 and `step` only, is the one Crew tells the card about while its answering mode is
@@ -1931,8 +1936,9 @@ card a person asks for with a click or a tap on one of your labels, and the card
 session control shows there, stands in the chat instead: under the paragraph, list
 item, quote, heading or table its label is in, as wide as the message, and the text
 after it moves down. It scrolls with the chat, and a scroll does not close it.
-Escape, a click elsewhere, your `card.close()` and an unpin close it. A hover card
-still floats. What your card does differently:
+Escape, a click elsewhere, a blur and your `card.close()` close it. While your card
+has it pinned, Escape, a click elsewhere and a blur do not: only your `card.close()`
+or an unpin ends it. A hover card still floats. What your card does differently:
 
 - `show` says `link.placement === 'block'` and `link.width`, the width in px Crew
   gives your frame. Lay out at the full width of your document (`width: 100%`), with
@@ -1947,12 +1953,23 @@ still floats. What your card does differently:
   moves the block under the next label. In the answering mode Crew draws its bar in
   the same block, under your card and as wide. `card.dragBy` and `card.dock` do
   nothing.
+- An unpin, `card.pin(false)`, closes the block. From level 39,
+  `card.pin(false, { keepOpen: true })` lets go without closing: a block pinned
+  during its click's show, before that click opened your tab or session control,
+  is that click's card again, so Escape, a click elsewhere
+  and a blur close it, and a click on another of your labels moves it there. When
+  that click is over (since the pin the person pressed Escape on the page, clicked
+  elsewhere, left the window, or hovered or clicked another label), it closes as a
+  bare unpin does. A level-38 dashboard
+  ignores the second argument and closes the block: send it only when
+  `APP_SDK_LEVEL >= 39`, and `card.close()` where you mean to close.
 - Where the card cannot stand in the chat (a transcript embedded in another page, a
   popped-out one, a label the chat has not laid out) the show has no
   `placement: 'block'` and your card floats: keep the floating layout.
 
 `block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
-floats.
+floats. `keepOpen` on the unpin, and a click's open with no card on screen, need
+`APP_SDK_LEVEL >= 39`.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
 sends no cookie, so a proxy in front of the dashboard that signs every request in by

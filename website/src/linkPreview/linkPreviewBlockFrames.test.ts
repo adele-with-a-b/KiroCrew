@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { FrameHost, type PreviewFrame, type ShowScope } from './linkPreviewFrames'
 import { CLOSE_GRACE_MS, LABEL_GONE_MS } from './linkPreviewBlock'
 import { BLOCK_GAP_ATTR } from './linkPreviewGaps'
+import { readFrameMessage, type FromFrame } from './linkPreviewProtocol'
+import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { installFrameWindows, sentTo } from '../test/LinkPreviewFramesTestUtils'
 import { SLOT, addReply, label, makeChat, setRect, showChat, type TestChat } from '../test/linkPreviewBlockTestUtils'
 
@@ -233,5 +235,124 @@ describe('FrameHost: a card as a block in the chat', () => {
     host.disposeAll()
     expect(chat.holder.children.length).toBe(0)
     expect(marked()).toEqual([])
+  })
+})
+
+describe('FrameHost: a block with no card to show, and a block let go of its pin', () => {
+  const pin = (frame: PreviewFrame, pinned: boolean, keepOpen?: unknown) =>
+    host.handle(frame, readFrameMessage({ [APP_FRAME_TAG]: 1, type: 'pin', invocation: frame.invocation, pinned, ...(keepOpen === undefined ? {} : { keepOpen }) }) as FromFrame)
+  const Q5 = { text: '[Q5a]', message: { ts: 't1' } }
+
+  it('a click on a label with no card opens the app\'s box, and nothing in the chat moves', async () => {
+    const opened: unknown[] = []
+    host.disposeAll()
+    host = makeHost({ onOpen: (...args) => { opened.push(args); return true } })
+    const frame = await readyBlock()
+    expect(await host.show(frame, LINK, rect(50), undefined, { trigger: 'click', scope: SCOPE, nth: 0 })).toBe(true)
+    host.handle(frame, { type: 'openSessionControl', invocation: frame.invocation, control: 'questions', payload: null, request: 1 })
+    host.handle(frame, { type: 'close', invocation: frame.invocation })
+    expect(lastTo(frame, 'opened')).toMatchObject({ request: 1, ok: true })
+    expect(opened).toHaveLength(1)
+    expect(frame.visible).toBe(false)
+    expect(marked()).toEqual([])
+    expect(host.isBlock(KEY)).toBe(false)
+  })
+
+  it('the protocol reads keepOpen only as exactly true, and only on an unpin', () => {
+    const read = (m: Record<string, unknown>) => readFrameMessage({ [APP_FRAME_TAG]: 1, type: 'pin', invocation: 3, ...m })
+    expect(read({ pinned: false, keepOpen: true })).toEqual({ type: 'pin', invocation: 3, pinned: false, keepOpen: true })
+    expect(read({ pinned: true, keepOpen: true })).toEqual({ type: 'pin', invocation: 3, pinned: true })
+    for (const keepOpen of ['true', 1, {}, false, null]) expect(read({ pinned: false, keepOpen })).toEqual({ type: 'pin', invocation: 3, pinned: false })
+  })
+
+  it('pinned during its click, an unpin with keepOpen gives it back as that click\'s card: a scroll keeps it, Escape ends it', async () => {
+    const gone: boolean[] = []
+    host.disposeAll()
+    host = makeHost({ onCardGone: () => gone.push(true) })
+    const frame = await openBlock()
+    pin(frame, true)
+    pin(frame, false, true)
+    expect(frame.pinned).toBe(false)
+    expect(frame.visible).toBe(true)
+    expect(host.isBlock(KEY)).toBe(true)
+    expect(marked()).toEqual([p4])
+    // Its answering mode, if any, ended as on a floating card's unpin.
+    expect(gone).toHaveLength(1)
+    host.hideUnpinned('scroll')
+    expect(frame.visible).toBe(true)
+    host.hideUnpinned('escape')
+    expect(frame.visible).toBe(false)
+    expect(lastTo(frame, 'hide')).toMatchObject({ reason: 'escape' })
+    expect(closed()).toBe(true)
+  })
+
+  for (const why of ['click', 'blur'] as const) {
+    it(`let go so, a ${why} ends it`, async () => {
+      const frame = await openBlock()
+      pin(frame, true)
+      pin(frame, false, true)
+      expect(frame.visible).toBe(true)
+      host.hideUnpinned(why)
+      expect(frame.visible).toBe(false)
+      expect(host.isBlock(KEY)).toBe(false)
+    })
+  }
+
+  it('let go so, a click on another of its labels moves the block there', async () => {
+    const frame = await openBlock()
+    pin(frame, true)
+    pin(frame, false, true)
+    expect(frame.visible).toBe(true)
+    expect(host.blockFrame(KEY, APP, chat.holder)).toBe(frame)
+    expect(await host.show(frame, Q5, rect(80), undefined, { trigger: 'click', scope: SCOPE, nth: 0 })).toBe(true)
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    expect(frame.visible).toBe(true)
+    expect(marked()).toContain(chat.list.querySelectorAll('p')[1])
+  })
+
+  // The click is over, or the slot is another frame's: the unpin closes, as a bare one does.
+  const closes: [string, (frame: PreviewFrame) => void][] = [
+    ['the pointer went on', () => host.leave(KEY)],
+    ['the person pressed Escape while it was pinned', () => host.hideUnpinned('escape')],
+    ['a floating card of its provider was asked for', () => { host.hoverFrame(KEY, APP) }],
+  ]
+  for (const [why, between] of closes) {
+    it(`an unpin with keepOpen closes it when ${why}`, async () => {
+      const frame = await openBlock()
+      pin(frame, true)
+      between(frame)
+      pin(frame, false, true)
+      expect(frame.visible).toBe(false)
+      expect(host.isBlock(KEY)).toBe(false)
+      expect(closed()).toBe(true)
+    })
+  }
+
+  it('an unpin with keepOpen closes a block pinned after its click opened something', async () => {
+    const frame = await openBlock()
+    host.handle(frame, { type: 'openSessionControl', invocation: frame.invocation, control: 'questions', payload: null })
+    pin(frame, true)
+    pin(frame, false, true)
+    expect(frame.visible).toBe(false)
+  })
+
+  it('an unpin whose keepOpen is not exactly true closes it, as today', async () => {
+    const frame = await openBlock()
+    pin(frame, true)
+    pin(frame, false, 'true')
+    expect(frame.visible).toBe(false)
+    expect(closed()).toBe(true)
+  })
+
+  it('pinned, it holds no hover back: its provider\'s slot is empty until a floating card is asked for, which gets the frame it parked', async () => {
+    const floating = await readyFloating()
+    const frame = await openBlock()
+    pin(frame, true)
+    // What holds hover back in the layer is a frame in the clicked card's slot.
+    expect(host.hasHoverFrame(KEY)).toBe(false)
+    expect(host.holdsBlock(KEY)).toBe(true)
+    expect(host.hoverFrame(KEY, APP)).toBe(floating)
+    expect(host.holdsBlock(KEY)).toBe(false)
+    expect(frame.visible).toBe(true)
   })
 })

@@ -111,6 +111,10 @@ to be sent holds; an older Crew ignores the field.
 Level 38 adds a link-preview provider's ``block``: its clicked card stands in the
 chat under its label's text (``show`` says ``placement: 'block'`` and ``width``),
 the text after it moves down, and Crew's answering bar is drawn in the same block.
+Level 39 lets a link-preview card open its own tab or session control on the
+click's grant with no card on screen (a label with nothing to show), and adds the
+unpin's ``keepOpen``: ``card.pin(false, { keepOpen: true })`` lets a block pinned
+during its click's show go back to being that click's card instead of closing.
 """
 
-APP_SDK_LEVEL = 38
+APP_SDK_LEVEL = 39
