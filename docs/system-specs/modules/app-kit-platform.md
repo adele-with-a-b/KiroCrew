@@ -13006,10 +13006,12 @@ removes a chat's history for good, each socket that could see the chat gets one
 `history_deleted` frame (the Tier 1 rule above): `session_key` is the key the store
 keeps rows under, and `at` is the epoch seconds of the delete, so the store drops the
 rows of that key asked before `at` and keeps those of a later chat on the same key.
-`session_live` is true when another live slot still runs on that session key (two
-slots can share one); the store then keeps the key's rows, because that chat is still
-open. It is the teardown's own keep test (`session_owners.slot_owns_session`), asked
-once the deleted row's slot is gone.
+`session_live` is true for either of two reasons, and the store then keeps the key's
+rows: another live slot still runs on that session key (two slots can share one; the
+teardown's own keep test, `session_owners.slot_owns_session`, asked once the deleted
+row's slot is gone), or a kept closed row still holds the key, so the chat can be
+brought back on it (`DeletedChat.kept_row`, read under the delete's hold; a canonical
+Slack file deleted beside a pre-migration bare one).
 
 Tests: `test/test_app_waiting_asks_manifest.py`, `test/test_waiting_asks_route_auth.py`,
 `test/test_history_deleted_frame.py`.

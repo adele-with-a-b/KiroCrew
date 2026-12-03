@@ -350,8 +350,9 @@ def test_a_deleted_row_names_only_its_own_chat(
 def test_a_canonical_file_deleted_beside_a_bare_one_is_named(tmp_path: Path) -> None:
     """At the delete, ``slack:<ts>`` resolves to the canonical file, so that row is named.
 
-    Afterwards the key falls back to the bare file that is left; the frame's ``at`` is
-    what tells a store the rows before the delete went.
+    Afterwards the key falls back to the bare file that is left, a closed row Crew can
+    still bring back on that key, so the frame says ``session_live``. The canonical file
+    deleted with no bare file beside it says false (the ``channel`` case above).
     """
     log = ConversationLog(base_dir=tmp_path)
     _chat(log, f"slack_{_TS}", origin=SlotOrigin.USER, linked_session_key=f"slack:{_TS}")
@@ -364,6 +365,7 @@ def test_a_canonical_file_deleted_beside_a_bare_one_is_named(tmp_path: Path) -> 
 
     assert log._path(f"slack:{_TS}").name == f"{_TS}.jsonl"
     assert [frame["session_key"] for frame in _frames(wire, dash)] == [f"slack:{_TS}"]
+    assert [frame["session_live"] for frame in _frames(wire, dash)] == [True]
 
 
 @pytest.mark.parametrize(

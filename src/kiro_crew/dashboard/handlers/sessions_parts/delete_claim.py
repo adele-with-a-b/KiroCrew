@@ -856,7 +856,19 @@ def _delete_history_session(
                 # Call-time, as in _deleted_chat_facts.
                 from kiro_crew.dashboard.history_deleted_frame import deleted_chat
 
-                resolved_claim = replace(resolved_claim, deleted_chat=deleted_chat(key, *facts))
+                # Still in the hold: a kept row the key now resolves to (a bare Slack file
+                # beside the canonical one just unlinked) still holds the session key.
+                try:
+                    kept_row = bool(log.has_log(facts[0]))
+                except Exception:
+                    # The row is gone already; an unreadable answer must not drop live records.
+                    logger.warning(
+                        "History delete: kept-row read failed for %s", key, exc_info=True
+                    )
+                    kept_row = True
+                resolved_claim = replace(
+                    resolved_claim, deleted_chat=deleted_chat(key, *facts, kept_row=kept_row)
+                )
     except HistoryLockTimeout:
         logger.warning("delete_session: lock timeout, not deleting key=%s", key)
         return False, claim

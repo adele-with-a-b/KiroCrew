@@ -67,12 +67,16 @@ started it: a proved live slot's own `_app` and `_origin`, else the metadata lin
 unlinked, the teardown sends one `history_deleted` frame,
 `{key, session_key, at, session_live}`, to the sockets the slot rule admits for that
 chat ([app-kit-platform](app-kit-platform.md)). It is sent once the row's own slot is
-out of the registry and before the teardown's first await, so `session_live` is the
-teardown's own keep test (`slot_owns_session`): true when another live slot still runs
-on that session key, as two aliases on one transcript do (`transcript_binding`), and
-the session is then kept. A kept closed row cannot hold the key: a frame goes only for
-the row that IS the file its session key resolves to, and a slot's transcript is its
-link (`slot_history_key`). A refused, failed, skipped or pinned row
+out of the registry and before the teardown's first await. `session_live` is true for
+either of two reasons. Another live slot still runs on that session key, as two
+aliases on one transcript do (`transcript_binding`): the teardown's own keep test
+(`slot_owns_session`), and the session is then kept. Or a kept closed row still holds
+the key: in the same hold, after the unlink, the delete asks the log whether the
+session key still resolves to a transcript (`ConversationLog.has_log`) and carries the
+answer on `DeletedChat.kept_row`. That happens in one case: a canonical
+`slack_<ts>` file deleted beside a pre-migration bare `<ts>` file, which
+`ConversationLog._path` falls back to once the canonical one is gone. A failed read
+there answers true. A refused, failed, skipped or pinned row
 sends none, and so do a close, `/clear`, a rename, an archive or rotation, a move and
 a restart, which keep the history. A closed channel or cron row with no saved link
 names no session key and sends none. Nor does a row that is not the file that
