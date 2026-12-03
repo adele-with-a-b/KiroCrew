@@ -75,6 +75,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -401,6 +402,30 @@ def _title(row: dict[str, Any]) -> str:
     return f"{name} needs you"
 
 
+def _link(row: dict[str, Any]) -> str:
+    """The chat's link, opened at the transcript row of its oldest ask when the row names one.
+
+    ``msg`` and ``mid`` are the chat page's message deep link, read when the page
+    loads: it finds the row by ``mid`` and pages back to it when it is not loaded,
+    the target the sessions list lands on for the same ask
+    (``website/src/pages/chat-sidebar/needsYouLanding.ts``). The ask's start time
+    stands in for the row's stamp, as it does there. An ask on no row (a question
+    card, an approval with no permission row) opens the chat.
+    """
+    link = f"/chat?sid={quote(row['key'], safe='')}"
+    value = row.get(FIELD)
+    mid = value.get("row_id") if isinstance(value, dict) else None
+    began = value.get("oldest_ts") if isinstance(value, dict) else None
+    if not (isinstance(mid, str) and mid and began is not None and _is_stamp(began)):
+        return link
+    try:
+        stamp = datetime.fromtimestamp(began, timezone.utc).isoformat(timespec="milliseconds")
+    except (OverflowError, OSError, ValueError):
+        return link
+    msg = stamp.replace("+00:00", "Z")
+    return f"{link}&msg={quote(msg, safe='')}&mid={quote(mid, safe='')}"
+
+
 def _publish(
     state: Any,
     memory: _Memory,
@@ -429,8 +454,7 @@ def _publish(
         priority=priority,
         key=note_key(key),
         group_key=key,
-        # The form every note that opens a chat uses (``/chat?sid=``).
-        url=f"/chat?sid={quote(key, safe='')}",
+        url=_link(row),
         meta=meta,
         no_banner=quiet or not banner_on,
         no_push=quiet or not push_on,
