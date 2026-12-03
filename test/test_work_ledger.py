@@ -1744,6 +1744,23 @@ _PERMITTED_STORE_IMPORTERS = frozenset(
         # still owes (``read_crew_closes`` / ``write_crew_closes``), and never an item
         # or a binding; the crew id comes from the hub's own dispatch record.
         "dashboard/handlers/remote_kept_closes.py",
+        # The owner's order on a seat's board (``record_order``). No route serves it:
+        # its one caller is the gateway's own delivery of a line the owner typed in a
+        # front, which passes the board key of the seat the gateway's own link record
+        # names for that front, and the front's key as the order's ``front``. It
+        # takes no supplied key. It reads the store's text cap and, under the board's
+        # lock, the board's header and key file bytes for the undo
+        # (``snapshot_for_write``). It writes one order on that board's header only,
+        # through ``apply_order`` and the same record path every ledger write takes.
+        # An order whose crew-log entry does not land is undone by the routes' own
+        # undo.
+        "dashboard/handlers/seat_front_order.py",
+        # The front's delivery and the owner's ``/front`` command: whether a chat owns
+        # a board (``read_conductor`` of that chat's own key). The chats come from the
+        # gateway's own table: at every delivery the seat and the front its link record
+        # names; for a typed ``/front``, the chat it is typed in and the open chat it
+        # names. Reads only.
+        "dashboard/seat_front_delivery.py",
     }
 )
 
