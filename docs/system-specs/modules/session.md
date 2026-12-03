@@ -225,6 +225,22 @@ options line counts its labels, since the choices answer them. They count only
 while no turn runs, the last turn was not interrupted, no goal-loop cycle ran
 past the reply, and the reply is inside `OPTIONS_WAITING_MAX_AGE_SECS`.
 
+**The labelled-question switch** (`dashboard.needs_you_count_labelled`, default
+on; [config](config.md), "Needs you keys"). `needs_you.counts_labelled` reads it
+from the config snapshot in memory, and only the two roads a labelled question
+takes ask it: `store_view` answers `None` while it is off, so an app's store
+counts nothing and the chat reads by the newest-reply rule, and `reply_asks`
+drops the newest reply's labels. Off, a labelled question adds no kind, id or
+count, so the sessions list, the Needs you group, the tab title and the note
+all leave it out; a chat whose only asks are labelled ones has no value. An
+approval, a question card and an options line count as before, and a reply
+with labels and an options line counts the options line as one ask
+(`options`), as a reply with no label does; its words stay the first label's
+line, the one line of words the summary keeps. A set-aside mark stays on the
+chat and applies again when the switch is back on. A change of the key pushes
+the slot list, so every open chat follows it at once. Tests:
+`test/test_needs_you_labelled_switch.py`.
+
 **Asked of the owner.** A reply ask counts only when a person started the turn
 that wrote it: walking back from the reply, the first `user` row must carry
 `meta.human` (`history.HUMAN_TURN_META_KEY`, the allowlist marker the send
@@ -287,6 +303,135 @@ once the earlier record stops counting. A peer's row carries no `needs_you`, so
 no ids (`handlers_instances_peer._clean_peer_slot`).
 
 Tests: `test/test_needs_you_ask_ids.py`.
+
+### The note a waiting chat raises
+
+When a chat starts to wait on the owner the bell gets one note for it, with a
+desktop banner and a phone push; a second ask in the same chat updates that
+note; when nothing waits any more the note settles into one dimmed row.
+`dashboard/needs_you_notes.py` owns it
+([decision](../../decisions/2026-12-03-a-chat-that-starts-to-wait-on-the-owner-raises-one-bell-note.md);
+the channel and the note's fields are in [app-notifications](app-notifications.md),
+"Per-channel settings").
+
+**One source.** `needs_you_notes.after_broadcast` runs after every slots pass
+(`state_parts/slots_push.py::_after_slots_pass`, which follows the member-slot
+log at its three call sites: the end of a broadcast, the early return of a
+broadcast every consumer already had as a patch, and `push_slot_removed`). It
+reads the bare rows that broadcast built, after `settle_crew_rows`: `key`,
+`title`, `muted`, `running`, `crew_root`, `executor`, `incarnation`,
+`needs_you` and `needs_you_person`. It reads no store of waiting asks and no
+transcript, and touches no file on the serving loop. A pass that built no rows
+only dismisses the notes of chats that left the registry. A chat with nothing
+waiting, nothing told and no note costs a few dictionary reads; a note is published only when
+its words or priority changed, and the told record is saved only when it
+changed (the slot is marked `_dirty` and the periodic flush writes it, off the
+loop, with no forced full save).
+
+**`needs_you_person`** is a row field beside `needs_you`, built by
+`needs_you.person_facts`: `null`, or `{person_ts, standing_ids}`: the epoch
+seconds of the newest row a person sent in the chat within
+`STARTER_SCAN_ROWS` rows of the end (`0.0` when there is none), and the sorted
+ids of the waiting asks that began at or before it. With an app's store of
+waiting asks it holds two more keys, each only when it has something to say:
+`store_replies` maps the id of each of the store's lit asks to the epoch
+seconds of the agent's reply its `crew_mid` names among those rows (`0.0` when
+it names no such row), and `store_answered` lists the ids of the told record
+whose label the store's newest record marks `answered`
+(`ChatAsks.answered_labels`, from the status column the reader already
+reads). The projection fills the field only while the chat waits or its told
+record says a note is up, so no other chat pays the scan. `needs_you` itself
+is unchanged.
+
+**What the person was already told of** is kept on the chat's own slot
+(`_needs_you_told`, saved on the metadata line as `needs_you_told`, slot-owned
+so absence clears it), so a restart, a reload and a restore keep it and a key
+reused by a new chat starts empty:
+
+```json
+{"ids": {"label:Q7a": 1800000000.0}, "note": true, "person": 1800000000.0, "reply": 1799999900.0}
+```
+
+`ids` maps each told ask id, without the `#n` of a store's later record of one
+label and cut to 200 characters, to `person_ts` as it was when the ask was
+told; at most 64 entries, an id that no longer waits dropped before one that
+does, the oldest told first. Approval ids are never kept. `note` says a
+waiting note is up. `person` is `person_ts` as the last pass in which the chat
+waited saw it. `reply`, present only once it is set, is the stamp of the
+newest reply a store's ask was told for. A malformed record on the line reads
+as none, and a malformed field as unset (`needs_you_notes.clean_told`).
+
+| Pass sees | Action |
+|---|---|
+| a waiting ask the record does not hold, or one that is not in `standing_ids` while `person_ts` is later than the stamp the record holds for it; when the ask is a store's, also only when its `store_replies` stamp is later than the record's `reply` | **raise**: the chat's held note is dismissed and the note is published at the channel's priority (a keyed replacement no more urgent than the note it replaces is delivered without a banner or a push, so a raise never replaces) |
+| the chat waits and no ask raises | **update in place**: published again only when its title, body or priority changed, with `no_banner`, `no_push` and `needs_you_quiet` |
+| nothing waits and the record says a note is up | **settle**: one last replacement at `passive`, with `needs_you_settled`; the body is `Answered · note settled on its own` when `person_ts` is later than the record's `person` (the person's message first shows in the pass in which the asks left, so nothing waited after it) or when every ask that last waited is in `store_answered`, else `No longer waiting · note settled on its own` |
+| nothing waits, no note up | nothing |
+
+So an ask is told once per wait: a later reply that names it again, a restart,
+the store unreadable and back or one reply behind, an ask set aside and brought
+back, and a renumbered `#2` move neither `person_ts` nor the record, and stay
+quiet. A new ask under an id used before shouts once the person wrote after
+the earlier one. A question card's id leaves the record when the card leaves
+the row (a card is never out of sight), so a card that opens under a used id
+shouts. An approval never raises: it has its own alert
+([2026-10-29](../../decisions/2026-10-29-crew-member-approvals-notify.md)). An
+approval that joins a waiting chat updates the note in place, and a chat whose
+only waiting kind is `approval` gets a `passive` note.
+
+Where the rows cannot tell an ended ask from a hidden one, the note stays
+quiet: a store record withdrawn or expired and then asked again under the same
+label with no message of the person in between; a reply ask that expired or
+was dropped by a newer reply and is asked again by a turn nobody typed; and,
+while a turn runs that the person did not start, a note whose asks included a
+reply's or a store's is held as it is until the turn ends. A note that showed
+only question cards and approvals settles at once. Known limits: a question
+card answered on its card writes no row of the person, so it settles as "No
+longer waiting", as does every ending the rows cannot read as an answer (a
+withdrawal, an expiry, a set-aside, an unreadable store, a note found in the
+bell at a start), whatever the person wrote in between; a told id can be
+pushed out by the bound of 64 and shout again only when 64 newer ids all
+still wait.
+
+**An app's store alone never shouts.** A store's ask raises only when the
+store ties it to a reply the gateway wrote in that chat: its `crew_mid` names
+an `assistant` row within `STARTER_SCAN_ROWS` rows of the end, and that
+reply's stamp is later than the record's `reply`. A raise moves `reply` to
+that stamp, and so does a store ask told quietly, so however many labels a
+store adds for one reply, its asks shout once for that reply. A label Crew
+reads from the reply itself does not move `reply`, so a reply that reuses an
+old label beside a fresh one can shout twice: once for the fresh label Crew
+reads, once for the store's ask of the old one. A store ask with no such tie
+(no `crew_mid`, one that names no row, or a row a person wrote) is counted,
+shown in the note and recorded as told, with no alert. A labelled question
+Crew reads from a reply itself, a question card and an approval keep the rules
+above.
+
+**Quiet cases.** The first pass after the gateway starts, the first after
+`dashboard.needs_you_note` is turned on, and the first after
+`dashboard.needs_you_count_labelled` flips either way (the producer keeps the
+switch as its last pass with rows read it), publish every waiting chat's note
+quiet and record its asks as told. So a flip never rings: turned off, a chat
+that waited only on labelled questions settles ("No longer waiting"), and one
+whose reply also has an options line keeps its note, now for the `options` ask,
+quietly; turned back on, the labelled asks count again and their notes come
+back with no banner and no push, also for a question asked while it was off. With no config snapshot in memory yet the
+pass does nothing and is not counted as that first pass. A chat the owner muted
+from its row (`muted`) gets a `passive` note. A Crew Mode worker's row
+(`crew_root`), a row whose key is not a local slot and a chat that runs on
+another computer (`executor` is `remote`) get no note, and a note held for one
+is dismissed. A closed chat's note, and the note of a key that went to a new
+chat (`incarnation` changed), is dismissed on the first pass that sees it. A
+running turn is no gate.
+
+**Switches** (`config.live.snapshot()`, a memory read): `needs_you_note` off
+publishes nothing, dismisses the held notes and clears `note` in each record
+(the told ids stay); `needs_you_banner` off sets
+`no_banner` on the raise; `needs_you_push` off sets `no_push`. Delivery reads a
+note's urgency before the channel's priority override, so both flags hold on a
+channel the owner raised.
+
+Tests: `test/test_needs_you_notes.py`.
 
 ### Labelled questions from an app's store
 

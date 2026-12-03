@@ -1,6 +1,6 @@
 import type { Notification } from '../../types'
 import { noteMember } from './CrewmateNoteFace'
-import { KIND_META, DEFAULT_META, notePriority } from './notifMeta'
+import { KIND_META, DEFAULT_META, notePriority, isSystemNote } from './notifMeta'
 
 /** Day clears preserve approval notes: reading one does not resolve it.
  *  Its own Approve/Reject decision removes it after resolution. */
@@ -47,6 +47,6 @@ export function stackKeyOf(n: Notification): string | null {
 export function stackLabelOf(n: Notification): string {
   const member = noteMember(n)
   if (member) return member.name
-  if (typeof n.source === 'string' && n.source && n.source !== 'system') return n.source
+  if (typeof n.source === 'string' && n.source && !isSystemNote(n)) return n.source
   return (KIND_META[n.kind] || DEFAULT_META).label
 }

@@ -8064,6 +8064,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "终端",
         "kind_update": "更新",
+        "kind_needs_you": "需要你",
         "kind_webhook": "Webhook",
         "this_week": "本周",
         "today": "今天",
@@ -11565,7 +11566,8 @@
       "previous_terminal": "上一个终端",
       "next_terminal": "下一个终端",
       "clear_terminal": "清空终端",
-      "toggle_dictation_mute": "切换听写静音"
+      "toggle_dictation_mute": "切换听写静音",
+      "toggle_own_turns": "切换“只看我的消息”"
     },
     "useNativeNotification": {
       "new_notifications_other": "{{count}} 条新通知"
@@ -14376,6 +14378,17 @@
       },
       "thinkingTip": {
         "load_failed": "提示加载失败。请检查与网关的连接，然后重试。"
+      },
+      "ownTurns": {
+        "label": "只看我的消息",
+        "label_shortcut": "只看我的消息 ({{shortcut}})",
+        "tip_fold": "折叠不是你发起的轮次",
+        "tip_fold_shortcut": "折叠不是你发起的轮次 ({{shortcut}})",
+        "tip_show_every_turn": "显示所有轮次",
+        "tip_show_every_turn_shortcut": "显示所有轮次 ({{shortcut}})",
+        "fold_count_other": "{{count}} 个不是你发起的轮次",
+        "fold_show": "显示",
+        "fold_hide": "隐藏"
       }
     },
     "chatPage": {
@@ -20415,7 +20428,9 @@
         "channel_tip_terminal": "当终端标签页的 shell 以错误退出或被强制终止时。标签页会关闭，因此退出代码保留在这里。",
         "channel_memory": "重复失败",
         "channel_tip_memory": "每周一次，当智能体的某个工具失败反复出现时。仅在你在“记忆”中开启每周提醒后。",
-        "channel_tip_relay": "当你可通过中继打开的共享 Crew 首次出现在列表中时，每个 Crew 一次。"
+        "channel_tip_relay": "当你可通过中继打开的共享 Crew 首次出现在列表中时，每个 Crew 一次。",
+        "channel_needs_you": "需要你",
+        "channel_tip_needs_you": "每个开始等你的聊天一条提醒：一个问题、一张问题卡片或一次工具审批。"
       },
       "privacyPanel": {
         "recordMetricsLabel": "记录指标",
@@ -22836,6 +22851,16 @@
       "profile_autocompact_retry": "重试",
       "profile_autocompact_clear_thread": "清除此会话自己的阈值",
       "profile_autocompact_clear_failed": "无法清除此会话自己的阈值。",
+      "profile_reply_style": "回复风格",
+      "profile_reply_style_default": "默认",
+      "profile_reply_style_concise": "简洁",
+      "profile_reply_style_answer_only": "仅结论",
+      "profile_reply_style_inherited_hint": "跟随“设置 → 聊天”，当前为 {{level}}",
+      "profile_reply_style_inherited_default": "跟随“设置 → 聊天”",
+      "profile_reply_style_default_desc": "正常长度。语气由 {{name}} 自己的指令决定。",
+      "profile_reply_style_concise_desc": "去掉铺垫和过程叙述。",
+      "profile_reply_style_answer_only_desc": "只给结论，用最简单的话说。你问到时再给细节。",
+      "profile_reply_style_hint": "{{name}} 在自己的会话和其工作会话中如何回复。其他会话都保持“设置 → 聊天”中的风格。更改会在 {{name}} 的下一个会话中生效；已打开的会话要等它总结旧消息后才生效。",
       "profile_settings_waiting": "和这个 Bot 的对话打开后才能更改。",
       "profile_permission_changed": "权限已在别处更改。这是当前设置。",
       "profile_mode_normal_desc": "{{name}} 会自行查找信息，比如读取文件、搜索网页或运行只读命令，其余操作会先问你，适用于和它的所有对话。",

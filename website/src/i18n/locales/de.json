@@ -8270,6 +8270,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Aktualisierung",
+        "kind_needs_you": "Braucht dich",
         "kind_webhook": "Webhook",
         "this_week": "Diese Woche",
         "today": "Heute",
@@ -11844,7 +11845,8 @@
       "previous_terminal": "Vorheriges Terminal",
       "next_terminal": "Nächstes Terminal",
       "clear_terminal": "Terminal leeren",
-      "toggle_dictation_mute": "Diktat stummschalten oder fortsetzen"
+      "toggle_dictation_mute": "Diktat stummschalten oder fortsetzen",
+      "toggle_own_turns": "„Nur meine Nachrichten“ umschalten"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} neue Benachrichtigung",
@@ -14746,6 +14748,18 @@
       },
       "thinkingTip": {
         "load_failed": "Der Tipp konnte nicht geladen werden. Prüfe die Verbindung zum Gateway und versuche es erneut."
+      },
+      "ownTurns": {
+        "label": "Nur meine Nachrichten",
+        "label_shortcut": "Nur meine Nachrichten ({{shortcut}})",
+        "tip_fold": "Durchläufe einklappen, die du nicht gestartet hast",
+        "tip_fold_shortcut": "Durchläufe einklappen, die du nicht gestartet hast ({{shortcut}})",
+        "tip_show_every_turn": "Alle Durchläufe anzeigen",
+        "tip_show_every_turn_shortcut": "Alle Durchläufe anzeigen ({{shortcut}})",
+        "fold_count_one": "{{count}} Durchlauf, den du nicht gestartet hast",
+        "fold_count_other": "{{count}} Durchläufe, die du nicht gestartet hast",
+        "fold_show": "Anzeigen",
+        "fold_hide": "Ausblenden"
       }
     },
     "chatPage": {
@@ -20978,7 +20992,9 @@
         "channel_tip_terminal": "Wenn die Shell eines Terminal-Tabs mit einem Fehler endet oder abgebrochen wird. Der Tab schließt sich, daher wird der Exit-Code hier aufbewahrt.",
         "channel_memory": "Wiederholte Fehler",
         "channel_tip_memory": "Einmal pro Woche, wenn ein Tool-Fehler des Agenten immer wiederkam. Nur wenn du den wöchentlichen Hinweis unter Gedächtnis eingeschaltet hast.",
-        "channel_tip_relay": "Einmal pro Crew, wenn eine geteilte Crew, die du über das Relay öffnen kannst, zum ersten Mal in deiner Liste erscheint."
+        "channel_tip_relay": "Einmal pro Crew, wenn eine geteilte Crew, die du über das Relay öffnen kannst, zum ersten Mal in deiner Liste erscheint.",
+        "channel_needs_you": "Braucht dich",
+        "channel_tip_needs_you": "Ein Hinweis pro Chat, der anfängt, auf dich zu warten: eine Frage, eine Fragekarte oder eine Tool-Freigabe."
       },
       "privacyPanel": {
         "recordMetricsDescription": "Leistungsmetriken nur auf diesem Rechner aufzeichnen.",
@@ -23441,6 +23457,16 @@
       "profile_autocompact_retry": "Erneut versuchen",
       "profile_autocompact_clear_thread": "Eigenen Schwellenwert dieses Chats entfernen",
       "profile_autocompact_clear_failed": "Der eigene Schwellenwert dieses Chats konnte nicht entfernt werden.",
+      "profile_reply_style": "Antwortstil",
+      "profile_reply_style_default": "Standard",
+      "profile_reply_style_concise": "Knapp",
+      "profile_reply_style_answer_only": "Nur Antwort",
+      "profile_reply_style_inherited_hint": "Folgt Einstellungen → Chat, derzeit {{level}}",
+      "profile_reply_style_inherited_default": "Folgt Einstellungen → Chat",
+      "profile_reply_style_default_desc": "Normale Länge. Den Ton bestimmen die eigenen Anweisungen von {{name}}.",
+      "profile_reply_style_concise_desc": "Lässt Füllwörter und Kommentare weg.",
+      "profile_reply_style_answer_only_desc": "Nur die Antwort, in den einfachsten Worten. Details, wenn du fragst.",
+      "profile_reply_style_hint": "Wie {{name}} in den eigenen Chats und in den Chats seiner Worker antwortet. Alle anderen Chats behalten den Stil aus Einstellungen → Chat. Eine Änderung gilt ab dem nächsten Chat von {{name}}, in einem offenen Chat, sobald er ältere Nachrichten zusammenfasst.",
       "profile_settings_waiting": "Das lässt sich ändern, sobald der Chat mit diesem Bot offen ist.",
       "profile_permission_changed": "Die Berechtigung wurde woanders geändert. Das ist die aktuelle Einstellung.",
       "profile_mode_normal_desc": "{{name}} schlägt Dinge selbst nach, etwa Dateien lesen, im Web suchen oder reine Lesebefehle ausführen, und fragt beim Rest, in jedem Chat damit.",

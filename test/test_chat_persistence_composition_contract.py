@@ -1310,10 +1310,11 @@ _GOLDEN: dict[str, dict] = {
         "window_len": 3,
     },
     # This fork's save also writes ``needs_you_set_aside`` (what the person set aside
-    # on the Board), after ``tab_id``: the one key these bytes hold beyond upstream's.
+    # on the Board) and ``needs_you_told`` (what the needs-you note already rang for),
+    # after ``tab_id``: the two keys these bytes hold beyond upstream's.
     "empty_window_merge": {
         "file": (
-            '{"_type": "metadata", "created_at": "2026-01-02T03:04:05", "last_consolidated": 0, "title": "New", "rotation_generation": 4, "other_layer": "kept", "folder_id": "folder-2", "tags": ["a", "b"], "pinned": false, "mutes_opened": false, "muted": false, "source_links_off": false, "mode": "", "artifact": "", "reasoning_effort": "", "effort_overlay_clear": false, "color_index": null, "color_hex": "", "color_theme": "", "memory_mode": "persistent", "model": "", "queued_prompts": [], "autocompact_pct": null, "turn_timeout_secs": null, "title_low_signal": false, "workspace": "default", "memory_store": "", "agent_kind": "", "crew_mode_agent": "", "app_agent_owner": "", "project": "", "project_picked": false, "turn_in_flight_generation": 0, "turn_in_flight_prompt": null, "tab_id": "tab-golden-empty", "needs_you_set_aside": "", "closed": true, "closed_at": 1767225600.0, "closed_id": "golden-close-id", "dismissed_source_links": [], "deferred_notes": []}\n'
+            '{"_type": "metadata", "created_at": "2026-01-02T03:04:05", "last_consolidated": 0, "title": "New", "rotation_generation": 4, "other_layer": "kept", "folder_id": "folder-2", "tags": ["a", "b"], "pinned": false, "mutes_opened": false, "muted": false, "source_links_off": false, "mode": "", "artifact": "", "reasoning_effort": "", "effort_overlay_clear": false, "color_index": null, "color_hex": "", "color_theme": "", "memory_mode": "persistent", "model": "", "queued_prompts": [], "autocompact_pct": null, "turn_timeout_secs": null, "title_low_signal": false, "workspace": "default", "memory_store": "", "agent_kind": "", "crew_mode_agent": "", "app_agent_owner": "", "project": "", "project_picked": false, "turn_in_flight_generation": 0, "turn_in_flight_prompt": null, "tab_id": "tab-golden-empty", "needs_you_set_aside": "", "needs_you_told": null, "closed": true, "closed_at": 1767225600.0, "closed_id": "golden-close-id", "dismissed_source_links": [], "deferred_notes": []}\n'
         ),
         "ok": True,
     },

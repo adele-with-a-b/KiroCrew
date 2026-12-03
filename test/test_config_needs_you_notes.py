@@ -176,6 +176,7 @@ def _state() -> SimpleNamespace:
         workflow_service=None,
         channel_manager=None,
         push_refresh=MagicMock(),
+        push_slots_update=MagicMock(),
         # The watcher's tear reporter clears the config-syntax bell after a clean parse.
         dismiss_notification=AsyncMock(return_value=(False, True)),
     )
@@ -206,6 +207,8 @@ async def test_a_change_from_outside_the_dashboard_pushes_a_config_refresh(
     assert change is not None and change.changed == frozenset({f"dashboard.{key}"})
     assert getattr(change.new.dashboard, key) == CHANGED[key]
     assert [c.args for c in state.push_refresh.call_args_list] == [("config",)]
+    # Only the labelled-question switch changes what the slot list says.
+    assert state.push_slots_update.call_count == (1 if key == "needs_you_count_labelled" else 0)
     assert subs["dashboard.needs_you"].prefixes == NEEDS_YOU_KEYS
 
 
@@ -235,11 +238,11 @@ def test_an_older_writers_edit_of_one_is_not_adopted() -> None:
     assert not set(NEEDS_YOU_KEYS) & set(loosening_provenance._OLDER_WRITER_KEYS)
 
 
-# -- 5. nothing reads them ----------------------------------------------------
+# -- 5. the one applier ---------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_the_one_applier_does_nothing_but_push_a_refresh() -> None:
+async def test_the_one_applier_resends_the_slot_list_only_for_the_labelled_switch() -> None:
     state = _state()
     subs = _register(state)
     assert [name for name, sub in subs.items() if set(sub.prefixes) & set(NEEDS_YOU_KEYS)] == [
@@ -249,5 +252,9 @@ async def test_the_one_applier_does_nothing_but_push_a_refresh() -> None:
     cfg = KiroCrewConfig()
     apply(ConfigChange(old=cfg, new=cfg, changed=frozenset(NEEDS_YOU_KEYS)))
     assert [c.args for c in state.push_refresh.call_args_list] == [("config",)]
+    assert state.push_slots_update.call_count == 1
+    others = frozenset(NEEDS_YOU_KEYS) - {"dashboard.needs_you_count_labelled"}
+    apply(ConfigChange(old=cfg, new=cfg, changed=others))
+    assert state.push_slots_update.call_count == 1, "only the labelled switch resends the list"
     apply(ConfigChange(old=cfg, new=cfg, changed=frozenset({"dashboard.show_unread_dot"})))
-    assert state.push_refresh.call_count == 1, "an unrelated key pushes nothing"
+    assert state.push_refresh.call_count == 2, "an unrelated key pushes nothing"

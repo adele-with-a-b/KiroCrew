@@ -87,6 +87,7 @@ agent loads only the one it needs.
 | [stt-streaming.md](stt-streaming.md) | Live dictation in the composer: the three providers, the WebSocket frames, the local recognizer's endpointing and partial pipeline, and the model download. |
 | [voice-streaming.md](voice-streaming.md) | Streaming voice replies, and the text normalization applied before synthesis. |
 | [turn-complete-chime.md](turn-complete-chime.md) | Audio when a conversation stops or requires input, with intermediate work kept quiet. |
+| [only-my-messages.md](only-my-messages.md) | The chat title row's switch that folds the turns nobody typed: the one rule for who opened a turn, what folds, the fold line, the key. |
 
 ## Apps and UI surfaces
 

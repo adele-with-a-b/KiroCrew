@@ -8064,6 +8064,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "ターミナル",
         "kind_update": "アップデート",
+        "kind_needs_you": "あなた待ち",
         "kind_webhook": "Webhook",
         "this_week": "今週",
         "today": "今日",
@@ -11565,7 +11566,8 @@
       "previous_terminal": "前のターミナル",
       "next_terminal": "次のターミナル",
       "clear_terminal": "ターミナルをクリア",
-      "toggle_dictation_mute": "音声入力のミュートを切り替え"
+      "toggle_dictation_mute": "音声入力のミュートを切り替え",
+      "toggle_own_turns": "「自分のメッセージのみ」を切り替え"
     },
     "useNativeNotification": {
       "new_notifications_other": "{{count}} 件の新しい通知"
@@ -14376,6 +14378,17 @@
       },
       "thinkingTip": {
         "load_failed": "ヒントを読み込めませんでした。ゲートウェイへの接続を確認して、もう一度お試しください。"
+      },
+      "ownTurns": {
+        "label": "自分のメッセージのみ",
+        "label_shortcut": "自分のメッセージのみ ({{shortcut}})",
+        "tip_fold": "自分が始めていないターンを折りたたむ",
+        "tip_fold_shortcut": "自分が始めていないターンを折りたたむ ({{shortcut}})",
+        "tip_show_every_turn": "すべてのターンを表示",
+        "tip_show_every_turn_shortcut": "すべてのターンを表示 ({{shortcut}})",
+        "fold_count_other": "自分が始めていないターン {{count}} 件",
+        "fold_show": "表示",
+        "fold_hide": "非表示"
       }
     },
     "chatPage": {
@@ -20415,7 +20428,9 @@
         "channel_tip_terminal": "ターミナルタブのシェルがエラーで終了したとき、または強制終了されたときに通知します。タブは閉じるため、終了コードはここに残ります。",
         "channel_memory": "繰り返しの失敗",
         "channel_tip_memory": "エージェントのツールの失敗が繰り返されたとき、週に1回。メモリーで週1回のお知らせをオンにした場合のみ。",
-        "channel_tip_relay": "リレー経由で開ける共有 Crew が初めてリストに表示されたとき、クルーごとに1回。"
+        "channel_tip_relay": "リレー経由で開ける共有 Crew が初めてリストに表示されたとき、クルーごとに1回。",
+        "channel_needs_you": "あなた待ち",
+        "channel_tip_needs_you": "あなたを待ち始めたチャットごとにお知らせを1件：質問、質問カード、またはツールの承認。"
       },
       "privacyPanel": {
         "recordMetricsDescription": "このマシンだけでパフォーマンスメトリクスを記録します。",
@@ -22836,6 +22851,16 @@
       "profile_autocompact_retry": "再試行",
       "profile_autocompact_clear_thread": "このチャット独自のしきい値を解除",
       "profile_autocompact_clear_failed": "このチャット独自のしきい値を解除できませんでした。",
+      "profile_reply_style": "返信スタイル",
+      "profile_reply_style_default": "標準",
+      "profile_reply_style_concise": "簡潔",
+      "profile_reply_style_answer_only": "回答のみ",
+      "profile_reply_style_inherited_hint": "設定 → チャット に従う（現在 {{level}}）",
+      "profile_reply_style_inherited_default": "設定 → チャット に従う",
+      "profile_reply_style_default_desc": "通常の長さです。トーンは {{name}} 自身の指示で決まります。",
+      "profile_reply_style_concise_desc": "前置きと実況を省きます。",
+      "profile_reply_style_answer_only_desc": "答えだけを、いちばん易しい言葉で伝えます。詳細は尋ねたときに伝えます。",
+      "profile_reply_style_hint": "{{name}} が自分のチャットと、そのワーカーのチャットでどう返信するかを決めます。ほかのチャットはすべて、設定 → チャット で選んだスタイルのままです。変更は {{name}} の次のチャットから反映され、開いているチャットには古いメッセージが要約されたときに反映されます。",
       "profile_settings_waiting": "この Bot とのチャットが開くと変更できます。",
       "profile_permission_changed": "権限はほかの場所で変更されました。これが現在の設定です。",
       "profile_mode_normal_desc": "{{name}} はファイルの読み取り、ウェブ検索、読み取り専用のコマンドの実行など、調べものは自動で行い、それ以外は確認します。すべてのチャットに適用されます。",

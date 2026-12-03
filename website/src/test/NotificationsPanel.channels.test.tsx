@@ -99,6 +99,24 @@ describe('NotificationsPanel channels section', () => {
     expect(screen.queryByText('update')).toBeNull()
   })
 
+  it('names the needs-you channel and says when it fires, with the controls every system row has', async () => {
+    mockChannels.mockResolvedValue({ channels: [
+      { channel: 'system.needs_you', source: 'system', registered: true, default_priority: 'default', protected: false, settings: {} },
+      { channel: 'system.cron', source: 'system', registered: true, default_priority: 'default', protected: false, settings: {} },
+    ] })
+    renderPanel()
+    const label = await screen.findByText('Needs you')
+    expect(screen.queryByText('needs_you')).toBeNull()
+    const row = label.closest('div') as HTMLElement
+    expect(within(row).getByRole('button', { name: 'More information' }).getAttribute('title'))
+      .toBe('One note per chat that starts to wait on you: a question, a question card or a tool approval.')
+    expect(screen.getByRole('switch', { name: /system\.needs_you/ })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: /system\.needs_you/ })).toBeTruthy()
+    // The row beside it reads as it did.
+    expect(screen.getByText('cron')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: /system\.cron/ })).toBeTruthy()
+  })
+
   it('keeps only the mute consequence under the Sources heading; what the section is sits in its tip', async () => {
     renderPanel()
     await waitFor(() => expect(screen.getByText('cron')).toBeTruthy())

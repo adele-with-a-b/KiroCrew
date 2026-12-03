@@ -8476,6 +8476,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "Terminal",
         "kind_update": "Actualización",
+        "kind_needs_you": "Te necesita",
         "kind_webhook": "Webhook",
         "this_week": "Esta semana",
         "today": "Hoy",
@@ -12123,7 +12124,8 @@
       "previous_terminal": "Terminal anterior",
       "next_terminal": "Terminal siguiente",
       "clear_terminal": "Borrar el terminal",
-      "toggle_dictation_mute": "Silenciar o activar el dictado"
+      "toggle_dictation_mute": "Silenciar o activar el dictado",
+      "toggle_own_turns": "Activar o desactivar «Solo mis mensajes»"
     },
     "useNativeNotification": {
       "new_notifications_many": "{{count}} notificaciones nuevas",
@@ -15116,6 +15118,19 @@
       },
       "thinkingTip": {
         "load_failed": "No se pudo cargar el consejo. Comprueba la conexión con el gateway y vuelve a intentarlo."
+      },
+      "ownTurns": {
+        "label": "Solo mis mensajes",
+        "label_shortcut": "Solo mis mensajes ({{shortcut}})",
+        "tip_fold": "Plegar los turnos que no iniciaste",
+        "tip_fold_shortcut": "Plegar los turnos que no iniciaste ({{shortcut}})",
+        "tip_show_every_turn": "Mostrar todos los turnos",
+        "tip_show_every_turn_shortcut": "Mostrar todos los turnos ({{shortcut}})",
+        "fold_count_one": "{{count}} turno que no iniciaste",
+        "fold_count_many": "{{count}} turnos que no iniciaste",
+        "fold_count_other": "{{count}} turnos que no iniciaste",
+        "fold_show": "Mostrar",
+        "fold_hide": "Ocultar"
       }
     },
     "chatPage": {
@@ -21541,7 +21556,9 @@
         "channel_tip_terminal": "Cuando el shell de una pestaña de terminal sale con un error o se cierra a la fuerza. La pestaña se cierra, así que el código de salida se guarda aquí.",
         "channel_memory": "Fallos repetidos",
         "channel_tip_memory": "Una vez por semana, cuando un fallo de herramienta del agente se siguió repitiendo. Solo si activaste el aviso semanal en Memoria.",
-        "channel_tip_relay": "Una vez por crew, cuando una Crew compartida que puedes abrir a través del relay aparece por primera vez en tu lista."
+        "channel_tip_relay": "Una vez por crew, cuando una Crew compartida que puedes abrir a través del relay aparece por primera vez en tu lista.",
+        "channel_needs_you": "Te necesita",
+        "channel_tip_needs_you": "Un aviso por cada chat que empieza a esperarte: una pregunta, una tarjeta de pregunta o una aprobación de herramienta."
       },
       "privacyPanel": {
         "recordMetricsLabel": "Registrar métricas",
@@ -24046,6 +24063,16 @@
       "profile_autocompact_retry": "Reintentar",
       "profile_autocompact_clear_thread": "Quitar el umbral propio de este chat",
       "profile_autocompact_clear_failed": "No se pudo quitar el umbral propio de este chat.",
+      "profile_reply_style": "Estilo de respuesta",
+      "profile_reply_style_default": "Predeterminado",
+      "profile_reply_style_concise": "Conciso",
+      "profile_reply_style_answer_only": "Solo la respuesta",
+      "profile_reply_style_inherited_hint": "Sigue Ajustes → Chat, ahora {{level}}",
+      "profile_reply_style_inherited_default": "Sigue Ajustes → Chat",
+      "profile_reply_style_default_desc": "Longitud normal. Las instrucciones propias de {{name}} marcan el tono.",
+      "profile_reply_style_concise_desc": "Quita el relleno y la narración.",
+      "profile_reply_style_answer_only_desc": "Solo la respuesta, con las palabras más sencillas. Los detalles, cuando los pidas.",
+      "profile_reply_style_hint": "Cómo escribe {{name}} sus respuestas en sus propios chats y en los chats de sus workers. Todos los demás chats mantienen el estilo elegido en Ajustes → Chat. Un cambio llega al siguiente chat de {{name}}, y a un chat abierto cuando resume sus mensajes antiguos.",
       "profile_settings_waiting": "Se pueden cambiar cuando el chat con este Bot esté abierto.",
       "profile_permission_changed": "El permiso cambió en otro lugar. Esta es la configuración actual.",
       "profile_mode_normal_desc": "{{name}} busca información por sí solo, como leer archivos, buscar en la web o ejecutar comandos de solo lectura, y pregunta por el resto, en todos los chats con él.",

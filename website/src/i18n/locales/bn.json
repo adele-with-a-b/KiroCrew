@@ -8270,6 +8270,7 @@
         "kind_task_runner": "Task Runner",
         "kind_terminal": "টার্মিনাল",
         "kind_update": "আপডেট",
+        "kind_needs_you": "তোমাকে দরকার",
         "kind_webhook": "ওয়েবহুক",
         "this_week": "এই সপ্তাহ",
         "today": "আজ",
@@ -11844,7 +11845,8 @@
       "previous_terminal": "আগের টার্মিনাল",
       "next_terminal": "পরের টার্মিনাল",
       "clear_terminal": "টার্মিনাল পরিষ্কার করো",
-      "toggle_dictation_mute": "ডিক্টেশন মিউট বা আনমিউট করো"
+      "toggle_dictation_mute": "ডিক্টেশন মিউট বা আনমিউট করো",
+      "toggle_own_turns": "“শুধু আমার বার্তা” টগল করো"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}}টি নতুন বিজ্ঞপ্তি",
@@ -14746,6 +14748,18 @@
       },
       "thinkingTip": {
         "load_failed": "টিপটি লোড হয়নি। গেটওয়ের সাথে সংযোগ পরীক্ষা করো, তারপর আবার চেষ্টা করো।"
+      },
+      "ownTurns": {
+        "label": "শুধু আমার বার্তা",
+        "label_shortcut": "শুধু আমার বার্তা ({{shortcut}})",
+        "tip_fold": "যে টার্নগুলো তুমি শুরু করোনি সেগুলো ভাঁজ করো",
+        "tip_fold_shortcut": "যে টার্নগুলো তুমি শুরু করোনি সেগুলো ভাঁজ করো ({{shortcut}})",
+        "tip_show_every_turn": "সব টার্ন দেখাও",
+        "tip_show_every_turn_shortcut": "সব টার্ন দেখাও ({{shortcut}})",
+        "fold_count_one": "তোমার শুরু না করা {{count}}টি টার্ন",
+        "fold_count_other": "তোমার শুরু না করা {{count}}টি টার্ন",
+        "fold_show": "দেখাও",
+        "fold_hide": "লুকাও"
       }
     },
     "chatPage": {
@@ -20978,7 +20992,9 @@
         "channel_tip_terminal": "যখন কোনো টার্মিনাল ট্যাবের শেল ত্রুটি নিয়ে বন্ধ হয় বা জোর করে বন্ধ করা হয়। ট্যাবটি বন্ধ হয়ে যায়, তাই এক্সিট কোড এখানে রাখা থাকে।",
         "channel_memory": "বারবার ব্যর্থতা",
         "channel_tip_memory": "সপ্তাহে একবার, যখন এজেন্টের কোনো টুল ব্যর্থতা বারবার ফিরে এসেছে। শুধু তখনই, যদি তুমি মেমরিতে সাপ্তাহিক বার্তা চালু করে থাকো।",
-        "channel_tip_relay": "প্রতি ক্রুতে একবার, যখন রিলের মাধ্যমে খোলা যায় এমন কোনো শেয়ার্ড Crew প্রথমবার তোমার তালিকায় আসে।"
+        "channel_tip_relay": "প্রতি ক্রুতে একবার, যখন রিলের মাধ্যমে খোলা যায় এমন কোনো শেয়ার্ড Crew প্রথমবার তোমার তালিকায় আসে।",
+        "channel_needs_you": "তোমাকে দরকার",
+        "channel_tip_needs_you": "তোমার জন্য অপেক্ষা করতে শুরু করা প্রতিটি চ্যাটের জন্য একটি বার্তা: একটি প্রশ্ন, একটি প্রশ্ন কার্ড বা একটি টুল অনুমোদন।"
       },
       "privacyPanel": {
         "recordMetricsLabel": "মেট্রিক রেকর্ড করো",
@@ -23441,6 +23457,16 @@
       "profile_autocompact_retry": "আবার চেষ্টা করো",
       "profile_autocompact_clear_thread": "এই চ্যাটের নিজের সীমা সরাও",
       "profile_autocompact_clear_failed": "এই চ্যাটের নিজের সীমা সরানো যায়নি।",
+      "profile_reply_style": "উত্তরের ধরন",
+      "profile_reply_style_default": "ডিফল্ট",
+      "profile_reply_style_concise": "সংক্ষিপ্ত",
+      "profile_reply_style_answer_only": "শুধু উত্তর",
+      "profile_reply_style_inherited_hint": "সেটিংস → চ্যাট মেনে চলে, এখন {{level}}",
+      "profile_reply_style_inherited_default": "সেটিংস → চ্যাট মেনে চলে",
+      "profile_reply_style_default_desc": "স্বাভাবিক দৈর্ঘ্য। সুর ঠিক করে {{name}}-এর নিজের নির্দেশনা।",
+      "profile_reply_style_concise_desc": "বাহুল্য ও বর্ণনা বাদ দেয়।",
+      "profile_reply_style_answer_only_desc": "শুধু উত্তর, সবচেয়ে সহজ কথায়। বিস্তারিত তুমি চাইলে দেওয়া হয়।",
+      "profile_reply_style_hint": "{{name}} নিজের চ্যাটে আর এর ওয়ার্কারদের চ্যাটে কীভাবে উত্তর লেখে। বাকি সব চ্যাট সেটিংস → চ্যাটে বেছে নেওয়া ধরনই রাখে। বদল {{name}}-এর পরের চ্যাটে কাজ করে, আর খোলা চ্যাটে তখন, যখন সেটি পুরোনো বার্তার সারসংক্ষেপ করে।",
       "profile_settings_waiting": "এই Bot-এর সঙ্গে চ্যাট খুললে এগুলো বদলানো যাবে।",
       "profile_permission_changed": "অনুমতি অন্য কোথাও বদলানো হয়েছে। এটাই এখনকার সেটিং।",
       "profile_mode_normal_desc": "{{name}} নিজে তথ্য খোঁজে, যেমন ফাইল পড়া, ওয়েবে খোঁজা বা শুধু-পড়ার কমান্ড চালানো, এবং বাকিগুলোর জন্য তোমাকে জিজ্ঞেস করে, তার সঙ্গে প্রতিটি চ্যাটে।",

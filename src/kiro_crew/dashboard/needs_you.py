@@ -57,6 +57,9 @@ What counts, and what clears it:
   started the turn and while a turn runs. The newest reply's own labels count
   only for the one reply the store has not read yet. A chat the store does not
   know, and every chat when there is no store, reads as above.
+* With ``dashboard.needs_you_count_labelled`` off (:func:`counts_labelled`) no
+  ``labelled`` ask counts on either road; an options line then counts as in a
+  reply with no label, and the other kinds are unchanged.
 
 Nothing is stored: the field is derived on each projection from the
 transcript and the in-memory approval and question state the row already
@@ -119,6 +122,8 @@ class Ask(NamedTuple):
     ts: float
     words: str
     row_id: str | None
+    #: When each id's ask began, in the order of ``ids``; empty when all began at ``ts``.
+    since: tuple[float, ...] = ()
 
 
 class ReplyAsk(NamedTuple):
@@ -260,6 +265,20 @@ def label_ask_id(label: str, nth: int = 1) -> str:
     newest reply's ask of the same label share one id.
     """
     return f"label:{label}" if nth == 1 else f"label:{label}#{nth}"
+
+
+def counts_labelled() -> bool:
+    """Whether a labelled question counts: the ``dashboard.needs_you_count_labelled`` switch.
+
+    Read from the config snapshot in memory, never a file. No snapshot yet, or
+    one without the key, counts, the key's default. The two roads a labelled
+    question takes (:func:`store_view`, :func:`reply_asks`) ask here and no
+    other code asks the key, so every reader of the value follows one answer.
+    """
+    from kiro_crew.config import live
+
+    dashboard = getattr(live.snapshot(), "dashboard", None)
+    return getattr(dashboard, "needs_you_count_labelled", True) is not False
 
 
 def _approval_id(request_id: Any, redact: Callable[[str], str]) -> str:
@@ -408,16 +427,24 @@ def reply_asks(
     """
     if reply is None or not open_now:
         return []
+    # With the switch off the reply's labels count nowhere, and its options line
+    # is an ask of its own, as in a reply with no label.
+    labels = reply.labels if counts_labelled() else ()
+    if not labels and not reply.options:
+        return []
     ts = ask_epoch(reply.ts)
     if ts is None or not started_by_person(rows, reply, is_system_notice):
         return []
     kinds = tuple(
         kind
-        for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(reply.labels)))
+        for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(labels)))
         if present
     )
     # Each label is one ask; an options line is one when no label is there to answer.
-    ids = tuple(label_ask_id(label) for label in reply.labels) or (OPTIONS_ASK_ID,)
+    ids = tuple(label_ask_id(label) for label in labels) or (OPTIONS_ASK_ID,)
+    # shortcut: the summary keeps one line of words, its first label's, so an
+    # options ask whose labels do not count is shown by that line; keep the
+    # options line's own words in ``ReplyAsk`` if that line ever matters.
     return [Ask(kinds, ids, ts, reply.words, reply.row_id)]
 
 
@@ -454,6 +481,7 @@ class StoreView(NamedTuple):
                 _or(oldest.asked_at, fallback_ts),
                 clean_words(store_line_words(oldest), redact),
                 oldest.crew_mid,
+                tuple(_or(row.asked_at, fallback_ts) for row in self.lit),
             )
         ]
 
@@ -585,8 +613,12 @@ def store_view(
 
     A lit question's id is numbered among the counting questions of its label,
     quiet ones included, so setting one aside or bringing it back moves no id.
+
+    With the labelled-question switch off (:func:`counts_labelled`) the store's
+    questions count nowhere: ``None``, so the reply's options line counts as in
+    a chat no store knows, and :func:`reply_asks` drops the reply's labels.
     """
-    if chat is None:
+    if chat is None or not counts_labelled():
         return None
     newest = ask_epoch(newest_reply_ts)
     # Unread AND old by the clock: the gap between two replies says nothing about
@@ -659,6 +691,81 @@ def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
         "kinds": [kind for kind in KINDS if any(kind in ask.kinds for ask in asks)],
         "ask_ids": ask_ids,
     }
+
+
+#: The row field beside :data:`FIELD` that :func:`person_facts` fills.
+PERSON_FIELD = "needs_you_person"
+#: The slot attribute holding what the person was already told of
+#: (``dashboard/needs_you_notes.py``), and its key on the metadata line.
+TOLD_ATTR = "_needs_you_told"
+TOLD_META_KEY = "needs_you_told"
+
+
+def note_is_up(slot: Any) -> bool:
+    """Whether the chat's told record says its waiting note is up."""
+    told = getattr(slot, TOLD_ATTR, None)
+    return isinstance(told, dict) and told.get("note") is True
+
+
+def person_facts(
+    asks: Sequence[Ask],
+    rows: Sequence[Mapping[str, Any]],
+    store: StoreView | None = None,
+    told: Any = None,
+) -> dict[str, Any]:
+    """When the person last wrote in the chat, and which of *asks* were waiting by then.
+
+    ``{person_ts, standing_ids}``: the stamp of the newest row a person sent,
+    within :data:`STARTER_SCAN_ROWS` rows of the end (``0.0`` when there is
+    none), and the sorted ids of the asks that began at or before it. An ask
+    that is not standing began after the person's newest message. The note
+    producer (``dashboard/needs_you_notes.py``) reads the two to tell a new
+    ask under an id used before from the ask it already told the person of.
+
+    With an app's *store* two more keys, each only when it holds something:
+    ``store_replies`` maps each lit store ask's id to the stamp of the agent's
+    reply its ``crew_mid`` names among those rows (``0.0`` when it names none),
+    and ``store_answered`` lists the ids of the chat's *told* record whose
+    label the store's newest record marks answered.
+    """
+    # Imported here for the reason ``started_by_person`` gives.
+    from kiro_crew.memory_origin_gate import TURN_HUMAN, classify_turn
+
+    person_ts = 0.0
+    for index in range(len(rows) - 1, max(len(rows) - 1 - STARTER_SCAN_ROWS, -1), -1):
+        if classify_turn(rows[index]) == TURN_HUMAN:
+            person_ts = _or(ask_epoch(rows[index].get("ts")), 0.0)
+            break
+    standing = sorted(
+        ask_id
+        for ask in asks
+        for ask_id, began in zip(ask.ids, ask.since or (ask.ts,) * len(ask.ids))
+        if began <= person_ts
+    )
+    facts: dict[str, Any] = {"person_ts": person_ts, "standing_ids": standing}
+    if store is None:
+        return facts
+    if store.lit:
+        from kiro_crew.dashboard.state import row_mid
+
+        replies = {
+            row_mid(row): ask_epoch(row.get("ts"))
+            for row in rows[-STARTER_SCAN_ROWS:]
+            if row.get("role") == "assistant" and row_mid(row)
+        }
+        facts["store_replies"] = {
+            ask_id: _or(replies.get(lit.crew_mid), 0.0)
+            for ask_id, lit in zip(store.lit_ids, store.lit)
+        }
+    told_ids = told.get("ids") if isinstance(told, dict) else None
+    answered = sorted(
+        ask_id
+        for ask_id in (told_ids if isinstance(told_ids, dict) else ())
+        if ask_id.removeprefix("label:") in store.chat.answered_labels
+    )
+    if answered:
+        facts["store_answered"] = answered
+    return facts
 
 
 def _asks_of_value(value: Any) -> list[Ask]:

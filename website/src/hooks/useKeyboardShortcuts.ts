@@ -50,6 +50,7 @@ import { closeShownCrewWindow, crewWindowShown } from '../pages/chat/crew-window
 import { stepTurn } from '../pages/chat/turnStep'
 import { noteEscapeStoppedSpeech } from '../utils/speechStopKey'
 import { requestDictationMuteToggle } from '../lib/dictationMute'
+import { requestOwnTurnsToggle } from '../lib/ownTurnsToggle'
 import { openGlobalChatSearch } from '../components/globalChatSearch/globalChatSearchStore'
 import { firePrimaryStatusGo } from '../lib/statusGo'
 
@@ -311,6 +312,7 @@ export const SHORTCUT_LABEL_KEY: Record<string, string> = {
   'cycle-prev-model': 'hooks.useKeyboardShortcuts.previous_model',
   'toggle-focus-mode': 'hooks.useKeyboardShortcuts.toggle_focus_mode',
   'toggle-dictation-mute': 'hooks.useKeyboardShortcuts.toggle_dictation_mute',
+  'toggle-own-turns': 'hooks.useKeyboardShortcuts.toggle_own_turns',
   'status-go': 'hooks.useKeyboardShortcuts.status_go',
   // Reused: the chat header button this chord fires.
   'pop-out-session': 'pages.chatPage.pop_out_session_to_its_own_window',
@@ -1068,6 +1070,9 @@ export function useKeyboardShortcuts({ onToggleShortcutsModal, onNewChat, onCycl
         // chord is claimed and does nothing. A held chord's auto-repeat would
         // flip the mute back and forth.
         'toggle-dictation-mute': () => { if (!e.repeat) requestDictationMuteToggle() },
+        // The chat page that shows the switch answers; in a chat with nothing
+        // to fold the chord is claimed and does nothing.
+        'toggle-own-turns': () => { if (!e.repeat) requestOwnTurnsToggle() },
         // Claimed with no go on offer so ⌥⇧G never types ˝ into the draft, as
         // reject-approval does. A held chord's auto-repeat is not another press.
         'status-go': () => { if (!e.repeat) firePrimaryStatusGo() },

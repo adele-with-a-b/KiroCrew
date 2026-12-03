@@ -347,6 +347,10 @@ def _register_config_watch(
         # every open one only through a refresh frame.
         if change.touched(*NEEDS_YOU_KEYS):
             state.push_refresh("config")
+        if change.touched("dashboard.needs_you_count_labelled"):
+            # Which asks count changed in every chat at once (``needs_you.counts_labelled``):
+            # each row's value is derived again on the next slots pass, so send one now.
+            state.push_slots_update()
 
     async def _sync_stale_wake(change: ConfigChange) -> None:
         # The `dashboard_stale_wake` preview's one cron job exists only while the
