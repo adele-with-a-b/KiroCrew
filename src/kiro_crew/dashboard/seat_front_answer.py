@@ -166,7 +166,7 @@ def watch(state: Any) -> None:
     """Observe local turns for *state* (idempotent). Called from the send gate."""
     global _STATE
     _STATE = state
-    from kiro_crew.dashboard.chat_turn.turn_marker import register_turn_observer
+    from kiro_crew.dashboard.chat_runner import register_turn_observer
 
     register_turn_observer(_admitted, _retired)
 
@@ -223,7 +223,7 @@ def _is_line(row: Any, delivery: str) -> bool:
 
 def _reruns(slot: Any) -> set[str]:
     """The turns whose re-run waits in *slot*'s queue: a retry names the turn it repeats."""
-    from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY
+    from kiro_crew.dashboard.chat_runner import _RECOVERY_TURN_META_KEY
     from kiro_crew.dashboard.chat_utils import is_synthetic_recovery_item
 
     named = (
@@ -246,7 +246,7 @@ def _unread(row: Any) -> bool:
 
 def _spoken(row: Any) -> bool:
     """Whether *row* is something the seat's agent said to the person."""
-    from kiro_crew.dashboard.chat_turn.agent_started import AGENT_ORIGIN_META_KEY
+    from kiro_crew.dashboard.chat_runner import AGENT_ORIGIN_META_KEY
     from kiro_crew.dashboard.system_notices import is_speech_row
 
     if not isinstance(row, dict) or row.get("role") != "assistant":
@@ -267,7 +267,7 @@ def _words(row: Any) -> str:
 def _marked(row: Any) -> bool:
     """Whether the agent marked *row* to stay in view when a turn's steps fold away."""
     from kiro_crew.constants import strip_control_comments
-    from kiro_crew.dashboard.chat_turn.segment_flush import REPLY_END_META_KEY
+    from kiro_crew.dashboard.chat_runner import REPLY_END_META_KEY
     from kiro_crew.dashboard.state import _parse_options
 
     text = str(row.get("content") or "")
@@ -362,7 +362,7 @@ def _never_ran(slot: Any, owed: dict[str, _Owed], queued: set[str]) -> list[_Cop
 async def _admitted(slot: Any, row: "dict[str, Any] | None") -> None:
     """A turn of *slot* is admitted from *row*: an owed line that opened it gets its anchor."""
     from kiro_crew.dashboard.chat_delivery_owner_steer import front_messages_held
-    from kiro_crew.dashboard.chat_turn.queue_drain import _RECOVERY_TURN_META_KEY
+    from kiro_crew.dashboard.chat_runner import _RECOVERY_TURN_META_KEY
     from kiro_crew.dashboard.seat_front_delivery import FRONT_CHAT_META, FRONT_SEND_META
 
     queued = _QUEUED_BEFORE[id(slot)] = _reruns(slot)
