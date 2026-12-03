@@ -1,0 +1,107 @@
+/**
+ * The "Only my messages" step of the transcript's rows (`useTranscriptRows`).
+ *
+ * Off is today: with the option absent or off, the rows the page draws are the
+ * very array the steps before it made, so nothing downstream can differ. On,
+ * a run of turns nobody typed is one row with a key of its own.
+ */
+import { describe, expect, it } from 'vitest'
+import { renderHook } from '@testing-library/react'
+
+import type { ChatMessage } from '../../../types'
+import type { FoldNeeds } from '../ownTurnsFold'
+import type { DisplayItem } from '../types'
+import { useStableRowKeys, useTranscriptRows } from './transcriptRows'
+
+const msg = (role: string, content: string, ts: string, meta?: Record<string, unknown>) =>
+  ({ role, content, ts, cls: '', ...(meta ? { meta } : {}) }) as ChatMessage
+const NO_APPS: ReadonlySet<string> = new Set()
+const NONE: ReadonlySet<string> = new Set()
+
+type OwnTurns = { on: boolean; openIds: ReadonlySet<string>; needs: FoldNeeds | null }
+
+const chat = [
+  msg('user', 'first question', 't0', { human: true }), msg('assistant', 'first answer', 't1'),
+  msg('nudge', 'check in', 't2'), msg('assistant', 'nothing new', 't3'),
+  msg('user', 'a note', 't4', { relay: { senderKey: 'chat-7', via: 'session_send' } }), msg('assistant', 'noted', 't5'),
+  msg('user', 'second question', 't6', { human: true }), msg('assistant', 'second answer', 't7'),
+]
+
+function mount(messages: ChatMessage[], ownTurns?: OwnTurns) {
+  const displayItemsRef = { current: [] as DisplayItem[] }
+  const scrollerRef = { current: null }
+  return renderHook(
+    ({ messages, ownTurns }: { messages: ChatMessage[]; ownTurns?: OwnTurns }) => {
+      const rows = useTranscriptRows({
+        messages, transcriptLoaded: true, slotRunning: false, activeSlot: 'chat-a', appToolCallIds: NO_APPS, displayItemsRef, scrollerRef, ownTurns,
+      })
+      const keys = useStableRowKeys({ renderedDisplayItems: rows.renderedDisplayItems, appToolCallIds: NO_APPS, activeSlot: 'chat-a' })
+      return { items: rows.renderedDisplayItems, before: rows.renderedTranscript.displayItems, keys: rows.renderedDisplayItems.map(keys.virtualKey), drawnRef: displayItemsRef }
+    },
+    { initialProps: { messages, ownTurns } },
+  )
+}
+const isFold = (item: DisplayItem) => item.kind === 'turn' && !!item.ownFold
+
+describe('switch off', () => {
+  it('draws the rows the page drew before: the same array, the same keys', () => {
+    const plain = mount(chat)
+    const off = mount(chat, { on: false, openIds: NONE, needs: null })
+    for (const view of [plain, off]) {
+      expect(view.result.current.items).toBe(view.result.current.before)
+      // The ref the scroll code reads is filled at commit: read it after the render.
+      expect(view.result.current.drawnRef.current).toBe(view.result.current.before)
+      expect(view.result.current.items.some(isFold)).toBe(false)
+    }
+    expect(off.result.current.items).toEqual(plain.result.current.items)
+    expect(off.result.current.keys).toEqual(plain.result.current.keys)
+  })
+
+  it('is what a chat goes back to when the switch is turned off again', () => {
+    const view = mount(chat)
+    const before = view.result.current.items
+    view.rerender({ messages: chat, ownTurns: { on: true, openIds: NONE, needs: null } })
+    expect(view.result.current.items).not.toBe(before)
+    view.rerender({ messages: chat, ownTurns: { on: false, openIds: NONE, needs: null } })
+    expect(view.result.current.items).toBe(before)
+  })
+})
+
+describe('switch on', () => {
+  it('draws a run of turns nobody typed as one row, keyed by the run and by no message', () => {
+    const view = mount(chat, { on: true, openIds: NONE, needs: null })
+    const { items, keys } = view.result.current
+    expect(items.map(isFold)).toEqual([false, false, true, false, false])
+    const line = items[2] as DisplayItem & { kind: 'turn' }
+    expect(line.ownFold?.count).toBe(2)
+    expect(keys[2]).toBe(line.ownFold?.id)
+    expect(new Set(keys).size).toBe(keys.length)
+    // The rows around it keep the keys they have with the switch off.
+    const off = mount(chat).result.current
+    expect([keys[0], keys[1], keys[3], keys[4]]).toEqual([off.keys[0], off.keys[1], off.keys[6], off.keys[7]])
+  })
+
+  it('hands back the very rows of a chat with nothing to fold', () => {
+    const personOnly = chat.filter(m => m.ts === 't0' || m.ts === 't1' || m.ts === 't6' || m.ts === 't7')
+    const view = mount(personOnly, { on: true, openIds: NONE, needs: null })
+    expect(view.result.current.items).toBe(view.result.current.before)
+  })
+
+  it('keeps the fold line the same object while a reply streams under it', () => {
+    const on = { on: true, openIds: NONE, needs: null }
+    const view = mount([...chat, msg('streaming', 'thi', 't8')], on)
+    const line = view.result.current.items.find(isFold)
+    view.rerender({ messages: [...chat, msg('streaming', 'thinking', 't8')], ownTurns: on })
+    expect(view.result.current.items.find(isFold)).toBe(line)
+  })
+
+  it('an opened line is a header row followed by its turns, each with the key it has unfolded', () => {
+    const closed = mount(chat, { on: true, openIds: NONE, needs: null }).result.current
+    const line = closed.items[2] as DisplayItem & { kind: 'turn' }
+    const open = mount(chat, { on: true, openIds: new Set(line.ownFold!.members), needs: null }).result.current
+    const off = mount(chat).result.current
+    expect(open.items.map(isFold)).toEqual([false, false, true, false, false, false, false, false, false])
+    expect(open.keys[2]).toBe(closed.keys[2])
+    expect(open.keys.filter((_, i) => i !== 2)).toEqual(off.keys)
+  })
+})

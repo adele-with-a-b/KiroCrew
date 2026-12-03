@@ -4,7 +4,7 @@ import type { ChatNavigationData } from '../../../hooks/useChatNavigation'
 import type { UseVirtualChatReturn, VirtualItem } from '../../../hooks/virtualizer/types'
 import type { ChatSlot, ChatMessage } from '../../../types'
 import type { PinnedPromptState } from '../../../utils/pinnedPrompt'
-import type { TurnItem, DisplayItem } from '../types'
+import type { TurnItem, DisplayItem, OwnTurnsFold } from '../types'
 import { isHiddenInvisibleAssistantRow } from '../../../utils/invisibleText'
 import { ChatTranscriptSkeleton } from '../../../components/ChatTranscriptSkeleton'
 import { RunInTerminalOriginSlot } from '../../../components/runInTerminalScope'
@@ -26,6 +26,7 @@ import { preparingCaption } from '../../../components/chat/preparingCaption'
 import PreparingReplyBubble from '../../../components/chat/PreparingReplyBubble'
 import type { ChatConfig } from '../ChatSettings'
 import TurnBlock from '../TurnBlock'
+import OwnTurnsFoldLine from '../OwnTurnsFoldLine'
 import type { ThinkingTipRowFn } from '../ThinkingTip'
 import { lazyRetry } from '../../../components/lazyRetry'
 import { i18nT } from '../../../i18n/t'
@@ -128,6 +129,8 @@ interface ChatTranscriptViewProps {
   renderFarmItem: (i: number) => React.ReactNode
   renderMessage: (i: number, m: ChatMessage) => ReactNode
   renderTurnItem: (it: TurnItem, _j: number) => JSX.Element | null
+  /** Opens or closes a fold line of the "Only my messages" view. */
+  onToggleOwnFold?: (fold: OwnTurnsFold) => void
 }
 
 /**
@@ -137,7 +140,7 @@ export default function ChatTranscriptView({
   embedded, popout, steerOnly = false, activeSlot, appToolCallIds, titleInTopbar, workerBreadcrumb = false, activityOpen, completedTurnCount, cursorIsForActiveSlot, kiroCrewVersion, loadingOlder, jumpLooking = false, olderFailed, setTurnDisclosureFor, slotHasMore,
   slotLoading, slotRunning, slotState, environmentStart, slotStopping, slotSwitchTarget, turnDisclosure, turnRowMayBeLive, setInput, isWelcomeState, crewModeOn, openTaskBoard, chatConfig, scrollerRef, bindScroller, handleSurveyLayoutChange,
   onScrollPin, pinned, decideRow, currentSlot, projectDir = null, regenerating, sendUnconfirmed, dockH, lastRole, streamTick, footerActivityKey, footerSentHere = false, footerToolsReturned = false, liveFoot, toggleAct, renderedDisplayItems, stableMsgKey, virtualKey, handleLoadEarlier,
-  spinnerNearTop, virt, visibleDisplayItems, chatNav, navigateToTurn, turnStepAnnouncement, announcement, renderFarmItem, renderMessage, renderTurnItem,
+  spinnerNearTop, virt, visibleDisplayItems, chatNav, navigateToTurn, turnStepAnnouncement, announcement, renderFarmItem, renderMessage, renderTurnItem, onToggleOwnFold,
 }: ChatTranscriptViewProps) {
   // This pane shows the chat's transcript once it has loaded rows; a bell note
   // for a cron run is read against that (#23564). Not while the restore gate
@@ -336,6 +339,10 @@ export default function ChatTranscriptView({
           if (item.kind === 'single' && isHiddenInvisibleAssistantRow(item.msg)) return null
           // `data-image-turn` on both wrappers below: the image viewer pages a
           // turn's markdown images and file cards as one set (dispatchLightbox).
+          // A run of turns nobody typed, folded: one line, and no turn block.
+          if (item.kind === 'turn' && item.ownFold) {
+            return <div key={vi.key} ref={virt.measureRef(vi.index)} data-display-index={displayIdx}><OwnTurnsFoldLine fold={item.ownFold} onToggle={onToggleOwnFold} /></div>
+          }
           if (item.kind === 'turn') {
             return <div key={vi.key} ref={virt.measureRef(vi.index)} data-display-index={displayIdx} data-image-turn=""><TurnBlock turn={item} renderItem={renderTurnItem} collapseAll={chatConfig.collapseAllSteps} appToolCallIds={appToolCallIds} disclosure={turnDisclosure[vi.key]} disclosureKey={vi.key} onDisclosureChange={setTurnDisclosureFor} mayBeLive={turnRowMayBeLive} browserLiveSessionKey={activeSlot ?? undefined} /></div>
           }

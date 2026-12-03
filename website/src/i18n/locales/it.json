@@ -12123,7 +12123,8 @@
       "previous_terminal": "Terminale precedente",
       "next_terminal": "Terminale successivo",
       "clear_terminal": "Pulisci il terminale",
-      "toggle_dictation_mute": "Disattiva o riattiva il microfono della dettatura"
+      "toggle_dictation_mute": "Disattiva o riattiva il microfono della dettatura",
+      "toggle_own_turns": "Attiva/disattiva «Solo i miei messaggi»"
     },
     "useNativeNotification": {
       "new_notifications_many": "{{count}} nuove notifiche",
@@ -15116,6 +15117,19 @@
       },
       "thinkingTip": {
         "load_failed": "Impossibile caricare il suggerimento. Controlla la connessione al gateway, poi riprova."
+      },
+      "ownTurns": {
+        "label": "Solo i miei messaggi",
+        "label_shortcut": "Solo i miei messaggi ({{shortcut}})",
+        "tip_fold": "Comprimi i turni che non hai avviato",
+        "tip_fold_shortcut": "Comprimi i turni che non hai avviato ({{shortcut}})",
+        "tip_show_every_turn": "Mostra tutti i turni",
+        "tip_show_every_turn_shortcut": "Mostra tutti i turni ({{shortcut}})",
+        "fold_count_one": "{{count}} turno che non hai avviato",
+        "fold_count_many": "{{count}} turni che non hai avviato",
+        "fold_count_other": "{{count}} turni che non hai avviato",
+        "fold_show": "Mostra",
+        "fold_hide": "Nascondi"
       }
     },
     "chatPage": {

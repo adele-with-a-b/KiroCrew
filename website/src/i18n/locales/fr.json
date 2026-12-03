@@ -12123,7 +12123,8 @@
       "previous_terminal": "Terminal précédent",
       "next_terminal": "Terminal suivant",
       "clear_terminal": "Effacer le terminal",
-      "toggle_dictation_mute": "Couper ou réactiver le micro de la dictée"
+      "toggle_dictation_mute": "Couper ou réactiver le micro de la dictée",
+      "toggle_own_turns": "Activer/désactiver « Mes messages uniquement »"
     },
     "useNativeNotification": {
       "new_notifications_many": "{{count}} nouvelles notifications",
@@ -15116,6 +15117,19 @@
       },
       "thinkingTip": {
         "load_failed": "L’astuce n’a pas pu se charger. Vérifie la connexion à la passerelle, puis réessaie."
+      },
+      "ownTurns": {
+        "label": "Mes messages uniquement",
+        "label_shortcut": "Mes messages uniquement ({{shortcut}})",
+        "tip_fold": "Replier les tours que tu n’as pas lancés",
+        "tip_fold_shortcut": "Replier les tours que tu n’as pas lancés ({{shortcut}})",
+        "tip_show_every_turn": "Afficher tous les tours",
+        "tip_show_every_turn_shortcut": "Afficher tous les tours ({{shortcut}})",
+        "fold_count_one": "{{count}} tour que tu n’as pas lancé",
+        "fold_count_many": "{{count}} tours que tu n’as pas lancés",
+        "fold_count_other": "{{count}} tours que tu n’as pas lancés",
+        "fold_show": "Afficher",
+        "fold_hide": "Masquer"
       }
     },
     "chatPage": {

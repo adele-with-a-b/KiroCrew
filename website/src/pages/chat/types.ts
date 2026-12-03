@@ -22,12 +22,37 @@ export type TurnItem =
   | { kind: 'single'; msg: ChatMessage; idx: number }
   | { kind: 'group'; msgs: ChatMessage[]; startIdx: number }
 
+/**
+ * A fold line of the "Only my messages" view: one run of consecutive turns
+ * nobody typed, drawn as one line (`ownTurnsFold.ts`).
+ */
+export interface OwnTurnsFold {
+  /** The line's row identity: stable while turns join the run at its end. */
+  id: string
+  /** One id per turn in the run. The line is open while the reader has opened
+   *  any of them, so a run that grows stays as the reader left it. */
+  members: readonly string[]
+  /** Turns in the run. */
+  count: number
+  /** Open: the line is a header and the run's rows follow it as rows of their own. */
+  open: boolean
+  /** The label and first words of a question in the run that waits on the
+   *  person, as the sessions list shows them; null when none does. */
+  needs: string | null
+}
+
 export type DisplayItem =
   | TurnItem
   | {
       kind: 'turn'
       items: TurnItem[]
       complete: boolean
+      /**
+       * Set on a fold line of the "Only my messages" view and on nothing else.
+       * Closed, `items` holds every row of the folded run, so a jump to one of
+       * them lands on the line; open, `items` is empty and the rows follow.
+       */
+      ownFold?: OwnTurnsFold
       /**
        * This turn is the INTERIM work of a sub-agent fan-out: everything the
        * agent emitted between the user's prompt and the synthesis turn that

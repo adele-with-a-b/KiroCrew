@@ -11844,7 +11844,8 @@
       "previous_terminal": "Vorheriges Terminal",
       "next_terminal": "Nächstes Terminal",
       "clear_terminal": "Terminal leeren",
-      "toggle_dictation_mute": "Diktat stummschalten oder fortsetzen"
+      "toggle_dictation_mute": "Diktat stummschalten oder fortsetzen",
+      "toggle_own_turns": "„Nur meine Nachrichten“ umschalten"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} neue Benachrichtigung",
@@ -14746,6 +14747,18 @@
       },
       "thinkingTip": {
         "load_failed": "Der Tipp konnte nicht geladen werden. Prüfe die Verbindung zum Gateway und versuche es erneut."
+      },
+      "ownTurns": {
+        "label": "Nur meine Nachrichten",
+        "label_shortcut": "Nur meine Nachrichten ({{shortcut}})",
+        "tip_fold": "Durchläufe einklappen, die du nicht gestartet hast",
+        "tip_fold_shortcut": "Durchläufe einklappen, die du nicht gestartet hast ({{shortcut}})",
+        "tip_show_every_turn": "Alle Durchläufe anzeigen",
+        "tip_show_every_turn_shortcut": "Alle Durchläufe anzeigen ({{shortcut}})",
+        "fold_count_one": "{{count}} Durchlauf, den du nicht gestartet hast",
+        "fold_count_other": "{{count}} Durchläufe, die du nicht gestartet hast",
+        "fold_show": "Anzeigen",
+        "fold_hide": "Ausblenden"
       }
     },
     "chatPage": {

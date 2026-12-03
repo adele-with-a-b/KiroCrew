@@ -11844,7 +11844,8 @@
       "previous_terminal": "पिछला टर्मिनल",
       "next_terminal": "अगला टर्मिनल",
       "clear_terminal": "टर्मिनल साफ़ करो",
-      "toggle_dictation_mute": "डिक्टेशन म्यूट या अनम्यूट करो"
+      "toggle_dictation_mute": "डिक्टेशन म्यूट या अनम्यूट करो",
+      "toggle_own_turns": "“सिर्फ़ मेरे संदेश” टॉगल करें"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} नई सूचना",
@@ -14746,6 +14747,18 @@
       },
       "thinkingTip": {
         "load_failed": "टिप लोड नहीं हो सकी। गेटवे से कनेक्शन जाँचो, फिर दोबारा कोशिश करो।"
+      },
+      "ownTurns": {
+        "label": "सिर्फ़ मेरे संदेश",
+        "label_shortcut": "सिर्फ़ मेरे संदेश ({{shortcut}})",
+        "tip_fold": "वे टर्न समेटो जो तुमने शुरू नहीं किए",
+        "tip_fold_shortcut": "वे टर्न समेटो जो तुमने शुरू नहीं किए ({{shortcut}})",
+        "tip_show_every_turn": "सभी टर्न दिखाओ",
+        "tip_show_every_turn_shortcut": "सभी टर्न दिखाओ ({{shortcut}})",
+        "fold_count_one": "{{count}} टर्न जो तुमने शुरू नहीं किया",
+        "fold_count_other": "{{count}} टर्न जो तुमने शुरू नहीं किए",
+        "fold_show": "दिखाओ",
+        "fold_hide": "छिपाओ"
       }
     },
     "chatPage": {

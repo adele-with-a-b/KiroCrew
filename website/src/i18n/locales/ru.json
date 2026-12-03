@@ -12402,7 +12402,8 @@
       "previous_terminal": "Предыдущий терминал",
       "next_terminal": "Следующий терминал",
       "clear_terminal": "Очистить терминал",
-      "toggle_dictation_mute": "Выключить или включить микрофон диктовки"
+      "toggle_dictation_mute": "Выключить или включить микрофон диктовки",
+      "toggle_own_turns": "Переключить «Только мои сообщения»"
     },
     "useNativeNotification": {
       "new_notifications_few": "{{count}} новых уведомления",
@@ -15486,6 +15487,20 @@
       },
       "thinkingTip": {
         "load_failed": "Не удалось загрузить подсказку. Проверь подключение к шлюзу и попробуй ещё раз."
+      },
+      "ownTurns": {
+        "label": "Только мои сообщения",
+        "label_shortcut": "Только мои сообщения ({{shortcut}})",
+        "tip_fold": "Свернуть ходы, которые начал не ты",
+        "tip_fold_shortcut": "Свернуть ходы, которые начал не ты ({{shortcut}})",
+        "tip_show_every_turn": "Показать все ходы",
+        "tip_show_every_turn_shortcut": "Показать все ходы ({{shortcut}})",
+        "fold_count_one": "{{count}} ход, начатый не тобой",
+        "fold_count_few": "{{count}} хода, начатых не тобой",
+        "fold_count_many": "{{count}} ходов, начатых не тобой",
+        "fold_count_other": "{{count}} хода, начатых не тобой",
+        "fold_show": "Показать",
+        "fold_hide": "Скрыть"
       }
     },
     "chatPage": {

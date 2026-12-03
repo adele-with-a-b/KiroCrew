@@ -5568,7 +5568,8 @@
       "previous_terminal": "Previous terminal",
       "next_terminal": "Next terminal",
       "clear_terminal": "Clear terminal",
-      "toggle_dictation_mute": "Mute or unmute dictation"
+      "toggle_dictation_mute": "Mute or unmute dictation",
+      "toggle_own_turns": "Toggle only my messages"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} new notification",
@@ -7240,6 +7241,18 @@
       },
       "thinkingTip": {
         "load_failed": "The tip couldn't load. Check the connection to the gateway, then try again."
+      },
+      "ownTurns": {
+        "label": "Only my messages",
+        "label_shortcut": "Only my messages ({{shortcut}})",
+        "tip_fold": "Fold the turns you didn't start",
+        "tip_fold_shortcut": "Fold the turns you didn't start ({{shortcut}})",
+        "tip_show_every_turn": "Show every turn",
+        "tip_show_every_turn_shortcut": "Show every turn ({{shortcut}})",
+        "fold_count_one": "{{count}} turn you didn't start",
+        "fold_count_other": "{{count}} turns you didn't start",
+        "fold_show": "Show",
+        "fold_hide": "Hide"
       }
     },
     "chatPage": {

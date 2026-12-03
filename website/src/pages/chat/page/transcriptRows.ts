@@ -1,11 +1,13 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 
+import { useStableMessageKey } from '../../../chat-core/transcript/useStableMessageKey'
 import { useLatchedRunning } from '../../../hooks/useLatchedRunning'
 import { useSlotDeferredValue } from '../../../hooks/useSlotDeferredValue'
 import { mcpAppKey } from '../../../store/chatSlice'
 import type { ChatMessage } from '../../../types'
 import { anchorAltIdFor, stableAnchorIdFor, uniqueRowKeys, virtualKeyFor } from '../ChatPageMessageContent'
 import { applyRunningState, createTurnGrouper, isTurnEnd, opensDisplayTurn, opensRunTurn } from '../groupDisplayItems'
+import { createOwnTurnsFolder, ownFoldKey, ownFoldTailKey, type FoldNeeds } from '../ownTurnsFold'
 import type { DisplayItem, TurnItem } from '../types'
 import { useBubbleVanishProbe } from '../useBubbleVanishProbe'
 import type { useScrollManager } from '../useScrollManager'
@@ -82,6 +84,15 @@ interface TranscriptRowsOptions {
   /** Kept on the rendered rows for the pinned-prompt recompute. */
   displayItemsRef: MutableRefObject<DisplayItem[]>
   scrollerRef: ReturnType<typeof useScrollManager>['scrollerRef']
+  /** The "Only my messages" view, when its switch is on. Absent or `on: false`:
+   *  the rows are the ones the steps above made, untouched. */
+  ownTurns?: {
+    on: boolean
+    /** Turns whose fold line the reader opened. */
+    openIds: ReadonlySet<string>
+    /** What waits on the person in this chat, as the sessions list shows it. */
+    needs: FoldNeeds | null
+  }
 }
 
 /**
@@ -90,7 +101,7 @@ interface TranscriptRowsOptions {
  * typing responsive while a landed page renders, and the promotion that keeps an
  * MCP App iframe in one stable turn.
  */
-export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, activeSlot, appToolCallIds, displayItemsRef, scrollerRef }: TranscriptRowsOptions) {
+export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, activeSlot, appToolCallIds, displayItemsRef, scrollerRef, ownTurns }: TranscriptRowsOptions) {
   // Grouping depends ONLY on `messages`; `slotRunning` decides one boolean on the
   // trailing turn. Bundling both in one memo re-ran the whole O(N) grouping pass on
   // every turn start/stop just to flip that flag, and the new identity cascaded into
@@ -148,7 +159,7 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
   // opener rows start a turn, persisted assistant-final rows end one, and an
   // already-grouped turn is its own region. The app-anchor latch below gives
   // the synthetic turn the same key as its first rendered app row.
-  const renderedDisplayItems = useMemo<DisplayItem[]>(() => {
+  const promotedDisplayItems = useMemo<DisplayItem[]>(() => {
     const items = renderedTranscript.displayItems
     if (appToolCallIds.size === 0) return items
 
@@ -194,6 +205,28 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
     flushLooseTurn()
     return promoted ? next : items
   }, [renderedTranscript.displayItems, appToolCallIds, runningLatched])
+
+  // The "Only my messages" view folds runs of turns nobody typed, LAST, over the
+  // same deferred snapshot the rows came from, so every reader below (the row
+  // keys, the DOM-index ref, the jumps) sees one list. Off, this step is the
+  // identity: the folder is never called and the array above goes on as it is.
+  const foldMsgKey = useStableMessageKey()
+  const foldOwnTurns = useMemo(() => createOwnTurnsFolder(), [])
+  const foldOn = ownTurns?.on === true
+  const foldOpenIds = ownTurns?.openIds
+  const foldNeeds = ownTurns?.needs ?? null
+  const foldNeedsRow = foldNeeds?.rowId ?? null
+  const foldNeedsWords = foldNeeds?.words ?? ''
+  const hasFoldNeeds = foldNeeds !== null
+  const renderedMessages = renderedTranscript.messages
+  const renderedDisplayItems = useMemo<DisplayItem[]>(() => {
+    if (!foldOn || !foldOpenIds) return promotedDisplayItems
+    return foldOwnTurns(promotedDisplayItems, renderedMessages, {
+      openIds: foldOpenIds,
+      msgKey: foldMsgKey,
+      needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords } : null,
+    })
+  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords])
 
   // Keep the ref in sync so handleRangeChanged / updatePinnedPrompt
   // read the latest displayItems. useLayoutEffect (not useEffect): the DOM's
@@ -254,12 +287,22 @@ export function useStableRowKeys({ renderedDisplayItems, appToolCallIds, activeS
     if (!id) { id = `mid-${msgIdSeq.current++}`; msgIds.current.set(m, id) }
     return id
   }, [])
+  // A fold line keeps ONE pair of anchor ids open and closed (open, it holds no
+  // message to take them from), in its own namespace: the tail id by the run's
+  // last turn, which a landed page cannot rename, and the lead id by its first,
+  // which a turn joining at the end cannot.
   const stableAnchorId = useCallback(
-    (it: DisplayItem, index: number) => stableAnchorIdFor(it, index, stableMsgKey),
+    (it: DisplayItem, index: number) => {
+      const foldKey = ownFoldTailKey(it)
+      return foldKey ? `a-${foldKey}` : stableAnchorIdFor(it, index, stableMsgKey)
+    },
     [stableMsgKey],
   )
   const anchorAltId = useCallback(
-    (it: DisplayItem, index: number) => anchorAltIdFor(it, index, stableMsgKey),
+    (it: DisplayItem, index: number) => {
+      const foldKey = ownFoldKey(it)
+      return foldKey ? `l-${foldKey}` : anchorAltIdFor(it, index, stableMsgKey)
+    },
     [stableMsgKey],
   )
   // The prefetch contract, verbatim from the user: "start loading while I am
@@ -299,11 +342,17 @@ export function useStableRowKeys({ renderedDisplayItems, appToolCallIds, activeS
     // deeper turn-item scan is needed only while selecting or retaining an app
     // anchor.
     if (appAnchorByTurnId.current.size === 0 && appToolCallIds.size === 0) {
-      return uniqueRowKeys(renderedDisplayItems, stableMsgKey)
+      // A fold line of the "Only my messages" view names its own key; with none
+      // in the list this is the plain call it always was.
+      return renderedDisplayItems.some(ownFoldKey)
+        ? uniqueRowKeys(renderedDisplayItems, stableMsgKey, ownFoldKey)
+        : uniqueRowKeys(renderedDisplayItems, stableMsgKey)
     }
     const previousAnchors = appAnchorByTurnId.current
     const retainedAnchors = new Map<string, string>()
     const keys = uniqueRowKeys(renderedDisplayItems, stableMsgKey, (it) => {
+      const foldKey = ownFoldKey(it)
+      if (foldKey) return foldKey
       if (it.kind !== 'turn' || !activeSlot) return undefined
 
       // Retention can remove the payload that selected this anchor. Find the

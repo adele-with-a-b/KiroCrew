@@ -1665,6 +1665,14 @@
     "pages.settings.computerUsePanel.privacy_footer": "One grey line at the foot of Settings > Computer Use stating what the agent can see. A statement of fact, not an instruction.",
     "pages.settings.computerUseSetup.yes": "Value in the Settings > Computer Use diagnostics list saying a driver capability is available. An adjective-like answer, not a button.",
     "pages.settings.computerUseSetup.no": "Value in the Settings > Computer Use diagnostics list saying a driver capability is not available. An adjective-like answer, not a button.",
-    "pages.settings.computerUseSetup.readiness_off": "Status badge on the Settings > Computer Use setup card when the feature is switched off. The state 'turned off', not the verb."
+    "pages.settings.computerUseSetup.readiness_off": "Status badge on the Settings > Computer Use setup card when the feature is switched off. The state 'turned off', not the verb.",
+    "pages.chat.ownTurns.label": "Visible label and spoken name of an on/off switch in a chat's title row. On, the chat shows the messages the person typed themselves, each with its reply, and folds every turn started by something else (a scheduled check-in, a note from another chat, an automation) into one line. \"My\" is the person reading.",
+    "pages.chat.ownTurns.tip_fold": "Tooltip of the \"Only my messages\" switch while it is off: what a press will do. \"Fold\" means collapse into one line, not hide for good. \"The turns you didn't start\" are the turns opened by an automation or another chat, not by a message the person typed.",
+    "pages.chat.ownTurns.tip_show_every_turn": "Tooltip of the \"Only my messages\" switch while it is on: what a press will do, which is to unfold every folded turn again.",
+    "pages.chat.ownTurns.fold_count_one": "Text of a thin divider line inside a chat that stands for a folded run of turns; {{count}} is how many turns the line holds. A noun phrase, not a sentence. Singular form.",
+    "pages.chat.ownTurns.fold_count_other": "Text of a thin divider line inside a chat that stands for a folded run of turns; {{count}} is how many turns the line holds. A noun phrase, not a sentence. Plural form.",
+    "pages.chat.ownTurns.fold_show": "One-word action at the end of a folded divider line in a chat: pressing the line unfolds the turns it holds, in place.",
+    "pages.chat.ownTurns.fold_hide": "One-word action at the end of an unfolded divider line in a chat: pressing the line folds its turns back into the line.",
+    "hooks.useKeyboardShortcuts.toggle_own_turns": "Row label in the keyboard shortcuts list for the chord that turns a chat's \"Only my messages\" switch on or off. Quote the switch's name as pages.chat.ownTurns.label translates it."
   }
 }

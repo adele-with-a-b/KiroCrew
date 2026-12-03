@@ -1,0 +1,159 @@
+/**
+ * Who opened a turn: the person, or something else (a check-in, a report, a
+ * note from another chat, a scheduled delivery).
+ *
+ * The ONE rule for that question. The transcript's "Only my messages" fold
+ * reads it (`ownTurnsFold.ts`); any other surface that must tell the person's
+ * turns from the rest reads it from here too, so two surfaces cannot disagree.
+ *
+ * The rule errs one way only. A row is the person's unless it carries a mark
+ * that says who else sent it, so a road that writes the person's message with
+ * no mark at all (a retry, an edit and resend, a queued message restored after
+ * a restart, a messaging channel's message, a send through the API) still
+ * reads as theirs. The cost is a turn left open that could have folded; the
+ * other error, a person's own message folded away, cannot happen by a missing
+ * mark.
+ *
+ * Known limit: a send made through the API by a script that holds the owner's
+ * access carries no mark that tells it from the owner's typing, so it reads as
+ * the person's.
+ *
+ * @module pages/chat/turnOwner
+ */
+import type { ChatMessage } from '../../types'
+import { isSynthesisInjection, opensDisplayTurn, opensRunTurn } from './groupDisplayItems'
+import { readRelay } from './sessionRelay'
+
+/** `person`: the person started it. `other`: nobody typed it. */
+export type TurnOwner = 'person' | 'other'
+
+/**
+ * The `meta.turnActor` values that say automation sent a `user` row. CLOSED on
+ * purpose: only a value the gateway is known to stamp for a sender that is not
+ * a person belongs here. `app` is left out (a person's press inside an app's
+ * own page is sent with the app's access, and no mark tells that press from
+ * the app's own send), and a value this build does not know reads as the
+ * person's.
+ */
+export const AUTOMATION_TURN_ACTORS: ReadonlySet<string> = new Set(['cron', 'crew'])
+
+/** The `inject` kind an inline app's own message arrives as. It can be the
+ *  person's press inside that app, so it is never read as a turn nobody typed. */
+const APP_MESSAGE_INJECT_KIND = 'mcp_app'
+
+/**
+ * Whether `msg` is a message the person sent: a `user` row that carries no
+ * mark of another sender.
+ *
+ * - The gateway's own mark for a person's send (`meta.human`) settles it.
+ * - A note another chat delivered carries `meta.relay`, which only the
+ *   gateway's delivery writes.
+ * - A row an automation sent carries one of {@link AUTOMATION_TURN_ACTORS}.
+ *
+ * Everything else under the `user` role is the person's, a card's reply and an
+ * app's send included. Marks only: the row's text is never read, so nothing a
+ * person can type (a delivery line, a report's header) makes their own message
+ * read as somebody else's. A note stored before `meta.relay` existed therefore
+ * reads as the person's and stays open.
+ */
+export function isPersonRow(msg: ChatMessage): boolean {
+  if (msg.role !== 'user') return false
+  const meta = msg.meta
+  if (meta?.human === true) return true
+  if (readRelay(meta)) return false
+  const actor = meta?.turnActor
+  return !(typeof actor === 'string' && AUTOMATION_TURN_ACTORS.has(actor))
+}
+
+/**
+ * How `msg` bears on who owns the rows from it on.
+ *
+ * - `'person'`: a message of the person's. It opens a stretch that is theirs,
+ *   also when it was typed into a turn already running: what is written after
+ *   it reads as its reply.
+ * - `'other'`: the prompt of a turn nobody typed (a check-in, a report, a note
+ *   from another chat, a scheduled or automated delivery).
+ * - `'continues'`: the row belongs to whatever stretch it sits in. A row that
+ *   opens no turn; a sub-agent's completion and the synthesis that closes a
+ *   fan-out (they answer the request that spawned them); and a row somebody
+ *   else steered or parked into a running turn, which must not take the rest
+ *   of the person's reply with it.
+ */
+export function turnOpenerOwner(msg: ChatMessage): TurnOwner | 'continues' {
+  if (isPersonRow(msg)) return 'person'
+  if (!opensDisplayTurn(msg)) return 'continues'
+  if (msg.role === 'subagent' || isSynthesisInjection(msg)) return 'continues'
+  if (msg.role === 'inject' && msg.meta?.injectKind === APP_MESSAGE_INJECT_KIND) return 'person'
+  if (!opensRunTurn(msg)) return 'continues'
+  return 'other'
+}
+
+/** Whether `msg` is a sub-agent's completion or a fan-out's synthesis: a row
+ *  that answers a request made earlier, by a turn this row does not name. */
+function answersAnEarlierRequest(msg: ChatMessage): boolean {
+  return msg.role === 'subagent' || isSynthesisInjection(msg)
+}
+
+/** One stretch of the transcript with one owner: `messages[start..end)`. */
+export interface TurnStretch {
+  start: number
+  /** One past the stretch's last message. */
+  end: number
+  /**
+   * Who started the turn the stretch belongs to. `null` means it cannot be
+   * told, and a reader must then treat the stretch as the person's:
+   *
+   * - the rows before the first one that opens a stretch (the loaded part of a
+   *   long chat can begin in the middle of a turn whose prompt is not loaded);
+   * - a sub-agent's completion or a synthesis that arrives inside a stretch
+   *   nobody typed while a request of the person's may still be waiting for
+   *   it. Such a row does not say which turn spawned it, so until a synthesis
+   *   has closed the fan-out the rows from it on are not claimed for
+   *   automation.
+   */
+  owner: TurnOwner | null
+}
+
+/**
+ * `messages` cut into stretches, in order and without gaps. A stretch begins
+ * at every message of the person's and at every prompt of a turn nobody typed
+ * (so a stretch owned by `other` holds exactly one such prompt, its first
+ * row), and where the owner stops being known.
+ */
+export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
+  const out: TurnStretch[] = []
+  // True while a fan-out the person started may still be waiting for its
+  // completions: from a message of theirs until the next synthesis. The loaded
+  // part can begin after such a message, so it starts true.
+  let personFanOutMayBeOpen = true
+  const begin = (start: number, owner: TurnOwner | null) => {
+    const last = out[out.length - 1]
+    if (last) last.end = start
+    out.push({ start, end: messages.length, owner })
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i]
+    const opener = turnOpenerOwner(msg)
+    const open = out[out.length - 1]
+    if (opener === 'person') {
+      begin(i, 'person')
+      personFanOutMayBeOpen = true
+    } else if (opener === 'other') {
+      begin(i, 'other')
+    } else if (!open) {
+      begin(i, null)
+    } else if (open.owner === 'other' && personFanOutMayBeOpen && answersAnEarlierRequest(msg)) {
+      begin(i, null)
+    }
+    if (isSynthesisInjection(msg)) personFanOutMayBeOpen = false
+  }
+  return out
+}
+
+/** The owner of the turn each message belongs to, in `messages` order (see
+ *  {@link TurnStretch} for `null`). */
+export function turnOwners(messages: readonly ChatMessage[]): (TurnOwner | null)[] {
+  const out: (TurnOwner | null)[] = new Array(messages.length).fill(null)
+  for (const stretch of turnStretches(messages)) out.fill(stretch.owner, stretch.start, stretch.end)
+  return out
+}

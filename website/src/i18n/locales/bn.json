@@ -11844,7 +11844,8 @@
       "previous_terminal": "আগের টার্মিনাল",
       "next_terminal": "পরের টার্মিনাল",
       "clear_terminal": "টার্মিনাল পরিষ্কার করো",
-      "toggle_dictation_mute": "ডিক্টেশন মিউট বা আনমিউট করো"
+      "toggle_dictation_mute": "ডিক্টেশন মিউট বা আনমিউট করো",
+      "toggle_own_turns": "“শুধু আমার বার্তা” টগল করুন"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}}টি নতুন বিজ্ঞপ্তি",
@@ -14746,6 +14747,18 @@
       },
       "thinkingTip": {
         "load_failed": "টিপটি লোড হয়নি। গেটওয়ের সাথে সংযোগ পরীক্ষা করো, তারপর আবার চেষ্টা করো।"
+      },
+      "ownTurns": {
+        "label": "শুধু আমার বার্তা",
+        "label_shortcut": "শুধু আমার বার্তা ({{shortcut}})",
+        "tip_fold": "যে টার্নগুলো তুমি শুরু করোনি সেগুলো ভাঁজ করো",
+        "tip_fold_shortcut": "যে টার্নগুলো তুমি শুরু করোনি সেগুলো ভাঁজ করো ({{shortcut}})",
+        "tip_show_every_turn": "সব টার্ন দেখাও",
+        "tip_show_every_turn_shortcut": "সব টার্ন দেখাও ({{shortcut}})",
+        "fold_count_one": "তোমার শুরু না করা {{count}}টি টার্ন",
+        "fold_count_other": "তোমার শুরু না করা {{count}}টি টার্ন",
+        "fold_show": "দেখাও",
+        "fold_hide": "লুকাও"
       }
     },
     "chatPage": {
