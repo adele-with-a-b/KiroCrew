@@ -21560,7 +21560,7 @@
         "channel_tip_needs_you": "Une note par chat qui commence à t’attendre : une question, une carte de question ou une approbation d’outil.",
         "needs_you_title": "T’attend",
         "needs_you_sub": "Les chats qui attendent ton approbation ou ta réponse.",
-        "needs_you_group_label": "Afficher « T’attend » en haut des Sessions",
+        "needs_you_group_label": "Afficher « T’attend » en haut des Sessions",
         "needs_you_group_help": "Les chats qui t’attendent ont leur propre groupe, les plus anciens d’abord.",
         "needs_you_tab_count_label": "Compteur dans le titre de l’onglet",
         "needs_you_tab_count_help": "Ce que signifie le nombre dans l’onglet du navigateur.",
@@ -21583,8 +21583,8 @@
         "needs_you_hide_words_label": "Masquer le texte de la question sur l’écran verrouillé",
         "needs_you_hide_words_help": "Le push ne donne que le nom du chat.",
         "needs_you_turn_done_label": "Me prévenir aussi quand un tour ordinaire se termine",
-        "needs_you_turn_done_help": "Désactivé : un tour terminé ne crée ni note, ni bannière, ni push.",
-        "needs_you_footer": "Toi seul peux changer ces réglages. Ni une app, ni un agent, ni la règle de sourdine d’un créateur ne peut faire taire une note « T’attend ». Mettre un chat en sourdine depuis le menu de sa propre ligne arrête sa bannière et son push ; la ligne affiche toujours « T’attend ».",
+        "needs_you_turn_done_help": "Désactivé : un tour terminé ne crée ni note, ni bannière, ni push.",
+        "needs_you_footer": "Toi seul peux changer ces réglages. Ni une app, ni un agent, ni la règle de sourdine d’un créateur ne peut faire taire une note « T’attend ». Mettre un chat en sourdine depuis le menu de sa propre ligne arrête sa bannière et son push ; la ligne affiche toujours « T’attend ».",
         "needs_you_save_failed": "Impossible d'enregistrer ce réglage. Rien n'a changé. Réessaie."
       },
       "privacyPanel": {
