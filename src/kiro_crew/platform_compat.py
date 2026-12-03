@@ -335,6 +335,7 @@ if TYPE_CHECKING:  # the forwarded names, visible to type checkers and IDEs
         _process_lstart,
         _win_process_image_name,
         _windows_process_handle_identity,
+        account_home,
         effective_uid,
         get_ppid,
         get_process_start_id,

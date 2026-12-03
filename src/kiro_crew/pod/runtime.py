@@ -1317,7 +1317,7 @@ def _force_seed_agent_security(data: dict) -> None:
 
 
 def _apply_seed_config_floor(data: dict) -> None:
-    """Disable self-activating sections and restore the agent sandbox floor."""
+    """Disable self-activating sections and the browser auto-open; restore the sandbox floor."""
     for section in SEED_DISABLED_SECTIONS:
         if not isinstance(data.get(section), dict):
             data[section] = {}
@@ -1325,6 +1325,10 @@ def _apply_seed_config_floor(data: dict) -> None:
     # The tunnel section's second switch: left on, a seeded pod would dial the
     # operator's Kiro relay with the operator's lease credential.
     data["tunnel"]["relay_enabled"] = False
+    # A throwaway's browser tab outlives it; a checkout without ``--no-open`` reads this.
+    if not isinstance(data.get("dashboard"), dict):
+        data["dashboard"] = {}
+    data["dashboard"]["auto_open_browser"] = False
     _force_seed_agent_security(data)
 
 

@@ -1501,20 +1501,23 @@ class TestBgSessionDashboardBranch:
         ) in capsys.readouterr().out
 
     @pytest.mark.parametrize(
-        ("tty", "ssm"),
+        ("tty", "ssm", "own"),
         [
-            pytest.param(False, False, id="service_log"),
-            pytest.param(True, False, id="terminal"),
-            pytest.param(True, True, id="ssm_headless_skips_auto_open"),
+            pytest.param(False, False, True, id="service_log"),
+            pytest.param(True, False, True, id="terminal"),
+            pytest.param(True, True, True, id="ssm_headless_skips_auto_open"),
+            pytest.param(True, False, False, id="throwaway_skips_auto_open"),
         ],
     )
     @pytest.mark.asyncio
-    async def test_the_login_link_is_printed_to_a_terminal_only(self, tty, ssm, monkeypatch):
+    async def test_the_login_link_is_printed_to_a_terminal_only(self, tty, ssm, own, monkeypatch):
         """A stdout that is not a terminal is a log a service manager keeps (the
         journal, the launchd file), where a reader could redeem a login link.
 
         The ``ssm`` case pins the headless remote skip: a Session Manager shell
         with no display prints the skip line and never calls ``webbrowser.open``.
+        The throwaway case (not the account's own data home) does the same, and
+        still prints the URL.
         """
         if ssm:
             if sys.platform == "darwin":
@@ -1574,6 +1577,10 @@ class TestBgSessionDashboardBranch:
                 patch("kiro_crew.dashboard.urls.machine_hostname", return_value="localhost")
             )
             stack.enter_context(patch("kiro_crew.dashboard.urls.is_ssm_session", return_value=ssm))
+            # The test's own data home is a throwaway; `own` says which gateway this is.
+            stack.enter_context(
+                patch("kiro_crew.dashboard.auto_open.on_accounts_own_data_home", return_value=own)
+            )
             stack.enter_context(
                 patch("kiro_crew.dashboard.urls.devspaces_proxy_url", return_value=None)
             )
@@ -1599,12 +1606,13 @@ class TestBgSessionDashboardBranch:
                 patch("kiro_crew.slack.gateway.subprocess_executor", return_value=None)
             )
             await finished(orch.run(), "the gateway boot")
-            if not ssm:
+            if own and not ssm:
                 await await_until(opened, what="the browser auto-open")
 
         printed = stdout.getvalue()
-        if ssm:
-            assert "Headless remote session" in printed
+        if ssm or not own:
+            assert ("Headless remote session" if ssm else "own data home") in printed
+            assert own or "Dashboard:\n" in printed  # a throwaway still prints its URL
             assert not opened.is_set()
             browser.assert_not_called()
             return

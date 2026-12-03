@@ -778,6 +778,18 @@ def _boot_unguarded(cfg: PodConfig, name: str) -> int:
             f"Checkout: {checkout}. If that checkout DOES declare the flag, the "
             "probe has drifted -- see target_supports_flag."
         )
+    # A pod is a throwaway: a browser tab it opened would outlive it, at a port where
+    # nothing listens. Asserted at every exec and probed for the same reason as
+    # ``--no-tunnel``; a checkout without the flag rests on the config's
+    # ``dashboard.auto_open_browser``, which ``write_pod_config`` seeds false.
+    if target_supports_flag(checkout, "--no-open"):
+        argv.append("--no-open")
+    else:
+        print(
+            "kirocrew-pod: --no-open not found in this checkout's cli.py, so the flag "
+            "was not passed -- whether this pod opens a browser rests on its config's "
+            "dashboard.auto_open_browser (seeded false)."
+        )
     if approval:
         argv += ["--approval", approval]
     if runtime.IS_WINDOWS:

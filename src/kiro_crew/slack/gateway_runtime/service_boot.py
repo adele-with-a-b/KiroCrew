@@ -1693,18 +1693,15 @@ async def run(self: GatewayOrchestrator) -> None:
             for line in url_lines:
                 print(line)
 
-            # Auto-open dashboard — skip on headless remote sessions
-            from kiro_crew.dashboard.urls import is_ssm_session
+            # Auto-open the dashboard when the one decision every start site asks says so.
+            from kiro_crew.dashboard import auto_open
 
-            _is_ssh = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_CLIENT"))
-            _is_remote = _is_ssh or is_ssm_session()
-            _has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-            _skip_open = _is_remote and not _has_display and sys.platform != "darwin"
-            if self._no_open or not self._cfg.dashboard.auto_open_browser:
-                pass  # suppressed via --no-open flag or config
-            elif _skip_open:
-                print("👻 Headless remote session — skipping browser auto-open")
-            else:
+            _skip = auto_open.skip_reason(
+                no_open=self._no_open, auto_open_browser=self._cfg.dashboard.auto_open_browser
+            )
+            if _skip in auto_open.SKIP_LINES:
+                print(auto_open.SKIP_LINES[_skip])
+            elif _skip is None:
                 # Runs as a task so a slow browser launch overlaps the MCP
                 # probe instead of delaying it. Tracked so it is not GC'd
                 # mid-flight and is reaped on shutdown with the rest.

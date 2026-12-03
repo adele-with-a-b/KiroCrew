@@ -426,6 +426,13 @@ the boot prints its error and serves anyway.
   pod home stays pending, and both the file and the copy the pod loads carry the floor.
 - A seeded config loses `dashboard.instance_label`, so a pod's tab and its
   session transfers never name it as the gateway it was cloned from.
+- A pod opens no browser: a tab it opened would outlive it, at a port where nothing
+  listens. Its gateway gets `--no-open` at every start, probed like `--no-tunnel`
+  (`target_supports_flag`) and dropped, with a journal line, only for a checkout whose
+  `cli.py` does not declare it. Every config a pod seeds (blank, directory seed,
+  scenario floor) carries `dashboard.auto_open_browser=false`, so such a checkout is
+  covered too, and a checkout that has the gateway's own rule opens nothing on a data
+  home that is not the account's own, which a pod's `KIROCREW_HOME` never is.
 
 ## Platform
 

@@ -1955,8 +1955,25 @@ without its query string (`with_token=False`), followed by
   that a user session runs as a unit included, so keying on them could strip
   the link from a real terminal, and no service launcher hands the gateway a
   terminal.
-- Auto-open is skipped on a headless remote session (SSH or SSM, no `DISPLAY` or
-  `WAYLAND_DISPLAY`, not macOS) and the boot prints a skip line instead.
+- Whether a start opens the browser is one decision, `dashboard.auto_open.skip_reason`,
+  asked by the gateway boot (`slack/gateway_runtime/service_boot.py`) and by the
+  signed-out LTS start for its sign-in screen (`cli._serve_sign_in_first`, which hands
+  the answer to `lts_signin_gateway`); neither keeps a copy of the condition. A start
+  opens nothing when it asked for nothing (`--no-open`, which `--test-mode` forces, or
+  `dashboard.auto_open_browser` off; silent); on a headless remote session (SSH or SSM,
+  no `DISPLAY` or `WAYLAND_DISPLAY`, not macOS); and when its data home is not the
+  account's own default data home, which is what a pod or a copy started for a test or
+  a screenshot is. The last two print a skip line; the URL lines are printed as before.
+  The account's own data home is `.kiro/crew` under the home the account database
+  names (`platform_compat.account_home`), compared resolved on both sides, so a
+  `KIROCREW_HOME` that points elsewhere or a substituted `HOME` makes a throwaway, and
+  `KIROCREW_HOME` spelled as the account's own default does not. Where the account's
+  home cannot be told (Windows, or a uid with no row in the database) `Path.home()`
+  stands in, so there only a data home `KIROCREW_HOME` moved counts. A browser open a
+  person asks for (`kirocrew open`, a click in the dashboard) is not a start and does not
+  ask. Pinned by `test_throwaway_gateway_opens_no_browser.py` and the
+  `throwaway_skips_auto_open` case of
+  `test_slack_gateway_run.py::TestBgSessionDashboardBranch`.
 - A stdout that is absent (`pythonw`) or has no `isatty` counts as not a
   terminal.
 - Browser auto-open still gets the link directly. When the browser takes
@@ -1964,7 +1981,8 @@ without its query string (`with_token=False`), followed by
   and that print follows the same one decision (`print_link`): the link on a
   terminal, the bare URL on any other stdout. A generated unit or plist passes
   `--no-open`, so nothing opens there, but `_spawn_detached_gateway` does not,
-  and `dashboard.auto_open_browser` defaults to on.
+  and `dashboard.auto_open_browser` defaults to on. A pod passes `--no-open` too
+  (`pod/README.md`).
 - `kirocrew restart` asks the same question before it prints the restarted
   gateway's link (`_print_token_url`). Off a terminal it mints nothing and
   prints `🔑 Sign in: run kirocrew token for a sign-in link`. Dev Fleet's
@@ -4503,6 +4521,11 @@ real `~/.kiro`, so the Bots a test gateway creates would land in the real
 alone a run without `--test-mode`, one whose `KIRO_HOME` is already set, and one whose
 data home is unset or is a main gateway home (`seed._protected_homes`: `~/.kiro/crew`
 or the legacy `~/.kirocrew`), which shares the real Kiro home on purpose.
+
+**A gateway on any data home but the account's own opens no browser**, with or
+without `--no-open`, so a harness gateway leaves no tab behind at a port that closes
+with it; the rule is the one auto-open decision in
+[The startup and restart sign-in links print to a terminal only](#the-startup-and-restart-sign-in-links-print-to-a-terminal-only).
 
 **`--approval yolo` refuses to start unless `KIROCREW_HOME` is explicitly set to a
 non-default path.** The flag disables every per-call approval, so pointing it at the
