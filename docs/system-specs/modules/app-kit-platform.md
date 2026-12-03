@@ -2887,7 +2887,7 @@ that would silently cut existing apps off from the upgrade signal. Tier 1 is slo
 the slot's `SlotOrigin` and the app's `slots:*` declarations (`slots:own` is the
 default, then `slots:user`, `slots:app:<name>`, `slots:all`), with `subagent:*` an
 independent dimension so an app can watch subagent status without receiving chat
-content. `history_deleted` (`{key, session_key, at}`) follows the same rule for a
+content. `history_deleted` (`{key, session_key, at, session_live}`) follows the same rule for a
 chat whose history a delete removed for good: the slot is gone by then, so the delete
 reads the chat's owner app and origin before the unlink and the gate judges those as
 it judges a live slot (`history_deleted_frame`). It reaches exactly the sockets that
@@ -13006,6 +13006,10 @@ removes a chat's history for good, each socket that could see the chat gets one
 `history_deleted` frame (the Tier 1 rule above): `session_key` is the key the store
 keeps rows under, and `at` is the epoch seconds of the delete, so the store drops the
 rows of that key asked before `at` and keeps those of a later chat on the same key.
+`session_live` is true when another live slot still runs on that session key (two
+slots can share one); the store then keeps the key's rows, because that chat is still
+open. It is the teardown's own keep test (`session_owners.slot_owns_session`), asked
+once the deleted row's slot is gone.
 
 Tests: `test/test_app_waiting_asks_manifest.py`, `test/test_waiting_asks_route_auth.py`,
 `test/test_history_deleted_frame.py`.

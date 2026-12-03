@@ -2,11 +2,12 @@
 
 A close and a delete both drop a chat from the slot list, so an app that keeps
 records by chat needs this frame to tell them apart. The post-delete teardown sends
-it once per chat a delete removed: ``{"key", "session_key", "at"}``, the history key
-the delete took, the ``KIROCREW_SESSION_KEY`` of that chat's processes and the epoch
-seconds of the unlink. The slot rule (``ws_event_scope._slot_visible``) decides who
-hears it, judging a :class:`DeletedChat` that rides beside the payload for the gate
-alone. WebSocket only: the SSE stream writes an unknown note as a ``notification``.
+it once per chat a delete removed: ``{"key", "session_key", "at", "session_live"}``,
+the history key the delete took, the ``KIROCREW_SESSION_KEY`` of that chat's processes,
+the epoch seconds of the unlink, and whether another live slot still runs on that
+session key (two slots can share one, ``transcript_binding``). The slot rule
+(``ws_event_scope._slot_visible``) decides who hears it, judging a :class:`DeletedChat`
+that rides beside the payload for the gate alone. WebSocket only: the SSE stream writes an unknown note as a ``notification``.
 """
 
 from __future__ import annotations
@@ -53,7 +54,19 @@ def deleted_chat_of(data: object) -> DeletedChat | None:
 
 
 def send_history_deleted(state: Any, chat: DeletedChat) -> None:
-    """Hand the frame for *chat* to every socket the scope gate admits."""
-    payload = {"key": chat.key, "session_key": chat.session_key, "at": chat.at}
+    """Hand the frame for *chat* to every socket the scope gate admits.
+
+    Sent once the deleted row's own slot is out of the registry, so ``session_live`` is
+    the teardown's keep test: whether another live slot still runs on the session key.
+    """
+    # Call-time, as the teardown imports it.
+    from kiro_crew.dashboard.session_owners import slot_owns_session
+
+    payload = {
+        "key": chat.key,
+        "session_key": chat.session_key,
+        "at": chat.at,
+        "session_live": slot_owns_session(state, chat.session_key, chat.key),
+    }
     message = json.dumps({"type": HISTORY_DELETED_EVENT, "data": payload})
     state._send_ws_all(HISTORY_DELETED_EVENT, {**payload, _GATE_KEY: chat}, message)

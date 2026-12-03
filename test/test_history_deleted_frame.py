@@ -137,7 +137,9 @@ def test_a_single_delete_of_a_closed_chat_sends_one_frame(
 
     assert _delete(state, deleted) == (200, {"ok": True})
 
-    assert _frames(wire, dash) == [{"key": deleted, "session_key": session_key, "at": _AT}]
+    assert _frames(wire, dash) == [
+        {"key": deleted, "session_key": session_key, "at": _AT, "session_live": False}
+    ]
 
 
 def test_a_single_delete_of_an_open_chat_names_its_live_session_key(tmp_path: Path) -> None:
@@ -152,7 +154,7 @@ def test_a_single_delete_of_an_open_chat_names_its_live_session_key(tmp_path: Pa
 
     assert "live" not in state._slots
     assert _frames(wire, dash) == [
-        {"key": "dashboard_live", "session_key": "dashboard:live", "at": _AT}
+        {"key": "dashboard_live", "session_key": "dashboard:live", "at": _AT, "session_live": False}
     ]
 
 
@@ -364,6 +366,63 @@ def test_a_canonical_file_deleted_beside_a_bare_one_is_named(tmp_path: Path) -> 
     assert [frame["session_key"] for frame in _frames(wire, dash)] == [f"slack:{_TS}"]
 
 
+@pytest.mark.parametrize(
+    "sibling", [True, False], ids=["a-sibling-slot-runs-on-it", "its-only-slot"]
+)
+def test_a_single_delete_says_whether_a_live_slot_still_runs_its_session_key(
+    tmp_path: Path, sibling: bool
+) -> None:
+    """``session_live`` is the teardown's own keep test, asked once the row's slot is gone.
+
+    Two live slots can share one session key (``transcript_binding``). Deleting the row
+    takes its own slot and keeps the sibling and the session, so the frame says the key
+    is still in use and an app keeps that key's records.
+    """
+    session_key = f"slack:{_TS}"
+    log = ConversationLog(base_dir=tmp_path)
+    _chat(log, session_key, origin=SlotOrigin.USER, linked_session_key=session_key)
+    slots = {}
+    for name in (f"slack_{_TS}", "sibling") if sibling else (f"slack_{_TS}",):
+        slot = _make_slot(name)
+        slot.linked_session_key = session_key
+        slot._app, slot._origin = "", SlotOrigin.USER
+        slots[name] = slot
+    dash = _socket()
+    state, wire = _wired_state(log, [dash], slots)
+
+    assert _delete(state, f"slack_{_TS}") == (200, {"ok": True})
+
+    assert f"slack_{_TS}" not in state._slots
+    assert ("sibling" in state._slots) is sibling
+    if sibling:
+        state.sessions.destroy.assert_not_awaited()
+    else:
+        state.sessions.destroy.assert_awaited_once_with(session_key)
+    assert _frames(wire, dash) == [
+        {"key": f"slack_{_TS}", "session_key": session_key, "at": _AT, "session_live": sibling}
+    ]
+
+
+def test_a_bulk_clear_leaves_a_row_an_open_sibling_reads(tmp_path: Path) -> None:
+    """The clear skips a row any open tab reads (``_open_row_test``), so no frame names it."""
+    session_key = f"slack:{_TS}"
+    log = ConversationLog(base_dir=tmp_path)
+    _chat(log, session_key, origin=SlotOrigin.USER, linked_session_key=session_key)
+    _chat(log, "dashboard:gone", origin=SlotOrigin.USER)
+    sibling = _make_slot("sibling")
+    sibling.linked_session_key = session_key
+    dash = _socket()
+    state, wire = _wired_state(log, [dash], {"sibling": sibling})
+
+    body = _clear(state)
+
+    assert (body["cleared"], body["skipped"]) == (1, 1)
+    assert log.has_log(session_key) and "sibling" in state._slots
+    assert _frames(wire, dash) == [
+        {"key": "dashboard_gone", "session_key": "dashboard:gone", "at": _AT, "session_live": False}
+    ]
+
+
 def test_a_transcript_read_that_fails_sends_none_and_still_deletes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -464,7 +523,12 @@ def test_who_hears_follows_the_slot_rule(
 
     assert _delete(state, "dashboard_gate") == (200, {"ok": True})
 
-    expected = {"key": "dashboard_gate", "session_key": "dashboard:gate", "at": _AT}
+    expected = {
+        "key": "dashboard_gate",
+        "session_key": "dashboard:gate",
+        "at": _AT,
+        "session_live": False,
+    }
     assert _frames(wire, dash) == [expected], "a person's own socket gets every frame"
     assert _frames(wire, app) == ([expected] if heard else [])
 

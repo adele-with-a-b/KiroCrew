@@ -64,17 +64,25 @@ In the same hold, before the unlink, both deletes read who owned the chat and wh
 started it: a proved live slot's own `_app` and `_origin`, else the metadata line's
 `app` and `origin`, with the session key (the live slot's, the row's own
 `linked_session_key`, or a dashboard row's `dashboard:<name>`). Once a row is really
-unlinked, the teardown sends one `history_deleted` frame, `{key, session_key, at}`, to
-the sockets the slot rule admits for that chat
-([app-kit-platform](app-kit-platform.md)). A refused, failed, skipped or pinned row
+unlinked, the teardown sends one `history_deleted` frame,
+`{key, session_key, at, session_live}`, to the sockets the slot rule admits for that
+chat ([app-kit-platform](app-kit-platform.md)). It is sent once the row's own slot is
+out of the registry and before the teardown's first await, so `session_live` is the
+teardown's own keep test (`slot_owns_session`): true when another live slot still runs
+on that session key, as two aliases on one transcript do (`transcript_binding`), and
+the session is then kept. A kept closed row cannot hold the key: a frame goes only for
+the row that IS the file its session key resolves to, and a slot's transcript is its
+link (`slot_history_key`). A refused, failed, skipped or pinned row
 sends none, and so do a close, `/clear`, a rename, an archive or rotation, a move and
 a restart, which keep the history. A closed channel or cron row with no saved link
 names no session key and sends none. Nor does a row that is not the file that
 session key resolves to at the delete (the resolve step's path test, read in the same
 hold), such as a stacked `dashboard_dashboard_<name>` leftover beside the chat it is
 spelled like or a bare Slack file beside its canonical one, so a frame never names a
-chat that is still there. A failing send is logged and never stops the
-teardown.
+row that is still there. It can name a session key that is still in use, and then
+says so with `session_live`. The bulk clear skips a row any open tab reads
+(`_open_row_test`), so it sends no frame for it. A failing send is logged and never
+stops the teardown.
 
 ### Composition and source ownership
 

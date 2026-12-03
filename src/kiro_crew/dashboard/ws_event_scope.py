@@ -27,8 +27,8 @@ slots:app:<name>        Slots owned by ``<name>`` — requires ``<name>`` to
                         declare this app in its ``exposeToApps`` list
 slots:all               All slots (broad -- see the note on self-declaration below)
 
-``history_deleted`` ({key, session_key, at}) follows the same rule for a chat whose
-history was deleted for good, judged from the owner app and origin the delete read
+``history_deleted`` ({key, session_key, at, session_live}) follows the same rule for a
+chat whose history was deleted for good, judged from the owner app and origin the delete read
 before the unlink (``history_deleted_frame``). Revoked apps never receive it.
 
 The same scope also controls which slot-scoped subagent events are visible.
