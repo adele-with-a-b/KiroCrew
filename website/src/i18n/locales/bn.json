@@ -11845,7 +11845,7 @@
       "next_terminal": "পরের টার্মিনাল",
       "clear_terminal": "টার্মিনাল পরিষ্কার করো",
       "toggle_dictation_mute": "ডিক্টেশন মিউট বা আনমিউট করো",
-      "toggle_own_turns": "“শুধু আমার বার্তা” টগল করুন"
+      "toggle_own_turns": "“শুধু আমার বার্তা” টগল করো"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}}টি নতুন বিজ্ঞপ্তি",

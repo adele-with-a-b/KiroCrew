@@ -345,12 +345,9 @@ export default function ChatTranscriptView({
           if (item.kind === 'single' && isHiddenInvisibleAssistantRow(item.msg)) return null
           // `data-image-turn` on both wrappers below: the image viewer pages a
           // turn's markdown images and file cards as one set (dispatchLightbox).
-          // A run of turns nobody typed, folded: one line, and no turn block.
-          if (item.kind === 'turn' && item.ownFold) {
-            return <div key={vi.key} ref={virt.measureRef(vi.index)} data-display-index={displayIdx}><OwnTurnsFoldLine fold={item.ownFold} onToggle={onToggleOwnFold} /></div>
-          }
+          // A run of turns nobody typed, folded: one line in the turn's row, and no turn block.
           if (item.kind === 'turn') {
-            return <div key={vi.key} ref={virt.measureRef(vi.index)} data-display-index={displayIdx} data-image-turn=""><TurnBlock turn={item} renderItem={renderTurnItem} collapseAll={chatConfig.collapseAllSteps} appToolCallIds={appToolCallIds} disclosure={turnDisclosure[vi.key]} disclosureKey={vi.key} onDisclosureChange={setTurnDisclosureFor} mayBeLive={turnRowMayBeLive} browserLiveSessionKey={activeSlot ?? undefined} /></div>
+            return <div key={vi.key} ref={virt.measureRef(vi.index)} data-display-index={displayIdx} data-image-turn={item.ownFold ? undefined : ''}>{item.ownFold ? <OwnTurnsFoldLine fold={item.ownFold} onToggle={onToggleOwnFold} /> : <TurnBlock turn={item} renderItem={renderTurnItem} collapseAll={chatConfig.collapseAllSteps} appToolCallIds={appToolCallIds} disclosure={turnDisclosure[vi.key]} disclosureKey={vi.key} onDisclosureChange={setTurnDisclosureFor} mayBeLive={turnRowMayBeLive} browserLiveSessionKey={activeSlot ?? undefined} />}</div>
           }
           // This row's bubble is the one the pinned banner is standing in for
           // (identity rule below): hide the row and mark it for index.css. The

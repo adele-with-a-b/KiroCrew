@@ -11845,7 +11845,7 @@
       "next_terminal": "अगला टर्मिनल",
       "clear_terminal": "टर्मिनल साफ़ करो",
       "toggle_dictation_mute": "डिक्टेशन म्यूट या अनम्यूट करो",
-      "toggle_own_turns": "“सिर्फ़ मेरे संदेश” टॉगल करें"
+      "toggle_own_turns": "“सिर्फ़ मेरे संदेश” टॉगल करो"
     },
     "useNativeNotification": {
       "new_notifications_one": "{{count}} नई सूचना",
