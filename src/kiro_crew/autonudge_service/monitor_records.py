@@ -156,8 +156,13 @@ async def add_monitor(
     A structured record carries no ``stop_sentinel_path`` and so has no default
     stop file to retire; ``retire_stale_stop_sentinel`` belongs to the legacy
     :func:`mutations.add` alone. ``precondition`` is the legacy add's: re-taken on
-    the slot's live row inside the ``_lock`` hold that writes.
+    the slot's live row inside the ``_lock`` hold that writes. A recorded front is
+    refused as the legacy add refuses it.
     """
+    from kiro_crew.dashboard import seat_front
+
+    if seat_front.is_front(slot_key):
+        raise MonitorUpdateConflict(seat_front.NO_CHECK_IN)
     admission = self._admit_mutation()
     inner: "asyncio.Task[NudgeLoop]" = asyncio.ensure_future(
         self._add_monitor_locked(

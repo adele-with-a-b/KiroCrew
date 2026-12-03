@@ -63,7 +63,7 @@ from aiohttp import web
 
 from kiro_crew.dashboard import chat_delivery_owner_steer as owner_steer
 from kiro_crew.dashboard import seat_front
-from kiro_crew.history_schema import HUMAN_TURN_META_KEY
+from kiro_crew.history_schema import GATEWAY_ANSWERED_META_KEY, HUMAN_TURN_META_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -306,13 +306,15 @@ def _send_id(body: dict[str, Any]) -> str | None:
 def _owner_row(state: Any, slot: Any, message: str, body: dict[str, Any], **meta: Any) -> str:
     """Write the owner's typed *message* as their own row in *slot*; answers its ``mid``.
 
-    No turn runs for it. A send that carries the composer's id is echoed to the
-    open tabs, which match it to the bubble the composer drew.
+    No turn runs for it, and the row says so (``GATEWAY_ANSWERED_META_KEY``), so the
+    chat reads as ready, not interrupted, live and after a restore. A send that
+    carries the composer's id is echoed to the open tabs, which match it to the
+    bubble the composer drew.
     """
     from kiro_crew.dashboard.state import append_and_surface
 
     send_id = _send_id(body)
-    row_meta: dict[str, Any] = {HUMAN_TURN_META_KEY: True, **meta}
+    row_meta: dict[str, Any] = {HUMAN_TURN_META_KEY: True, GATEWAY_ANSWERED_META_KEY: True, **meta}
     if send_id:
         row_meta["sendId"] = send_id
     row = append_and_surface(

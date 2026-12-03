@@ -3772,7 +3772,7 @@ would have run against the seat; a command is the seat's to be given directly.
    queued as the owner's next turn. The seat's row, or its queued entry, carries
    `frontChat`, the key of the front it was typed in, and `frontSend`, the
    delivery's id (both written by the gateway). No send can set `frontChat`,
-   `frontSend` or `sentToSeat`: they are reserved row meta keys
+   `frontSend`, `sentToSeat` or `gatewayAnswered` (step 7): they are reserved row meta keys
    (`chat_handlers.RESERVED_ROW_META_KEYS`), dropped where a send's `meta` enters.
 5. A send the open seat refuses, or one that fails, becomes the owner's queued
    message there (`queue_for_next_turn`, the call the delivered-again path makes),
@@ -3792,10 +3792,31 @@ would have run against the seat; a command is the seat's to be given directly.
    banner rings for it. The frame is not sent while a turn of the front's own
    runs. The link command and a line that went nowhere are answered the same way.
 
-**No check-in in a front.** The one seam every patrol and auto-nudge is armed
-through (`autonudge_service.mutations.add`) refuses a recorded front
-(`seat_front.NO_CHECK_IN`), and the link command refuses a front that already has
-one armed. A front owns no ledger, so no patrol is owed to it.
+**The chat is left ready.** The owner's row the gateway writes for a line typed
+in a front (delivered or not) and for the link command, in whichever chat it was
+typed, carries `gatewayAnswered: true` (`history_schema.GATEWAY_ANSWERED_META_KEY`,
+`seat_front_delivery._owner_row`): no turn of that chat's own agent ran for it. The
+interrupted check (`transcript_rows.is_turn_interrupted`) looks through such a row,
+so the chat's row says `interrupted: false`: the sidebar shows no "interrupted",
+the bulk Resume leaves it out and the composer offers Send, not Resume
+(`selectResumeInterrupted` holds the page's transcript reading to the idle row's
+field). It reads so before the seat's answer is copied and after, after a reload,
+and after a restart: a sidebar row restored with its window not loaded keeps the
+mark in its tail (`restore_drivers._TAIL_META_KEYS`). A turn of the chat's own
+that was cut off before such a line still reads as interrupted.
+
+**No check-in in a front.** Every seam that arms a loop refuses a recorded front
+with the one line `seat_front.NO_CHECK_IN`: the add of a plain loop
+(`autonudge_service.mutations.add`: the owner's check-in route, a plain
+`monitor_start`, a goal, a bind's default patrol, a loop put back after a failed
+close), and the add of a monitor with a subject
+(`autonudge_service.monitor_records.add_monitor`: the owner's monitor route and
+its restart, `monitor_start` and `monitor_watch` with a subject). The link command
+refuses a front that has a loop running. A loop stopped before the link stays
+stopped across a restart: the restore brings each loop back as it was stored.
+Known limit: such a loop can still be resumed (`mutations.update` with
+`active=True`: the owner's resume, the restart after a failure stand-down), and it
+then runs in the front. A front owns no ledger, so no patrol is owed to it.
 
 ### The seat's answer shows in the front
 
