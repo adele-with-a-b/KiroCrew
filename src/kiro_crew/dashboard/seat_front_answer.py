@@ -664,7 +664,7 @@ async def _write(state: Any, seat: Any, copy: _Copy) -> None:
     delivery._audit(front.key, "seat_front.answer", "allowed", resources=seat.key)
     state.push_slots_update()
     try:
-        await save_slot_off_loop(state, front, force=True)
+        await save_slot_off_loop(state, front)
     except Exception:  # noqa: BLE001 - the rows are in the window; the periodic save takes them
         logger.warning("seat front: copy in %s not saved at once", front.key, exc_info=True)
     if getattr(front, "turn_running", False) or getattr(front, "running", False):

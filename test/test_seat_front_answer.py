@@ -45,7 +45,7 @@ from kiro_crew.acp.types import (
     AcpEvent,
 )
 from kiro_crew.context_assembly.replay import RECALL_ROLES
-from kiro_crew.dashboard import chat_handlers, seat_front
+from kiro_crew.dashboard import chat_handlers, chat_persistence, seat_front
 from kiro_crew.dashboard import seat_front_answer as answer
 from kiro_crew.dashboard import seat_front_delivery as delivery
 from kiro_crew.dashboard.chat_persistence import (
@@ -520,6 +520,32 @@ async def test_the_fronts_rows_and_the_copys_meta_read_the_same_after_a_reload(
     reloaded = _rehydrate_slot_from_history(live.state, live.front.key)
 
     assert reloaded is not None and shown(reloaded) == before
+
+
+@pytest.mark.asyncio
+async def test_the_copy_reaches_disk_without_a_forced_full_save(tmp_path, monkeypatch) -> None:
+    """A forced full save rewrites every key the front owns from memory, so it could
+    erase a close that lands beside it; the copy's ordinary save writes its rows."""
+    live = _Answers(tmp_path, monkeypatch)
+    live.script[TEXT] = [ANSWER]
+    forced: list[bool] = []
+    save = chat_persistence._save_slot_to_history
+
+    def _saved(state, slot, *args, **kwargs):
+        if slot is live.front and live.copies():
+            forced.append(bool(kwargs.get("force")))
+        return save(state, slot, *args, **kwargs)
+
+    monkeypatch.setattr(chat_persistence, "_save_slot_to_history", _saved)
+    await live.type_in(live.front, TEXT)
+    await live.ends()
+
+    assert live.texts_copied() == [ANSWER]
+    log, key = live.state.conversation_log, slot_history_key(live.front)
+    stored = [m for m in log._read_messages(key) if m.get("content") == ANSWER]
+    assert [m["role"] for m in stored] == ["notice"], "on disk before any flush"
+    assert forced, "the copy was saved"
+    assert not any(forced), "no save of the copy is a forced full save"
 
 
 # ── 11, E: a send cannot set the gateway's stamps ────────────────────────────
