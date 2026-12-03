@@ -101,6 +101,17 @@ describe('the owner\u2019s grant', () => {
     expect(resolveLinkPreviews([{ ...app(), linkPreviewGrant: { hosts: [], textPatterns: [] } }])).toEqual([])
   })
 
+  it('a card stands as a block only when declared, with the chat declared and approved', () => {
+    const grant = (over: Record<string, unknown> = {}) => ({ hosts: ['phone.example.com'], textPatterns: [], ...over })
+    const resolved = (preview: Record<string, unknown>, g: Record<string, unknown>) =>
+      resolveLinkPreviews([{ ...app({}, preview), linkPreviewGrant: grant(g) }])[0].block
+    expect(resolved({ block: true, sessionKey: true }, { sessionKey: true })).toBe(true)
+    expect(resolved({ sessionKey: true }, { sessionKey: true })).toBe(false)
+    expect(resolved({ block: 'yes', sessionKey: true }, { sessionKey: true })).toBe(false)
+    expect(resolved({ block: true }, { sessionKey: true })).toBe(false)
+    expect(resolved({ block: true, sessionKey: true }, {})).toBe(false)
+  })
+
   it('the grant entry of a pattern is its id, its sorted flags without g, and its source', () => {
     expect(patternGrant({ id: 'x', pattern: 'P-\\d+', flags: 'uig' }, 3)).toBe('x:iu:P-\\d+')
     expect(patternGrant({ pattern: 'P' }, 3)).toBe('3::P')

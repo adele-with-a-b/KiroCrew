@@ -89,5 +89,8 @@
  * which Crew draws a small mark after the label, "kept", "Sending…", and the
  * label dimmed with "You: <words>" once sent. Crew keeps only the entries whose
  * words the message to be sent holds; an older Crew ignores the field.
+ * Level 38 adds a link-preview provider's `block`: its clicked card stands in the
+ * chat under its label's text (`show` says `placement: 'block'` and `width`), the
+ * text after it moves down, and Crew's answering bar is drawn in the same block.
  */
-export const APP_SDK_LEVEL = 37
+export const APP_SDK_LEVEL = 38

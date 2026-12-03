@@ -22,10 +22,12 @@
  * @module linkPreview/answering/AnsweringBar
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Loader2 } from 'lucide-react'
 import { i18nT } from '../../i18n/t'
 import { focusComposerNow } from '../../pages/chat/composerFocus'
 import { isEditableTarget } from '../../utils/editableTarget'
+import { blockBarRoot } from '../linkPreviewBlock'
 import type { PreviewFrame } from '../linkPreviewFrames'
 import { resolveTextPreview, subscribeTextPatterns, textPatternGeneration, textPatternHits, type TextPatternTone } from '../textPatterns'
 import { enterSends, type AnsweringMode, type ModeState } from './answeringMode'
@@ -80,6 +82,18 @@ function takeKey(mode: AnsweringMode, e: KeyboardEvent, inLine: boolean): boolea
   }
   const name = keyName(e)
   return name !== null && mode.key(name, e)
+}
+
+/** Home or End in Crew's line: the caret goes to the line's start or end
+ *  (selecting to there with Shift). The line takes them itself because under a
+ *  card that stands as a block it is inside the chat's scroller, where on a Mac
+ *  those keys would scroll the chat. True when taken. */
+function lineEdge(line: HTMLInputElement, e: KeyboardEvent): boolean {
+  if ((e.key !== 'Home' && e.key !== 'End') || e.ctrlKey || e.altKey || e.metaKey) return false
+  const to = e.key === 'Home' ? 0 : line.value.length
+  const from = e.shiftKey ? (line.selectionDirection === 'backward' ? line.selectionEnd : line.selectionStart) ?? to : to
+  line.setSelectionRange(Math.min(from, to), Math.max(from, to), to < from ? 'backward' : 'forward')
+  return true
 }
 
 /** Tells the card's host how many px Crew draws under `frame`; 0 when none. */
@@ -145,7 +159,8 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
       if (e.key === 'Shift') mode.setShift(true)
       const inBar = !!barRef.current?.contains(e.target as Node)
       if (!inBar && isEditableTarget(e)) return
-      if (takeKey(mode, e, e.target === lineRef.current)) { e.preventDefault(); e.stopPropagation() }
+      const line = e.target === lineRef.current ? lineRef.current : null
+      if (takeKey(mode, e, line !== null) || (line && lineEdge(line, e))) { e.preventDefault(); e.stopPropagation() }
     }
     const onUp = (e: KeyboardEvent) => { if (e.key === 'Shift') mode.setShift(false) }
     const onBlur = () => mode.setShift(false)
@@ -203,16 +218,23 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
   ))
   if (keepButton) row.splice(Math.min(s.setup.keepAt ?? 0, row.length), 0, keepButton)
 
+  // A card that stands as a block in the chat (`linkPreviewBlock.ts`): the bar
+  // is drawn in the block's own box, under the card's frame and as wide, so it
+  // scrolls with the chat and its height is part of the room the block takes.
+  const blockRoot = blockBarRoot(frame.el)
+  const placed = (bar: ReactNode) => (blockRoot && bar ? createPortal(bar, blockRoot) : bar)
+
   return (
     <>
-      {card ? (
+      {placed(card ? (
         <div
           ref={barRef}
           role="group"
           aria-label={i18nT('components.linkPreview.answering.bar_label', { app: s.appTitle })}
           data-testid="answering-bar"
-          className="fixed z-[2147482001] rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text shadow-lg"
-          style={{ left: card.left, top: card.top - 1, width: card.width }}
+          data-placement={blockRoot ? 'block' : 'floating'}
+          className={`${blockRoot ? '-mt-px' : 'fixed z-[2147482001] shadow-lg'} rounded-b-lg border border-t-0 border-border bg-bg-elevated px-3 pb-3 pt-2 text-text`}
+          style={blockRoot ? undefined : { left: card.left, top: card.top - 1, width: card.width }}
         >
           <input
             ref={lineRef}
@@ -254,7 +276,7 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
           ) : null}
           {row.length ? <div className="mt-2 flex flex-wrap items-center gap-2">{row}</div> : null}
         </div>
-      ) : null}
+      ) : null)}
       <ModeLine s={s} box={modeLine} />
     </>
   )
