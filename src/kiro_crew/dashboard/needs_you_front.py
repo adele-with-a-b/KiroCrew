@@ -20,9 +20,9 @@ list, so one ask is counted once, on the row where the owner answers it.
 are decided in the seat; every ask no copy holds (a turn nobody typed, a worker's
 report, a record of a row that was not copied).
 
-**Counted once.** A waiting record of the front's own chat that names a copy row
-or a pointer row is the app's reading of the copy, so it is left out: the ask it
-repeats is the seat's.
+**Counted once.** A waiting record of the front's own chat that names the row an
+ask moved onto is the app's reading of that ask, so it is left out. Any other
+record of the front counts as the front's own.
 
 **When.** Only while the link holds. The record and the two chats' tab ids are
 read from memory on every list, so a removed link and a closed chat act on the
@@ -111,7 +111,7 @@ def reset() -> None:
     _TASKS.clear()
 
 
-def note(
+def _note(
     slot: Any,
     approvals: Sequence[Ask],
     questions: Sequence[Ask],
@@ -147,6 +147,19 @@ def note(
     else:
         cards = tuple(("", True, ask) for ask in questions)
     _NOTED[key] = _Parts(slot, tuple(approvals), cards, tuple(replies), store, fallback_ts, redact)
+
+
+def note(slot: Any, *parts: Any) -> None:
+    """:func:`_note` for the row projection; a fault costs the note only.
+
+    Nothing is then kept for the chat, so its row and the other row of its link
+    keep the values they were built with.
+    """
+    try:
+        _note(slot, *parts)
+    except Exception:
+        _NOTED.pop(getattr(slot, "key", None), None)
+        logger.warning("needs_you: the asks of a row were not kept", exc_info=True)
 
 
 def settle_rows(state: Any, rows: list[dict[str, Any]]) -> None:
@@ -215,7 +228,10 @@ def _values(seat: Any, front: Any) -> tuple[Any, Any] | None:
     if not copied and not pointed:
         return None
     kept, moved = moved_asks(seat_parts, copied, pointed)
-    shown = {*copied.values(), *pointed.values()}
+    # The rows asks moved onto; the moved sum of store records names its oldest only.
+    seat_lit = seat_parts.store.lit if seat_parts.store is not None else ()
+    shown = {ask.row_id for ask in moved}
+    shown.update(copied[row.crew_mid] for row in seat_lit if row.crew_mid in copied)
     own_lit = front_parts.store.lit if front_parts.store is not None else ()
     own_kept = [row for row in own_lit if row.crew_mid not in shown]
     if not moved and len(own_kept) == len(own_lit):

@@ -73,13 +73,13 @@ def _step():
 
 
 @pytest.fixture(autouse=True)
-def clock(monkeypatch: pytest.MonkeyPatch) -> dict:
+def clock(_floor_monkeypatch: pytest.MonkeyPatch) -> dict:
     """A new process for the step, and its one clock held still."""
     at = {"now": AT}
     step = _step()
     if step is not None:
         step.reset()
-        monkeypatch.setattr(step, "_clock", lambda: at["now"])
+        _floor_monkeypatch.setattr(step, "_clock", lambda: at["now"])
     return at
 
 
@@ -214,6 +214,34 @@ async def test_a_store_record_of_a_copied_row_counts_on_the_front_once(
     assert store.read()
 
     assert await _counts(live) == (1, 0), "the store's record of the copy is a second count"
+
+
+@pytest.mark.asyncio
+async def test_a_record_of_the_copy_alone_counts_on_the_front_once_the_seat_answers_anew(
+    tmp_path, monkeypatch, store: Store
+) -> None:
+    live = await _asked(tmp_path, monkeypatch, ASKS)
+    seat_row = next(m for m in live.slot.messages if m.get("content") == ASKS)
+    asked_at = needs_you.ask_epoch(seat_row["ts"])
+    front_key = effective_session_key(live.front)
+    # The app's store knows the front's copy and not the seat's original.
+    store.chat(front_key, asked_at)
+    store.ask(
+        front_key,
+        "Q1a",
+        asked_at,
+        line=ASKS.splitlines()[1],
+        crew_mid=_copy_of(live, ASKS)["meta"]["mid"],
+    )
+    assert store.read()
+    assert await _counts(live) == (1, 0), "the record repeats the ask that moved"
+
+    # The seat answers a line typed in the seat itself: its own ask for the copy ends.
+    live.script["patrol"] = [ANSWER]
+    await live.type_in(live.slot, "How is the patrol doing?")
+    await live.ends()
+
+    assert await _counts(live) == (1, 0), "the record is the front's own and counts there"
 
 
 # ── 2: what only the seat can answer stays on the seat ───────────────────────
@@ -380,6 +408,25 @@ async def test_a_fault_inside_the_step_sends_the_list_with_the_rows_as_they_were
         raise RuntimeError("the front's rows could not be read")
 
     monkeypatch.setattr(step, "_copies", _broken)
+
+    rows = {row["key"]: row for row in live.state.serialize_slots()}
+
+    assert len(rows) == 2, "the list did not go out"
+    assert (_count(rows[live.front.key]), _count(rows[live.slot.key])) == (0, 1)
+    assert rows[live.slot.key][needs_you.FIELD]["row_id"] == _seat_mid(live, ASKS)
+
+
+@pytest.mark.asyncio
+async def test_a_fault_inside_the_note_sends_the_list_with_the_rows_as_they_were_built(
+    tmp_path, monkeypatch
+) -> None:
+    live = await _asked(tmp_path, monkeypatch, ASKS)
+    assert await _counts(live) == (1, 0)
+
+    def _broken(*parts):
+        raise RuntimeError("the row's asks could not be kept")
+
+    monkeypatch.setattr(_step(), "_Parts", _broken)
 
     rows = {row["key"]: row for row in live.state.serialize_slots()}
 

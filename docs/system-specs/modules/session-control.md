@@ -3954,9 +3954,11 @@ owns the step; `settle_rows` is the one whole-list `needs_you` call of
 Only `needs_you` on the two rows changes, and its shape does not:
 `{count, oldest_ts, first_words, row_id, kinds}`, summed as any row's is. The
 front's own asks stay its own. A waiting record of the front's own chat that
-names a copy row or a pointer row is the app's reading of the copy, so it is
-left out: one ask is one count across the two rows. The seat's `reply_ask`,
-`has_options`, `needs_input` and `pending_approval` are untouched.
+names the row an ask moved onto in this list is the app's reading of that ask,
+so it is left out: one ask is one count across the two rows. Any other record
+of the front counts on the front as its own, also one that names a copy row
+whose ask the seat no longer raises. The seat's `reply_ask`, `has_options`,
+`needs_input` and `pending_approval` are untouched.
 
 Nothing is stored and no row is written. The row projection hands the step the
 asks each row was summed from (`needs_you_front.note`), only for a chat a link
@@ -3974,14 +3976,17 @@ removed link and a closed chat put the ask back on the seat on the next list.
 The conditions that read a file (who owns a board, who is a bound worker) are
 asked off the loop through `_link_state`, at most once per `RECHECK_SECS` (5
 seconds) per link; a list uses the last answer, and a changed answer pushes the
-list. Where the step cannot tell, the ask stays on the seat: no answer yet (the
-first list after a start), the record not read yet (it is read off the loop and
-the list is pushed), either chat's row missing from the list, either row a Crew
-Mode worker's, or a list built with no running loop.
+list. Where the step cannot tell, the ask stays on the seat: the record not
+read yet (it is read off the loop and the list is pushed), no answer yet about
+the link, either chat's row missing from the list, either row a Crew Mode
+worker's, or a list built with no running loop. So after a cold start the ask
+counts on the seat for two lists (the first finds the record unread, the second
+has no answer yet), and for one list after either chat is reopened.
 
 With no link the step is one read of the records in memory. A fault costs the
 step only: every row keeps the value it was built with, and the Crew Mode step
-still runs.
+still runs. A fault in `needs_you_front.note` costs that note only: the row is
+built as it would be without it, and the ask stays on the row it was built on.
 
 Known limits. A failed file-read condition is seen up to `RECHECK_SECS` late,
 and only when a list is built. With the link removed, a record of the front's
