@@ -3,11 +3,22 @@
 ``SlotProjection.to_dict`` puts it on every row, beside ``pending_approval``,
 ``needs_input`` and ``has_options``, so it rides the same ``slots`` frames and
 diffs. ``None`` means nothing in the chat waits on the owner. Otherwise it is
-``{count, oldest_ts, first_words, row_id, kinds}``: how many asks are open; when
-the oldest began, in epoch seconds; that ask's first words, display-clean,
-redacted and at most :data:`FIRST_WORDS_MAX` characters (``""`` when the ask has
-none); the ``meta.mid`` of the transcript row holding it, ``None`` when no row
-does; and which of :data:`KINDS` are open, in that order.
+``{count, oldest_ts, first_words, row_id, kinds, ask_ids}``: how many asks are
+open; when the oldest began, in epoch seconds; that ask's first words,
+display-clean, redacted and at most :data:`FIRST_WORDS_MAX` characters (``""``
+when the ask has none); the ``meta.mid`` of the transcript row holding it,
+``None`` when no row does; which of :data:`KINDS` are open, in that order; and
+one id per open ask, sorted, so the list changes only when the set of asks
+does. ``count`` is the number of ids (:func:`needs_you_of`), so the two cannot
+disagree.
+
+An ask's id names the ask, never its words, and is the same on every pass for
+the same ask: ``approval:<request id>`` (redacted as the approval card's
+``request_id`` is), ``question:<card id>``, ``label:<label>`` for a labelled
+question whether the newest reply or an app's store holds it, and
+:data:`OPTIONS_ASK_ID` for an options line no label answers. A store's second
+waiting record of a label (a label used again) is ``label:<label>#2``, and so
+on (:func:`label_ask_id`).
 
 What counts, and what clears it:
 
@@ -82,6 +93,10 @@ KINDS = (KIND_APPROVAL, KIND_QUESTION, KIND_OPTIONS, KIND_LABELLED)
 #: The most characters ``first_words`` holds, its "…" included.
 FIRST_WORDS_MAX = 80
 
+#: The id of an options line no label answers: fixed, so a later reply that
+#: offers options again is the same ask.
+OPTIONS_ASK_ID = "options"
+
 #: How many rows older than a reply are read to find the row that started its
 #: turn. A reply whose starter is further back is not read as the owner's.
 STARTER_SCAN_ROWS = 200
@@ -99,8 +114,8 @@ class Ask(NamedTuple):
     """One open ask, or several of one reply that share its time and words."""
 
     kinds: tuple[str, ...]
-    #: How many asks this stands for (``count`` would shadow ``tuple.count``).
-    number: int
+    #: One id per ask this stands for: how many it stands for is how many ids.
+    ids: tuple[str, ...]
     ts: float
     words: str
     row_id: str | None
@@ -238,6 +253,20 @@ def ask_epoch(stamp: Any) -> float | None:
     return float(seconds) if bucket == 0 else None
 
 
+def label_ask_id(label: str, nth: int = 1) -> str:
+    """The id of labelled question *label*, the *nth* of that label in a chat's store.
+
+    The first is ``label:<label>`` wherever it is read, so a store ask and the
+    newest reply's ask of the same label share one id.
+    """
+    return f"label:{label}" if nth == 1 else f"label:{label}#{nth}"
+
+
+def _approval_id(request_id: Any, redact: Callable[[str], str]) -> str:
+    # Redacted as the approval card's ``request_id`` is, so the two name it alike.
+    return f"approval:{redact(str(request_id or ''))}"
+
+
 def _tool_words(tool: Any, purpose: Any, redact: Callable[[str], str]) -> str:
     # Each part redacted alone, as the approval card redacts it: a pattern held to
     # a line's start (``key=value``) misses a credential the join moves off it.
@@ -298,27 +327,32 @@ def approval_asks(
     """One ask per pending approval of *slot*: its own futures, then coordinator records.
 
     A live future with no permission row still counts, at *fallback_ts* and with
-    no words, so an approval is never left out.
+    no words, so an approval is never left out; its id is its future's key.
     """
     asks = [
         Ask(
             (KIND_APPROVAL,),
-            1,
+            (_approval_id(request_id, redact),),
             _or(ask_epoch(message.get("ts")), fallback_ts),
             clean_words(
                 _tool_words(message.get("content"), meta.get("tool_purpose"), redact), redact
             ),
             request_mid,
         )
-        for message, meta, _request_id, request_mid in permission_rows
+        for message, meta, request_id, request_mid in permission_rows
     ]
-    live = sum(1 for future in slot._approval_futures.values() if not future.done())
-    asks.extend(Ask((KIND_APPROVAL,), 1, fallback_ts, "", None) for _ in range(live - len(asks)))
+    live = [key for key, future in slot._approval_futures.items() if not future.done()]
+    matched = {request_id for _message, _meta, request_id, _mid in permission_rows}
+    unmatched = [key for key in live if key not in matched]
+    asks.extend(
+        Ask((KIND_APPROVAL,), (_approval_id(key, redact),), fallback_ts, "", None)
+        for key in unmatched[: max(len(live) - len(asks), 0)]
+    )
     for record in coordinator_pending:
         asks.append(
             Ask(
                 (KIND_APPROVAL,),
-                1,
+                (_approval_id(record.get("id"), redact),),
                 _or(_record_epoch(record.get("ts")), fallback_ts),
                 clean_words(
                     _tool_words(record.get("tool"), record.get("tool_purpose"), redact), redact
@@ -333,13 +367,14 @@ def question_asks(slot: Any, *, fallback_ts: float, redact: Callable[[str], str]
     """One ask per open question card of *slot*, worded by its first question.
 
     Any truthy record set counts, as ``needs_input`` counts it; one that is not a
-    mapping of records is one card with no words.
+    mapping of records is one card with no words and no card id. A card's id is
+    its key there, made by the gateway (``card-`` and hex digits).
     """
     pending = getattr(slot, "_question_pending", None)
     if not pending:
         return []
     asks: list[Ask] = []
-    for record in pending.values() if isinstance(pending, dict) else (None,):
+    for card_id, record in pending.items() if isinstance(pending, dict) else (("", None),):
         questions = record.get("questions") if isinstance(record, dict) else None
         first = questions[0] if isinstance(questions, list) and questions else {}
         text = (
@@ -347,7 +382,13 @@ def question_asks(slot: Any, *, fallback_ts: float, redact: Callable[[str], str]
         )
         ts = _record_epoch(record.get("ts")) if isinstance(record, dict) else None
         asks.append(
-            Ask((KIND_QUESTION,), 1, _or(ts, fallback_ts), clean_words(str(text), redact), None)
+            Ask(
+                (KIND_QUESTION,),
+                (f"question:{card_id}",),
+                _or(ts, fallback_ts),
+                clean_words(str(text), redact),
+                None,
+            )
         )
     return asks
 
@@ -375,7 +416,9 @@ def reply_asks(
         for kind, present in ((KIND_OPTIONS, reply.options), (KIND_LABELLED, bool(reply.labels)))
         if present
     )
-    return [Ask(kinds, len(reply.labels) or 1, ts, reply.words, reply.row_id)]
+    # Each label is one ask; an options line is one when no label is there to answer.
+    ids = tuple(label_ask_id(label) for label in reply.labels) or (OPTIONS_ASK_ID,)
+    return [Ask(kinds, ids, ts, reply.words, reply.row_id)]
 
 
 #: A chat whose newest finished reply has waited this long unread by the store is
@@ -396,6 +439,8 @@ class StoreView(NamedTuple):
     lit: tuple[Any, ...]
     #: The waiting questions a "Not now" hides, oldest first.
     quieted: tuple[Any, ...]
+    #: One id per lit question, in their order (:func:`store_view`).
+    lit_ids: tuple[str, ...] = ()
 
     def asks(self, *, fallback_ts: float, redact: Callable[[str], str]) -> list[Ask]:
         """The lit questions as one ask: rows are counted, the oldest names the words and row."""
@@ -405,7 +450,7 @@ class StoreView(NamedTuple):
         return [
             Ask(
                 (KIND_LABELLED,),
-                len(self.lit),
+                self.lit_ids,
                 _or(oldest.asked_at, fallback_ts),
                 clean_words(store_line_words(oldest), redact),
                 oldest.crew_mid,
@@ -537,6 +582,9 @@ def store_view(
     the chat (:func:`created_floor`). A counting question is quiet, not lit,
     when it was asked at or before the app's "Not now" mark, or at or before the
     reply the chat's own mark names (*set_aside_row*).
+
+    A lit question's id is numbered among the counting questions of its label,
+    quiet ones included, so setting one aside or bringing it back moves no id.
     """
     if chat is None:
         return None
@@ -566,7 +614,10 @@ def store_view(
         hidden = mark
     conducts: bool | None = None
     lit: list[Any] = []
+    lit_ids: list[str] = []
     quieted: list[Any] = []
+    # How many counting questions of each label were met so far.
+    met: dict[str, int] = {}
     for row in chat.waiting:
         if row.to_dispatcher:
             if conducts is None:
@@ -578,11 +629,13 @@ def store_view(
         asked = row.asked_at
         if asked is not None and floor is not None and asked < floor:
             continue
+        met[row.label] = nth = met.get(row.label, 0) + 1
         if asked is not None and hidden is not None and asked <= hidden:
             quieted.append(row)
         else:
             lit.append(row)
-    return StoreView(chat, tuple(lit), tuple(quieted))
+            lit_ids.append(label_ask_id(row.label, nth))
+    return StoreView(chat, tuple(lit), tuple(quieted), tuple(lit_ids))
 
 
 def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
@@ -594,12 +647,17 @@ def needs_you_of(asks: Sequence[Ask]) -> dict[str, Any] | None:
     if not asks:
         return None
     oldest = min(asks, key=lambda ask: ask.ts)
+    # Sorted: when the store catches up with a reply, its asks move from the
+    # reply's ask to the store's without changing which asks wait.
+    ask_ids = sorted(ask_id for ask in asks for ask_id in ask.ids)
     return {
-        "count": sum(ask.number for ask in asks),
+        # The count is the number of ids: the two cannot disagree.
+        "count": len(ask_ids),
         "oldest_ts": oldest.ts,
         "first_words": oldest.words,
         "row_id": oldest.row_id,
         "kinds": [kind for kind in KINDS if any(kind in ask.kinds for ask in asks)],
+        "ask_ids": ask_ids,
     }
 
 
@@ -610,7 +668,7 @@ def _asks_of_value(value: Any) -> list[Ask]:
     return [
         Ask(
             tuple(value["kinds"]),
-            int(value["count"]),
+            tuple(str(ask_id) for ask_id in value["ask_ids"]),
             float(value["oldest_ts"]),
             str(value["first_words"]),
             value["row_id"],
