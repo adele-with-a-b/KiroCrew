@@ -2246,14 +2246,19 @@ against sweep completeness, and are torn down at `close_all`.
   releases the rest as the reply, and every later chunk is kept (codex echoes
   only at the terminal, so there the reply appears at the turn's end instead of
   streaming); a turn that ends without that echo requeues the steer as its own
-  turn, which answers it, so the text held for it stays dropped and counted.
+  turn, which answers it, so the text held for it answers no one: the turn-end
+  keep (`_keep_text_after_quiet_end`, the same writer and the same notice row
+  as with no steer) saves it before the turn's tail requeues the steer, so the
+  row sits above that turn's rows, and the WARNING still counts it. A run that
+  is empty, only whitespace or only the placeholder saves no row.
   Tool calls are never held: the text held so far goes out just before the
   next tool call renders (`_release_held_text(before_tool=True)`), streamed when
   held for a steer and as its notice otherwise, so the transcript keeps the
   model's order. Text written before a tool call is the model's work, not the
-  placeholder, so it is kept even when the echo never comes; only text held for
-  a steer with no tool call after it is dropped. That is a known trade-off: a
-  turn whose steer is requeued keeps the text it wrote before a tool call.
+  placeholder, so it is kept even when the echo never comes, as the turn's own
+  rows; text held for a steer with no tool call after it is kept as the folded
+  notice at the turn's end. That is a known trade-off: a turn whose steer is
+  requeued keeps the text it wrote before a tool call as reply rows.
   **The end token.** The `nothing_to_do` result asks the model to reply with
   exactly `session_directive.QUIET_END_TOKEN` and nothing else, so
   the backend's history ends on an assistant message. A history that ends on

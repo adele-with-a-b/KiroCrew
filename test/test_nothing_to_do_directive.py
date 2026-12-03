@@ -1428,8 +1428,8 @@ class TestDashboardRunnerHonoursTheSignal:
         steer pending: the transcript keeps the model's order in every echo order
         (kiro-cli echoes before the reply, codex only at the terminal). Text written
         before a tool call is the model's work, so it goes out with that call even
-        when the echo never comes; only the text after the last tool call is then
-        dropped, as a held placeholder is."""
+        when the echo never comes; the text after the last tool call then answers
+        no one and is kept as the folded notice, as with no steer."""
         state = _stub_state(tmp_path)
         slot = state.get_or_create_slot("steer-order-" + echo)
         slot._titled = True
@@ -1471,6 +1471,12 @@ class TestDashboardRunnerHonoursTheSignal:
             ("tool", "Tool: nothing_to_do"),
             *reply[: 2 if echo == "none" else 3],
         ], slot.messages
+        notices = [
+            m["content"]
+            for m in slot.messages
+            if (m.get("meta") or {}).get("notice") == TEXT_AFTER_QUIET_END_NOTICE
+        ]
+        assert notices == (["Found it."] if echo == "none" else []), slot.messages
 
     @pytest.mark.asyncio
     async def test_text_held_for_a_requeued_steer_is_dropped(self, tmp_path, monkeypatch, caplog):
@@ -1511,6 +1517,127 @@ class TestDashboardRunnerHonoursTheSignal:
         assert any(steer in args for args, _kwargs in queue_calls), queue_calls
         violations = [r for r in caplog.records if "Turn-end contract violation" in r.getMessage()]
         assert len(violations) == 1 and "1 model event(s)" in violations[0].getMessage()
+
+    @staticmethod
+    async def _end_before_the_steer_is_read(state, slot, monkeypatch, steers, chunks):
+        """Quiet end, then the person's *steers* go pending, then the model writes
+        *chunks*, then the turn ends with no consumption echo. Returns the queue
+        calls and, for each one, the notice rows already written when it ran."""
+        admit = object()
+        events = [
+            _core_call("nothing_to_do", "tc-quiet"),
+            _result(
+                session_directive.encode("nothing_to_do", {}, "Quiet end requested."), "tc-quiet"
+            ),
+            admit,
+            *(AcpEvent(kind=EVENT_TEXT_CHUNK, text=chunk) for chunk in chunks),
+            AcpEvent(kind=EVENT_COMPLETE, stop_reason="end_turn"),
+        ]
+
+        def _stream():
+            for ev in events:
+                if ev is admit:
+                    slot._pending_steers.extend(steers)
+                    continue
+                yield ev
+
+        notices_when_queued: list = []
+        queue_insert = type(slot).queue_insert
+
+        def _note_notices(self_slot, *args, **kwargs):
+            notices_when_queued.append(
+                [
+                    m["content"]
+                    for m in self_slot.messages
+                    if (m.get("meta") or {}).get("notice") == TEXT_AFTER_QUIET_END_NOTICE
+                ]
+            )
+            return queue_insert(self_slot, *args, **kwargs)
+
+        monkeypatch.setattr(type(slot), "queue_insert", _note_notices)
+        queue_calls = await _drive_turn(state, slot, _stream(), monkeypatch)
+        return queue_calls, notices_when_queued
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("steers", [1, 2], ids=["one_steer", "two_steers"])
+    async def test_text_held_for_a_requeued_steer_is_kept_as_its_notice(
+        self, tmp_path, monkeypatch, caplog, steers
+    ):
+        """A person steered into a quiet-ended turn and the model wrote real words,
+        but the turn ended before the steer was read. The steer goes back on the
+        queue and runs as its own turn, once and in order, so the words answer no
+        one; they are not lost either. They are kept as the same folded notice row
+        the case with no steer writes, once, and it is already in the transcript
+        when the steer is queued again, so it sits before that turn's rows."""
+        state = _stub_state(tmp_path)
+        slot = state.get_or_create_slot(f"steer-requeued-words-{steers}")
+        slot._titled = True
+        asked = ["are you still there?", "and is CI green?"][:steers]
+        words = "Checked CI once more: all green."
+        with caplog.at_level("WARNING", logger="kiro_crew.dashboard.chat_runner"):
+            queue_calls, notices_when_queued = await self._end_before_the_steer_is_read(
+                state, slot, monkeypatch, asked, [words[:10], words[10:]]
+            )
+        assert [m for m in slot.messages if m.get("role") == "assistant"] == [], slot.messages
+        assert not any(
+            c.args and c.args[0] == "chat_chunk" for c in state.broadcast_ws.call_args_list
+        )
+        notices = [
+            m["content"]
+            for m in slot.messages
+            if (m.get("meta") or {}).get("notice") == TEXT_AFTER_QUIET_END_NOTICE
+        ]
+        assert notices == [words], slot.messages
+        assert notices_when_queued and all(n == [words] for n in notices_when_queued)
+        assert slot._pending_steers == []
+        for steer in asked:
+            assert sum(steer in args for args, _kwargs in queue_calls) == 1, queue_calls
+        assert [q["content"] for q in slot._queue if q["content"] in asked] == asked
+        violations = [r for r in caplog.records if "Turn-end contract violation" in r.getMessage()]
+        assert len(violations) == 1 and "2 model event(s)" in violations[0].getMessage()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("held", ["", "  \n\t "], ids=["empty", "whitespace"])
+    async def test_blank_text_held_for_a_requeued_steer_keeps_no_notice(
+        self, tmp_path, monkeypatch, held
+    ):
+        """Held text that is empty or only whitespace says nothing: no notice row,
+        and the steer still goes back on the queue once."""
+        state = _stub_state(tmp_path)
+        slot = state.get_or_create_slot("steer-requeued-blank")
+        slot._titled = True
+        steer = "are you still there?"
+        queue_calls, _ = await self._end_before_the_steer_is_read(
+            state, slot, monkeypatch, [steer], [held]
+        )
+        assert [m for m in slot.messages if m.get("role") in ("assistant", "notice")] == []
+        assert sum(steer in args for args, _kwargs in queue_calls) == 1, queue_calls
+
+    @pytest.mark.asyncio
+    async def test_the_notice_kept_for_a_requeued_steer_is_in_history_after_a_reload(
+        self, tmp_path, monkeypatch
+    ):
+        """The kept words are a saved row like any other: a reload shows them."""
+        from kiro_crew.dashboard.chat_persistence import (
+            _rehydrate_slot_from_history,
+            _save_slot_to_history,
+        )
+
+        state = _stub_state(tmp_path)
+        slot = state.get_or_create_slot("steer-requeued-reload")
+        slot._titled = True
+        words = "Checked CI once more: all green."
+        await self._end_before_the_steer_is_read(
+            state, slot, monkeypatch, ["are you still there?"], [words]
+        )
+        assert _save_slot_to_history(state, slot, force=True) is True
+        reloaded = _rehydrate_slot_from_history(_stub_state(tmp_path), slot.key)
+        assert reloaded is not None
+        assert [
+            (m.get("content"), (m.get("meta") or {}).get("notice"))
+            for m in reloaded.messages
+            if m.get("role") == "notice"
+        ] == [(words, TEXT_AFTER_QUIET_END_NOTICE)]
 
     @pytest.mark.asyncio
     async def test_a_compacted_quiet_end_queues_no_continuation(self, tmp_path, monkeypatch):
