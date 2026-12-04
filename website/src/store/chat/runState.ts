@@ -143,6 +143,12 @@ const finalizeTurnTranscript = (messages: ChatState['messages']): void => {
       break
     }
   }
+  // The turn ended on its last row when that row is a reply; its `turn_stats`
+  // come only with the slot refresh, so it is marked now (`endsItsTurn`). A
+  // turn that ended after a tool call ends on the tool row: its step row is
+  // the plan, not the answer, and stays unmarked.
+  const last = messages[messages.length - 1]
+  if (last?.role === 'assistant' && !last.meta?.turn_stats && !last.meta?.turnEnded) last.meta = { ...last.meta, turnEnded: true }
 }
 
 /** Finalize the active slot exactly as `_done` does. The chunk replay floor

@@ -4,7 +4,7 @@ import { isStopEvent } from '../../lib/stopEvent'
 import { isRetryNotice } from '../../lib/retryNotice'
 import { isNoteRow } from '../../lib/noteContract'
 import { isHiddenInvisibleAssistantRow } from '../../utils/invisibleText'
-import { isTurnEnd } from '../../lib/turnEnd'
+import { endsItsTurn } from '../../lib/turnEnd'
 import { findLastOptionMarker, stripMarkersForDisplay, optionsOf } from './optionMarker'
 import { extractInlineThinking } from './inlineThinking'
 import { hasGrillCard } from './grillMarker'
@@ -215,7 +215,7 @@ export function deriveFollowUpOptions(
       // must not surface as chips either. The one exception is the row that
       // ended the turn with no prose outside its blocks: the bubble draws the
       // blocks as its answer, so a marker in them is offered like any other.
-      const cleaned = extractInlineThinking(m.content, { wholeIsAnswer: isTurnEnd(m) }).cleaned
+      const cleaned = extractInlineThinking(m.content, { wholeIsAnswer: endsItsTurn(m) }).cleaned
       // A reply with a `[GRILL:]` discussion card offers its choice on the card:
       // its own chips would offer the same turn twice, and it is a finished
       // offer, so no error may reach back past it to an older turn's chips.

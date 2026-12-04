@@ -47,7 +47,7 @@ import { parseGrill } from '../app-sdk/protocol/grillMarker'
 import { isNoteRow } from '../lib/noteContract'
 import { resolveInjectCard } from '../pages/chat/RecoveryCard'
 import { stripAppEnvelope } from '../pages/chat/groupDisplayItems'
-import { isTurnEnd } from '../lib/turnEnd'
+import { endsItsTurn } from '../lib/turnEnd'
 
 /**
  * How long the region keeps a settled reply before releasing it, in ms.
@@ -118,7 +118,7 @@ export function rowIdentity(row: AnnouncementTail | undefined): string {
  * order `AssistantMessage` strips the rest: collapsed inline reasoning, a
  * `[GRILL:]` card, the `[OPTIONS:]` pills, and steering acknowledgments.
  * Speaking the raw content would read those out as if they were the answer.
- * `turnEnd`: the row ended its turn (`isTurnEnd`), so a reply with nothing
+ * `turnEnd`: the row ended its turn (`endsItsTurn`), so a reply with nothing
  * outside its blocks is spoken as the bubble draws it, the blocks as its answer.
  */
 export function assistantSpokenSource(content: string, turnEnd = false): string {
@@ -313,7 +313,7 @@ export function useTranscriptAnnouncement(
   settledTailRef.current = isStreaming ? '' : tailId
   const tailMid = typeof lastMsg?.meta?.mid === 'string' ? lastMsg.meta.mid : ''
   const tailGatewayNotice = !!lastMsg?.meta?.notice
-  const tailTurnEnd = !!lastMsg && isTurnEnd(lastMsg)
+  const tailTurnEnd = !!lastMsg && endsItsTurn(lastMsg)
   const userSpeaker = tailUserSpeaker.speaker
   const tailOwn = tailUserSpeaker.own
   const inject = injectSpoken(lastMsg)
@@ -345,8 +345,13 @@ export function useTranscriptAnnouncement(
     // A streaming tail is not seen yet, so its settled form remains new even when
     // both forms carry the same identity; an inbound row is seen once judged,
     // except a new user row still read as the reader's own, whose heading may
-    // yet name a teammate.
-    if ((!isStreaming || role === 'user' || injectSpeaker) && !(newTail && role === 'user' && tailOwn) && tailId !== '') seenTails.add(tailId)
+    // yet name a teammate, and a settled reply with nothing to say: a later copy
+    // with the same identity may say more (the server copy of a reply written
+    // wholly inside a thinking block), and that copy is spoken. The loaded
+    // baseline is seen whatever it says.
+    const assistantSource = role === 'assistant' ? assistantSpokenSource(content ?? '', tailTurnEnd) : ''
+    const silentReply = !baseline && !isStreaming && role === 'assistant' && isInvisibleOnly(messageAnnouncementText(assistantSource))
+    if ((!isStreaming || role === 'user' || injectSpeaker) && !(newTail && role === 'user' && tailOwn) && !silentReply && tailId !== '') seenTails.add(tailId)
 
     // A new teammate, app, or relayed row, or an app's or scheduled task's
     // labelled `inject` row, can arrive while an assistant turn is still
@@ -405,7 +410,7 @@ export function useTranscriptAnnouncement(
     // An error row's content is the prose its card shows; a reply's source is
     // reduced the way its bubble shows it. A row whose text is invisible (a
     // quiet monitor cycle's zero-width reply) is not spoken.
-    const source = role === 'assistant' ? assistantSpokenSource(content ?? '', tailTurnEnd) : (content ?? '')
+    const source = role === 'assistant' ? assistantSource : (content ?? '')
     if (isInvisibleOnly(messageAnnouncementText(source))) return
     const said = `${role}\n${source}`
     // The row just spoken, back from the reload as a server copy that did not

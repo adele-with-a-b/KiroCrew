@@ -76,7 +76,7 @@ function lineStartFrom(text: string, pos: number): number {
  * out as prose until the block completes. A finished reply keeps an unclosed
  * opener as written, since nothing more is coming to close it.
  *
- * `wholeIsAnswer` is for the row that ENDED its turn (`isTurnEnd`): when it
+ * `wholeIsAnswer` is for the row that ENDED its turn (`endsItsTurn`): when it
  * has no prose outside its blocks, the blocks are its answer. Off by default,
  * because the gateway also saves the text before each tool call as a finished
  * row of its own, and there a block with nothing after it is the plan.
