@@ -64,9 +64,7 @@ def _seeded(tmp_path: Path) -> ClaudeAcpClient:
 async def _start(client: ClaudeAcpClient, path: str) -> None:
     """One start the way its caller runs it: the prepare step, then the request."""
     if path == "reissue":
-        await client._reissue_naming_model(
-            {"cwd": str(client._work_dir), "mcpServers": []}, "m-2"
-        )
+        await client._reissue_naming_model({"cwd": str(client._work_dir), "mcpServers": []}, "m-2")
         return
     if path == "load":
         client._resume_session_id = "s-old"
@@ -111,9 +109,7 @@ async def test_session_new_builds_its_envelope_off_the_loop(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", _PATHS)
-async def test_the_envelope_is_the_same_on_or_off_the_loop(
-    tmp_path, agents_dir, monkeypatch, path
-):
+async def test_the_envelope_is_the_same_on_or_off_the_loop(tmp_path, agents_dir, monkeypatch, path):
     _write_spec_with_block(agents_dir)
     prepared = _seeded(tmp_path)
     sent, _killed = _adapter_transport(prepared, monkeypatch, started_mode="default")
@@ -123,9 +119,7 @@ async def test_the_envelope_is_the_same_on_or_off_the_loop(
     # the blocks are read on this thread, the loop's, as a build no start prepared does.
     method = "session/load" if path == "load" else "session/new"
     prepared._claude_spec_blocks = None
-    built = prepared._harness_session_meta(dict(sent)[method]["mcpServers"])[
-        "claudeCode"
-    ]
+    built = prepared._harness_session_meta(dict(sent)[method]["mcpServers"])["claudeCode"]
     built = built["options"]
 
     on_wire = _sent_options(sent, path)
@@ -136,9 +130,7 @@ async def test_the_envelope_is_the_same_on_or_off_the_loop(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", _PATHS)
-async def test_a_held_path_check_does_not_hold_the_loop(
-    tmp_path, agents_dir, monkeypatch, path
-):
+async def test_a_held_path_check_does_not_hold_the_loop(tmp_path, agents_dir, monkeypatch, path):
     _write_spec_with_block(agents_dir)
     client = _seeded(tmp_path)
     sent, _killed = _adapter_transport(client, monkeypatch, started_mode="default")
@@ -155,9 +147,7 @@ async def test_a_held_path_check_does_not_hold_the_loop(
     _spy_spec_lookup(monkeypatch, held)
     start = asyncio.create_task(_start(client, path))
     # Polled on the loop, so no pool thread is parked on the check it waits for.
-    await async_wait_until(
-        entered.is_set, describe=lambda: "the start never looked the spec up"
-    )
+    await async_wait_until(entered.is_set, describe=lambda: "the start never looked the spec up")
     # The loop runs this while the check is held: the release is set from here.
     release.set()
     await start
@@ -168,9 +158,7 @@ async def test_a_held_path_check_does_not_hold_the_loop(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", _PATHS)
-async def test_a_stalled_check_still_refuses_the_spec(
-    tmp_path, agents_dir, monkeypatch, path
-):
+async def test_a_stalled_check_still_refuses_the_spec(tmp_path, agents_dir, monkeypatch, path):
     spec = _write_spec_with_block(agents_dir)
     client = _seeded(tmp_path)
     sent, _killed = _adapter_transport(client, monkeypatch, started_mode="default")
@@ -180,9 +168,7 @@ async def test_a_stalled_check_still_refuses_the_spec(
     for name in ("is_sensitive_path", "is_sensitive_resolved_path"):
         real = getattr(security_paths, name)
 
-        def refused(
-            path_text: Any, *args: Any, _real: Any = real, **kwargs: Any
-        ) -> bool:
+        def refused(path_text: Any, *args: Any, _real: Any = real, **kwargs: Any) -> bool:
             if str(path_text) == spec_real:
                 return True
             return _real(path_text, *args, **kwargs)
