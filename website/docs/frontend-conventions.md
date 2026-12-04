@@ -634,6 +634,14 @@ tag can carry an adversarial attribute sequence. This preserves the existing
 permissive empty/unquoted-value handling without normalizing placeholders or
 changing the separate sanitizer, executable-tag and multi-tag-block behavior.
 
+The same pass shows an unclosed comment as its source text. A line that opens
+`<!--` with no closer after it starts an HTML block that runs to the end of its
+container, and the HTML parser reads all of it as one comment, so every line
+after the opener would render as nothing. That block becomes a text node, inert
+like a diverted tag; its lines are not formatted as markdown. A comment the HTML
+parser closes (`-->` or `--!>`) still renders as nothing, and so does a lone
+opener on its own last line, the shape of a marker still streaming in.
+
 ## URL sanitization
 
 `react-markdown` strips protocols it does not know. `src/utils/urlTransform.ts`

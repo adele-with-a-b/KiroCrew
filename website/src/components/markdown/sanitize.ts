@@ -265,6 +265,24 @@ function divertibleTag(tag: string): boolean {
   return !UNSAFE_RECONSTRUCT_TAGS.has(tag)
 }
 
+/**
+ * An HTML block that opens a comment and never closes it. CommonMark runs such a
+ * block to the end of its container and the HTML parser reads all of it as one
+ * comment, so every line after the opener renders as nothing. The verbatim pass
+ * below shows it as its source text instead: a text node, inert like every
+ * diverted tag.
+ *
+ * A closer is what the HTML parser reads as one (`-->`, or `--!>`), so a comment
+ * it closes still renders as nothing. A lone opener on its own last line hides
+ * no other line and stays a comment: it is the shape of a marker still
+ * streaming in (`<!-- keep-visible -->`), which would otherwise flash as text.
+ */
+function hidesLinesAfterIt(value: string): boolean {
+  if (!value.startsWith('<!--') || value.includes('-->') || value.includes('--!>')) return false
+  const nl = value.indexOf('\n')
+  return nl >= 0 && value.slice(nl + 1).trim() !== ''
+}
+
 /** Render non-allowlisted single tags VERBATIM instead of reconstructing them.
  *
  * Runs at the remark (mdast) stage, before rehypeRaw reaches the HTML parser. An
@@ -297,7 +315,11 @@ export function remarkVerbatimUnknownTags() {
       let pairs: Map<number, number> | null = null
       for (let i = 0; i < kids.length; i++) {
         const child = kids[i]
-        if (child.type === 'html' && typeof child.value === 'string') {
+        if (child.type === 'html' && typeof child.value === 'string' && hidesLinesAfterIt(child.value)) {
+          // shortcut: the hidden lines show as their source text, not as
+          // formatted markdown; re-parse them if a reply needs that back.
+          child.type = 'text'
+        } else if (child.type === 'html' && typeof child.value === 'string') {
           const tag = singleTagName(child.value)
           if (tag && !ALLOWED_TAGS.has(tag) && divertibleTag(tag)) {
             let paired = -1
