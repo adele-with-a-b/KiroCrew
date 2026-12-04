@@ -7,7 +7,8 @@ import { fetchSlots, sseStatus, setEnabledAppIds } from '../store/dashboardSlice
 import { isRelayCrewPane, isRelayCrewPaneHeader, isRelayCrewWindow, offlineCover, offlineReason } from '../utils/offlineReason'
 import { useHostOfflineCover } from './useHostOfflineCover'
 import { surfaceLabel, surfaceMachineValue } from '../surfaces/registry'
-import { selectChatsWaitingOnYou } from '../lib/needsYouCount'
+import { selectChatsWaitingOnYou, selectUnreadChats, tabTitleNumber } from '../lib/needsYouCount'
+import { useNeedsYouSettings } from '../lib/needsYouSettings'
 import { fmtNumber } from '../i18n/format'
 import { switchSlot, selectActiveSlotProject, stageToMainComposer, setPendingInput } from '../store/chatSlice'
 import { setNavIntentHandler as setArtifactNavIntentHandler } from '../utils/artifactPopout'
@@ -365,9 +366,6 @@ export function useAppShell() {
       window.removeEventListener('mc-auth-cleared', onCleared)
     }
   }, [])
-  // The browser tab's number: the chats that wait on the person (lib/needsYouCount).
-  // The rail badges keep their own counts; none of them, unread included, reaches the tab.
-  const chatsWaitingOnYou = useAppSelector(selectChatsWaitingOnYou)
   const approvalCount = useGlobalApprovalCount()
   const terminalEnabled = useTerminalRestoreProbe()
   // True while the terminal panel lives in its own popped-out window: the
@@ -726,6 +724,13 @@ export function useAppShell() {
   const [appNavItems, setAppNavItems] = useState<Array<{ path: string; id: string; label: string; group: string; icon: React.ReactElement }>>([])
   // A rail surface's `configSwitch` (Task Runner's on/off) is server state.
   const { data: railConfig } = useQuery({ queryKey: ['kirocrewConfig'], queryFn: () => api.kirocrewConfig() })
+  // The browser tab's number, as the owner's "Tab title count" names it
+  // (lib/needsYouCount): the chats that wait on the person by default, the unread
+  // chats on request, or none. No other rail badge reaches the tab.
+  // One number, so the shell renders again only when the tab's number moves.
+  // Read after the rail's config read above, so it joins that one request.
+  const { tabTitleCount } = useNeedsYouSettings()
+  const tabNumber = useAppSelector(state => tabTitleNumber(tabTitleCount, selectChatsWaitingOnYou(state), selectUnreadChats(state)))
   const {
     advertisedNavItems, sortedAppGroup, activeAppDragId, appDndSensors,
     handleAppDragStart, handleAppDragEnd, handleAppDragCancel,
@@ -1106,11 +1111,10 @@ export function useAppShell() {
   })
   const instanceName = instancesData?.instances.find(i => i.id === activeInstanceId)?.name || ''
   const tabProduct = instanceLabel ? i18nT('app.tab_title', { label: instanceLabel, productName: botName }) : botName
-  // The count is the chats that wait on the person (`selectChatsWaitingOnYou`), not
-  // the unread ones: with none waiting, the tab carries no number.
+  // A count of 0, or the choice Off, leaves the tab with no number.
   const tabTitle = (
     <ShellTabTitle isChat={isChat} isPopout={isPopout} panelLabel={panelLabel} instanceName={instanceName}
-      tabProduct={tabProduct} totalAttention={chatsWaitingOnYou} locationKey={location.key} />
+      tabProduct={tabProduct} totalAttention={tabNumber} locationKey={location.key} />
   )
   // Phone chat page: the header is ONE bar for both the shell and the
   // conversation. The chat page fills `#mobile-topbar-slot` (sessions toggle,

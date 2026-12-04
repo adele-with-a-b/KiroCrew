@@ -14656,6 +14656,7 @@
         "unknown_tool": "不明なツール"
       },
       "1_skipped_currently_selected": "(1 件を除外 — 現在選択中)",
+      "needs_you_everything_else": "その他すべて",
       "needs_you_group_count_other": "あなた待ち：{{count}} 件のチャット",
       "needs_you_hidden_by_filter_other": "「あなた待ち」フィルターで他の {{count}} 件のチャットを非表示",
       "needs_you_more_in_folder_other": "{{name}} にほか {{count}} 件",

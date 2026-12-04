@@ -15035,6 +15035,7 @@
         "unknown_tool": "Unbekanntes Tool"
       },
       "1_skipped_currently_selected": "(1 übersprungen — aktuell ausgewählt)",
+      "needs_you_everything_else": "Alles andere",
       "needs_you_group_count_one": "Braucht dich: {{count}} Chat wartet auf dich",
       "needs_you_group_count_other": "Braucht dich: {{count}} Chats warten auf dich",
       "needs_you_hidden_by_filter_one": "{{count}} weiterer Chat vom Filter „Braucht dich“ ausgeblendet",

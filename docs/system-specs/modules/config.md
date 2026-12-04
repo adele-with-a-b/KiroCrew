@@ -4963,8 +4963,8 @@ build without `active-then-date` reads it as `date-desc`.
 Eight `dashboard` keys hold the person's choices for Settings › Notifications ›
 Needs you: `needs_you_group`, `tab_title_count`, `unread_dot_style`,
 `needs_you_count_labelled`, `needs_you_note`, `needs_you_banner`, `needs_you_push`
-and `needs_you_push_hide_words` (defaults in the Schema block above). Five have
-a reader: `needs_you_note`, `needs_you_banner` and `needs_you_push` switch the
+and `needs_you_push_hide_words` (defaults in the Schema block above). All eight
+have a reader: `needs_you_note`, `needs_you_banner` and `needs_you_push` switch the
 note a waiting chat raises (`dashboard/needs_you_notes.py`, which reads them
 from the config snapshot in memory on each slots pass;
 [session](session.md), "The note a waiting chat raises"),
@@ -4977,8 +4977,15 @@ note's words for a fixed sentence in its phone push
 snapshot at each push; [app-notifications](app-notifications.md), "Web Push").
 Off, a labelled question counts nowhere: not in a row's `needs_you`, and so not
 in the sessions list, the Needs you group, the tab title or a note. The other
-three are stored only: no reader, no behaviour and nothing drawn follows them
-yet. The
+three are read by the dashboard from the shared `['kirocrewConfig']` query
+(`lib/needsYouSettings.ts`, which turns each into its choice, the defaults while
+the query has not answered): `needs_you_group` puts the group on top of the
+Sessions list (`pages/chat-sidebar/needsGroup.tsx`), `tab_title_count` picks the
+tab title's number (`lib/needsYouCount.ts`, `tabTitleNumber`: the chats that wait,
+the Chats rail badge's unread count, or none), and `unread_dot_style` with
+`show_unread_dot` picks the unread dot's look on a row, a title-only card, a
+collapsed folder and a folded crew's unread mark (`unreadDotCls`,
+`pages/chat-sidebar/chrome.tsx`). The
 eight paths, the two closed lists (`TAB_TITLE_COUNT_MODES`, `UNREAD_DOT_STYLES`),
 their help text and the two list readers live in `config/sections_limits.py`, so
 the dashboard DTO stays under its line budget; the DTO declares each field with

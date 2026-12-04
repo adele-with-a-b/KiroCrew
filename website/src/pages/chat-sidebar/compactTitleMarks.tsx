@@ -9,6 +9,7 @@ import { i18nT } from '../../i18n/t'
 import type { CrewWorkFacts } from '../../types'
 import { useCrewRootAttention } from '../../components/crew/useCrewRootAttention'
 import { codeChannelCrewMark } from './CodeChannelCrewRow'
+import { unreadDotCls } from './chrome'
 import type { CrewState } from './codeChannelCrew'
 
 export interface CompactMark { key: string; label: string; glyph: ReactNode }
@@ -28,6 +29,8 @@ export function compactAttentionMark(a: {
   /** The interrupted line's words (`useInterruptedRowLabel`), so a sign-in error still says to sign in first. */
   interruptedLabel: string; goalLoop: boolean; goalLoopStalled: boolean
   monitorBlocked: boolean; subtreeNeedsYou: boolean; unread: boolean
+  /** The owner chose the bright unread dot; else the quiet one, the full card's own. */
+  unreadDotBright?: boolean
 }): CompactMark | null {
   const px = a.iconPx
   if (a.key === 'code_channel_crew' && a.crewState) {
@@ -49,7 +52,7 @@ export function compactAttentionMark(a: {
   if (a.key === 'structured_monitor_passive' && a.monitorBlocked) return { key: a.key, label: a.label, glyph: <MonitorRadar actionRunning={false} className="text-warn" /> }
   if (a.key === 'crew_running') return { key: a.key, label: a.label, glyph: <MonitorRadar actionRunning={false} className="text-accent" /> }
   if (a.subtreeNeedsYou) return { key: 'subtree_needs_you', label: i18nT('pages.chatSidebar.needs_your_answer'), glyph: <MessageCircleQuestionMark size={px} className="shrink-0 text-accent" aria-hidden /> }
-  if (a.unread) return { key: 'unread', label: i18nT('pages.chatSidebar.agent_finished_your_turn'), glyph: <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--ok)' }} /> }
+  if (a.unread) return { key: 'unread', label: i18nT('pages.chatSidebar.agent_finished_your_turn'), glyph: <span className={unreadDotCls(a.unreadDotBright)} data-look={a.unreadDotBright ? 'bright' : 'quiet'} /> }
   return null
 }
 

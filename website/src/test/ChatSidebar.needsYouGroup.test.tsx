@@ -1,5 +1,6 @@
 /**
- * Chat sidebar: a waiting chat is drawn once, in its own place.
+ * Chat sidebar with the owner's group on top turned off: a waiting chat is
+ * drawn once, in its own place. (The group itself: ChatSidebar.needsYouSettings.)
  *
  * The rule (`needsYouOf`) decides what waits; `useNeedsGroup` decides where it
  * is drawn: in its place, lit; under the outermost collapsed folder holding it;
@@ -53,10 +54,13 @@ vi.mock('../pages/chat/ChatSettings', () => ({
 }))
 // The gateway's folders are the test's own: a refetch must not empty the tree.
 const gatewayFolders = vi.hoisted(() => ({ current: [] as unknown[] }))
+// The owner turned "Show “Needs you” at the top of Sessions" off.
+const groupOff = vi.hoisted(() => ({ dashboard: { needs_you_group: false } }))
 vi.mock('../api/client', () => ({
   SEARCH_MIN_CHARS: 2,
   api: new Proxy({} as Record<string, unknown>, {
-    get: (_t, prop) => (prop === 'chatFolders' ? () => Promise.resolve(gatewayFolders.current) : vi.fn().mockResolvedValue([])),
+    get: (_t, prop) => (prop === 'chatFolders' ? () => Promise.resolve(gatewayFolders.current)
+      : prop === 'kirocrewConfig' ? () => Promise.resolve(groupOff) : vi.fn().mockResolvedValue([])),
   }),
 }))
 
@@ -112,6 +116,7 @@ function renderSidebar(list: ChatSlot[] = slots, opts: { folders?: unknown[]; un
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   gatewayFolders.current = opts.folders ?? []
   qc.setQueryData(['chat-folders'], gatewayFolders.current)
+  qc.setQueryData(['kirocrewConfig'], groupOff)
   const store = makeStore(list, unread)
   const view = (rows: ChatSlot[]) => (
     <QueryClientProvider client={qc}>

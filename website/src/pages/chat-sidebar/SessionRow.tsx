@@ -42,6 +42,7 @@ import { deriveAutomationStatus, MONITOR_STATUS_KEYS } from '../../monitoring/au
 import MonitorRadar from '../../components/MonitorRadar'
 import { i18nT } from '../../i18n/t'
 import { fmtNumber } from '../../i18n/format'
+import { rowLayoutScope, useKeepRowFocus } from './rowLayout'
 import { uiLocation } from '../../uiLocations/uiLocation'
 import { agentOrDefaultLabel, withMemorySource } from '../../utils/agentLabel'
 import { isUntitledSession, sessionDisplayTitle } from '../../utils/sessionDisplayTitle'
@@ -50,7 +51,7 @@ import { sameRowView, type SessionRowView } from './rows'
 import { memberThreadTitle } from '../../lib/memberThreadTitle'
 import { CrewOfflineContext } from './CrewGroups'
 import { useSlotTitleGenerating } from '../../hooks/slotTitleGeneration'
-import { DisclosureChevron, UNREAD_DOT_CLS, isOpenInTabModifierClick, reclickDoubleClick, reclickPanelTitle, reclickTogglesPanel } from './chrome'
+import { DisclosureChevron, unreadDotCls, isOpenInTabModifierClick, reclickDoubleClick, reclickPanelTitle, reclickTogglesPanel } from './chrome'
 import { useRowStatus } from './rowStatus'
 import { SessionStatusLinksLine } from './SessionLinksLine'
 import { useSessionCardLines, cardLineClass, AGENT_LINE_INLINE_CLS, AGENT_LINE_TITLE_CLS, AGENT_HIDDEN_LINE_CLS } from './cardLines'
@@ -304,7 +305,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
   const {
     connected, mode, isMobile, compactSessionCards, colorMode, defaultAgent, installedAgents, memoryRows, tagById, paletteColors, boost, boostFor,
     recentTintCount, dragInFlight, activeDraggedKey, activeDraggedPinnedIndex, activeDraggedDrawnIndex, manualSort,
-    guideOnRowControl, showUnreadDot, expandLinkedItems, manualReorderOff,
+    guideOnRowControl, showUnreadDot, unreadDotBright, expandLinkedItems, manualReorderOff,
   } = view.shell
   const guideTarget = isActive ? guideOnRowControl : undefined
   const {
@@ -506,12 +507,10 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
       && !s.code_channel && !conductorMeta && !view.folderConductor
       && !(!s.source_links_off && s.source_links?.length)
 
-    // Flat view shares the tree's layoutId namespace so Framer Motion treats a
-    // row as the SAME element across the view toggle and animates it from its
-    // tree position into the flat lane (and back). Safe: the two views are
-    // ternary branches — never mounted simultaneously — so IDs can't collide.
-    // Behavior stays keyed on the real scope.
-    const layoutScope = scope === 'flat' || scope === 'conductor' ? 'list' : scope
+    const layoutScope = rowLayoutScope(scope)
+    // The "Needs you" list is ordered oldest wait first, so it takes no manual order: its rows are no reorder target, and
+    // a row dragged from it reorders nothing (its container matches no other row's). A drop into a folder or onto the chat pane works as from the row's own place.
+    const inNeedsList = scope === 'needs'
     // List and flat rows use dnd-kit. Board columns retain native HTML5 drag
     // because a card drop there changes status-column membership.
     //
@@ -522,15 +521,16 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     // with a local one — to the WRONG session. Excluded by construction rather
     // than handled per drop target. A remote-EXECUTED local slot is not excluded:
     // its slot is right here, and reordering it is as meaningful as any other.
-    const dndRow = (scope === 'list' || scope === 'flat') && !foreignRow
+    const dndRow = (scope === 'list' || scope === 'flat' || inNeedsList) && !foreignRow
     // Whether THIS row's native drag is in flight, so the unmount cleanup below
     // reports the drag's end only for the row that started it: every other row
     // unmounts freely under the windowing, and must not end a drag it never began.
     const nativeDragInFlight = useRef(false)
     useEffect(() => () => { if (nativeDragInFlight.current) onNativeDragEnd?.() }, [onNativeDragEnd])
-    const reorderContainer = scope === 'flat' ? 'flat' : (s.folder_id || 'root')
-    // An unpinned row takes no manual-order move while "Group by kind" splits the list.
-    const manualOff = !isPinned && manualReorderOff === true
+    useKeepRowFocus(rowIdentity)
+    const reorderContainer = inNeedsList ? 'needs' : scope === 'flat' ? 'flat' : (s.folder_id || 'root')
+    // An unpinned row takes no manual-order move while "Group by kind" splits the list, and no row of the "Needs you" list takes one, pinned or not.
+    const manualOff = inNeedsList || (!isPinned && manualReorderOff === true)
     // Shown on the rows a drag can place in the manual order.
     const manualHandle = manualSort && !isPinned && dndRow && pinnedReorderEnabled && !manualOff
     // Alt+ArrowUp/Down moves a pinned row in every sort, and an unpinned row
@@ -1144,8 +1144,8 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     const unreadDot = !rowState && isUnread && showUnreadDot !== false
       // A DOT, so it keeps its own size: `ROW_ICON_PX` sizes the lucide glyphs,
       // whose ink covers a fraction of their box, while a filled disc covers all
-      // of it. Small and grey: the quiet signal (`UNREAD_DOT_CLS`).
-      ? <span className={UNREAD_DOT_CLS} data-testid="session-unread-dot"
+      // of it. Quiet (small, grey) unless the owner chose Bright (`unreadDotCls`).
+      ? <span className={unreadDotCls(unreadDotBright)} data-testid="session-unread-dot" data-look={unreadDotBright ? 'bright' : 'quiet'}
         role="img" aria-label={i18nT('pages.chatSidebar.agent_finished_your_turn')}
         title={i18nT('pages.chatSidebar.agent_finished_your_turn')} />
       : null
@@ -1166,7 +1166,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     // labelled with the winning branch's sentence, stands in for an owed, blocked or unread state.
     const compactAttention = compactSessionCards ? compactAttentionMark({
       key: rowStateEntry?.key, label: rowStateTitle(rowStateEntry?.key), crewState: crew?.state, iconPx: ROW_ICON_PX, interruptedLabel, goalLoop: !!goalLoop,
-      goalLoopStalled, monitorBlocked: monitorStatus === 'blocked' || monitorStatus === 'budget_stopped', subtreeNeedsYou: (conductor?.aggregate?.needsYou ?? 0) > 0, unread: !!unreadDot,
+      goalLoopStalled, monitorBlocked: monitorStatus === 'blocked' || monitorStatus === 'budget_stopped', subtreeNeedsYou: (conductor?.aggregate?.needsYou ?? 0) > 0, unread: !!unreadDot, unreadDotBright,
     }) : null
     // A collapsed conductor whose hidden sessions are still running shows the
     // live dot on a title-only card, standing in for the running chip the hidden
@@ -1794,7 +1794,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
                *  so a user scanning the list should meet it before the per-session
                *  flags that only make sense once you know where the session is. */}
               {executorChip}
-              <CodeChannelRowMarks info={s.code_channel} crew={crew} isUnread={isUnread} iconPx={ROW_ICON_PX} onToggle={() => toggleConductor(rowIdentity)} />{/* code channel badge, fold, want */}
+              <CodeChannelRowMarks info={s.code_channel} crew={crew} isUnread={isUnread} iconPx={ROW_ICON_PX} onToggle={() => toggleConductor(rowIdentity)} showUnreadDot={showUnreadDot} unreadDotBright={unreadDotBright} />{/* code channel badge, fold, want */}
               {s.memory_mode === 'incognito' && <span className="text-muted" role="img" aria-label={i18nT('pages.chatSidebar.incognito_no_memory_writes')} title={i18nT('pages.chatSidebar.incognito_no_memory_writes')}><EyeOff size={10} /></span>}
               {s.memory_mode === 'temporary' && <span className="text-aim" role="img" aria-label={i18nT('pages.chatSidebar.temporary_no_memory_reads_or_writes')} title={i18nT('pages.chatSidebar.temporary_no_memory_reads_or_writes')}><VenetianMask size={10} /></span>}
               {/* Trailing meta grouped under ONE ml-auto: two sibling auto
@@ -1855,7 +1855,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
                   agent line, which title-only cards hide. */}
               {(s.code_channel || crew) && (
                 <span className="inline-flex shrink-0 items-center gap-1">
-                  <CodeChannelRowMarks info={s.code_channel} crew={crew} isUnread={isUnread} iconPx={ROW_ICON_PX} onToggle={() => toggleConductor(rowIdentity)} />
+                  <CodeChannelRowMarks info={s.code_channel} crew={crew} isUnread={isUnread} iconPx={ROW_ICON_PX} onToggle={() => toggleConductor(rowIdentity)} showUnreadDot={showUnreadDot} unreadDotBright={unreadDotBright} />
                 </span>
               )}
             </>}>

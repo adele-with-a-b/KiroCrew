@@ -159,10 +159,14 @@ export const BOARD_FOLDER_BODY_CLS = 'relative border-l border-border ml-3 pl-1'
  *  session rows' 14px content column, the same relation as the pinned divider,
  *  in the root lane and inside every folder body alike. */
 /** The unread dot, wherever the list draws unread (a row, a folder's rollup, a
- *  folded crew): small and grey, the quiet signal. The loud one is a chat that
- *  waits on the person (`needsYouOf`); a bright dot on most busy rows would bury
- *  the few that need an answer. */
+ *  folded crew, a title-only card): by default small and grey, the quiet signal.
+ *  The loud one is a chat that waits on the person (`needsYouOf`); a bright dot
+ *  on most busy rows would bury the few that need an answer. */
 export const UNREAD_DOT_CLS = 'w-[5px] h-[5px] rounded-full shrink-0 bg-muted opacity-55'
+/** The same dot when the owner's "Unread dot" choice is Bright: 8px, the `--ok` green. */
+export const UNREAD_DOT_BRIGHT_CLS = 'w-2 h-2 rounded-full shrink-0 bg-ok'
+/** The dot's classes for a look that draws one (Off draws none). */
+export const unreadDotCls = (bright: boolean | undefined): string => (bright ? UNREAD_DOT_BRIGHT_CLS : UNREAD_DOT_CLS)
 
 export const SIDEBAR_TEXT_CONTROL_CLS = 'text-left text-[12px] text-muted hover:text-accent hover:bg-accent-subtle rounded-md cursor-pointer bg-transparent border-none transition-colors'
 /** The dormant toggle: the shared look plus a full-width flex row for the chevron. */

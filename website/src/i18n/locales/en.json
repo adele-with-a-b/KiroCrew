@@ -7975,6 +7975,7 @@
       "more_options": "More options",
       "move_folder_to": "Move folder to",
       "needs_approval": "Needs approval",
+      "needs_you_everything_else": "Everything else",
       "needs_you_group_count_one": "Needs you: {{count}} chat waits on you",
       "needs_you_group_count_other": "Needs you: {{count}} chats wait on you",
       "needs_you_hidden_by_filter_one": "{{count}} other chat hidden by the Needs you filter",

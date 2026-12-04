@@ -499,6 +499,10 @@ export interface SidebarScope {
   heldLane: ReturnType<typeof useHoverHold>['heldLane']
   /** The "Needs you" group on top of the list lanes (./needsGroup). */
   needsGroup: NeedsGroup
+  /** `dashboard.show_unread_dot`: false hides every unread dot the list draws. */
+  showUnreadDot: boolean
+  /** The owner chose the bright unread dot (`dashboard.unread_dot_style`). */
+  unreadDotBright: boolean
 
   // From `usePreviewFlag`
   folderConductorPin: ReturnType<typeof usePreviewFlag>
