@@ -46,13 +46,13 @@ test("a loop is handed the answer that landed since its previous look, else it a
   clock = 2;
   feed.publish(200, [{ name: "a" }]);
   clock = 3;
-  assert.deepEqual(loop.look(), { status: 200, body: [{ name: "a" }], at: 2 });
+  assert.deepEqual(loop.look(), { status: 200, body: [{ name: "a" }], at: 2, askedAt: 2 });
   clock = 4;
   assert.equal(loop.look(), null, "no new answer since the previous look: the loop asks");
   clock = 5;
   feed.publish(null);
   clock = 6;
-  assert.deepEqual(loop.look(), { status: null, body: null, at: 5 }, "no response is an answer too");
+  assert.deepEqual(loop.look(), { status: null, body: null, at: 5, askedAt: 5 }, "no response is an answer too");
 });
 
 test("a refused credential is never handed on: each loop re-resolves its own", () => {
