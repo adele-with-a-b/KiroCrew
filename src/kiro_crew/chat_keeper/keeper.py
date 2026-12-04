@@ -133,6 +133,58 @@ def _model_option_value(options: object) -> str:
     return ""
 
 
+def _model_option_head(options: object) -> str:
+    """The first value the ``model`` select of a ``configOptions`` list offers, or ``""``.
+
+    claude-agent-acp heads that list with its pseudo-model ``default``, the entry it
+    reports for a session with no model setting. One level of option groups is
+    looked into, as ``acp.session_handle_model_selection._select_options`` does.
+    """
+    for option in options if isinstance(options, list) else ():
+        if not isinstance(option, dict) or option.get("id") != _MODEL_CONFIG_ID:
+            continue
+        entries = option.get("options")
+        for entry in entries if isinstance(entries, list) else ():
+            if not isinstance(entry, dict):
+                continue
+            nested = entry.get("options")
+            for choice in [entry, *(nested if isinstance(nested, list) else ())]:
+                value = choice.get("value") if isinstance(choice, dict) else None
+                if isinstance(value, str) and value:
+                    return value
+        return ""
+    return ""
+
+
+def _accepted_model(options: object, written: str) -> str:
+    """The model an accepted ``model`` write put the session on.
+
+    The answer's ``model`` select names the spelling the adapter runs, which wins
+    over the value written. Its pseudo-model, the head of that select, names no
+    model: an answer that reports it for a write of another value leaves the value
+    written as the one the session was set to, which is also what a start records
+    (``acp.client_model_selection._apply_startup_model``).
+    """
+    answered = _model_option_value(options)
+    if not answered or (answered != written and answered == _model_option_head(options)):
+        return written
+    return answered
+
+
+def _with_model_value(options: object, model_id: str) -> object:
+    """*options* with the ``model`` select's ``currentValue`` set to *model_id*."""
+    if not isinstance(options, list):
+        return options
+    return [
+        (
+            {**option, "currentValue": model_id}
+            if isinstance(option, dict) and option.get("id") == _MODEL_CONFIG_ID
+            else option
+        )
+        for option in options
+    ]
+
+
 def _id_key(value: Any) -> str | None:
     """A JSON-RPC id as a dict key (ints and strings never collide)."""
     if isinstance(value, bool) or value is None:
@@ -207,6 +259,9 @@ class Keeper:
         self.max_client_id = 0
         self.session_answers: collections.OrderedDict[str, bytes] = collections.OrderedDict()
         self.session_updates: dict[str, dict[str, bytes]] = {}
+        #: The model each cached session was set to since its answer (:meth:`_note_model`),
+        #: what every cached option list is kept naming (:meth:`_settled_options`).
+        self.session_models: dict[str, str] = {}
         self.attach: _Attachment | None = None
         self.generation = 0
         self.returncode: int | None = None
@@ -426,8 +481,11 @@ class Keeper:
                 if isinstance(answered, str) and answered:
                     self.session_answers[answered] = line
                     self.session_answers.move_to_end(answered)
+                    # A new answer names the session's model itself.
+                    self.session_models.pop(answered, None)
                     while len(self.session_answers) > _MAX_CACHED_SESSIONS:
-                        self.session_answers.popitem(last=False)
+                        evicted, _ = self.session_answers.popitem(last=False)
+                        self.session_models.pop(evicted, None)
             if req_method == METHOD_SESSION_PROMPT:
                 return None
             return generation
@@ -446,7 +504,16 @@ class Keeper:
                     if update_sid in self.session_updates or len(self.session_updates) < (
                         _MAX_CACHED_SESSIONS
                     ):
-                        self.session_updates.setdefault(update_sid, {})[kind] = line
+                        cached = line
+                        if kind == "config_option_update" and isinstance(update, dict):
+                            options = update.get("configOptions")
+                            settled = self._settled_options(update_sid, options)
+                            if settled is not options:
+                                # Only the cached copy: the line delivered stays as read.
+                                kept = {**update, "configOptions": settled}
+                                body = {**msg, "params": {**params, "update": kept}}
+                                cached = json.dumps(body).encode("utf-8") + b"\n"
+                        self.session_updates.setdefault(update_sid, {})[kind] = cached
         return None
 
     def _note_tool_call(self, call_id: object, seq: int, line: bytes) -> None:
@@ -502,7 +569,11 @@ class Keeper:
             if params.get("configId") == _MODEL_CONFIG_ID and isinstance(params.get("value"), str):
                 # The model the adapter says it now runs, when its answer names
                 # one; else the value it accepted.
-                self._note_model(sid, _model_option_value(options) or params["value"])
+                self._note_model(sid, _accepted_model(options, params["value"]))
+            # Any option's answer carries the whole list, the model select too: it is
+            # kept naming the noted model, as an adopting gateway lays it over the
+            # session answer.
+            options = self._settled_options(sid, options)
             if isinstance(options, list) and (
                 sid in self.session_updates or len(self.session_updates) < _MAX_CACHED_SESSIONS
             ):
@@ -534,6 +605,26 @@ class Keeper:
             if isinstance(option, dict) and option.get("id") == _MODEL_CONFIG_ID:
                 option["currentValue"] = model_id
         self.session_answers[sid] = json.dumps(answer).encode("utf-8") + b"\n"
+        self.session_models[sid] = model_id
+
+    def _settled_options(self, sid: str, options: object) -> object:
+        """*options* as the cache keeps them: naming the model the session was set to.
+
+        claude-agent-acp names its select's head, the pseudo-model ``default``,
+        again in every later option list, the answer to an effort write and its own
+        ``config_option_update`` alike. While the noted model is another id, the
+        list is kept naming that id. A real id a list names is the adapter's word:
+        it wins and is noted. A head the session was set to stays the head.
+        """
+        value = _model_option_value(options)
+        if not value:
+            return options
+        if value != _model_option_head(options):
+            if value != self.session_models.get(sid):
+                self._note_model(sid, value)
+            return options
+        noted = self.session_models.get(sid, "")
+        return _with_model_value(options, noted) if noted and noted != value else options
 
     def _track_stdin(self, att: _Attachment, data: bytes) -> None:
         att.stdin_partial.extend(data)

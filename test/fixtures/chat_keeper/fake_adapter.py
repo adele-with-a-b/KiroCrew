@@ -8,6 +8,14 @@ sent while a prompt runs is answered while the prompt is still running.
   and send no update, as claude-agent-acp does. ``session/set_config_option``
   answers the written option (or ``answer_value``) as the session's ``configOptions``
   and sends no update.
+* With ``model_select`` (a list of ids), the session takes claude-agent-acp's shape
+  instead: no ``models`` block, and a whole ``configOptions`` list, a ``model``
+  select of those ids on the first (its pseudo-model) and an ``effort`` select.
+  Every option write is answered with the whole list. A ``model`` write puts the
+  session on ``answer_value``, else ``model_answer`` (an adapter that resolved the
+  value to its own default entry), else the value; with ``refuse_models`` it is
+  refused as claude-agent-acp refuses a value. ``notify_options`` sends the list as
+  the adapter's own ``config_option_update``, first on ``model`` when given.
 * ``initialize`` answers protocol 1, and ``session/status`` answers ``open``, as for
   a session the adapter holds.
 * ``echo`` answers its params; with ``gate`` (a FIFO the test made) it first waits
@@ -32,6 +40,7 @@ import threading
 
 _lock = threading.Lock()
 _answers = {}
+_session = {}
 
 
 def _out(obj):
@@ -82,6 +91,16 @@ def _prompt(req_id, params):
     _out({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
 
 
+def _options():
+    """The claude-shaped session's whole ``configOptions`` list."""
+    models = [{"value": v, "name": v} for v in _session["model_select"]]
+    efforts = [{"value": v, "name": v} for v in ("low", "medium", "high")]
+    return [
+        {"id": "model", "type": "select", "currentValue": _session["model"], "options": models},
+        {"id": "effort", "type": "select", "currentValue": _session["effort"], "options": efforts},
+    ]
+
+
 def _echo(req_id, params):
     gate = params.get("gate")
     if gate:
@@ -106,6 +125,9 @@ def main():
             result = {"sessionId": "S1", "modes": {"currentModeId": "default"}}
             if params.get("models"):
                 result["models"] = {"currentModelId": "m1", "availableModels": []}
+            if params.get("model_select"):
+                _session.update(params, model=params["model_select"][0], effort="medium")
+                result["configOptions"] = _options()
             _out({"jsonrpc": "2.0", "id": req_id, "result": result})
         elif method == "initialize":
             _out({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}})
@@ -117,8 +139,30 @@ def main():
             # ``answer_value`` stands in for an adapter that resolves the written
             # value to another spelling of the model it runs.
             value = params.get("answer_value", params.get("value"))
-            option = {"id": params.get("configId"), "currentValue": value}
-            _out({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": [option]}})
+            options = [{"id": params.get("configId"), "currentValue": value}]
+            if _session.get("model_select"):
+                if params.get("configId") == "model" and _session.get("refuse_models"):
+                    text = f"Invalid value for config option model: {value}"
+                    error = {"code": -32603, "message": text}
+                    _out({"jsonrpc": "2.0", "id": req_id, "error": error})
+                    continue
+                if params.get("configId") == "model":
+                    value = params.get("answer_value") or _session.get("model_answer") or value
+                _session[params.get("configId")] = value
+                options = _options()
+            _out({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": options}})
+        elif method == "notify_options":
+            if params.get("model"):
+                _session["model"] = params["model"]
+            update = {"sessionUpdate": "config_option_update", "configOptions": _options()}
+            _out(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {"sessionId": "S1", "update": update},
+                }
+            )
+            _out({"jsonrpc": "2.0", "id": req_id, "result": {}})
         elif method == "umask":
             mask = os.umask(0)
             os.umask(mask)
