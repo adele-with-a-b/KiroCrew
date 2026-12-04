@@ -18,6 +18,7 @@ nothing:
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -429,6 +430,18 @@ class _SlackHttpResponse:
 
     async def text(self) -> str:
         return self._body
+
+    def raise_for_status(self) -> None:
+        # As aiohttp's ClientResponse does: slack_sdk 3.49 calls it on every
+        # answer and hands the error it raises to the retry handlers.
+        if self.status >= 400:
+            raise aiohttp.ClientResponseError(
+                MagicMock(),
+                (),
+                status=self.status,
+                message=HTTPStatus(self.status).phrase,
+                headers=self.headers,
+            )
 
 
 class _SlackHttpSession:
