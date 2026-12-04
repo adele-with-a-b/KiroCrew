@@ -24,7 +24,7 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import { rehypeKatexLazy, subscribeKatex, katexGeneration, mayHoldMath } from './markdown/lazyKatex'
-import type { PluggableList } from 'unified'
+import type { Pluggable, PluggableList } from 'unified'
 import type { Element as HastElement } from 'hast'
 import '../utils/hljs'
 import { useBlockAssembler } from '../hooks/useBlockAssembler'
@@ -861,6 +861,9 @@ function withTextPreviews(list: PluggableList): PluggableList {
 }
 const REMARK_PLUGINS_TEXT_PREVIEWS = withTextPreviews(REMARK_PLUGINS)
 const REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS = withTextPreviews(REMARK_PLUGINS_WITH_BREAKS)
+// A live block's variant of each list: an open comment stays hidden until its closer can no longer arrive (`keepOpenComments`).
+const liveList = (list: PluggableList): PluggableList => list.map((p): Pluggable => (p === remarkVerbatimUnknownTags ? [remarkVerbatimUnknownTags, { keepOpenComments: true }] : p))
+const LIVE_REMARK = new Map([REMARK_PLUGINS, REMARK_PLUGINS_WITH_BREAKS, REMARK_PLUGINS_TEXT_PREVIEWS, REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS].map((list): [PluggableList, PluggableList] => [list, liveList(list)]))
 /** Set by `MarkdownRenderer`'s `textPreviews` prop (chat messages only): 0 when off,
  *  otherwise the text-pattern generation + 1, so a pattern change re-renders every
  *  block of the message after the message itself has re-armed its scan budget. */
@@ -911,10 +914,11 @@ const STREAMING_LINK_HOLD: RedactionMarkers = Object.freeze({
  * render, and the streaming tail block renders on every animation frame, so
  * this is memoized on what the parse reads: the text, the plugin switches and
  * the redaction records. A frame that leaves all of them alone skips the parse.
- * The gates that change without the text (`live`, `typing`, link unfurl) reach
- * the rendered elements through the contexts MarkdownBlock provides.
+ * `live` is read here too (it picks `LIVE_REMARK`); the other gates that change
+ * without the text (`typing`, link unfurl) reach the rendered elements through
+ * the contexts MarkdownBlock provides.
  */
-const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smooth, softBreaks, markers }: { text: string; sourcePos?: boolean; glow?: boolean; smooth?: boolean; softBreaks?: boolean; markers?: RedactionMarkers }) {
+const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smooth, softBreaks, live, markers }: { text: string; sourcePos?: boolean; glow?: boolean; smooth?: boolean; softBreaks?: boolean; live?: boolean; markers?: RedactionMarkers }) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   // Parse again once KaTeX lands, only where the text may hold math.
   useSyncExternalStore(mayHoldMath(text) ? subscribeKatex : noSubscribe, katexGeneration, katexGeneration)
@@ -945,8 +949,9 @@ const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smo
   // an earlier position would let a later plugin read `div` where it expects the
   // block itself.
   rehypePlugins = [...rehypePlugins, rehypeStableRootKeys]
+  const remarkPlugins = textPreviews ? (softBreaks ? REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS : REMARK_PLUGINS_TEXT_PREVIEWS) : (softBreaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS)
   return (
-    <ReactMarkdown remarkPlugins={textPreviews ? (softBreaks ? REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS : REMARK_PLUGINS_TEXT_PREVIEWS) : (softBreaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS)} rehypePlugins={rehypePlugins} urlTransform={urlTransform} components={MD_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={live ? (LIVE_REMARK.get(remarkPlugins) ?? remarkPlugins) : remarkPlugins} rehypePlugins={rehypePlugins} urlTransform={urlTransform} components={MD_COMPONENTS}>
       {text}
     </ReactMarkdown>
   )
@@ -1013,7 +1018,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ content, sourcePos, startLin
   const prepared = sourcePos ? fenced : fixCjkAutolinkBoundaries(fixUnencodedLinkDestinations(fenced))
   const md = (
     <MdSourceCtx.Provider value={prepared}>
-      <ParsedMarkdown text={prepared} sourcePos={sourcePos} glow={glow} smooth={smooth} softBreaks={softBreaks} markers={markers} />
+      <ParsedMarkdown text={prepared} sourcePos={sourcePos} glow={glow} smooth={smooth} softBreaks={softBreaks} live={live} markers={markers} />
     </MdSourceCtx.Provider>
   )
   const body = sourcePos

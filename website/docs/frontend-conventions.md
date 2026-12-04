@@ -637,11 +637,15 @@ changing the separate sanitizer, executable-tag and multi-tag-block behavior.
 
 The same pass shows an unclosed comment as its source text. A line that opens
 `<!--` with no closer after it starts an HTML block that runs to the end of its
-container, and the HTML parser reads all of it as one comment, so every line
-after the opener would render as nothing. That block becomes a text node, inert
-like a diverted tag; its lines are not formatted as markdown. A comment the HTML
-parser closes (`-->` or `--!>`) still renders as nothing, and so does a lone
-opener on its own last line, the shape of a marker still streaming in.
+container, which is the markdown block and so stops at the next code fence or
+widget, and the HTML parser reads all of it as one comment, so every line after
+the opener up to there would render as nothing. That block becomes a text node,
+inert like a diverted tag; its lines are not formatted as markdown. A comment
+the HTML parser closes (`-->` or `--!>`) still renders as nothing, and so does a
+lone opener on its own last line, the shape of a marker still streaming in.
+While the block is live (streaming, or revealing at the turn's end) the comment
+stays hidden (`keepOpenComments`), since its closer may still arrive; the
+finished block shows it. Copy as rich text keeps those lines the same way.
 
 ## URL sanitization
 

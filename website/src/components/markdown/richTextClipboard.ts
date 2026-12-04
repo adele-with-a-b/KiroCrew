@@ -36,6 +36,7 @@ import type { Nodes as MdastNodes, Parent as MdastParent, Root as MdastRoot } fr
 import { capWhitespaceRuns } from '../../utils/markdownDepthBound'
 import { visibleHast } from '../../utils/visibleText'
 import { REMARK_BASE_PLUGINS } from './remarkBase'
+import { hidesLinesAfterIt } from './sanitize'
 
 /** Tags kept as themselves. Anything else is unwrapped to its children. */
 const KEEP_TAGS = new Set([
@@ -119,7 +120,9 @@ function cleanElement(el: Element, inLink: boolean): ElementContent[] {
 const BR = /^<br\s*\/?>$/i
 
 /** Raw HTML becomes literal text (a `<br>` a line break, a comment nothing),
- *  so its source reaches the paste the way the chat pane shows it. */
+ *  so its source reaches the paste the way the chat pane shows it. A comment
+ *  with no end, which would take the lines after it along, is text there too
+ *  (`hidesLinesAfterIt`). */
 function rawHtmlToText(tree: MdastRoot): void {
   const stack: MdastParent[] = [tree]
   while (stack.length) {
@@ -129,7 +132,7 @@ function rawHtmlToText(tree: MdastRoot): void {
       const node = kids[i]
       if (node.type === 'html') {
         const value = node.value.trim()
-        if (value.startsWith('<!--')) kids.splice(i, 1)
+        if (value.startsWith('<!--') && !hidesLinesAfterIt(value)) kids.splice(i, 1)
         else if (BR.test(value)) kids[i] = { type: 'break' }
         else kids[i] = { type: 'text', value: node.value }
       } else if ('children' in node) {
