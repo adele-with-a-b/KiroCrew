@@ -209,10 +209,12 @@ describe('NotificationFeed: quiet notes fold into one row per date group', () =>
 })
 
 describe('NotificationFeed: Up/Down walk past a quiet fold', () => {
+  // The store holds oldest first and the feed draws newest first, so Today is
+  // drawn above Yesterday (as in NotificationFeed.arrowKeys.test.tsx).
   const notes = () => [
-    mkN({ ts: '2026-07-24T10:58:00Z', title: 'Loud today', priority: 'default', job_id: 'a' }),
-    mkN({ ts: '2026-07-24T10:57:00Z', title: 'Quiet today', priority: 'passive', job_id: 'b' }),
     mkN({ ts: '2026-07-23T10:00:00Z', title: 'Loud yesterday', priority: 'default', job_id: 'c' }),
+    mkN({ ts: '2026-07-24T10:57:00Z', title: 'Quiet today', priority: 'passive', job_id: 'b' }),
+    mkN({ ts: '2026-07-24T10:58:00Z', title: 'Loud today', priority: 'default', job_id: 'a' }),
   ]
   const opener = (title: string) => screen.getByRole('button', { name: `Open notification: ${title}` })
   /** Presses `key` where focus is; true when the feed claimed the keystroke. */
