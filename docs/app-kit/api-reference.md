@@ -2151,7 +2151,7 @@ switch. Data your app keyed on a session id stays the chat's if you read the
 chat's whole list. Call it with your app token from your backend:
 
 ```json
-{"key": "dashboard:chat-23", "title": "Blick",
+{"key": "dashboard:chat-23", "title": "Sample Notes",
  "sid": "<current, or empty>", "provider": "claude_code",
  "history": [{"sid": "...", "provider": "claude_code", "until": "2026-11-21T21:42:07Z"}],
  "cap": 32, "full": false}

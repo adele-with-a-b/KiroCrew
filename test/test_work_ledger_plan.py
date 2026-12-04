@@ -307,7 +307,7 @@ def test_the_board_counts_the_seats_the_cap_admission_counts() -> None:
 def test_a_story_no_worker_is_on_is_a_backlog_row_its_conductor_never_planned(
     monkeypatch,
 ) -> None:
-    """Blick's board: no plan on any row. The waiting stories rank and pick as backlog."""
+    """A sample board: no plan on any row. The waiting stories rank and pick as backlog."""
     # The unranked pick is the oldest, so each create needs its own second.
     _tick_the_clock(monkeypatch)
     _board(cap=8)

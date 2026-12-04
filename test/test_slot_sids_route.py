@@ -49,7 +49,7 @@ async def _get(state, caller: str | None, slot: str, events=(True, frozenset()))
 
 def _user_chat(state, smap) -> None:
     slot = state.get_or_create_slot("u1", origin=SlotOrigin.USER)
-    slot.title, slot._titled = "Blick", True
+    slot.title, slot._titled = "Sample Notes", True
     smap.set("dashboard:u1", "s1", provider="claude_code")
     smap.clear_sid("dashboard:u1")
     smap.set("dashboard:u1", "s2", provider="claude_code")
@@ -61,7 +61,7 @@ async def test_the_person_reads_the_ids_and_title(state, smap, sel_spy) -> None:
     status, body = await _get(state, "", "u1")
     assert status == 200
     assert body["key"] == "dashboard:u1"
-    assert body["title"] == "Blick"
+    assert body["title"] == "Sample Notes"
     assert (body["sid"], body["provider"]) == ("s2", "claude_code")
     assert [h["sid"] for h in body["history"]] == ["s1"]
     assert (body["cap"], body["full"]) == (32, False)
@@ -92,7 +92,7 @@ async def test_a_renamed_title_is_redacted_as_in_the_slot_list(state, smap, sel_
 async def test_an_app_with_slots_user_reads_a_person_chat(state, smap, sel_spy) -> None:
     _user_chat(state, smap)
     status, body = await _get(state, APP, "u1", (True, frozenset({"slots:user"})))
-    assert (status, body["title"], body["sid"]) == (200, "Blick", "s2")
+    assert (status, body["title"], body["sid"]) == (200, "Sample Notes", "s2")
     assert sel_spy.denials() == []
 
 

@@ -61,7 +61,7 @@ const MAX_SIZE = { width: 720, height: 800 }
 /** How long a card a click or tap showed may open its app's own tab without a
  *  click inside it: the label click is the person's ask (see `takeClickGrant`).
  *  Counted from the show, which on a cold frame waits for the module. Measured
- *  on a test Crew (2026-11-22) with a real provider (Ref Links' label card):
+ *  on a test Crew (2026-11-22) with a real provider (an app's label card):
  *  show to its card's `open` took 7-34 ms on a chat it had read; its server's
  *  first read of a never-read 43 MB chat took 2.9-4.0 s (its own 4 s cap). A
  *  provider that opens the tab at once on a click, before its own read, is far

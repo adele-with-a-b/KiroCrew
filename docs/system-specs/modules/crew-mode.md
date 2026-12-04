@@ -5305,7 +5305,7 @@ a `done` is filed over only when a `fail` verdict came after it, and a `reply`,
 which waits on nobody, always is), or for the same wait the
 gateway already filed. The person's answer clears it: an approval through
 `record_approval_answered`, a card through `record_question_card_answered`.
-Text counts as a question by the Ref Links finder's Q-label rule
+Text counts as a question by the reference-label finder's Q-label rule
 (`ref_labels.DEF` / `HEAD`, Q labels only) and the chip bar's `[OPTIONS:]`
 reader, so the two agree. `test/test_work_ledger_worker_waits.py` pins it. Known
 limit: a wait written as plain prose with neither marker is not detected; the

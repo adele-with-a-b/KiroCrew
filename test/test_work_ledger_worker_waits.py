@@ -40,7 +40,7 @@ from kiro_crew.dashboard.handlers import work_ledger_worker as worker_routes
 from kiro_crew.dashboard.handlers.work_ledger_board import awaits_person, names_person
 
 #: A real worker reply that ended its turn on a question and filed no report.
-BLICK_REPLY = (
+SAMPLE_REPLY = (
     "Status update:\n\n| Job | State |\n|---|---|\n| Baseline suites | stopped |\n\n"
     "[R2] A test home of 4.0 GB was left behind. My delete was refused.\n\n"
     "[Q2a] May I delete that 4.0 GB test home? I'd say yes. Nothing reads it now."
@@ -144,7 +144,7 @@ async def test_a_turn_ending_on_a_q_label_wakes_its_conductor_at_question():
     before_b = wl.item_path(CONDUCTOR_B, ids["item_b"]).read_bytes()
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
@@ -166,7 +166,7 @@ async def test_a_call_a_policy_blocked_in_that_turn_is_filed_beside_the_question
     state = _state()
     blocked = ("rm -rf /tmp/x/h-render", "Blocked by security policy: rm -rf /.*")
 
-    _note_worker_question(_turn(state, BLICK_REPLY, refused=[blocked]))
+    _note_worker_question(_turn(state, SAMPLE_REPLY, refused=[blocked]))
     await _settle(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
@@ -250,9 +250,9 @@ async def test_the_same_question_asked_again_is_filed_once_and_a_new_one_replace
     ids = await _moving()
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
-    _note_worker_question(_turn(state, "Grid done.\n\n" + BLICK_REPLY.rsplit("\n\n", 1)[1]))
+    _note_worker_question(_turn(state, "Grid done.\n\n" + SAMPLE_REPLY.rsplit("\n\n", 1)[1]))
     await _settle(state)
     assert len(_reports(CONDUCTOR_A, ids["item_a"])) == 2  # progress, then one question
 
@@ -272,7 +272,7 @@ async def test_a_report_of_the_workers_own_that_holds_the_conductor_stands(statu
     assert (await _report(WORKER_A, body))[0] == 200
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     routes.note_approval_waiting(state, WORKER_A)
     await _settle(state)
 
@@ -289,7 +289,7 @@ async def test_a_done_that_failed_its_check_is_the_workers_move_so_a_question_is
     assert (await _record(CONDUCTOR_A, verdict))[0] == 200
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
 
     assert _item(CONDUCTOR_A, ids["item_a"]).status == "question"
@@ -307,7 +307,7 @@ async def test_a_fresh_done_after_a_failed_check_stands():
     assert (await _report(WORKER_A, again))[0] == 200
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
@@ -360,7 +360,7 @@ async def test_the_workers_own_artifacts_and_discussion_ride_along():
     kept = _item(CONDUCTOR_A, ids["item_a"]).discussion
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
@@ -386,7 +386,7 @@ async def test_a_worker_cannot_write_the_gateways_marker():
     assert _item(CONDUCTOR_A, ids["item_a"]).artifacts == {"pr": "1"}
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY))
+    _note_worker_question(_turn(state, SAMPLE_REPLY))
     await _settle(state)
 
     item = _item(CONDUCTOR_A, ids["item_a"])
@@ -398,9 +398,9 @@ async def test_nothing_is_filed_for_a_person_turn_a_plain_reply_or_a_stop():
     ids = await _moving()
     state = _state()
 
-    _note_worker_question(_turn(state, BLICK_REPLY, person=True))
+    _note_worker_question(_turn(state, SAMPLE_REPLY, person=True))
     _note_worker_question(_turn(state, "Suites still running; the grid is done."))
-    _note_worker_question(_turn(state, BLICK_REPLY, stop="cancelled"))
+    _note_worker_question(_turn(state, SAMPLE_REPLY, stop="cancelled"))
     await _settle(state)
 
     assert _item(CONDUCTOR_A, ids["item_a"]).status == "progress"

@@ -43,12 +43,12 @@ const arg = { view: 'waiting', label: 'Q4a' }
 const oldest = { sid: 'chat-4', panelTab: 'questions', arg }
 
 const answer = {
-  text: 'Blick 1h 12m +3',
+  text: 'Sample Notes 1h 12m +3',
   tone: 'danger',
   tooltip: 'Tap a row to answer it there.',
   heading: 'Waiting on you · 4',
   rows: [
-    { lead: '1h 12m', text: 'Blick Q3a', detail: 'Ship Blick 0.9 tonight?', tone: 'danger', target: oldest },
+    { lead: '1h 12m', text: 'Sample Notes Q3a', detail: 'Ship Sample Notes 0.9 tonight?', tone: 'danger', target: oldest },
     { lead: '38m', text: 'Agent Definitions Q6b', detail: 'Install the fix now?', tone: 'warn', target: { sid: 'chat-7' } },
     { lead: '4m', text: 'No target', tone: 'muted', target: { sid: '../evil' } },
   ],
@@ -68,7 +68,7 @@ afterEach(() => {
 
 async function openCard() {
   const button = await screen.findByTestId('app-status-items')
-  await waitFor(() => expect(button.textContent).toContain('Blick'))
+  await waitFor(() => expect(button.textContent).toContain('Sample Notes'))
   fireEvent.click(button)
   return screen.findByTestId('app-status-card')
 }
@@ -80,7 +80,7 @@ describe('a status card that lists places', () => {
     expect(within(card).getByText('Waiting on you · 4')).toBeTruthy()
     const rows = within(card).getAllByTestId('app-status-place')
     expect(rows.map(r => r.textContent)).toEqual([
-      '1h 12mBlick Q3aShip Blick 0.9 tonight?',
+      '1h 12mSample Notes Q3aShip Sample Notes 0.9 tonight?',
       '38mAgent Definitions Q6bInstall the fix now?',
       '4mNo target',
     ])
@@ -120,13 +120,13 @@ describe('a status card that lists places', () => {
 
   it('reopens a closed chat from its transcript, then hands the tab its arg', async () => {
     // The probe answers the transcript's own key (`dashboard:<tab key>`) and title.
-    mockMeta.mockResolvedValue({ key: 'dashboard:chat-4', title: 'Blick' })
+    mockMeta.mockResolvedValue({ key: 'dashboard:chat-4', title: 'Sample Notes' })
     mockResume.mockResolvedValue({ ok: true, key: 'chat-4', mode: 'default', surface: 'default', messages: [] })
     const store = createTestStore()
     renderWithProviders(<AppStatusItems />, { route: '/chat', store })
     const card = await openCard()
     fireEvent.click(within(card).getAllByTestId('app-status-place')[0])
-    await waitFor(() => expect(mockResume).toHaveBeenCalledWith('dashboard:chat-4', 'Blick'))
+    await waitFor(() => expect(mockResume).toHaveBeenCalledWith('dashboard:chat-4', 'Sample Notes'))
     expect(mockMeta).toHaveBeenCalledWith('chat-4')
     await waitFor(() => expect(getActiveStatusGo()).toMatchObject({ to: 'chat-4', opening: false, pending: { target: { kind: 'panelTab', id: 'questions' }, arg } }))
   })
@@ -143,7 +143,7 @@ describe('a status card that lists places', () => {
   })
 
   it('ends the go, and says so, when a closed chat cannot be reopened', async () => {
-    mockMeta.mockResolvedValue({ key: 'dashboard:chat-4', title: 'Blick' })
+    mockMeta.mockResolvedValue({ key: 'dashboard:chat-4', title: 'Sample Notes' })
     mockResume.mockRejectedValue(new Error('gone'))
     const store = createTestStore()
     renderWithProviders(<AppStatusItems />, { route: '/chat', store })

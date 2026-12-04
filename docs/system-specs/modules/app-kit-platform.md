@@ -5827,7 +5827,7 @@ The boundary:
   Hover shows get none, `jump` and the link bridge keep the
   gesture rule, and every scope check (own tab, chat on screen, `sessionKey`)
   still runs. The bound counts from the show, which on a cold frame waits for
-  the module. Measured on a test Crew with Ref Links' label card: 7-34 ms from
+  the module. Measured on a test Crew with an app's label card: 7-34 ms from
   show to its card's `open` on a chat it had read; its server's first read of a
   never-read 43 MB chat took 2.9-4.0 s, so a provider opens the tab before such
   a read. A card-mode `show` also carries `placement` (`above` | `below`), from

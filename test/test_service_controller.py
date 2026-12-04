@@ -774,7 +774,7 @@ class TestControllerDispatch:
         """launchd has no alias concept for labels — macOS always answers None.
         Patch `linux.alias_holder` and assert it is never reached: the platform
         gate must short-circuit, not merely return what real linux would answer
-        on a host that happens to run our own unit (the M5 mutation)."""
+        on a host that happens to run our own unit (a mutant that drops the gate)."""
         from kiro_crew.service import controller
         from kiro_crew.service import linux as svc_linux
 

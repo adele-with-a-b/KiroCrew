@@ -34,7 +34,7 @@ report holds the conductor (:func:`_road_mark_owed`), so one report stands for t
 whole outage: the turns that die after it file nothing until the conductor has
 answered it.
 
-What counts as a question in text agrees with the Ref Links finder
+What counts as a question in text agrees with the reference-label finder
 (``ref_labels.DEF`` / ``HEAD`` in agent-definitions, Q labels only) and with the chip
 bar's ``[OPTIONS: ...]`` reader (``member_waiting.chip_bar_options``).
 
@@ -100,7 +100,7 @@ _ROAD_DOWN_SUMMARY = (
     "The work waits on the model road, not on a person."
 )
 
-#: A Q-label definition line, as the Ref Links finder reads one (``ref_labels.DEF``,
+#: A Q-label definition line, as the reference-label finder reads one (``ref_labels.DEF``,
 #: narrowed to Q labels): optional list marker, heading marks and bold, then the label.
 #: Matched on a line already stripped, so no two runs of blanks sit side by side: a
 #: leading ``\s*`` ahead of the optional marker and a second ``\s*`` behind it would

@@ -74,7 +74,7 @@ const refsApp = {
   enabled: true,
   installedAt: '2026-11-01T00:00:00Z',
   manifest: {
-    displayName: 'Ref Links',
+    displayName: 'Sample Notes',
     contributes: { sessionControls: [{ id: 'questions', entryPoint: 'dist/q.mjs', label: 'Questions', icon: 'Tag', keys: KEYS }] },
   },
 }
@@ -456,7 +456,7 @@ describe('Settings → Shortcuts → Apps', () => {
     renderWithProviders(<ShortcutsPanel />)
     await waitFor(() => expect(screen.getAllByTestId('app-key-row')).toHaveLength(3))
     const [questions, , reject] = screen.getAllByTestId('app-key-row')
-    expect(within(questions).getByText('Ref Links · Open Questions')).toBeTruthy()
+    expect(within(questions).getByText('Sample Notes · Open Questions')).toBeTruthy()
     expect(within(reject).getByText(/so it is off/)).toBeTruthy()
     expect(within(reject).queryByRole('button', { name: /clear/i })).toBeNull()
     fireEvent.click(within(questions).getByRole('button', { name: /clear/i }))

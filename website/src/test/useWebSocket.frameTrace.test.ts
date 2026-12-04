@@ -329,7 +329,7 @@ const FRAME_CASES: Array<[string, Frame[], Frame[]]> = [
   ['session_summary', [], [{ type: 'session_summary', data: { key: ACTIVE } }, { type: 'session_summary', data: {} }]],
   ['pins_changed', [], [{ type: 'pins_changed', data: { slot_key: ACTIVE } }, { type: 'pins_changed', data: {} }]],
   ['crew_steer_unrecorded', [], [{ type: 'crew_steer_unrecorded', data: { slot: ACTIVE, reason: 'not_recorded' } }, { type: 'crew_steer_unrecorded', data: {} }]],
-  ['app_status_changed', [], [{ type: 'app_status_changed', data: { app: 'ref-links', session_key: ACTIVE } }, { type: 'app_status_changed', data: {} }]],
+  ['app_status_changed', [], [{ type: 'app_status_changed', data: { app: 'sample-notes', session_key: ACTIVE } }, { type: 'app_status_changed', data: {} }]],
   ['artifact_update', [], [{ type: 'artifact_update', data: { slug: 'doc' } }]],
   ['artifact_update deleted', [], [{ type: 'artifact_update', data: { slug: 'doc', deleted: true } }, { type: 'artifact_update', data: {} }]],
   ['resume_all_done', [], [{ type: 'resume_all_done', data: { run_id: 'run-1', total: 1, resumed: [ACTIVE], skipped: [], failed: [] } }]],
