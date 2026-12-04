@@ -39,7 +39,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from kiro_crew.bounded_read import bounded_read_fd
-from kiro_crew.crew_log.emit_state import session_id_of
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +254,9 @@ def note_turn_answer(state: Any, slot: Any, client: Any, *, turn_started_at: flo
         if not path:
             _stamp(state, slot, "", 0.0)
             return ""
+        # Imported here: the dashboard's boot path must not load the crew-log package.
+        from kiro_crew.crew_log.emit_state import session_id_of
+
         session = session_id_of(client)
         if not session:
             return ""
