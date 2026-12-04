@@ -139,29 +139,45 @@ def _kept_app_rows() -> tuple[list[dict[str, Any]], bool]:
     """
     from kiro_crew import member_records
     from kiro_crew.apps import list_memo
+    from kiro_crew.apps.protected_app_ui import APP_UI_KIND
     from kiro_crew.apps.startup_modules import stamp_startup
     from kiro_crew.config import load_memo
 
     list_memo.depends_on(load_memo.config_signature)
     list_memo.watch(apps_dir(), children=True)
     # The owner's per-app records: some readers only stat one (the disable mark).
+    # They decide what an app may do (its grants, which the desktop shell enforces
+    # from the row, its switch, its startup approval), so they are checked before
+    # every answer. The protected copy of an app's ui/ bytes decides nothing there:
+    # the static route checks every byte it serves against the approval itself.
     records = member_records.records_root()
     for kind in member_records.RECORD_KINDS:
         if kind.startswith("app-"):
-            list_memo.watch(records / kind)
+            list_memo.watch(records / kind, pinned=kind != APP_UI_KIND)
     apps = _listed_apps_with_trust()
     stamp_startup(apps, owner=True)
     return apps, not any(_asks_the_catalog(app) for app in apps)
 
 
 def _memo_app_rows() -> list[dict[str, Any]]:
-    """This caller's own copy of the kept rows. Blocking: stats, or one build."""
+    """This caller's own copy of the kept rows. Blocking: the pinned stats, or one build.
+
+    The rest of the check runs behind the answer, on the list's own pool.
+    """
+    import contextvars
+
     from kiro_crew.apps import list_memo
+    from kiro_crew.executors import apps_list_executor
 
     # The readers are part of the key so a replaced one (a test double) never
     # serves, or is served, another reader's rows; so is the data home.
     key = (list_apps, _listed_apps_with_trust, str(apps_dir()))
-    return list_memo.rows(key, _kept_app_rows)
+    pool = apps_list_executor()
+    return list_memo.rows(
+        key,
+        _kept_app_rows,
+        behind=lambda check: pool.submit(contextvars.copy_context().run, check),
+    )
 
 
 async def handle_list_apps(request: web.Request) -> web.Response:
@@ -186,7 +202,9 @@ async def handle_list_apps(request: web.Request) -> web.Response:
     # Every file the list reads (each app's record and manifest, the owner's
     # records, the store's caches, an approved startup module's ui/) is read in
     # ONE hop on the list's own pool, and only when something it read last time
-    # has changed (apps.list_memo). The copy that comes back is this request's.
+    # has changed (apps.list_memo). With kept rows that hop checks only the
+    # owner's records; the rest of the check runs behind the answer, on the same
+    # pool. The copy that comes back is this request's.
     import contextvars
 
     from kiro_crew.executors import apps_list_executor

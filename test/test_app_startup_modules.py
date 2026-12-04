@@ -1101,7 +1101,8 @@ async def test_a_byte_changed_under_a_kept_admitted_row_is_still_refused(
     list_memo.clear()
     try:
         assert await listed_state() == "admitted"
-        monkeypatch.setattr(list_memo, "_changed", lambda entry, key: None)  # no stat moved
+        # No stat moved: not before the answer, nor in the check behind it.
+        monkeypatch.setattr(list_memo, "_path_changed", lambda seen, wanted: (None, 0))
         (ui / "chunk.mjs").write_bytes(_SWAPPED)
 
         assert await listed_state() == "admitted", "the list was rebuilt, so nothing was kept"
