@@ -1,12 +1,13 @@
 import { safeSetItem } from '../../utils/safeStorage'
 import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react'
-import { Bell, BellOff, Check, CheckCheck, Layers, X } from 'lucide-react'
+import { Bell, BellOff, Check, CheckCheck, ChevronRight, Layers, X } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { shallowEqual } from 'react-redux'
 import { useGuardedLeave } from '../NavigationLeaveGuard'
 import { useAppSelector, useAppDispatch } from '../../store'
-import { clearNotifications, ackAllNotifications, deleteNotification, decideApprovalRow, dismissLocalApprovalRow, approvalMarks, rowPhase } from '../../store/notificationsSlice'
+import { clearNotifications, ackAllNotifications, deleteNotification, decideApprovalRow, dismissLocalApprovalRow, approvalMarks, rowPhase, isSilencedNote } from '../../store/notificationsSlice'
+import { useChatCompleteNotify } from '../../hooks/chatCompleteNotify'
 import { api } from '../../api/client'
 import { EmptyState, SearchInput } from '../ui'
 import Clickable from '../Clickable'
@@ -43,6 +44,25 @@ function withoutChannel(set: ReadonlySet<string>, channel: string): ReadonlySet<
   const next = new Set(set)
   next.delete(channel)
   return next
+}
+
+/** The key of the bell's first group, the notes that need the person now. Not a
+ *  date label, so it never collides with one. */
+const NEEDS_YOU_GROUP = '\u0000needs-you'
+
+/** Where the "Also tell me when an ordinary turn finishes" switch lives. */
+const FINISHED_TURN_SETTING_URL = '/settings/notifications/needs-you'
+
+/** An unread note that needs the person: a chat that waits on them, or an
+ *  approval. A quiet one (a settled or muted chat's note) is not. */
+function needsYouNow(n: Notification): boolean {
+  return !n.acked && !isSilencedNote(n) && (n.channel === 'system.needs_you' || n.kind === 'approval')
+}
+
+/** A quiet note that is not muted: it folds under its day's quiet-notes row. A
+ *  muted one keeps its own "Show muted" disclosure. */
+function foldsQuietly(n: Notification): boolean {
+  return isSilencedNote(n) && !n.silenced
 }
 
 function loadSeenChannels(): Set<string> {
@@ -126,6 +146,9 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
   const silencedCount = useMemo(() => items.filter(n => n.silenced).length, [items])
 
   const languageGeneration = useLanguageGeneration()
+  // Off by default and kept per device: while it is off the bell's last line
+  // says that a finished turn makes no note.
+  const notifyTurnDone = useChatCompleteNotify()
   const filtered = useMemo(() => {
     void languageGeneration // a gateway-written note is searched by its localized copy
     let list = [...items].reverse()
@@ -174,7 +197,12 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
 
   const groups = useMemo(() => {
     const map = new Map<string, Notification[]>()
+    // What needs the person comes first, and only there: a chat that waits on
+    // them and an approval are not repeated in their date group below.
+    const needsYou = filtered.filter(needsYouNow)
+    if (needsYou.length > 0) map.set(NEEDS_YOU_GROUP, needsYou)
     for (const n of filtered) {
+      if (needsYouNow(n)) continue
       const g = dateGroup(parseTs(n.ts))
       const arr = map.get(g)
       if (arr) arr.push(n); else map.set(g, [n])
@@ -203,11 +231,15 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
   // `stackTs` lists every note in the head's stack; only the expanded stack
   // header's two-press Clear uses it. A collapsed deck's ⓧ dismisses just its
   // visible (newest) head, so the deck shrinks by one.
-  type Row = { n: Notification; stackKey?: string; stackCount?: number; stackExpanded?: boolean; isStackChild?: boolean; stackTs?: string[] }
+  // `quietFold` is the one row a date group's quiet notes fold under; it toggles
+  // `stackKey` (`<group>:quiet`) in the same expansion set the stacks use.
+  type Row = { n: Notification; stackKey?: string; stackCount?: number; stackExpanded?: boolean; isStackChild?: boolean; stackTs?: string[]; quietFold?: boolean }
   const stackedGroups = useMemo(() => {
     const out = new Map<string, Row[]>()
-    for (const [g, notes] of groups.entries()) {
+    for (const [g, allNotes] of groups.entries()) {
       const rows: Row[] = []
+      const quiet = g === NEEDS_YOU_GROUP ? [] : allNotes.filter(foldsQuietly)
+      const notes = quiet.length > 0 ? allNotes.filter(n => !foldsQuietly(n)) : allNotes
       const stacks = new Map<string, Notification[]>()
       for (const n of notes) {
         const key = stackKeyOf(n)
@@ -229,6 +261,13 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
         const expanded = expandedStacks.has(stackKey)
         rows.push({ n: stack[0], stackKey, stackCount: stack.length, stackExpanded: expanded, stackTs: stack.map(s => s.ts) })
         if (expanded) for (const child of stack.slice(1)) rows.push({ n: child, isStackChild: true })
+      }
+      // The day's quiet notes, newest first, under one row that opens them.
+      if (quiet.length > 0) {
+        const quietKey = `${g}:quiet`
+        const expanded = expandedStacks.has(quietKey)
+        rows.push({ n: quiet[0], quietFold: true, stackKey: quietKey, stackCount: quiet.length, stackExpanded: expanded, stackTs: quiet.map(q => q.ts) })
+        if (expanded) for (const q of quiet) rows.push({ n: q })
       }
       out.set(g, rows)
     }
@@ -310,7 +349,13 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
     if (!revealTs || revealedRef.current === revealTs) return
     const target = items.find(n => n.ts === revealTs)
     if (!target) return
-    const targetStack = stackKeyOf(target)
+    // A quiet note sits behind its day's fold, and renders there unstacked.
+    const quietKey = foldsQuietly(target) ? `${dateGroup(parseTs(target.ts))}:quiet` : null
+    if (quietKey && !expandedStacks.has(quietKey)) {
+      setExpandedStacks(prev => new Set(prev).add(quietKey))
+      return
+    }
+    const targetStack = quietKey ? null : stackKeyOf(target)
     if (targetStack) {
       const g = dateGroup(parseTs(target.ts))
       const key = `${g}:${targetStack}`
@@ -603,26 +648,47 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
           <EmptyState testId="notification-feed-empty" icon={<Bell className="lucide-inline" />} title={i18nT('components.notifications.notificationFeed.no_notifications')} subtitle={filter ? i18nT('components.notifications.notificationFeed.try_a_different_search') : undefined} />
         ) : (
           Array.from(stackedGroups.entries()).map(([group, rows]) => {
+            const isNeedsYou = group === NEEDS_YOU_GROUP
+            const label = isNeedsYou
+              ? i18nT('components.notifications.notificationFeed.needs_you_group', { count: groups.get(group)?.length ?? 0 })
+              : group
             // A day's clear skips every approval: reading one does not resolve
-            // it, so it must stay for its own Approve/Reject decision.
-            const dayClearable = (groups.get(group) ?? []).filter(g => !keepsOutOfDayClear(g)).map(g => g.ts)
+            // it, so it must stay for its own Approve/Reject decision. The Needs
+            // you group has no clear: each of its notes settles on its own.
+            const dayClearable = isNeedsYou ? [] : (groups.get(group) ?? []).filter(g => !keepsOutOfDayClear(g)).map(g => g.ts)
             return (
-            <div key={group} className="mb-3">
+            <div key={group} className="mb-3" data-testid={isNeedsYou ? 'notification-feed-needs-you' : undefined}>
               {/* The group's own clear sits on its header, so "clear" acts on
                   the rows right under it rather than on a control far away. */}
               <div className="group/clear flex items-center gap-1.5 mb-1.5 px-1 min-h-[20px]">
                 <div className={`flex-1 min-w-0 ${mac
                   ? 'text-[11px] font-bold text-text-strong/80 uppercase tracking-[.06em] drop-shadow-xs'
-                  : 'text-[11px] font-semibold text-muted uppercase tracking-[.04em]'}`}>{group}</div>
+                  : 'text-[11px] font-semibold text-muted uppercase tracking-[.04em]'}`}>{label}</div>
                 {dayClearable.length > 0 && (
                   <NotificationClearButton
-                    aria-label={i18nT('components.notifications.notificationFeed.clear_group', { group })}
-                    confirmText={i18nT('components.notifications.notificationFeed.clear_group', { group })}
+                    aria-label={i18nT('components.notifications.notificationFeed.clear_group', { group: label })}
+                    confirmText={i18nT('components.notifications.notificationFeed.clear_group', { group: label })}
                     onClick={() => clearNotes(dayClearable)}
                   />
                 )}
               </div>
-              {rows.map(({ n, stackKey, stackCount, stackExpanded, isStackChild, stackTs }) => {
+              {rows.map(({ n, stackKey, stackCount, stackExpanded, isStackChild, stackTs, quietFold }) => {
+                if (quietFold && stackKey) {
+                  // One row for the day's quiet notes: it opens and closes them
+                  // in place, as a stack's header does.
+                  return (
+                    <button
+                      key={stackKey}
+                      type="button"
+                      aria-expanded={!!stackExpanded}
+                      onClick={() => toggleStack(stackKey)}
+                      className="w-full flex items-center gap-1.5 px-2.5 py-1.5 mb-1 rounded-md text-[12px] text-muted text-left bg-transparent border border-dashed border-border cursor-pointer hover:text-text hover:border-border-strong transition-colors font-body"
+                    >
+                      <ChevronRight aria-hidden="true" className={`lucide-inline shrink-0 transition-transform ${stackExpanded ? 'rotate-90' : ''}`} />
+                      <span>{i18nT('components.notifications.notificationFeed.quiet_notes', { count: stackCount ?? 0 })}</span>
+                    </button>
+                  )
+                }
                 const km = KIND_META[n.kind] || DEFAULT_META
                 const member = noteMember(n)
                 const kindIcon = <span className="text-[13px] shrink-0">{km.icon}</span>
@@ -997,6 +1063,16 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
             </div>
             )
           })
+        )}
+        {/* The bell's last line: an ordinary finished turn makes no note unless
+            the person turned that note on, so the bell says where. */}
+        {!notifyTurnDone && (
+          <p data-testid="notification-feed-finished-turn-line" className="px-1 pt-1 pb-2 text-[11px] text-muted">
+            <Trans
+              i18nKey="components.notifications.notificationFeed.finished_turn_line"
+              components={{ settings: <Link to={FINISHED_TURN_SETTING_URL} className="text-accent hover:underline" /> }}
+            />
+          </p>
         )}
       </div>
     </div>

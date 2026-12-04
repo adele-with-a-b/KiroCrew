@@ -1446,6 +1446,13 @@ async def test_a_note_settled_by_the_owners_answer_names_answered(bell: Bell):
     note = bell.note()
     assert note["body"] == ANSWERED
     assert note["i18n"] == {"id": "needs_you_answered", "params": {"chat": "Release plan"}}
+    # The stored English and the dashboard's English copy say the same thing.
+    catalog = Path(__file__).parent.parent / "website/src/i18n/locales/en.manual.json"
+    notes_copy = json.loads(catalog.read_text(encoding="utf-8"))["components"]["notifications"]
+    system_note = notes_copy["systemNote"]
+    assert note["title"] == system_note["needs_you_title"].replace("{{chat}}", "Release plan")
+    assert ANSWERED == system_note["needs_you_answered_body"]
+    assert NO_LONGER == system_note["needs_you_no_longer_waiting_body"]
 
 
 # ── the hook's guard and the record's bounds ──

@@ -8107,7 +8107,12 @@
         "relay_crew_added_title": "{{name}}에 추가되었습니다",
         "relay_crew_added_body": "크루 전환 메뉴의 원격 Crew에서 열 수 있습니다.",
         "relay_crews_available_title_other": "공유 Crew {{count}}개에 접근할 수 있습니다",
-        "relay_crews_available_body": "크루 전환 메뉴의 원격 Crew에서 열 수 있습니다."
+        "relay_crews_available_body": "크루 전환 메뉴의 원격 Crew에서 열 수 있습니다.",
+        "needs_you_title": "{{chat}}에서 응답이 필요합니다",
+        "needs_you_waiting_more_body_other": "{{words}} · 외 {{count}}개",
+        "needs_you_more_body_other": "외 {{count}}개",
+        "needs_you_answered_body": "답변됨 · 알림이 저절로 닫혔습니다",
+        "needs_you_no_longer_waiting_body": "더 이상 기다리지 않음 · 알림이 저절로 닫혔습니다"
       },
       "notificationBanner": {
         "dismiss_notification": "알림 닫기",
@@ -8171,7 +8176,10 @@
         "decision_recorded": "결정이 기록되었습니다.",
         "show_less": "간략히 보기",
         "show_muted_count": "음소거 표시 ({{count}})",
-        "try_a_different_search": "다른 검색어로 시도하세요"
+        "try_a_different_search": "다른 검색어로 시도하세요",
+        "needs_you_group": "응답 필요 ({{count}})",
+        "quiet_notes_other": "조용한 알림 {{count}}개",
+        "finished_turn_line": "일반 턴이 끝나도 알림은 남지 않습니다. <settings>설정</settings>에서 켤 수 있습니다."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "자리에 없을 때도 알림 받기",

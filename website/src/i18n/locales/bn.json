@@ -8316,7 +8316,14 @@
         "relay_crew_added_body": "ক্রু বদলানোর মেনুতে রিমোট Crew থেকে এটি খোলো।",
         "relay_crews_available_title_one": "তোমার {{count}}টি শেয়ার্ড Crew-এ অ্যাক্সেস আছে",
         "relay_crews_available_title_other": "তোমার {{count}}টি শেয়ার্ড Crew-এ অ্যাক্সেস আছে",
-        "relay_crews_available_body": "ক্রু বদলানোর মেনুতে রিমোট Crew থেকে এগুলো খোলো।"
+        "relay_crews_available_body": "ক্রু বদলানোর মেনুতে রিমোট Crew থেকে এগুলো খোলো।",
+        "needs_you_title": "{{chat}}-এর তোমাকে দরকার",
+        "needs_you_waiting_more_body_one": "{{words}} · আরও {{count}}টি",
+        "needs_you_waiting_more_body_other": "{{words}} · আরও {{count}}টি",
+        "needs_you_more_body_one": "আরও {{count}}টি",
+        "needs_you_more_body_other": "আরও {{count}}টি",
+        "needs_you_answered_body": "উত্তর মিলেছে · নোট নিজে থেকে বন্ধ হয়েছে",
+        "needs_you_no_longer_waiting_body": "আর অপেক্ষা নেই · নোট নিজে থেকে বন্ধ হয়েছে"
       },
       "notificationBanner": {
         "dismiss_notification": "বিজ্ঞপ্তি সরাও",
@@ -8381,7 +8388,11 @@
         "decision_recorded": "তোমার সিদ্ধান্ত রেকর্ড হয়েছে।",
         "show_less": "কম দেখাও",
         "show_muted_count": "মিউট করা দেখাও ({{count}})",
-        "try_a_different_search": "অন্য কিছু দিয়ে খুঁজে দেখো"
+        "try_a_different_search": "অন্য কিছু দিয়ে খুঁজে দেখো",
+        "needs_you_group": "তোমাকে দরকার ({{count}})",
+        "quiet_notes_one": "{{count}}টি নীরব নোট",
+        "quiet_notes_other": "{{count}}টি নীরব নোট",
+        "finished_turn_line": "সাধারণ টার্ন শেষ হলে কোনো নোট আসে না। <settings>সেটিংস</settings>-এ এটি চালু করো।"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "দূরে থাকলেও সতর্কবার্তা পাও",

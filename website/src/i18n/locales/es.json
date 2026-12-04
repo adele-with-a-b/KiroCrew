@@ -8525,7 +8525,16 @@
         "relay_crews_available_title_one": "Tienes acceso a {{count}} Crew compartida",
         "relay_crews_available_title_many": "Tienes acceso a {{count}} Crews compartidas",
         "relay_crews_available_title_other": "Tienes acceso a {{count}} Crews compartidas",
-        "relay_crews_available_body": "Ábrelas desde Crews remotas en el selector de crew."
+        "relay_crews_available_body": "Ábrelas desde Crews remotas en el selector de crew.",
+        "needs_you_title": "{{chat}} te necesita",
+        "needs_you_waiting_more_body_one": "{{words}} · y {{count}} más",
+        "needs_you_waiting_more_body_many": "{{words}} · y {{count}} más",
+        "needs_you_waiting_more_body_other": "{{words}} · y {{count}} más",
+        "needs_you_more_body_one": "y {{count}} más",
+        "needs_you_more_body_many": "y {{count}} más",
+        "needs_you_more_body_other": "y {{count}} más",
+        "needs_you_answered_body": "Respondida · la nota se cerró sola",
+        "needs_you_no_longer_waiting_body": "Ya no espera · la nota se cerró sola"
       },
       "notificationBanner": {
         "dismiss_notification": "Descartar notificación",
@@ -8591,7 +8600,12 @@
         "decision_recorded": "Tu decisión se registró.",
         "show_less": "Mostrar menos",
         "show_muted_count": "Mostrar silenciadas ({{count}})",
-        "try_a_different_search": "Prueba con otra búsqueda"
+        "try_a_different_search": "Prueba con otra búsqueda",
+        "needs_you_group": "Te necesita ({{count}})",
+        "quiet_notes_one": "{{count}} nota silenciosa",
+        "quiet_notes_many": "{{count}} notas silenciosas",
+        "quiet_notes_other": "{{count}} notas silenciosas",
+        "finished_turn_line": "Un turno normal que termina no deja nota. Actívalo en <settings>Ajustes</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Recibe avisos cuando no estés",

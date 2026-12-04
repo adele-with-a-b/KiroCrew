@@ -8316,7 +8316,14 @@
         "relay_crew_added_body": "Öffne sie im Crew-Wechsler unter Remote-Crews.",
         "relay_crews_available_title_one": "Du hast Zugriff auf {{count}} geteilte Crew",
         "relay_crews_available_title_other": "Du hast Zugriff auf {{count}} geteilte Crews",
-        "relay_crews_available_body": "Öffne sie im Crew-Wechsler unter Remote-Crews."
+        "relay_crews_available_body": "Öffne sie im Crew-Wechsler unter Remote-Crews.",
+        "needs_you_title": "{{chat}} braucht dich",
+        "needs_you_waiting_more_body_one": "{{words}} · und {{count}} weitere",
+        "needs_you_waiting_more_body_other": "{{words}} · und {{count}} weitere",
+        "needs_you_more_body_one": "und {{count}} weitere",
+        "needs_you_more_body_other": "und {{count}} weitere",
+        "needs_you_answered_body": "Beantwortet · Hinweis hat sich von selbst erledigt",
+        "needs_you_no_longer_waiting_body": "Wartet nicht mehr · Hinweis hat sich von selbst erledigt"
       },
       "notificationBanner": {
         "dismiss_notification": "Benachrichtigung schließen",
@@ -8381,7 +8388,11 @@
         "decision_recorded": "Deine Entscheidung wurde gespeichert.",
         "show_less": "Weniger anzeigen",
         "show_muted_count": "Stummgeschaltete anzeigen ({{count}})",
-        "try_a_different_search": "Versuche eine andere Suche"
+        "try_a_different_search": "Versuche eine andere Suche",
+        "needs_you_group": "Braucht dich ({{count}})",
+        "quiet_notes_one": "{{count}} stiller Hinweis",
+        "quiet_notes_other": "{{count}} stille Hinweise",
+        "finished_turn_line": "Ein normaler fertiger Turn hinterlässt keinen Hinweis. Schalte ihn in den <settings>Einstellungen</settings> ein."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Lass dich benachrichtigen, wenn du weg bist",

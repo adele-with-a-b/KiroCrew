@@ -8316,7 +8316,14 @@
         "relay_crew_added_body": "इसे क्रू स्विचर में रिमोट Crew से खोलो।",
         "relay_crews_available_title_one": "तुम्हारे पास {{count}} साझा Crew की पहुंच है",
         "relay_crews_available_title_other": "तुम्हारे पास {{count}} साझा Crew की पहुंच है",
-        "relay_crews_available_body": "इन्हें क्रू स्विचर में रिमोट Crew से खोलो।"
+        "relay_crews_available_body": "इन्हें क्रू स्विचर में रिमोट Crew से खोलो।",
+        "needs_you_title": "{{chat}} को तुम्हारी ज़रूरत है",
+        "needs_you_waiting_more_body_one": "{{words}} · {{count}} और",
+        "needs_you_waiting_more_body_other": "{{words}} · {{count}} और",
+        "needs_you_more_body_one": "{{count}} और",
+        "needs_you_more_body_other": "{{count}} और",
+        "needs_you_answered_body": "जवाब मिल गया · नोट अपने आप बंद हुआ",
+        "needs_you_no_longer_waiting_body": "अब इंतज़ार नहीं · नोट अपने आप बंद हुआ"
       },
       "notificationBanner": {
         "dismiss_notification": "सूचना हटाओ",
@@ -8381,7 +8388,11 @@
         "decision_recorded": "तुम्हारा निर्णय दर्ज हो गया।",
         "show_less": "कम दिखाएँ",
         "show_muted_count": "म्यूट दिखाओ ({{count}})",
-        "try_a_different_search": "कोई दूसरी खोज आज़माएँ"
+        "try_a_different_search": "कोई दूसरी खोज आज़माएँ",
+        "needs_you_group": "तुम्हारी ज़रूरत ({{count}})",
+        "quiet_notes_one": "{{count}} शांत नोट",
+        "quiet_notes_other": "{{count}} शांत नोट",
+        "finished_turn_line": "सामान्य टर्न पूरा होने पर कोई नोट नहीं बनता। इसे <settings>सेटिंग</settings> में चालू करो।"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "दूर रहने पर भी अलर्ट पाओ",

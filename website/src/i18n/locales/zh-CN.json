@@ -8107,7 +8107,12 @@
         "relay_crew_added_title": "你已被添加到 {{name}}",
         "relay_crew_added_body": "可在 Crew 切换器的“远程 Crew”中打开。",
         "relay_crews_available_title_other": "你可以访问 {{count}} 个共享 Crew",
-        "relay_crews_available_body": "可在 Crew 切换器的“远程 Crew”中打开。"
+        "relay_crews_available_body": "可在 Crew 切换器的“远程 Crew”中打开。",
+        "needs_you_title": "{{chat}} 需要你",
+        "needs_you_waiting_more_body_other": "{{words}} · 另有 {{count}} 项",
+        "needs_you_more_body_other": "另有 {{count}} 项",
+        "needs_you_answered_body": "已回答 · 提醒已自行关闭",
+        "needs_you_no_longer_waiting_body": "不再等待 · 提醒已自行关闭"
       },
       "notificationBanner": {
         "dismiss_notification": "关闭通知",
@@ -8171,7 +8176,10 @@
         "decision_recorded": "你的决定已记录。",
         "show_less": "收起",
         "show_muted_count": "显示已静音（{{count}}）",
-        "try_a_different_search": "换个搜索词试试"
+        "try_a_different_search": "换个搜索词试试",
+        "needs_you_group": "需要你（{{count}}）",
+        "quiet_notes_other": "{{count}} 条静默提醒",
+        "finished_turn_line": "普通轮次结束不会生成提醒。可在<settings>设置</settings>中开启。"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "离开时也能收到提醒",
