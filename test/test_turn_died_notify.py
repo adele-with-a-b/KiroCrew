@@ -131,7 +131,8 @@ class TestItsPriorityComesFromItsCause:
         cr._notify_turn_died(FakeTurn(FakeSlot(), running), "chat_stopped_error")
         stopping_event = threading.Event()
         stopping_event.set()
-        monkeypatch.setattr("kiro_crew.session_parts.claims.shutdown_event", stopping_event)
+        # Through the session facade, which mirrors the name to every owner holding it.
+        monkeypatch.setattr("kiro_crew.session.shutdown_event", stopping_event)
         stopping = BusState()
         cr._notify_turn_died(FakeTurn(FakeSlot(), stopping), "chat_stopped_error")
         assert running.delivered[0]["priority"] == "default"
