@@ -95,6 +95,12 @@ _STALL_KEY = "stall"
 #: Prefix for a host posture-change wake's dedupe key (rfc-host-memory-guard.md §5.2).
 _POSTURE_KEY = "posture"
 
+
+def _posture_token(level: str, causes: tuple[str, ...]) -> str:
+    """One announced posture's dedupe key: ``posture:<level>`` and each cause."""
+    return ":".join((_POSTURE_KEY, level, *causes))
+
+
 #: Prefixes for a same-level worsening wake and a worker growth wake (same budget).
 _WORSE_KEY = "worse"
 _GROWTH_KEY = "growth"
@@ -434,21 +440,27 @@ class WorkLedgerProbe(irq.Probe):
         """Host wakes: a posture change, a further fall at the same level, a worker's growth.
 
         rfc-host-memory-guard.md §5.2. The posture is read live from the gateway's
-        notifier, never from a record file. The seen set keeps one ``posture:<level>``
-        token per watcher (``replaces``), so a repeat of the level wakes nobody and a
-        new level wakes once. With no level seen yet, ``ample`` is the baseline and
-        wakes nobody. A same-level step of decline (``worsened``, rfc-resource-control.md
-        §4.2) wakes once per token and is charged to the posture rate entry like a
-        level change. That hourly budget is one wake per patrol tick, so it caps a
-        flapping value's cost without quieting it; the notifier's step reference,
-        which a recovery never raises, is what keeps a swing from re-waking. A growth
+        notifier, never from a record file, and is the posture it announces
+        (``resource_pressure.hold_posture``: a worse reading at once, a better one once
+        it has held). The seen set keeps one posture token per watcher (``replaces``,
+        :func:`_posture_token`: the level and its causes), so a repeat wakes nobody and
+        a new announced posture wakes once. With no posture token seen yet, ``ample``
+        is the baseline and wakes nobody. A same-level step of decline (``worsened``,
+        rfc-resource-control.md §4.2) wakes once per token and is charged to the
+        posture rate entry like a level change. That hourly budget is one wake per
+        patrol tick, so it caps a flapping value's cost without quieting it; the
+        notifier's recovery hold and its step reference, which a recovery never
+        raises, are what keep a swing from re-waking. A growth
         step of one open item's worker tree (``worker_growth``, §4.3) wakes once per
         step and is charged to THAT item's budget.
         """
         from kiro_crew.conductor_wake import POSTURE_ITEM
         from kiro_crew.notifications import resource_pressure
 
-        current = resource_pressure.current_posture()
+        # shortcut: two reads of values the notifier swaps one after the other, so a
+        # sample landing between them can pair a level with the next causes and cost
+        # one extra wake; publish them as one tuple if that is ever seen.
+        current, causes = resource_pressure.current_posture(), resource_pressure.posture_causes()
         if current is None:
             return []
         level, reading = current
@@ -468,14 +480,13 @@ class WorkLedgerProbe(irq.Probe):
                     )
                 )
 
-        if level != "ample" or any(
-            ledger_wake.already_woke(
-                conductor_key, POSTURE_ITEM, f"{_POSTURE_KEY}:{other}", watcher=self._watcher
-            )
-            for other in ("tight", "critical")
+        # A posture token is kept only for a non-ample posture or after one, so any
+        # token at all means a worse posture was seen.
+        if level != "ample" or ledger_wake.woke_with_prefix(
+            conductor_key, POSTURE_ITEM, f"{_POSTURE_KEY}:", watcher=self._watcher
         ):
             wake(
-                f"{_POSTURE_KEY}:{level}",
+                _posture_token(level, causes),
                 f"{_POSTURE_KEY}:",
                 f"host posture is {level} ({reading})",
             )
@@ -1235,11 +1246,13 @@ def person_wait_fingerprint(
         if unread:
             revision = f"{revision}|unread:{ledger_wake.revision(unread)}"
         # The host posture is news no report carries either (rfc-host-memory-guard.md
-        # §5.2): a level change, a further fall at the level, or an open item's
-        # worker growth step releases the hold for the tick that wakes on it.
+        # §5.2): a change of the announced posture, a further fall at its level, or an
+        # open item's worker growth step releases the hold for the tick that wakes on
+        # it. A flip the notifier holds back announces nothing and releases nothing.
         from kiro_crew.notifications import resource_pressure
 
-        posture = resource_pressure.current_posture()
+        # The same two reads as ``_posture_observations``, with its shortcut.
+        posture, causes = resource_pressure.current_posture(), resource_pressure.posture_causes()
         if posture is None:
             return revision
         growth = resource_pressure.worker_growth()
@@ -1250,7 +1263,7 @@ def person_wait_fingerprint(
             and (key := ledger_key(item.worker_session_key or "")) in growth
         }
         worse = resource_pressure.worsened()
-        revision = f"{revision}|posture:{posture[0]}:{worse[0] if worse else ''}"
+        revision = f"{revision}|{_posture_token(posture[0], causes)}:{worse[0] if worse else ''}"
         return f"{revision}|growth:{ledger_wake.revision(steps)}" if steps else revision
     except Exception:  # noqa: BLE001 - a read fault must never hold a patrol
         logger.debug("work-ledger probe: person-wait read failed for %s", conductor_key)
