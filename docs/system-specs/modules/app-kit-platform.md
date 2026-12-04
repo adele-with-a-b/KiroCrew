@@ -4873,8 +4873,10 @@ checked buffers; the file-count cap bounds per-entry map validation
 
 **The app list is kept between requests.** `GET /api/apps` decides when an app's tab,
 the rail's app rows, link previews and the composer's app actions can draw, so
-`handle_list_apps` makes ONE hop, on `executors.apps_list_executor()` (two
-`mc-appslist` threads, never the default executor), and `apps.list_memo` answers from
+`handle_list_apps` makes at most TWO hops, both on `executors.apps_list_executor()`
+(two `mc-appslist` threads, never the default executor): the build, and the gzip of an
+answer the client takes compressed (`conditional_json_response`'s `executor`). And
+`apps.list_memo` answers from
 the last build while nothing that build read has changed. What "nothing changed"
 means, per input:
 
@@ -4915,7 +4917,8 @@ answer, after all three of those (the Session Manager cut's empty list included)
 through `conditional_json_response` (`dashboard/conditional_get.py`), the helper the
 chat page and the crew routes answer through: a weak `ETag` that is a digest of the
 uncompressed bytes, `304` with no body when the request's `If-None-Match` matches it,
-gzip when the client accepts it and the body is at least `GZIP_MIN_BYTES`, and
+gzip, on the list's own pool, when the client accepts it and the body is at least
+`GZIP_MIN_BYTES`, and
 `Cache-Control: private, no-cache`. So two callers whose answers differ (the owner and
 everyone else once a startup module is approved, the Session Manager listener, a
 backend that started or stopped in between) never share a tag, and a tag answers 304

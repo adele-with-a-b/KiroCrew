@@ -10,14 +10,20 @@ so a route only has to prove it calls the helper.
 
 from __future__ import annotations
 
+import asyncio
+import gzip
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import formatdate
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
+from kiro_crew.dashboard import conditional_get
 from kiro_crew.dashboard.conditional_get import (
     bare_etag_value,
+    conditional_json_response,
     conditional_response,
     is_not_modified,
     strong_content_etag,
@@ -237,3 +243,51 @@ def test_every_media_route_uses_the_shared_helper() -> None:
             src += "".join(owner.read_text(encoding="utf-8") for owner in owners)
         assert 'headers.get("If-None-Match")' not in src, mod.__name__
         assert "request.if_none_match" not in src, mod.__name__
+
+
+class TestJsonCompressionPool:
+    """Where ``conditional_json_response`` compresses: the caller's pool, else the default one."""
+
+    BIG = b'{"rows": "' + b"x" * conditional_get.GZIP_MIN_BYTES + b'"}'
+
+    @staticmethod
+    def _record_threads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        seen: list[str] = []
+        real = conditional_get.gzip_bytes
+
+        def gzip_here(body: bytes) -> bytes:
+            seen.append(threading.current_thread().name)
+            return real(body)
+
+        monkeypatch.setattr(conditional_get, "gzip_bytes", gzip_here)
+        return seen
+
+    @pytest.mark.asyncio
+    async def test_a_caller_that_names_no_pool_compresses_on_the_default_one_as_before(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = self._record_threads(monkeypatch)
+        default = ThreadPoolExecutor(max_workers=1, thread_name_prefix="default-pool")
+        asyncio.get_running_loop().set_default_executor(default)
+        try:
+            resp = await conditional_json_response(_req(**{"Accept-Encoding": "gzip"}), self.BIG)
+        finally:
+            default.shutdown(wait=False)
+        assert resp.headers["Content-Encoding"] == "gzip"
+        assert gzip.decompress(resp.body) == self.BIG
+        assert [name.rsplit("_", 1)[0] for name in seen] == ["default-pool"]
+
+    @pytest.mark.asyncio
+    async def test_a_caller_that_names_its_pool_compresses_there(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = self._record_threads(monkeypatch)
+        own = ThreadPoolExecutor(max_workers=1, thread_name_prefix="own-pool")
+        try:
+            resp = await conditional_json_response(
+                _req(**{"Accept-Encoding": "gzip"}), self.BIG, executor=own
+            )
+        finally:
+            own.shutdown(wait=False)
+        assert gzip.decompress(resp.body) == self.BIG
+        assert [name.rsplit("_", 1)[0] for name in seen] == ["own-pool"]

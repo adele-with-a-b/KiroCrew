@@ -296,7 +296,10 @@ async def handle_list_apps(request: web.Request) -> web.Response:
             if health.get("issues"):
                 health["issues"] = [_redact_warning(i) for i in health["issues"]]
             app["hooks"] = {"health_status": health}
-    return await conditional_json_response(request, json.dumps(apps).encode("utf-8"))
+    # The gzip is the list's second hop, so it runs on the list's pool too.
+    return await conditional_json_response(
+        request, json.dumps(apps).encode("utf-8"), executor=apps_list_executor()
+    )
 
 
 def _provider_is_configured(app_name: str, pp: dict[str, Any]) -> bool:

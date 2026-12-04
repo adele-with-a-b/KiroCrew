@@ -215,7 +215,13 @@ async def test_a_second_get_opens_no_file_and_fetches_nothing(app_home, tmp_path
 
 @pytest.mark.asyncio
 async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_path, monkeypatch):
-    _install(tmp_path, "alpha")
+    # Large enough to be compressed, and asked for compressed: both of the
+    # list's hops (the build and the gzip) must stay off the default executor.
+    rows = [
+        {"name": f"app-{n:02d}", "enabled": True, "description": "listed " * 40} for n in range(40)
+    ]
+    monkeypatch.setattr(app_routes, "list_apps", lambda: [dict(row) for row in rows])
+    monkeypatch.setattr(app_routes, "list_app_processes", lambda: [])
     walks = _count_builds(monkeypatch)
     pool = ThreadPoolExecutor(max_workers=1)
     asyncio.get_running_loop().set_default_executor(pool)
@@ -223,7 +229,7 @@ async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_p
     pool.submit(lambda: (started.set(), release.wait()))
     assert started.wait(default_timeout())
     try:
-        task = asyncio.ensure_future(_get())
+        task = asyncio.ensure_future(_list(**{"Accept-Encoding": "gzip"}))
         done, _pending = await asyncio.wait({task}, timeout=default_timeout())
         if task not in done:
             task.cancel()
@@ -231,6 +237,9 @@ async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_p
     finally:
         release.set()
     assert [name.rsplit("_", 1)[0] for name in walks] == ["mc-appslist"]
+    response = task.result()
+    assert response.headers["Content-Encoding"] == "gzip"
+    assert len(gzip.decompress(response.body)) >= conditional_get.GZIP_MIN_BYTES
 
 
 # --- every change gives a new row ----------------------------------------------
