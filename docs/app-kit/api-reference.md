@@ -2169,6 +2169,54 @@ the person's chats, `slots:all`, or `slots:app:<x>` with x's opt-in. The person
 approves an added scope on update. Any other chat, a closed one included, is
 `404 slot_not_found`.
 
+#### Every chat's session ids, open or closed (`GET /api/chat/session-ids`)
+
+The same ids for every chat your app may see, a closed one included, so it can
+fill its records for chats it never saw live, or find a chat's key from an id.
+Call it with your app token from your backend:
+
+```json
+{"chats": [{"key": "dashboard:chat-23",
+  "sid": "<current, or empty>", "discarded_sid": "<or empty>",
+  "sid_history": [{"sid": "...", "provider": "claude_code", "until": "2026-11-21T21:42:07Z"}],
+  "sid_history_full": false, "provider": "claude_code",
+  "agent": "<or null>", "created_at": "<or null>",
+  "closed": true, "dispatched": false}]}
+```
+
+`sid_history` is read as on the route above; `sid_history_full` is its `full`.
+`agent` is the chat's per-thread agent when one is set, else the open chat's
+agent, else the agent a closed chat's saved record runs on, else the one its
+saved line names, else `null`. `created_at` is the chat's creation time, `null`
+when it was not saved. `dispatched` is `true` for a chat another chat opened; the
+answer never says which chat. Nothing else is in the answer: no title, no
+message, no path, no channel.
+
+Add `sid=<id>` up to 100 times (`?sid=a&sid=b`; more is `400 too_many_sids`, and
+a value that is not a session id is `400 bad_sid`). `chats` then holds the chats
+a sent id is the current, discarded or past id of, and the answer also carries
+`private_sids`: the sent ids that belong to an incognito or temporary chat you
+would otherwise be shown. That is all it says about such a chat: never its key,
+never an id you did not send. An id two chats hold names neither. Without `sid`
+there is no `private_sids` key.
+
+Which chats: those your slot scope shows, as the route above (a closed one by the
+owner app and origin its saved line keeps), and only these: a `dashboard:` chat
+whose saved line can be read and names no other conversation; never an incognito
+or temporary chat, open or closed (only `private_sids` names one); never an open
+Conductor-mode worker. A chat that cannot be judged is left out.
+
+The list is not complete. A chat that is absent is not proof of anything: it may
+be outside your scope, impossible to judge, deleted, or no chat here at all, and
+a sent id that comes back in neither `chats` nor `private_sids` gets no word.
+Remove nothing from your own records because a chat is absent.
+
+Grant: `permissions.api` holding exactly `"=/api/chat/session-ids"`, which the
+person approves; a wider entry (`/api/chat`, `*`) does not reach it, and without
+the entry the answer is `404 slot_not_found`. A host without this route answers
+a `404` with no `slot_not_found` code, which is how your app learns the host does
+not offer it; no seam level names it.
+
 ### WebSocket Events
 
 These are methods of the `WsClient` that `create_ws()` returns.

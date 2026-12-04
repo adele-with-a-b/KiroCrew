@@ -266,6 +266,10 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # and internal callers any live slot, an app the slots its declared scope shows it;
     # the title and native session ids, writes nothing.
     ("GET", "/api/chat/slots/{slot}/sids"): RouteAccess("chat.sids.read", UNSTABLE),
+    # An app only through its own approved exact entry, then its slot scope; the person
+    # and internal callers every chat (handlers/session_ids.py). Native session ids,
+    # provider, agent and creation time of open and closed chats; writes nothing.
+    ("GET", "/api/chat/session-ids"): RouteAccess("chat.session_ids.read", UNSTABLE),
     # Owner dashboard only (handlers/crew_board_capacity.py); writes nothing.
     ("GET", "/api/crew-board/capacity"): RouteAccess("crew_board.capacity.read", UNSTABLE),
     # Owner dashboard only, then the ledger's own caller check

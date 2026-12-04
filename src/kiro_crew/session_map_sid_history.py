@@ -130,6 +130,11 @@ def past_sids(entry: dict) -> tuple[str, list[dict[str, str]], bool]:
     return current, history, entry.get(SID_HISTORY_FULL_FIELD) is True
 
 
+def provider_label(entry: dict) -> str:
+    """*entry*'s provider label, or ``""`` when it is not a short string. Pure."""
+    return _text(entry.get("provider"), _PROVIDER_MAX)
+
+
 @_guarded
 def sid_record(self: SessionMap, key: str) -> dict[str, Any]:
     """Everything the map knows about *key*'s ids, read as one unit.
@@ -143,7 +148,7 @@ def sid_record(self: SessionMap, key: str) -> dict[str, Any]:
     current, history, full = past_sids(entry)
     return {
         "sid": current,
-        "provider": _text(entry.get("provider"), _PROVIDER_MAX),
+        "provider": provider_label(entry),
         "history": history,
         "cap": SID_HISTORY_CAP,
         "full": full,

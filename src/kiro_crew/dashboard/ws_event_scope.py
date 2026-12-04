@@ -972,6 +972,25 @@ def app_sees_slot(
     return _slot_visible(slot, app, allowed_events, state)
 
 
+def app_sees_saved_chat(
+    owner_app: str,
+    origin: str,
+    app: str,
+    allowed_events: frozenset[str],
+    state: DashboardState,
+) -> bool:
+    """Whether *app* may see a closed chat whose metadata line names *owner_app* and *origin*.
+
+    The rule of :func:`app_sees_slot`, judged on the two facts a closed chat's line
+    keeps, the way the ``history_deleted`` frame judges a deleted chat: a
+    :class:`DeletedChat` carries a slot's ``_app`` and ``_origin`` attribute names,
+    so :func:`_slot_visible` reads it exactly as it reads a live slot. Its reader is
+    ``GET /api/chat/session-ids`` (``handlers/session_ids.py``).
+    """
+    record = DeletedChat("", "", owner_app, origin, 0.0)
+    return _slot_visible(record, app, allowed_events, state)
+
+
 def persisted_replay_denial_reason(state: Any, slot_key: str, record: dict) -> str:
     """``""`` when a persisted run may be replayed into *slot_key*, else the reason.
 

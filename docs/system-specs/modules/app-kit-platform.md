@@ -3535,6 +3535,47 @@ this checkpoint. It applies whether or not a handler carries a check of its own.
   same display redaction (`_redact_for_display`), and its native session ids, which carry no content
   ([session](session.md#past-session-ids-sid_history)). It loads no rows.
 
+`GET /api/chat/session-ids` (`dashboard/handlers/session_ids.py`) is not a
+per-slot route, so the checkpoint does not run for it; the handler decides. It
+answers the same ids for every chat a caller may see, open or closed, from
+`SessionMap.sid_rows`, and per chat only `key`, `sid`, `discarded_sid`,
+`sid_history`, `sid_history_full`, `provider`, `agent`, `created_at`, `closed`
+and `dispatched`.
+
+- An app token is served only when the list the owner approved for it
+  (`token_auth._app_api_allowlist`, which leaves an update's added entries out
+  until they are approved) holds the exact entry `=/api/chat/session-ids`. A wider
+  entry the middleware admits (`/api/chat`, `/api/*`, `*`) and a disabled app get
+  the uniform `404 slot_not_found` with an `app_isolation` denial, so an app that
+  holds the slot routes gains no closed chat without a new approval.
+- An open chat is shown when every live slot on its key passes the `SLOT_SCOPE`
+  rule above, foreign-binding refusal included. A closed chat is shown only when
+  its key is `dashboard:`, its transcript exists, links to no other conversation
+  and has a readable metadata line; the slot rule then judges the owner app and
+  origin that line keeps (`ws_event_scope.app_sees_saved_chat`, a `DeletedChat`
+  record, as for `history_deleted`). The person and internal callers get every
+  chat that passes the other checks.
+- Never listed, open or closed: a row with a privacy flag, a memory mode that is
+  incognito or temporary (named only through `private_sids`, below), a memory mode
+  no reader knows (fail closed, never named), and a live Conductor-mode worker
+  (`crew_mode.live_stamps`). A chat another chat opened (`created_by` on its slot
+  or line) is listed with `dispatched: true` while `session_ids.LIST_DISPATCHED`
+  is on (it ships on) and left out while it is off; the creator is never named.
+  A closed chat's worker status cannot be rebuilt from stored facts, so the
+  boolean is the stored fact the app gets.
+- `sid` may be sent up to `MAX_SIDS` (100) times; more is `400 too_many_sids`.
+  `chats` then keeps the chats a sent id belongs to, and `private_sids` lists the
+  sent ids that belong to a chat which passes every check but the privacy one (a
+  privacy flag on the row, or an incognito or temporary mode on a live slot or on
+  the line). A private chat is never listed and is named only by an id the caller
+  sent; its key, an unsent id and a private chat outside the scope are never in
+  the answer. An id two judged chats hold names neither, with an `ambiguous`
+  audit row. Without `sid` the key is absent. The answer is not complete: an
+  absent chat proves nothing to the app.
+- The saved line is agent-writable: a rewritten `app` or `origin` can show a chat
+  to an app, the same trust the `history_deleted` frame and the `/api/sessions` app
+  filter place in it (accepted in the fork's decision record for this route).
+
 The question routes (`GET .../question`, `POST .../question/answer`,
 `POST .../question/steer`, `POST .../question/dismiss`)
 deliberately take the `OWNER` default rather than

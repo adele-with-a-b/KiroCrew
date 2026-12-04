@@ -148,6 +148,8 @@ _MEMBERS: dict[str, tuple[str, bool, str, str]] = {
     "sid_head_pending": ("function", False, "1eda252b53bd", "session_map"),
     "sid_history": ("function", False, "5fa392b1c494", "session_map_sid_history"),
     "sid_record": ("function", False, "d87e719b4845", "session_map_sid_history"),
+    # The app read of every row's ids (``GET /api/chat/session-ids``).
+    "sid_rows": ("function", False, "3b4687b0c546", "session_map"),
     "sid_unlanded_pending": ("function", False, "1eda252b53bd", "session_map"),
     "slack_link_nonce": ("function", False, "f1d40e624ae4", "session_map_links"),
     "slack_thread_owners": ("function", False, "97707b44cd84", "session_map_links"),
