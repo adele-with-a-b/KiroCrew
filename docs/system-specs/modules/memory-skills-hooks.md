@@ -884,8 +884,10 @@ its generation, original message prefix and new user turns after the model
 returns, before any memory write. The copy runs on the event loop, because an
 editor changes cached rows in place there; it takes 64 whole rows at a time with
 a yield between slices, so a long span never holds the loop for its size. A row
-edited between slices is copied whole, old or new, and that revalidation refuses
-the pass. Every transcript-derived durable publication
+edited after its slice was copied differs from the transcript, and that
+revalidation refuses the pass. A cached row edited in place before its slice is
+copied is copied new: it matches the transcript, so the pass goes on. Every
+transcript-derived durable publication
 then enters `ConversationLog.publication_hold` for that one write: the member V2
 atomic consolidation transaction, and each V1 history, semantic, preference,
 project, lesson and episodic write. The hold runs on the existing worker and spans
