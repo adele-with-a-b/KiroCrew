@@ -785,6 +785,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         _resolved_kas_bundle,
         _restore_stored_harness_fields,
         _restore_stored_stt_provider,
+        _routing_record_or_empty,
         _session_folder_root_or_empty,
         _session_sort_from,
         _session_start_concurrency,

@@ -7,7 +7,7 @@ bookkeeping, deferred resets, eager spawn and the MCP report.
 
 Instance fields of ``_ChatSlot`` this module reads and writes:
 
-Writes: ``_app``, ``_auto_tagged``, ``_awaiting_replies``, ``_binding``, ``_channel_runtime_origin``, ``_created_by``,
+Writes: ``_answered_by_at``, ``_answered_by_model``, ``_app``, ``_auto_tagged``, ``_awaiting_replies``, ``_binding``, ``_channel_runtime_origin``, ``_created_by``,
 ``_created_by_sid``, ``_crew_log_opened_sid``, ``_crew_log_pending_channel``,
 ``_crew_log_previous_from_mapping``, ``_crew_log_previous_sid``,
 ``_crew_log_previous_undecided``, ``_detail_render_lock``, ``_eager_spawn_failures``,
@@ -206,6 +206,11 @@ def init_session_fields(self: _ChatSlot) -> None:
     # The served model an engine promotion moved this slot's session onto, for
     # a slot with no pin of its own. "" = none. Written by `engine_fallback`.
     self._engine_promoted_model = ""
+    # The model that last answered one of this conversation's requests after it
+    # was passed on to it, and when (seconds since the epoch). "" / 0.0 = none.
+    # Written by `routing_record`, shown for an hour.
+    self._answered_by_model = ""
+    self._answered_by_at = 0.0
     # Reasoning effort: "" = provider default, else one of
     # low/medium/high/xhigh/max (``EFFORT_LEVELS`` in ``effort.py``). A live
     # session applies it as ``session/set_config_option`` on the backends in
@@ -737,3 +742,5 @@ def forget_session_model_state(self: _ChatSlot) -> None:
     self._session_requested_model = None
     self.record_served_model(None)
     self._engine_promoted_model = ""
+    self._answered_by_model = ""
+    self._answered_by_at = 0.0

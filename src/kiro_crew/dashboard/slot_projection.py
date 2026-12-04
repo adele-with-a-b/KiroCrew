@@ -27,6 +27,7 @@ from kiro_crew.dashboard.needs_you_aside import ATTR as SET_ASIDE_ATTR
 from kiro_crew.dashboard.needs_you_aside import FIELD as REPLY_ASK_FIELD
 from kiro_crew.dashboard.needs_you_aside import split_set_aside
 from kiro_crew.dashboard.relay_archive import is_cron_run_read_only
+from kiro_crew.dashboard.routing_record import answered_by_projection
 from kiro_crew.dashboard.slot_model_wait import model_wait_since_ms
 from kiro_crew.dashboard.slot_preparing import is_preparing, preparing_caption
 from kiro_crew.dashboard.slot_queue_repository import is_held_queue_entry
@@ -612,6 +613,13 @@ class SlotProjection:
             # slot's chip names it. DISPLAY only.
             "engine_promoted_model": (
                 "" if slot._pending_reset_history_key else slot._engine_promoted_model
+            ),
+            # The model that answered one of this conversation's requests after
+            # the chat's model could not, within the last hour: {"model", "at"}
+            # (seconds), else None (also while a reset is armed). Read from the
+            # routing record (`dashboard.routing_record`). DISPLAY only.
+            "model_answered_by": (
+                None if slot._pending_reset_history_key else answered_by_projection(slot)
             ),
             "reasoning_effort": slot.reasoning_effort,
             "mode": slot.mode,

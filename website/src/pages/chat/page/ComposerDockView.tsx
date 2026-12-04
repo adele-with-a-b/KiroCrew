@@ -826,6 +826,7 @@ export default function ComposerDockView({
               // drawn from, so chip, menu and gate cannot disagree.
               modelIsJevRouted={jevRouteOn && isUnpinnedModel(currentSlot?.model)}
               harnessBackend={modelsBackend}
+              modelAnsweredBy={currentSlot?.model_answered_by}
               // The conductor mode bolt, in place of the agent picker or before a
               // kept one. On a crew member that is not itself a conductor its tip
               // names the role, Worker, so it does not read as a conductor.

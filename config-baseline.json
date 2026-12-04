@@ -11244,6 +11244,7 @@
         "sessionless_internal_calls": "log",
         "unattested_session_keys": "log",
         "turn_cache_estimate": false,
+        "routing_record": "",
         "crewmate_threads": false,
         "crewmates_in_agent_picker": false,
         "feature_previews": {},
@@ -11772,6 +11773,20 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false
+    },
+    {
+      "path": "dashboard.routing_record",
+      "kind": "core",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Routing Record",
+      "help": "Absolute path of the routing record a program between your chat's backend and the model service writes when it passes a request on to another model. When set, a chat whose message was passed on shows the model that answered on its model chip for an hour, and in that reply's footer. Empty = off.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": ""
     },
     {
       "path": "dashboard.crewmate_threads",

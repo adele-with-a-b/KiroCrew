@@ -1393,6 +1393,14 @@ def _session_folder_root_or_empty(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _routing_record_or_empty(value: object) -> str:
+    """``dashboard.routing_record`` as a trimmed string; "" (off) for any non-string.
+
+    A hand-edited number or list reads as "off", never as a path built from its ``str()``.
+    """
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _default_session_folder_or_empty(value: object) -> str:
     """``dashboard.default_session_folder`` as a trimmed string; "" (unfiled) for a non-string.
 
@@ -1464,6 +1472,7 @@ def _build_dashboard_config(_degraded: set[str], dashboard_data: dict) -> Dashbo
         sessionless_internal_calls=section.get("sessionless_internal_calls"),
         unattested_session_keys=section.get("unattested_session_keys"),
         turn_cache_estimate=section.read("turn_cache_estimate", _safe_bool),
+        routing_record=_routing_record_or_empty(section.get("routing_record")),
         qr_session_until_restart=section.read("qr_session_until_restart", _safe_bool),
         qr_session_persist_across_restart=section.read(
             "qr_session_persist_across_restart", _safe_bool

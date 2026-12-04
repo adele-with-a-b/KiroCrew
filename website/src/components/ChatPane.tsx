@@ -1500,7 +1500,7 @@ export default function ChatPane({
           // See ComposerDockView: the slot's RAW model, because `shownModel` substitutes
           // the served id and would hide every routed turn.
           modelIsJevRouted={jevRouteOn && isUnpinnedModel(paneSlot?.model)}
-          harnessBackend={selectionCapabilitiesQ.data?.models_backend}
+          harnessBackend={selectionCapabilitiesQ.data?.models_backend} modelAnsweredBy={paneSlot?.model_answered_by}
           contextPct={contextPct ?? 0}
           contextUnknown={contextPct === undefined && contextTokens?.used == null}
           contextUsedTokens={contextTokens?.used}

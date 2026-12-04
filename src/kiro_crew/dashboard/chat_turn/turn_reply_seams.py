@@ -280,7 +280,7 @@ def _stamp_abnormal_turn_footer(turn) -> tuple[bool, tuple[TurnUsage, int] | Non
             turn,
             TurnUsage(credits=turn._turn_credits, cost_usd=turn._turn_cost_usd),
             turn._turn_elapsed_ms,
-            model=turn._turn_model,
+            model=turn._turn_footer_model,
             ttft_ms=_ttft_visible.ms,
             first_event_ms=turn._first_event.ms,
             cache_rewrite=turn._turn_cache_rewrite,

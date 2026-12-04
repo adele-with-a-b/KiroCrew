@@ -435,6 +435,8 @@ _BASE_SLOT_DEFAULTS: dict[str, tuple[str, str | None]] = {
     "_acp_pipe_death_retries": ("value", "0"),
     "_active_fallback_model": ("value", "''"),
     "_active_turn_session_key": ("value", "''"),
+    "_answered_by_at": ("value", "0.0"),
+    "_answered_by_model": ("value", "''"),
     "_app": ("value", "''"),
     "_approval_futures": ("value", "{}"),
     "_approval_instances": ("value", "{}"),
