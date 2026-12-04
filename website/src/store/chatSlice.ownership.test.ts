@@ -178,7 +178,7 @@ const REEXPORTS: Array<[string, Record<string, unknown>, string[]]> = [
     'selectPageLoaded', 'selectPendingTurn', 'selectSlotPendingApproval', 'selectSlotRunEpoch', 'selectSlotStreamState', 'selectSlotToolLog', 'selectSlotTurnRunning', 'selectTrailingSendUnconfirmed',
     'selectResumeInterrupted', 'selectSlotTurnFromWake', 'selectTurnInterrupted', 'QUIET_END_SERVER', 'QUIET_END_TOOL',
   ]],
-  ['slotSwitch', slotSwitch, ['clearSwitchSlotGone', 'setSwitchSlotGone', 'switchSlot', 'switchSlotNoticeCopy']],
+  ['slotSwitch', slotSwitch, ['__resetEarlyReadForTests', 'clearSwitchSlotGone', 'readSwitchPageEarly', 'setSwitchSlotGone', 'switchSlot', 'switchSlotNoticeCopy']],
   ['slotRefresh', slotRefresh, ['refreshSlot', 'warmSlotCache']],
   ['runState', runState, ['wireTurnIdentity']],
   ['windowWalk', windowWalk, ['WINDOW_WALK_MAX_PAGES']],

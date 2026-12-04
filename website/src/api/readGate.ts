@@ -16,9 +16,11 @@
  * it: opening a chat reads that chat's page inside `asFrontRead`, and the app
  * list (`api.listApps`) is always read inside it, because an app tab, page or
  * rail row cannot mount before that list answers. Opening the dashboard queues
- * about thirty reads at once, and the chat named in the URL is read only once the
- * session list has answered, so in line order its page would go out behind the
- * fifteen or so reads still waiting by then. A front read still waits for a
+ * about thirty reads at once. The page of the chat named in the URL is asked as
+ * soon as the chat page is connected, beside the session list
+ * (`readSwitchPageEarly`, the chat store's slot switch),
+ * and a chat opened later is read once the person opens it; in line order either
+ * would go out behind the reads still waiting. A front read still waits for a
  * place, so the reads that are out never exceed `READ_GATE_WIDTH` and a send
  * keeps its free connection.
  *
