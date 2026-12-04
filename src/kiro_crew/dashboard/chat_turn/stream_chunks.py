@@ -173,12 +173,13 @@ async def _on_text_chunk(
             _keep_text_after_quiet_end(turn)
             turn._held_for_steer = True
         elif turn._held_for_steer and not steer_pending:
-            # The steer was taken back (or the backend dropped it) before the
-            # model read it, so the run held for it answers no one either: it
-            # is kept as its notice here, and the text from now on is held as
-            # it was before the steer came.
-            _keep_text_after_quiet_end(turn)
+            # The waiting list emptied before the model read the steer (an
+            # Unsend, Edit or Queue take-back, a steer the backend refused, a
+            # hard Stop), so the run held for it answers no one either. The run
+            # carries on unflagged and is kept whole where it ends, so a value
+            # cut across this point is redacted as one text.
             turn._held_for_steer = False
+        # Every chunk joins the held run, which is kept or released where it ends.
         turn._held_after_terminal.append(event)
         return None
     if not echo_checked and not event.control_notice and not turn.has_assistant_text:
@@ -380,8 +381,8 @@ def _keep_text_after_quiet_end(turn: _ChatTurn) -> None:
     Called where the held run ends: a person's steer becoming pending, the next
     tool call, the steer's echo, the turn's end. While the turn runs, text held
     for a person's steer is :func:`_release_held_text`'s, which never hands it
-    here, until that steer is taken back unread: then the run answers no one
-    and is kept here where the steer left. At the turn's end that steer was not
+    here; once the waiting list empties unread, the run carries on unflagged
+    and comes here whole where it ends. At the turn's end that steer was not
     read: it goes back on the queue and runs as its own turn, so the text held
     for it answers no one and is kept here too, before that turn's rows. The
     chunks are joined and go

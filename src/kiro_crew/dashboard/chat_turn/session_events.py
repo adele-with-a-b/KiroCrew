@@ -142,7 +142,7 @@ async def _on_compaction_status(turn: _ChatTurn, event) -> None:
             # `assistant_text`, and clearing it here would delete the
             # answer a backend produced AFTER compacting.
             #
-            # The deferred-text flush ran just above, BEFORE
+            # The flush of the open text ran just above, BEFORE
             # _broadcast_compaction_result appended its notice, so it
             # could remove that segment's chunk rows without stopping
             # at the notice. When it ran, it also emptied
