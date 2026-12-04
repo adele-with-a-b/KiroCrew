@@ -2254,7 +2254,15 @@ against sweep completeness, and are torn down at `close_all`.
   keep (`_keep_text_after_quiet_end`, the same writer and the same notice row
   as with no steer) saves it before the turn's tail requeues the steer, so the
   row sits above that turn's rows, and the WARNING still counts it. A run that
-  is empty, only whitespace or only the placeholder saves no row.
+  is empty, only whitespace or only the placeholder saves no row. When the
+  waiting list empties before the model read the steer (an Unsend, Edit or
+  Queue take-back, a steer the backend refused to accept, a hard Stop), the run
+  held for it answers no one either. The next chunk drops the hold's flag and
+  joins the same run, which carries on and is kept whole by the same writer
+  where it ends (the next tool call, a new steer becoming pending, the turn's
+  end), so a value cut across that point is redacted as one text. The steer
+  itself is settled as its own path settles it; nothing here queues it. Steers
+  the backend dropped on a take-back's clear are sent again and stay waiting.
   Tool calls are never held: the text held so far goes out just before the
   next tool call renders (`_release_held_text(before_tool=True)`), streamed when
   held for a steer and as its notice otherwise, so the transcript keeps the
@@ -2434,7 +2442,13 @@ against sweep completeness, and are torn down at `close_all`.
   (non-synthesized) mid-turn compaction terminal is a segment boundary, so the
   runner clears `assistant_text` there — text streamed before the
   summarization belongs to the window that was just summarized and must not
-  carry into the segment flushed afterwards. Both gates above read that
+  carry into the segment flushed afterwards. Any text still open there is
+  first finalized as a segment of its own (`_on_compaction_status`), whether
+  a cut deferred over an open construct is still pending, has been paid by a
+  later cut, or was never needed, so the clear drops no text unsaved. The flush
+  does not read the deferral: one a later cut paid stays on the turn
+  (`turn._deferred_cut_text`) and names text that is no longer open. Both gates
+  above read that
   accumulator AT TURN END, so a leak that streamed BEFORE the boundary was
   invisible to them and both declined on an empty segment, while the raw
   invoke block had already reached the user (chunks stream to the wire as they

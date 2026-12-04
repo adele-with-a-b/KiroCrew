@@ -101,8 +101,8 @@ async def _on_compaction_status(turn: _ChatTurn, event) -> None:
     # then its own continuation says the request is done), so that text
     # is the reply to the prompt, and resetting it would leave the prompt
     # unanswered. A segment a cut was deferred over is finalized whether or
-    # not its construct has closed since; text that does not start with
-    # that deferred segment keeps the plain reset below. The
+    # not its construct has closed since, and so is a segment that opened
+    # after a later cut ended that one: no open text is reset unsaved. The
     # redactor's withheld tail is emitted first so the wire stream
     # carries the whole segment before the reset discards the
     # buffer. The leaked-call scan reads the accumulator here too,
@@ -111,7 +111,6 @@ async def _on_compaction_status(turn: _ChatTurn, event) -> None:
         not event.synthesized
         and event.text in ("completed", "failed")
         and turn.assistant_text.strip()
-        and turn.assistant_text.startswith(_deferred_cut_text)
     ):
         _compaction_dropped_leak = _compaction_dropped_leak or has_leaked_tool_call(
             turn.assistant_text
@@ -143,7 +142,7 @@ async def _on_compaction_status(turn: _ChatTurn, event) -> None:
             # `assistant_text`, and clearing it here would delete the
             # answer a backend produced AFTER compacting.
             #
-            # The deferred-text flush ran just above, BEFORE
+            # The flush of the open text ran just above, BEFORE
             # _broadcast_compaction_result appended its notice, so it
             # could remove that segment's chunk rows without stopping
             # at the notice. When it ran, it also emptied

@@ -172,8 +172,15 @@ async def _on_text_chunk(
             # answers no one, so it is kept as its notice first.
             _keep_text_after_quiet_end(turn)
             turn._held_for_steer = True
-        if steer_pending or not turn._held_for_steer:
-            turn._held_after_terminal.append(event)
+        elif turn._held_for_steer and not steer_pending:
+            # The waiting list emptied before the model read the steer (an
+            # Unsend, Edit or Queue take-back, a steer the backend refused, a
+            # hard Stop), so the run held for it answers no one either. The run
+            # carries on unflagged and is kept whole where it ends, so a value
+            # cut across this point is redacted as one text.
+            turn._held_for_steer = False
+        # Every chunk joins the held run, which is kept or released where it ends.
+        turn._held_after_terminal.append(event)
         return None
     if not echo_checked and not event.control_notice and not turn.has_assistant_text:
         # A segment that opens like the backend's alternation placeholder
@@ -374,9 +381,11 @@ def _keep_text_after_quiet_end(turn: _ChatTurn) -> None:
     Called where the held run ends: a person's steer becoming pending, the next
     tool call, the steer's echo, the turn's end. While the turn runs, text held
     for a person's steer is :func:`_release_held_text`'s, which never hands it
-    here. At the turn's end that steer was not read: it goes back on the queue
-    and runs as its own turn, so the text held for it answers no one and is kept
-    here too, before that turn's rows. The chunks are joined and go
+    here; once the waiting list empties unread, the run carries on unflagged
+    and comes here whole where it ends. At the turn's end that steer was not
+    read: it goes back on the queue and runs as its own turn, so the text held
+    for it answers no one and is kept here too, before that turn's rows. The
+    chunks are joined and go
     through the segment's redaction as ONE text, so a credential cut across two
     chunks is whole when the redactor reads it. The backend's placeholder is
     taken out first (``_ALTERNATION_PLACEHOLDER``): a run that is only that keeps

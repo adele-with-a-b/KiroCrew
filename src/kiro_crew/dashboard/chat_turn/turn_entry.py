@@ -824,9 +824,11 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
     turn._person_steered_turn = _person_steered_turn
     # Post-terminal text chunks. Held while a person's steer was pending
     # (``_held_for_steer``): streamed by _release_held_text (stream_chunks) at the
-    # steer's echo or before the next tool call; if the turn ends and requeues the
-    # steer, kept as the folded notice row below. Held with none pending: kept as
-    # one folded notice row (_keep_text_after_quiet_end) where the run ends.
+    # steer's echo or before the next tool call; if the turn ends and requeues it,
+    # kept as the folded notice row below. If the waiting list empties unread (a
+    # take-back, a refused steer, a hard Stop), the run carries on unflagged. Held
+    # with none pending: kept whole as one folded notice row
+    # (_keep_text_after_quiet_end) where the run ends.
     _held_after_terminal: list[Any] = []
     turn._held_after_terminal = _held_after_terminal
     turn._held_for_steer = False
