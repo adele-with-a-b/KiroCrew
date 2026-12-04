@@ -143,6 +143,7 @@ describe("a focused showMainWindow is reached only from user gestures", () => {
     assert.deepEqual(sites, {
       "ipc-registrar.js": 1,
       "close-hide-notice.js": 1,
+      "deep-link-handler.js": 1,
       "main.js": 3,
       "relay-crew-handoff.js": 1,
       "window-lifecycle.js": 1,
@@ -191,6 +192,13 @@ describe("a focused showMainWindow is reached only from user gestures", () => {
       read("relay-crew-handoff.js"),
       /handOff\(endpointId\) \{\s*if \(!target \|\| target\.isDestroyed\(\)\) return \{ ok: false, error: "UNAVAILABLE" \};\s*showMainWindow\(\{ focus: true \}\);/,
       "opening a relay Crew from another dashboard window",
+    );
+    // A needs-you banner the dashboard raised, clicked: the page sends the ask
+    // from that click, and only the main window's own document is heard.
+    assert.match(
+      read("deep-link-handler.js"),
+      /ipcMain\.on\("notification:show-window", \(event\) => \{[^}]*?showMainWindow\(\{ focus: true \}\);\s*\}\);/,
+      "clicking a needs-you banner the dashboard raised",
     );
   });
 });

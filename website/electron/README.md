@@ -428,6 +428,14 @@ left as the user set it.
   app's config file, read on every close (`close-action.js`). Quitting this way
   takes the same path as the Quit menu item: a gateway the app started stops,
   and a gateway it connected to keeps running.
+- A click on a "needs you" banner the dashboard raised brings the main window
+  forward, also from the tray or a minimized icon, and opens that chat at its
+  question. The page asks over `notification:show-window` (preload
+  `kirocrew.showWindow`, honoured only from the main window's own document by
+  `installNotificationShow` in `deep-link-handler.js`, which runs the window's
+  usual show path), then opens the note's link itself. When the question is
+  answered the page closes that banner. Contract:
+  `docs/system-specs/modules/app-notifications.md`, "OS toast".
 - The tray icon (the menu bar icon on macOS) shows by default. Turn off
   **Show tray icon** in the same section to remove it. On Windows and Linux the
   icon is how a window the close button hid comes back, so the switch is locked

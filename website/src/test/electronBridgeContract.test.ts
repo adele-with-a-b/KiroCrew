@@ -25,7 +25,7 @@ const dashboardBridges = [
 ] as const
 
 const bridgeContracts = {
-  kirocrew: { name: 'KiroCrewBridge', methods: ['getPathForFile', 'windowControl'] },
+  kirocrew: { name: 'KiroCrewBridge', methods: ['getPathForFile', 'windowControl', 'showWindow'] },
   electronAPI: { name: 'ElectronAPI', methods: ['onStatus', 'getAppMenuItems', 'setBadgeCount', 'getGlobalHotkey', 'setGlobalHotkey'] },
   localGatewayAPI: { name: 'LocalGatewayAPI', methods: ['get', 'set'] },
   closeActionAPI: { name: 'CloseActionAPI', methods: ['get', 'set'] },

@@ -16,6 +16,10 @@ declare global {
     linuxAppMenu?: boolean
     getPathForFile?: (file: File) => string
     windowControl?: (action: string) => void
+    /** Bring the main window forward, focused, for a click on an OS banner the
+     *  dashboard raised. Takes nothing; the shell honours it only from the main
+     *  window's own document. Optional: absent on a shell older than the call. */
+    showWindow?: () => void
   }
 
   interface ElectronMemorySample {

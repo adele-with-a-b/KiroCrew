@@ -115,4 +115,24 @@ describe('one tag for the tab toast and the Web Push banner', () => {
     expect(swA).not.toBe(swB)
     expect([tabA, tabB]).toEqual([swA, swB])
   })
+
+  it('closes, when an ask is answered, the banner the push showed for it', async () => {
+    // The worker's banner for a chat's raise, and the open tab's settled note
+    // for the same chat: the tab must close the banner by the tag it carries.
+    const stamped = 'key:needs-you:needs-you:chat-1'
+    const shownTag = await workerTag({ title: 'Release plan needs you', body: 'b', tag: stamped })
+    const close = vi.fn()
+    const getNotifications = vi.fn(async () => [{ tag: shownTag, close }])
+    const reg = { showNotification: vi.fn(() => Promise.resolve()), getNotifications }
+    ;(navigator as unknown as NavLike).serviceWorker = { ready: Promise.resolve(reg), getRegistration: async () => reg }
+    notifCount = 1
+    latestNotif = {
+      title: 'Release plan needs you', body: 'Answered · note settled on its own', ts: '2.0', tag: stamped,
+      source: 'needs-you', key: 'needs-you:chat-1', quiet: true, no_banner: true, priority: 'passive', needs_you_settled: true,
+    }
+    const { unmount } = renderHook(() => useNativeNotification('Kiro', '/avatar.png'))
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+    unmount()
+    expect(reg.showNotification).not.toHaveBeenCalled()
+  })
 })

@@ -55,6 +55,12 @@ contextBridge.exposeInMainWorld("kirocrew", {
   // are validated in the main process (handleWindowControl /
   // applyWindowControl).
   windowControl: (action) => ipcRenderer.send("window-control", String(action || "")),
+  // A click on an OS banner the dashboard raised (the page constructs it, so
+  // the click runs here): bring the main window forward, from the tray or a
+  // minimized dock icon, which a page cannot do. No argument crosses; main
+  // honours it only from the main window's own document
+  // (deep-link-handler.js `installNotificationShow`).
+  showWindow: () => ipcRenderer.send("notification:show-window"),
   // Announce a download the app is about to start, so the Electron shell's
   // will-download handler auto-saves ONLY downloads the app explicitly asked
   // for (the export path). Without a matching announcement a same-origin or

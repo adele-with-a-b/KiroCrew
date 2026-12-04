@@ -135,6 +135,9 @@ export { CrewOfflineContext, crewBadgeLabel } from './chat-sidebar/CrewGroups'
 export { peerRowView, type RowShell } from './chat-sidebar/rows'
 export { SessionRow } from './chat-sidebar/SessionRow'
 export type { Slot } from './chat-sidebar/types'
+// The shell opens a needs-you banner's chat at its ask (shell/appShell) with
+// the same row jump this list's needs-you landing offers.
+export { landOnAskLink } from './chat-sidebar/needsYouLanding'
 
 /**
  * The Sessions sidebar: composes the owners under ./chat-sidebar/ (state, projections,

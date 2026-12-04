@@ -953,6 +953,10 @@ export interface Notification {
    *  notification announce it, and the bell, its unread count and the sound
    *  treat it as any other note. */
   no_banner?: boolean
+  /** On a `needs-you` note: the chat's ask was answered or dropped, and this
+   *  is its settled replacement (`dashboard/needs_you_notes.py`), so the OS
+   *  banner its raise showed under the same tag is closed. */
+  needs_you_settled?: boolean
   /** Server-stamped on a keyed note that replaced an earlier note under the
    *  same source and key; the feed marks the row as edited. */
   replaced?: boolean

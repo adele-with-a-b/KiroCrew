@@ -51,7 +51,7 @@ import { stripMd } from '../components/notifications/notifMeta'
 import { isWindowAway } from './windowAway'
 // Posts the toast, or relays it to the parent frame when this dashboard is an
 // embedded instance pane (where Notification.permission is denied by design).
-import { nativeNotificationPermitted, postNativeNotification } from '../lib/nativeNotify'
+import { closeNativeNotifications, nativeNotificationPermitted, postNativeNotification } from '../lib/nativeNotify'
 import { i18nT } from '../i18n/t'
 
 /** An unread note this hook may toast. A quiet replacement is left out: it is
@@ -59,7 +59,30 @@ import { i18nT } from '../i18n/t'
  *  So is a note its producer asked to raise no banner (`no_banner`). */
 const announcesToOs = (n: Notification): boolean => !n.acked && !isSilencedNote(n) && !n.quiet && !n.no_banner
 
-export function useNativeNotification(botName: string, avatar: string) {
+/** The source of the one note a waiting chat raises (`dashboard/needs_you_notes.py`). */
+const NEEDS_YOU_SOURCE = 'needs-you'
+
+/** The tag of a chat's needs-you note once its ask was answered or dropped:
+ *  the gateway's settled replacement keeps the source, key and so the tag the
+ *  chat's banner was shown with. */
+const settledNeedsYouTag = (n: Notification): string | null =>
+  n.source === NEEDS_YOU_SOURCE && n.needs_you_settled === true && typeof n.tag === 'string' && n.tag ? n.tag : null
+
+/** Bring this window forward for a banner click: the desktop app raises a
+ *  hidden or minimized window through the shell (a page cannot); a shell older
+ *  than that call, and a browser, get the page's own focus. */
+function bringWindowForward(): void {
+  const show = window.kirocrew?.showWindow
+  if (typeof show === 'function') show()
+  else window.focus()
+}
+
+/**
+ * @param openLink opens a note's in-app link in this window; given, a click on
+ *   a needs-you banner this page raised brings the window forward and opens
+ *   its chat at the ask. Other banners' clicks are unchanged.
+ */
+export function useNativeNotification(botName: string, avatar: string, openLink?: (url: string) => void) {
   // The notes that may toast, kept whole so the effect can read the unseen
   // note it announces. shallowEqual returns the previous array while every
   // note is the same object, so the effect runs only when one of them changes.
@@ -67,6 +90,25 @@ export function useNativeNotification(botName: string, avatar: string) {
     (s) => s.notifications.items.filter(announcesToOs),
     shallowEqual,
   )
+  // The tags of chats whose ask was answered since their banner was shown.
+  const settledTags = useAppSelector(
+    (s) => s.notifications.items.map(settledNeedsYouTag).filter((t): t is string => t !== null),
+    shallowEqual,
+  )
+  const openLinkRef = useRef(openLink)
+  openLinkRef.current = openLink
+
+  // Close each answered chat's banner once. On mount this closes every one
+  // the store holds, so a page that opens after the answer (a device that was
+  // asleep) clears the banner a push left. Reset to the current tags each run,
+  // as `seen` below: a chat that asks again replaces its settled note, so its
+  // next answer closes again.
+  const closed = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const fresh = settledTags.filter((tag) => !closed.current.has(tag))
+    closed.current = new Set(settledTags)
+    if (fresh.length > 0) closeNativeNotifications(fresh)
+  }, [settledTags])
 
   // A note toasts the first time it is seen, not when the count rises: a keyed
   // replacement swaps one unread note for another, so the count holds steady
@@ -122,6 +164,18 @@ export function useNativeNotification(botName: string, avatar: string) {
           // The same click target the push banner carries in `data.url`, so
           // whichever of the two same-tag banners is on screen opens the note.
           data: { url: latestNotif?.url || '/' },
+          // The desktop app shows through the page constructor, whose click
+          // nothing else handles: open the chat at its ask, from wherever
+          // the window is. Needs-you notes only; other banners keep theirs.
+          onClick: latestNotif?.source === NEEDS_YOU_SOURCE && latestNotif.url
+            ? (() => {
+                const url = latestNotif.url
+                return () => {
+                  bringWindowForward()
+                  openLinkRef.current?.(url)
+                }
+              })()
+            : undefined,
         })
       } else if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         // Best-effort only: browsers refuse a prompt with no user gesture

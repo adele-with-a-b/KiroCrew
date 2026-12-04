@@ -90,7 +90,12 @@ const SURFACE_APP = {
   },
 };
 const { openExternalSafely } = require("./external-scheme");
-const { createDeepLinkHandler, installDeepLinks, installNavigateReady } = require("./deep-link-handler");
+const {
+  createDeepLinkHandler,
+  installDeepLinks,
+  installNavigateReady,
+  installNotificationShow,
+} = require("./deep-link-handler");
 
 // An update install stops the gateway and quits the app. Close the Crew
 // Companion overlay at dispatch so it does not float orphaned over the vanished
@@ -543,6 +548,13 @@ if (!app.requestSingleInstanceLock()) {
       navigationStarted: () => { deepLinks.navigationStarted(); windows?.closeHideNavigation.navigationStarted(); },
     },
     isDashboardContents: (contents) => Boolean(contents) && contents === mainDashboardContents(),
+  });
+  // A click on a needs-you banner the dashboard raised: the same show path a
+  // bare kirocrew:// link takes; the page then opens the note's link itself.
+  installNotificationShow({
+    ipcMain,
+    isDashboardContents: (contents) => Boolean(contents) && contents === mainDashboardContents(),
+    showMainWindow: (opts) => Boolean(windows?.showMainWindow(opts)),
   });
   // On Windows and Linux the URL that launched THIS instance is in its own
   // argv; `second-instance` fires only for later launches. macOS argv carries

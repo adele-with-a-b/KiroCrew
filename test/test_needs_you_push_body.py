@@ -422,3 +422,97 @@ async def test_the_link_stays_a_dashboard_path_whatever_the_row_id(phone: Phone)
     assert note["url"] == (
         "/chat?sid=chat%201%2Fx&msg=2027-01-15T07%3A56%3A00.000Z&mid=m%26x%3D%2F%2Fevil.example%5Ca"
     )
+
+
+# ── 7. an answered ask's banner is named by the next push ──
+
+
+def _answer(slot: _ChatSlot, at: float) -> None:
+    slot.messages.append(_person("Yes, ship it.", at))
+
+
+@pytest.mark.asyncio
+async def test_the_next_push_names_the_banner_of_an_answered_ask(phone: Phone):
+    await phone.warm()
+    first = _asking()
+    await phone.show(first)
+    (raised,) = phone.sent
+    assert "settled_tags" not in raised["notification"]["data"]
+    _answer(first, NOW - 200)
+    await phone.show(first)
+    (settled,) = phone.notes()
+    assert settled.get("needs_you_settled") is True
+    assert settled["tag"] == raised["notification"]["tag"]
+    # The settle itself sends nothing: no silent replacement push.
+    assert len(phone.sent) == 1
+    await phone.show(first, _asking(key="chat-2", title="Docs pass"))
+    phone.state.notify("agent", "Build finished", "42 rows", url="/chat?sid=b")
+    await _drain()
+    assert len(phone.sent) == 3
+    # Any later push, of this channel or another, names the answered chat's banner.
+    for payload in phone.sent[1:]:
+        assert payload["notification"]["data"]["settled_tags"] == [settled["tag"]]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_that_asks_again_is_not_named_answered(phone: Phone):
+    await phone.warm()
+    first = _asking()
+    await phone.show(first)
+    _answer(first, NOW - 200)
+    await phone.show(first)
+    first.messages.append(_reply("Done.\n[Q2a] Tag the build?", NOW - 150, "m-2"))
+    await phone.show(first)
+    assert len(phone.sent) == 2
+    again = phone.sent[1]["notification"]
+    assert again["tag"] == phone.sent[0]["notification"]["tag"]
+    assert "settled_tags" not in again["data"]
+
+
+@pytest.mark.asyncio
+async def test_a_muted_or_quiet_settle_is_named_like_any_other(phone: Phone):
+    # A settled note of a chat whose raise never pushed still names its tag: a
+    # banner the open tab raised for it may be on screen.
+    await phone.warm()
+    phone.config.dashboard.needs_you_push = False
+    first = _asking()
+    await phone.show(first)
+    _answer(first, NOW - 200)
+    await phone.show(first)
+    phone.config.dashboard.needs_you_push = True
+    await phone.show(first, _asking(key="chat-2", title="Docs pass"))
+    (payload,) = phone.sent
+    (settled,) = [note for note in phone.notes() if note.get("needs_you_settled")]
+    assert payload["notification"]["data"]["settled_tags"] == [settled["tag"]]
+
+
+def test_named_banners_keep_the_push_inside_its_budget():
+    """The worst-case keyed note plus many answered chats still fits: tags are
+    added newest first only while the whole payload stays inside the budget,
+    and the note's own tag is never among them."""
+    from kiro_crew.dashboard.notification_coordinator import NATIVE_TAG_MAX_BYTES
+    from kiro_crew.dashboard.state_parts.dashboard_services import _PUSH_PAYLOAD_BYTES
+
+    own = "key:needs-you:" + "k" * (NATIVE_TAG_MAX_BYTES - len("key:needs-you:"))
+    note = {
+        "ts": "2026-10-23T05:00:00.000000+00:00",
+        "title": "件" * 500,
+        "body": "件" * 20000,
+        "url": "/" + "%" * 383,
+        "channel": "件" * 2000,
+        "key": "k",
+        "tag": own,
+    }
+    answered = [f"key:needs-you:needs-you:chat-{i:03d}" + "x" * 80 for i in range(40)]
+    payload = _web_push_payload(note, settled_tags=[own, *answered])
+    named = payload["notification"]["data"].get("settled_tags", [])
+    assert own not in named
+    assert named == answered[: len(named)]
+    assert len(_carried(payload).encode("utf-8")) <= _PUSH_PAYLOAD_BYTES
+    small = _web_push_payload(
+        {"ts": "t", "title": "Hi", "body": "b", "channel": "c", "tag": "t1"},
+        settled_tags=answered[:3],
+    )
+    assert small["notification"]["data"]["settled_tags"] == answered[:3]
+    # No answered chat: the payload is the one built before, with no new key.
+    assert _web_push_payload(note, settled_tags=[]) == _web_push_payload(note)
