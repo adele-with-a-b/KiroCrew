@@ -64,7 +64,7 @@ describe('a fold line', () => {
     expect(ask.textContent).toContain('Q1a · Which region?')
   })
 
-  it('carries the count with no words when the oldest ask is drawn elsewhere', () => {
+  it('carries the count with no words when the record gave none', () => {
     render(<OwnTurnsFoldLine fold={fold({ needs: '', asks: 3 })} onToggle={() => {}} />)
     const ask = screen.getByTestId('own-turns-fold-needs')
     expect(ask.textContent).toContain('Needs you')
