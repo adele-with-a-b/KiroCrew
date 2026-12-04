@@ -143,20 +143,37 @@ def test_the_flood_guard_caps_a_minute_and_counts_the_rest(caplog):
                 method="GET", route="/api/apps", status=200, took_ms=900.0, response=None, now=start
             )
         assert len(_lines(caplog)) == LINES_PER_MINUTE
+        # The next slow request comes an hour later: the count names its own minute.
         log.note(
             method="GET",
             route="/api/apps",
             status=200,
             took_ms=900.0,
             response=None,
-            now=start + 60,
+            now=start + 3600,
         )
 
     lines = _lines(caplog)
     assert lines[LINES_PER_MINUTE:] == [
-        f"Slow requests: 3 more over {SLOW_REQUEST_MS:.0f}ms not logged in the last minute",
+        f"Slow requests: 3 more over {SLOW_REQUEST_MS:.0f}ms not logged, past the"
+        f" {LINES_PER_MINUTE}-line cap of the minute that began 3600s ago",
         "Slow request GET /api/apps 200 900ms",
     ]
+
+
+@pytest.mark.asyncio
+async def test_every_long_wait_route_is_a_route_the_dashboard_registers(tmp_path, monkeypatch):
+    """A renamed wait route would be timed as slow again, so its old name fails here."""
+    from test_dashboard_server_startup_coverage import _dashboard
+
+    async with _dashboard(tmp_path, monkeypatch) as (runner, _state, _spies):
+        registered = {
+            route.resource.canonical
+            for route in runner.app.router.routes()
+            if route.resource is not None
+        }
+
+    assert sorted(slow_requests.LONG_WAIT_ROUTES - registered) == []
 
 
 def _raise(*_args, **_kwargs):

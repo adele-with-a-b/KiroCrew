@@ -1205,16 +1205,23 @@ message text or login name.
   purpose for something outside the gateway is named in
   `slow_requests.LONG_WAIT_ROUTES` and leaves no line: `/api/ask-question` (until
   the person answers), `/api/agent-ask/{ask_id}/wait` (one wait slice),
-  `/api/browser/ask/poll`, `/api/spawn/{agent_id}/resume` (`wait_secs`) and
-  `/v1/crew/events` (`wait`). A wait route added elsewhere is not found by any
-  marker; it belongs in that set.
+  `/api/browser/ask/poll` (`ASK_WAIT_S`), `/api/browser/handback` (`HANDBACK_WAIT_S`,
+  polled through a browser takeover), `/api/hooks/agent` (`wait`, up to 300 s),
+  `/api/spawn/{agent_id}/resume` (`wait_secs`) and `/v1/crew/events` (`wait`). The
+  set matches on the path alone, so each is skipped whole, also when called without
+  its wait; none is a request a dashboard page load sends. `GET /api/spawn/{agent_id}`
+  also takes a `wait_secs` (up to 8 s) but is not in the set, because the page reads
+  a run's status on the same path without one. A wait route added elsewhere is not
+  found by any marker; it belongs in that set, and a test fails when an entry is not
+  a route the built dashboard registers.
 - **Cost.** The fast path is the two clock reads the histogram already took and a
   compare. No lock and no I/O unless a line is written.
 - **Flood guard.** At most `LINES_PER_MINUTE` (120) lines a minute per middleware:
   enough for a whole page load and a refresh when a stall makes every request
-  slow. The rest are counted, and one `Slow requests: N more over 500ms not logged
-  in the last minute` line is written when the next minute's first slow request
-  arrives.
+  slow. The rest are counted. The first slow request after that minute ends writes
+  one `Slow requests: N more over 500ms not logged, past the 120-line cap of the
+  minute that began Ss ago` line before its own; S says which minute the count
+  belongs to, since that request may come hours later.
 - **Clock.** `http_metrics`' own `time` name, read once before and once after the
   handler; the guard is handed the after-reading, so a test freezes one name.
 - **Never changes an answer.** The line is written inside the same `try` as the

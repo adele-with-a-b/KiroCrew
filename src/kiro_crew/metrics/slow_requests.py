@@ -16,9 +16,10 @@ Streams are skipped before they reach this module (the middleware's
 for something outside the gateway is skipped here (:data:`LONG_WAIT_ROUTES`),
 because its time is how long it waited, not how slow the gateway was.
 
-At most :data:`LINES_PER_MINUTE` lines are written a minute; the rest are
-counted and one line names the count when the next minute's first slow request
-arrives.
+At most :data:`LINES_PER_MINUTE` lines are written in a minute; the rest are
+counted. The first slow request after that minute ends writes one line before its
+own: how many went unlogged, and how many seconds ago their minute began, since
+that request may come long after the minute.
 """
 
 from __future__ import annotations
@@ -44,12 +45,15 @@ _WINDOW_SECS = 60.0
 UNMATCHED_ROUTE = "unmatched"
 
 #: Routes whose handler waits, on purpose, for something outside the gateway: a
-#: person's answer, a run's slot, a new event. Their time is the wait.
+#: person's answer, a browser's release, a run's slot or answer, a new event. Their
+#: time is the wait. Each is skipped whole, also when called without its wait.
 LONG_WAIT_ROUTES = frozenset(
     {
         "/api/ask-question",
         "/api/agent-ask/{ask_id}/wait",
         "/api/browser/ask/poll",
+        "/api/browser/handback",
+        "/api/hooks/agent",
         "/api/spawn/{agent_id}/resume",
         "/v1/crew/events",
     }
@@ -92,14 +96,18 @@ class SlowRequestLog:
         try:
             if route in LONG_WAIT_ROUTES:
                 return
-            if self._window_start is None or now - self._window_start >= _WINDOW_SECS:
-                if self._suppressed:
+            start = self._window_start
+            if start is None or now - start >= _WINDOW_SECS:
+                if self._suppressed and start is not None:
                     # shortcut: this count waits for the next slow request; a timer
                     # would show it at once, if a stall's tail is ever needed sooner.
                     logger.warning(
-                        "Slow requests: %d more over %.0fms not logged in the last minute",
+                        "Slow requests: %d more over %.0fms not logged, past the %d-line"
+                        " cap of the minute that began %.0fs ago",
                         self._suppressed,
                         SLOW_REQUEST_MS,
+                        LINES_PER_MINUTE,
+                        now - start,
                     )
                 self._window_start = now
                 self._written = 0
