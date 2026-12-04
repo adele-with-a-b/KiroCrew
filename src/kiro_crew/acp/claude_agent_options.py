@@ -120,7 +120,12 @@ def _validated(spec: Any, agent: str) -> dict[str, Any]:
 
 def apply_spec_claude_options(options: dict[str, Any], agent: str | None) -> None:
     """Merge *agent*'s ``claudeCode`` block into a claude session's ``options``."""
-    _merge(options, spec_claude_options(agent))
+    apply_spec_block(options, spec_claude_options(agent))
+
+
+def apply_spec_block(options: dict[str, Any], block: dict[str, Any]) -> None:
+    """Merge a block :func:`spec_claude_options` read into *options*. In memory only."""
+    _merge(options, block)
 
 
 def apply_crewmate_claude_options(options: dict[str, Any], session_key: str | None) -> bool:
@@ -131,8 +136,16 @@ def apply_crewmate_claude_options(options: dict[str, Any], session_key: str | No
     file names no ``autoMemoryDirectory``: the caller then turns auto-memory off,
     as for an incognito session, so the Bot does not read the home folder's index.
     """
+    return apply_crewmate_block(options, crewmate_block_for_session(session_key))
+
+
+def crewmate_block_for_session(session_key: str | None) -> dict[str, Any] | None:
+    """The validated block of the Bot *session_key* belongs to, or ``None`` for no Bot.
+
+    Blocking: it reads the config and the Bot's own file.
+    """
     if not session_key:
-        return False
+        return None
     try:
         from kiro_crew.config.loader import KiroCrewConfig
         from kiro_crew.crewmate_harness import crewmate_for_session
@@ -140,13 +153,19 @@ def apply_crewmate_claude_options(options: dict[str, Any], session_key: str | No
         mate_id = crewmate_for_session(KiroCrewConfig.load(), session_key)
     except Exception:  # noqa: BLE001 - an unreadable config names no Bot; the session still starts
         logger.warning("could not tell whether session %r is a Bot's", session_key, exc_info=True)
-        return False
+        return None
     if not mate_id:
+        return None
+    return crewmate_claude_options(mate_id)
+
+
+def apply_crewmate_block(options: dict[str, Any], block: dict[str, Any] | None) -> bool:
+    """:func:`apply_crewmate_claude_options` for a block already read. In memory only."""
+    if block is None:
         return False
-    extra = crewmate_claude_options(mate_id)
-    _merge(options, extra)
+    _merge(options, block)
     options["strictMcpConfig"] = True
-    return "autoMemoryDirectory" not in extra
+    return "autoMemoryDirectory" not in block
 
 
 def chat_claude_tools(session_key: str | None) -> list[str] | None:
@@ -212,9 +231,12 @@ def _merge(options: dict[str, Any], extra: dict[str, Any]) -> None:
 
 __all__ = [
     "apply_chat_claude_options",
+    "apply_crewmate_block",
     "apply_crewmate_claude_options",
+    "apply_spec_block",
     "apply_spec_claude_options",
     "chat_claude_tools",
+    "crewmate_block_for_session",
     "crewmate_claude_options",
     "spec_claude_options",
 ]

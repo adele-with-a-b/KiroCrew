@@ -1749,6 +1749,16 @@ the user's own config, the project's `.mcp.json` and plugins. An adapter older t
 Conductor on its own crew, and a chat opened on a second computer with no work
 item, keep the adapter's default, as ordinary and member chats do.
 
+The agent spec's own `claudeCode` block and its Bot's are read in the same step,
+off the loop (`_read_claude_spec_blocks`, kept as `_claude_spec_blocks`), and the
+envelope merges what was read (`claude_agent_options.apply_spec_block`,
+`apply_crewmate_block`). Finding the spec scans every spec in the agents folder, and
+each file's sensitive-path check on the loop is a blocking round trip to a resolver
+child, so built at `session/new` that scan held the gateway's loop for its whole
+length. The call site stays a synchronous in-memory build shared with kiro-cli
+(harness-parity H13). An envelope built with no such step before it (a direct call)
+reads both blocks itself, as before.
+
 ### One chat's built-in tools
 
 The owner's `agent.claude_chat_tools` narrows the built-ins of ONE claude chat,

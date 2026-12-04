@@ -12,7 +12,7 @@ and a patch of the method on the class or on an instance reaches every caller.
 Instance fields written: ``_claude_held_asks``, ``_claude_held_mcp``, ``_claude_hub_worker``,
 ``_claude_held_project_servers``, ``_claude_inline_settings``, ``_claude_project_mcp_unreadable``,
 ``_claude_project_memory_loaded``, ``_claude_local_settings_excluded``, ``_claude_side_read_denies``,
-``_claude_tools_withheld_reason``,
+``_claude_spec_blocks``, ``_claude_tools_withheld_reason``,
 ``_claude_worker_builtin_tools``, ``_last_substitution_model``, ``_model``,
 ``_resolved_model_id``, ``_session_mcp_cache``, ``claude_mode_pinned_notice``.
 
@@ -35,8 +35,12 @@ from typing import TYPE_CHECKING, Any
 
 from kiro_crew.acp.claude_agent_options import (
     apply_chat_claude_options,
+    apply_crewmate_block,
     apply_crewmate_claude_options,
+    apply_spec_block,
     apply_spec_claude_options,
+    crewmate_block_for_session,
+    spec_claude_options,
 )
 from kiro_crew.acp.claude_conductor_window import apply_conductor_window
 from kiro_crew.acp.claude_guards import claude_guards_setting_on
@@ -725,12 +729,19 @@ async def _prepare_claude_held_asks(self: ClaudeAcpClient) -> None:
     session's execution record from disk. Any session attributed to a Bot with
     held limits gets them, its worker's and a helper it spawned alike; empty on
     every other session. Whether the session key is bound to a hub's mailbox item
-    (``remote_dispatch_mailbox.bound_mailbox``) is a file read too, taken here.
+    (``remote_dispatch_mailbox.bound_mailbox``) is a file read too, taken here, and so
+    are the agent spec's and the Bot's ``claudeCode`` blocks (``_claude_spec_blocks``).
     """
     from kiro_crew import mate_held_rules
     from kiro_crew.agent_sdk.project_mcp_holds import project_hold
     from kiro_crew.remote_dispatch_mailbox import bound_mailbox
 
+    # The spec's and the Bot's ``claudeCode`` blocks the envelope merges. The spec
+    # lookup scans every spec in the agents folder through the sensitive-path gate,
+    # which on the loop waits on a resolver child for each file.
+    self._claude_spec_blocks = await asyncio.to_thread(
+        _read_claude_spec_blocks, self._agent, getattr(self, "_session_key", None)
+    )
     hold = await asyncio.to_thread(project_hold, self.backend, self._agent, self._work_dir)
     self._claude_held_project_servers = tuple(sorted({s.name for s in hold.pending}))
     self._claude_project_mcp_unreadable = bool(hold.unreadable)
@@ -748,6 +759,13 @@ async def _prepare_claude_held_asks(self: ClaudeAcpClient) -> None:
     asks = await asyncio.to_thread(mate_held_rules.claude_ask_rules, key, servers)
     self._claude_held_asks = tuple(asks)
     self._claude_held_mcp = await asyncio.to_thread(mate_held_rules.claude_holds_mcp, key)
+
+
+def _read_claude_spec_blocks(
+    agent: str | None, session_key: str | None
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The agent spec's ``claudeCode`` block and its Bot's (``None`` for no Bot). Blocking."""
+    return spec_claude_options(agent), crewmate_block_for_session(session_key)
 
 
 def _bridged_server_asks(client: ClaudeAcpClient) -> list[str]:
@@ -985,11 +1003,21 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
         side_settings["disableAllHooks"] = True
         options["settings"] = side_settings
     # The agent's own user-level ``claudeCode`` block (memory folder, env, strict
-    # MCP), before the switches below so the auto-memory off switch still wins.
-    apply_spec_claude_options(options, getattr(self, "_agent", None))
-    # A Bot's own block (its file under mates/agents), for its DM thread and its
+    # MCP), before the switches below so the auto-memory off switch still wins. Then
+    # a Bot's own block (its file under mates/agents), for its DM thread and its
     # workers; a Bot whose file names no memory folder has auto-memory off (fork only).
-    bot_without_memory = apply_crewmate_claude_options(options, getattr(self, "_session_key", None))
+    # Both were read off the loop before the envelope (_prepare_claude_held_asks); a
+    # build no start prepared reads them here.
+    blocks = getattr(self, "_claude_spec_blocks", None)
+    if blocks is None:
+        apply_spec_claude_options(options, getattr(self, "_agent", None))
+        bot_without_memory = apply_crewmate_claude_options(
+            options, getattr(self, "_session_key", None)
+        )
+    else:
+        spec_block, bot_block = blocks
+        apply_spec_block(options, spec_block)
+        bot_without_memory = apply_crewmate_block(options, bot_block)
     # The owner's per-chat list (``agent.claude_chat_tools``), last of the narrowings.
     apply_chat_claude_options(options, getattr(self, "_session_key", None))
     if (

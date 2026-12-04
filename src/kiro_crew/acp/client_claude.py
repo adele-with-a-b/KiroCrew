@@ -80,6 +80,9 @@ class ClaudeAcpClient(AcpClient, serves=ACP_BACKEND_CLAUDE):
         # A Bot worker session's held-limit asks, read off the loop before each
         # envelope (_prepare_claude_held_asks).
         self._claude_held_asks: tuple[str, ...] = ()
+        # The agent spec's and the Bot's ``claudeCode`` blocks, read with them; None
+        # until then, and an envelope built with none reads them itself.
+        self._claude_spec_blocks: tuple[dict[str, Any], dict[str, Any] | None] | None = None
         # Whether those held limits cover MCP, so the session runs strictMcpConfig.
         self._claude_held_mcp = False
         # Whether the session key is bound to a hub's mailbox item, read with them:
