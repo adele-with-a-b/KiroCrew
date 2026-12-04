@@ -963,6 +963,9 @@ export interface Notification {
   /** The dashboard copy for a note the gateway wrote (`NotificationPayload.i18n`).
    *  Persisted rows are untrusted: read it through `noteText`. */
   i18n?: { id: string; params?: Record<string, string | number> }
+  /** On a `system.needs_you` note: its chat no longer waits on the person
+   *  (`needs_you_notes.SETTLED_FIELD`). Absent while the chat waits. */
+  needs_you_settled?: boolean
 }
 
 /** One row from GET /api/notifications/channels. */

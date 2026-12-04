@@ -76,11 +76,61 @@ describe('NotificationFeed: the Needs you section', () => {
   it('leaves out a read note and a settled (passive) one, which stay in their date group', () => {
     renderFeed([
       waiting({ acked: true, title: 'Read needs you', group_key: 'chat-2' }),
-      waiting({ title: 'Settled needs you', priority: 'passive', group_key: 'chat-3' }),
+      waiting({ title: 'Settled needs you', priority: 'passive', needs_you_settled: true, group_key: 'chat-3' }),
       mkN({ title: 'Nightly ok', priority: 'default' }),
     ])
     expect(screen.queryByTestId('notification-feed-needs-you')).toBeNull()
     expect(screen.getByText('Read needs you')).toBeTruthy()
+  })
+
+  describe('a chat whose only ask is an approval card', () => {
+    // Its producer sends the note passive and quiet, since the card alerts on
+    // its own; the chat still waits on the person.
+    const approvalChat = () => waiting({
+      title: 'Deploy needs you', body: '', priority: 'passive', quiet: true, no_banner: true,
+      group_key: 'chat-2', ts: '2026-07-24T10:58:30Z',
+    })
+    beforeEach(() => { vi.mocked(api.deleteNotification).mockClear() })
+
+    it('sits in the Needs you group and is counted there', () => {
+      renderFeed([waiting(), approvalChat(), mkN({ title: 'Nightly ok', priority: 'default' })])
+      const section = screen.getByTestId('notification-feed-needs-you')
+      expect(within(section).getByText('Needs you (2)')).toBeTruthy()
+      expect(within(section).getByText('Deploy needs you')).toBeTruthy()
+      expect(screen.getAllByText('Deploy needs you')).toHaveLength(1)
+    })
+
+    it('is left out of the quiet fold and its count', () => {
+      renderFeed([approvalChat(), mkN({ ts: '2026-07-24T10:50:00Z', title: 'Quiet one', priority: 'passive', job_id: 'q' })])
+      expect(screen.getByRole('button', { name: '1 quiet note' })).toBeTruthy()
+      expect(within(screen.getByTestId('notification-feed-needs-you')).getByText('Deploy needs you')).toBeTruthy()
+    })
+
+    it('is a group row for the arrow keys', () => {
+      renderFeed([approvalChat(), mkN({ ts: '2026-07-24T10:50:00Z', title: 'Loud today', priority: 'default', job_id: 'a' })])
+      screen.getByRole('button', { name: 'Open notification: Deploy needs you' }).focus()
+      expect(!fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })).toBe(true)
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open notification: Loud today' }))
+    })
+
+    it('is kept by a day\'s clear, as an approval is', async () => {
+      renderFeed([approvalChat(), mkN({ ts: '2026-07-24T10:50:00Z', title: 'Loud today', priority: 'default', job_id: 'a' })])
+      const clear = screen.getByRole('button', { name: 'Clear Today' })
+      fireEvent.click(clear)
+      fireEvent.click(clear)
+      await waitFor(() => expect(api.deleteNotification).toHaveBeenCalledTimes(1))
+      expect(api.deleteNotification).toHaveBeenCalledWith('2026-07-24T10:50:00Z')
+      expect(screen.getByText('Deploy needs you')).toBeTruthy()
+    })
+
+    it('leaves the group once its chat settles, as a question chat\'s note does', () => {
+      renderFeed([
+        waiting({ ...approvalChat(), quiet: true, needs_you_settled: true }),
+        mkN({ ts: '2026-07-24T10:50:00Z', title: 'Loud today', priority: 'default', job_id: 'a' }),
+      ])
+      expect(screen.queryByTestId('notification-feed-needs-you')).toBeNull()
+      expect(screen.getByRole('button', { name: '1 quiet note' })).toBeTruthy()
+    })
   })
 })
 

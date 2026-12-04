@@ -51,16 +51,27 @@ function withoutChannel(set: ReadonlySet<string>, channel: string): ReadonlySet<
  *  machine key, never a date label, so it never collides with one. */
 const NEEDS_YOU_GROUP = 'needs_you_group'
 
-/** An unread note that needs the person: a chat that waits on them, or an
- *  approval. A quiet one (a settled or muted chat's note) is not. */
-function needsYouNow(n: Notification): boolean {
-  return !n.acked && !isSilencedNote(n) && (n.channel === 'system.needs_you' || n.kind === 'approval')
+/** A note of a chat that waits on the person: every `system.needs_you` note
+ *  until its chat settles, whatever its level. An approval-only chat's note is
+ *  passive because its card alerts on its own, a muted chat's because the person
+ *  muted it; both chats still wait. */
+function isWaitingChatNote(n: Notification): boolean {
+  return n.channel === 'system.needs_you' && n.needs_you_settled !== true
 }
 
-/** A quiet note that is not muted: it folds under its day's quiet-notes row. A
- *  muted one keeps its own "Show muted" disclosure. */
+/** An unread note that needs the person: a chat that waits on them, or an
+ *  approval. Membership goes by what the note is, never by how loud it is. A
+ *  note the person muted keeps its "Show muted" disclosure. */
+function needsYouNow(n: Notification): boolean {
+  if (n.acked || n.silenced) return false
+  return isWaitingChatNote(n) || (n.kind === 'approval' && !isSilencedNote(n))
+}
+
+/** A quiet note that only informs: it folds under its day's quiet-notes row.
+ *  A muted one keeps its own "Show muted" disclosure, and a note of a chat that
+ *  waits on the person never folds. */
 function foldsQuietly(n: Notification): boolean {
-  return isSilencedNote(n) && !n.silenced
+  return isSilencedNote(n) && !n.silenced && !isWaitingChatNote(n)
 }
 
 function loadSeenChannels(): Set<string> {
