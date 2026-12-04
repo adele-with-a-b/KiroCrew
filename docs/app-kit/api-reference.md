@@ -3668,8 +3668,8 @@ and writes nothing.
 key, the exact string your processes get as `KIROCREW_SESSION_KEY`), `through_at` (epoch
 seconds of the newest reply read for the chat, by the transcript's own stamp),
 `seen_at` (epoch seconds, by your writer's own clock, of its last write for the chat, or
-null) and `quiet_at` (epoch seconds of the person's last "Not now" for the chat, or
-null). A chat with no row is counted by the newest-reply rule.
+null) and `quiet_at` (the `shown_through` of the person's last "Not now" press for the
+chat: the newest `asked_at` the person had been shown when they pressed; or null). A chat with no row is counted by the newest-reply rule.
 
 The gateway asks two things of Crew's own stamp of the chat's newest reply, which can
 be a moment later than the transcript's stamp of it. (a) Your store has read that reply
@@ -3698,9 +3698,9 @@ signed as every proxied request is, when the person presses "Not now" or "Bring 
 {"v": 1, "key": "dashboard:chat-1", "quiet": true, "shown_through": 1800000000.0}
 ```
 
-Keep one mark per chat: the time of the press for `quiet: true`, none for
-`quiet: false`, and show it as `quiet_at`. The questions stay `waiting`.
-`shown_through` is the newest `asked_at` the page drew. Answer
+`shown_through` is the newest `asked_at` the page drew. Keep one mark per chat: the
+press's `shown_through` for `quiet: true` (never the time of the press), none for
+`quiet: false`, and show it as `quiet_at`. The questions stay `waiting`. Answer
 `{"ok": true, "shown_through": <the same number>}`. An `ok` answer that does not echo it
 reads as a route that ignores `shown_through`: the person is told nothing changed, and
 the gateway stops counting your store until your declaration changes or the gateway

@@ -16,7 +16,7 @@ CREATE TABLE chats(
                                                         -- never moved by sent(), by a read cut at its byte bound, or by an older session's advance
 
   filled_at REAL,                                       -- its transcript was first read to its end; null: still being filled
-  quiet_at REAL,                                        -- his last press on Crew's "Not now"
+  quiet_at REAL,                                        -- the person's last press on Crew's "Not now"
   closed_at REAL,
   swept_at REAL,                                        -- a sweep removed its records while it was closed: a return reads it from its first line
   label_replies INTEGER NOT NULL DEFAULT 0              -- how many of its replies held a label line, every session in order (the finder's `replies`)

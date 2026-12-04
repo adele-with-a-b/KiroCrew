@@ -538,7 +538,9 @@ The kept connection holds to four rules:
   between two replies is not measured: a reply that landed a moment ago is
   simply the one reply the store has not read yet.
 - "Not now": a counting record asked at or before the app's mark for the chat
-  (`quiet_at`) is quiet, not lit, and stays waiting in the store. The chat's own
+  (`quiet_at`: the `shown_through` of the person's last press, the newest
+  `asked_at` they had been shown) is quiet, not lit, and stays waiting in the
+  store; one asked at that very time is quiet too. The chat's own
   mark (`needs_you_set_aside`, below) hides the records asked at or before the
   reply it names in the same way, so an ask set aside before the store read it,
   or before the store existed, stays set aside. A later question lights the
@@ -572,8 +574,10 @@ delete sends no frame.
 
 Tests: `test/test_needs_you_store.py`, `test/test_waiting_asks_store.py`,
 `test/test_history_deleted_frame.py`, and `test/test_waiting_asks_door_fixture.py`,
-which reads the store's own fixture (`test/data/waiting_asks_door/`, copied from
-the store's repository) through the reader.
+which reads the store's own nine-chat fixture (`test/data/waiting_asks_door/`)
+through the reader, at rest: a terminal session, a closed chat, a chat whose
+agent is not known and one not filled to its end are read as no row; an `R`
+label and a first Q line that asks nothing count as waiting questions.
 
 ### Not now: setting a reply ask aside
 
@@ -617,7 +621,8 @@ the page drew. After the user-only fences, and before anything is marked, the
 gateway calls the app's quiet route off the slot-metadata lock
 (`dashboard/waiting_asks_quiet.py`; the contract is in
 [api-reference](../../app-kit/api-reference.md#waiting-asks-contract)). The app
-keeps the one mark for the chat and the questions stay waiting in its store;
+keeps the one mark for the chat, the press's `shown_through`, and shows it as
+`quiet_at`; the questions stay waiting in its store;
 Crew keeps no copy of a question. A press that names no `shown_through`, or an
 older one than the row now shows, is `409 not_waiting` without a call; the app
 answers the same for a question it holds that the gateway has not read yet.

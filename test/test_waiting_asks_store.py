@@ -246,7 +246,8 @@ def test_both_views_are_read_in_one_snapshot(store: Store):
     assert (chat.through_at, chat.waiting, chat.closed_labels) == (200.0, (), {"Q1a"})
 
 
-@pytest.mark.parametrize("fails", ["BEGIN", "SELECT key, through_at", "SELECT key, label"])
+# Each view's query, once a transaction is open; a failed BEGIN opens none, so it is not a case.
+@pytest.mark.parametrize("fails", ["SELECT key, through_at", "SELECT key, label"])
 def test_a_failed_view_read_leaves_no_transaction_open(store: Store, fails: str):
     _one_question(store)
     store.ask(KEY, "Q1b", 91.0)  # the sign moves, so the next check reads the views
@@ -432,6 +433,52 @@ def test_a_missing_view_or_column_is_no_store(
         "waiting asks: store schema not readable (a view or column is missing), "
         "newest-reply rule in force"
     ]
+
+
+def test_a_store_being_made_is_no_store_and_is_read_once_its_views_land(
+    store: Store, caplog: pytest.LogCaptureFixture
+):
+    # The store's writer makes the file before it commits the schema and the views.
+    os.remove(store.path)
+    store.path.write_bytes(b"")
+    with caplog.at_level(logging.INFO, logger=waiting_asks_store.__name__):
+        assert store.read() is False
+        assert current() is EMPTY
+        # Nothing is kept from that answer: the next check asks again and reads.
+        store.create()
+        store.chat(KEY, 100.0)
+        store.ask(KEY, "Q1a", 90.0)
+        assert store.read()
+    assert [row.label for row in current().chats[KEY].waiting] == ["Q1a"]
+    assert _warnings(caplog) == [
+        "waiting asks: store schema not readable (a view or column is missing), "
+        "newest-reply rule in force"
+    ]
+
+
+class _SameSign(_Recorded):
+    """A connection whose change sign never moves: two connections' first values can agree."""
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        if sql == "PRAGMA data_version":
+            return self._conn.execute("SELECT 7")
+        return super().execute(sql, *args)
+
+
+def test_a_reopened_file_is_read_once_whatever_its_change_sign(store: Store):
+    store.reader._connect = lambda *args, **kwargs: _SameSign(sqlite3.connect(*args, **kwargs), [])
+    _one_question(store)
+    assert store.read() is False  # the same sign on the same connection: nothing read
+    # A new inode: the sign is void across the reopen, so the new file is read once.
+    old = store.path
+    store.path = old.with_name("rebuilt.db")
+    store.create()
+    store.chat(KEY, 200.0)
+    store.ask(KEY, "Q5a", 190.0)
+    os.replace(store.path, old)
+    store.path = old
+    assert store.read()
+    assert [row.label for row in current().chats[KEY].waiting] == ["Q5a"]
 
 
 def test_a_higher_declared_schema_is_no_store(store: Store, caplog: pytest.LogCaptureFixture):

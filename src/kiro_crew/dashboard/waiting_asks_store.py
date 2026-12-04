@@ -85,7 +85,8 @@ class ChatAsks(NamedTuple):
 
     #: Epoch seconds of the newest reply the store has read; ``None`` when unreadable.
     through_at: float | None
-    #: Epoch seconds of the person's last "Not now" kept by the app; ``None`` for never.
+    #: The ``shown_through`` of the person's last "Not now", kept by the app: the
+    #: newest ``asked_at`` they had been shown when they pressed; ``None`` for never.
     quiet_at: float | None
     #: Oldest first; a row with no readable ``asked_at`` sorts last.
     waiting: tuple[WaitingRow, ...]
