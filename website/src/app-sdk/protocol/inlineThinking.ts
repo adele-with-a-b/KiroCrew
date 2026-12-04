@@ -153,7 +153,7 @@ export function extractInlineThinking(text: string, { hidePartial = false }: { h
   // block, so the split stays.
   const rest = cleaned.trim()
   if (!hidePartial && thinking && stripKeepVisibleMarker(stripOptionMarkers(rest)).trim() === '') {
-    return { cleaned: rest ? `${thinking}\n\n${rest}` : thinking, thinking: '' }
+    return { cleaned: [thinking, rest].filter(Boolean).join('\n\n'), thinking: '' }
   }
   return { cleaned, thinking }
 }
