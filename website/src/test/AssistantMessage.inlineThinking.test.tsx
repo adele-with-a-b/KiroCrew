@@ -4,6 +4,8 @@ import AssistantMessage from '../pages/chat/AssistantMessage'
 import { extractInlineThinking } from '../app-sdk/protocol/inlineThinking'
 import { deriveFollowUpOptions, type ChatMessage } from '../app-sdk/protocol'
 import { assistantSpokenSource } from '../hooks/useTranscriptAnnouncement'
+import { defaultMessageRenderers, resolveRenderer, type MessageRenderContext } from '../app-sdk/messageRenderers'
+import { searchableText } from '../utils/searchableText'
 import { createTestStore, renderWithProviders } from './helpers'
 
 vi.mock('../components/MarkdownRenderer', () => ({
@@ -72,34 +74,76 @@ describe('AssistantMessage inline <thinking>', () => {
 
 // A model that writes its WHOLE answer inside the block leaves nothing outside
 // it. Split as reasoning, the bubble is empty and the answer sits in a row that
-// starts closed, so a finished reply draws the block as the reply instead.
+// starts closed, so the row that ENDED the turn draws the block as the reply.
+// A step row (the text flushed before a tool call) is the model's plan, not
+// its answer, so it keeps the split.
 describe('AssistantMessage, an answer written wholly inside <thinking>', () => {
   const WHOLE = '<thinking>\nThe whole answer.\n</thinking>'
+  const STATS = { turn_stats: { duration_ms: 1200 } }
 
-  it('draws the block as the reply, with no reasoning row', () => {
-    render(<AssistantMessage content={WHOLE} isStreaming={false} slotRunning={false} />)
+  it('draws the block as the reply on the turn-end row, with no reasoning row', () => {
+    render(<AssistantMessage content={WHOLE} isStreaming={false} slotRunning={false} turnEnd />)
     expect(screen.getByTestId('md').textContent).toBe('The whole answer.')
     expect(screen.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
   })
 
   it('draws it as the reply when only a marker sits outside the block', () => {
-    render(<AssistantMessage content={`${WHOLE}\n[OPTIONS: Yes | No]`} isStreaming={false} slotRunning={false} />)
+    render(<AssistantMessage content={`${WHOLE}\n[OPTIONS: Yes | No]`} isStreaming={false} slotRunning={false} turnEnd />)
     expect(screen.getByTestId('md').textContent).toBe('The whole answer.')
     expect(screen.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
   })
 
-  it('keeps the row while the reply is still streaming', () => {
-    render(<AssistantMessage content={WHOLE} isStreaming slotRunning />)
+  it('keeps the row on a row that did not end the turn', () => {
+    render(<AssistantMessage content={WHOLE} isStreaming={false} slotRunning={false} />)
     expect(screen.getByTestId('md').textContent).toBe('')
     expect(screen.getByRole('button', { name: 'Expand model reasoning' })).toBeInTheDocument()
   })
 
-  it('offers the chips of a marker the answer ends on', () => {
+  it('keeps the row while the reply is still streaming', () => {
+    render(<AssistantMessage content={WHOLE} isStreaming slotRunning turnEnd />)
+    expect(screen.getByTestId('md').textContent).toBe('')
+    expect(screen.getByRole('button', { name: 'Expand model reasoning' })).toBeInTheDocument()
+  })
+
+  it('in one turn with a tool row between, draws only the turn-end row\'s block as the reply', () => {
+    const turn = [
+      { role: 'user', content: 'go', cls: '', ts: '1' },
+      { role: 'assistant', content: '<thinking>\nI will read the file first.\n</thinking>', cls: '', ts: '2' },
+      { role: 'tool', content: 'Read notes.md', cls: '', ts: '3' },
+      { role: 'assistant', content: WHOLE, cls: '', ts: '4', meta: STATS },
+    ] as unknown as ChatMessage[]
+    const ctx: MessageRenderContext = {
+      index: 0, messages: turn, running: false, key: 'k', hideCardOwnedOAuth: false,
+      autoDeniedIds: new Set<string>(), wrapper: children => children, row: children => children,
+    }
+    const drawRow = (i: number) => {
+      const entry = resolveRenderer(turn[i], defaultMessageRenderers)
+      expect(entry?.id).toBe('assistant')
+      return render(<>{entry!.render(turn[i], { ...ctx, index: i })}</>)
+    }
+    const step = drawRow(1)
+    expect(step.getByTestId('md').textContent).toBe('')
+    expect(step.getByRole('button', { name: 'Expand model reasoning' })).toBeInTheDocument()
+    step.unmount()
+    const end = drawRow(3)
+    expect(end.getByTestId('md').textContent).toBe('The whole answer.')
+    expect(end.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
+  })
+
+  it('offers the chips of a marker the turn-end answer ends on, and none from a step row', () => {
+    const body = '<thinking>\nPick one.\n[OPTIONS: A | B]\n</thinking>'
     const msgs = [
       { role: 'user', content: 'go', ts: 1 },
-      { role: 'assistant', content: '<thinking>\nPick one.\n[OPTIONS: A | B]\n</thinking>', ts: 2 },
+      { role: 'assistant', content: body, ts: 2, meta: STATS },
     ] as ChatMessage[]
     expect(deriveFollowUpOptions(msgs, false).followUpOptions).toEqual(['A', 'B'])
+    const step = [msgs[0], { role: 'assistant', content: body, ts: 2 }] as ChatMessage[]
+    expect(deriveFollowUpOptions(step, false).followUpOptions).toEqual([])
+  })
+
+  it('searches the drawn answer of the turn-end row, and not a step row\'s plan', () => {
+    expect(searchableText({ role: 'assistant', content: WHOLE, cls: '', meta: STATS } as unknown as ChatMessage)).toBe('The whole answer.')
+    expect(searchableText({ role: 'assistant', content: WHOLE, cls: '' } as unknown as ChatMessage)).toBe('')
   })
 })
 
@@ -172,22 +216,30 @@ describe('extractInlineThinking', () => {
     expect(extractInlineThinking(t, { hidePartial: true })).toEqual({ cleaned: 'Answer first.\n', thinking: 'never closed' })
   })
 
-  it('gives a finished reply with nothing outside its blocks the blocks as the answer', () => {
-    expect(extractInlineThinking('<thinking>\nThe answer.\n</thinking>\n\n')).toEqual({ cleaned: 'The answer.', thinking: '' })
-    expect(extractInlineThinking('<thinking>a</thinking>\n<thinking>b</thinking>')).toEqual({ cleaned: 'a\n\nb', thinking: '' })
+  it('gives a turn-end reply with nothing outside its blocks the blocks as the answer', () => {
+    const whole = { wholeIsAnswer: true }
+    expect(extractInlineThinking('<thinking>\nThe answer.\n</thinking>\n\n', whole)).toEqual({ cleaned: 'The answer.', thinking: '' })
+    expect(extractInlineThinking('<thinking>a</thinking>\n<thinking>b</thinking>', whole)).toEqual({ cleaned: 'a\n\nb', thinking: '' })
+  })
+
+  it('never promotes the block by default, which is how a step row is read', () => {
+    expect(extractInlineThinking('<thinking>\nThe plan.\n</thinking>\n\n')).toEqual({ cleaned: '', thinking: 'The plan.' })
+    expect(extractInlineThinking('<thinking>plan</thinking>\n[OPTIONS: A | B]')).toEqual({ cleaned: '[OPTIONS: A | B]', thinking: 'plan' })
   })
 
   it('counts a lone marker outside the blocks as nothing, and keeps it after the answer', () => {
-    expect(extractInlineThinking('<thinking>ans</thinking>\n[OPTIONS: A | B]')).toEqual({ cleaned: 'ans\n\n[OPTIONS: A | B]', thinking: '' })
-    expect(extractInlineThinking('<thinking>ans</thinking>\n<!-- keep-visible -->')).toEqual({ cleaned: 'ans\n\n<!-- keep-visible -->', thinking: '' })
+    const whole = { wholeIsAnswer: true }
+    expect(extractInlineThinking('<thinking>ans</thinking>\n[OPTIONS: A | B]', whole)).toEqual({ cleaned: 'ans\n\n[OPTIONS: A | B]', thinking: '' })
+    expect(extractInlineThinking('<thinking>ans</thinking>\n<!-- keep-visible -->', whole)).toEqual({ cleaned: 'ans\n\n<!-- keep-visible -->', thinking: '' })
   })
 
   it('keeps the split while streaming, and for an empty block', () => {
-    expect(extractInlineThinking('<thinking>plan</thinking>', { hidePartial: true })).toEqual({ cleaned: '', thinking: 'plan' })
-    expect(extractInlineThinking('<thinking></thinking>')).toEqual({ cleaned: '', thinking: '' })
+    expect(extractInlineThinking('<thinking>plan</thinking>', { hidePartial: true, wholeIsAnswer: true })).toEqual({ cleaned: '', thinking: 'plan' })
+    expect(extractInlineThinking('<thinking></thinking>', { wholeIsAnswer: true })).toEqual({ cleaned: '', thinking: '' })
   })
 
-  it('speaks the answer of a reply written wholly inside the block', () => {
-    expect(assistantSpokenSource('<thinking>\nThe answer.\n</thinking>')).toBe('The answer.')
+  it('speaks the answer of a turn-end reply written wholly inside the block, and nothing of a step row', () => {
+    expect(assistantSpokenSource('<thinking>\nThe answer.\n</thinking>', true)).toBe('The answer.')
+    expect(assistantSpokenSource('<thinking>\nThe plan.\n</thinking>')).toBe('')
   })
 })

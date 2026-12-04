@@ -327,6 +327,14 @@ describe('remarkVerbatimUnknownTags as a shared unit', () => {
     ) as { children: { type: string; value?: string }[] }
     expect(tree.children).toEqual([expect.objectContaining({ type: 'html', value: '<!-- keep-vis' })])
   })
+
+  it('keeps an unclosed comment as an html node when told the block is still live', () => {
+    const src = '<!-- no end\n\nThe answer.'
+    const tree = unified().use(remarkParse).use(remarkVerbatimUnknownTags, { keepOpenComments: true }).runSync(
+      unified().use(remarkParse).parse(src)
+    ) as { children: { type: string; value?: string }[] }
+    expect(tree.children).toEqual([expect.objectContaining({ type: 'html', value: src })])
+  })
 })
 
 /**
@@ -391,6 +399,26 @@ describe('an HTML comment with no end hides nothing after it', () => {
   it('still renders a closed comment holding a script as nothing', () => {
     const { container } = render(<MarkdownRenderer content={'<!-- <script>alert(1)</script> -->\n\nAfter.'} />)
     expect(container.textContent?.trim()).toBe('After.')
+    expectInert(container)
+  })
+
+  // While a reply streams, a comment's closer may still be on its way. Showing
+  // its lines until then would flash them as text and jump the layout when the
+  // closer lands, so a live block keeps the comment hidden; the finished reply
+  // shows what a comment with no end would otherwise hide.
+  it('shows nothing of a two-line comment while it streams, with or without its closer yet', () => {
+    const open = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line'} streaming />)
+    expect(open.container.textContent).toContain('Answer.')
+    expect(open.container.textContent).not.toContain('a note')
+    expect(open.container.textContent).not.toContain('second line')
+    const closed = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line -->'} streaming />)
+    expect(closed.container.textContent).toContain('Answer.')
+    expect(closed.container.textContent).not.toContain('second line')
+  })
+
+  it('shows the lines as text once the same reply is finished with no closer', () => {
+    const { container } = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line'} />)
+    expect(container.textContent).toContain('second line')
     expectInert(container)
   })
 })
