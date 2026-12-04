@@ -75,6 +75,7 @@ import { isRejectedDecision } from '../utils/approvalDecision'
 import { useReportRowActive } from '../pages/chat/rowActivity'
 import { isToolCallRow, stripToolCallLead } from '../lib/toolRowContract'
 import { TEXT_AFTER_QUIET_END_NOTICE } from '../hooks/unreadOnAttention'
+import { useReasoningStartsExpanded } from '../hooks/useToolCallsStartExpanded'
 
 // Lazy: only a KAS session with a folder agent's hooks ever draws this row, so it
 // stays out of the App chunk (Bundle Size Gate).
@@ -723,6 +724,26 @@ export function renderAssistantBubble(
 }
 
 /**
+ * The fold of text a turn wrote after its quiet end. It starts open where a
+ * reasoning row does (`useReasoningStartsExpanded`: "Show Thinking Inline",
+ * "Reasoning starts expanded", a panel's `expandSteps`), so a person who reads
+ * the thinking sees these words without a click; the summary still opens and
+ * closes it. The words are drawn as reasoning is: plain text with its line
+ * breaks, never rendered markdown, so nothing in it runs or loads.
+ */
+function TextAfterQuietEnd({ text }: { text: string }) {
+  const open = useReasoningStartsExpanded()
+  return (
+    <details data-testid="text-after-quiet-end" open={open}>
+      <summary className="cursor-pointer underline underline-offset-2 hover:text-text">
+        {i18nT('pages.chat.noticeCard.text_after_quiet_end')}
+      </summary>
+      <div className="mt-1 text-text whitespace-pre-wrap" style={{ wordBreak: 'break-word' }}>{text}</div>
+    </details>
+  )
+}
+
+/**
  * The built-in registry, in resolution order. Skill loads, stop events and
  * sub-agent completions are recognised by shape rather than by a broad role,
  * so they gate on `match` before generic role entries.
@@ -970,24 +991,12 @@ export const defaultMessageRenderers: readonly MessageRenderer[] = [
   },
   {
     // Text a turn wrote after it ended quietly (`nothing_to_do`): one line, and the
-    // text in a closed fold, so it is kept without reading as the turn's reply.
-    // Plain text, never rendered markdown: nothing in it runs or loads.
+    // text in a fold, so it is kept without reading as the turn's reply.
     id: 'text_after_quiet_end',
     roles: ['notice'],
     match: m => m.meta?.notice === TEXT_AFTER_QUIET_END_NOTICE,
     render: (m, ctx) => ctx.row(
-      <NoticeCard
-        content=""
-        tone="info"
-        body={
-          <details data-testid="text-after-quiet-end">
-            <summary className="cursor-pointer underline underline-offset-2 hover:text-text">
-              {i18nT('pages.chat.noticeCard.text_after_quiet_end')}
-            </summary>
-            <div className="mt-1 text-text">{m.content}</div>
-          </details>
-        }
-      />,
+      <NoticeCard content="" tone="info" body={<TextAfterQuietEnd text={m.content} />} />,
     ),
   },
   {

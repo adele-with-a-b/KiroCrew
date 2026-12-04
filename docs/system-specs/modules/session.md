@@ -2230,9 +2230,13 @@ against sweep completeness, and are torn down at `close_all`.
   (`_redact_segment_text`), so a credential cut across two chunks is whole when
   the redactor reads it. A run that is only the placeholder saves no row; the
   WARNING still counts it. The
-  dashboard draws it as one line with the text in a closed fold that one click
-  opens (`messageRenderers` `text_after_quiet_end`: plain text, never rendered
-  markdown), a collapsed turn keeps it in view as the turn's outcome, and the
+  dashboard draws it as one line with the text in a fold that one click opens
+  or closes (`messageRenderers` `text_after_quiet_end`: plain text with its line
+  breaks, never rendered markdown, as a reasoning row draws its words). The fold
+  starts open where a reasoning row does, on the same read of the chat settings
+  (`useReasoningStartsExpanded`: "Show Thinking Inline", "Reasoning starts
+  expanded", or a panel's `expandSteps`), and closed otherwise. A collapsed
+  turn keeps it in view as the turn's outcome, and the
   unread rule never badges it (`unreadOnAttention.TEXT_AFTER_QUIET_END_NOTICE`).
   It is not the turn's reply: `quiet_end` stays True, so a Bot's worker files no
   report and nothing wakes, no mirror posts it, the empty-response ladder stays
