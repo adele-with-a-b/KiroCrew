@@ -572,41 +572,80 @@ async def test_a_pinned_chat_kept_across_a_restart_reads_back_its_pin(
     assert not after.serves_another_model(pin)
 
 
+def _model_of(answer: dict[str, Any]) -> str:
+    """The ``model`` select's value in a session answer, what an adopting gateway reads."""
+    (select,) = [o for o in answer.get("configOptions") or [] if o.get("id") == "model"]
+    return select["currentValue"]
+
+
+async def _step(process: KeeperProcess, rid: int, step: tuple[Any, ...]) -> None:
+    """One later thing the claude-shaped fake is asked to do, read to its answer."""
+    kind, value, *answered = step
+    if kind == "notify":
+        await _send(process, {"id": rid, "method": "notify_options", "params": {"model": value}})
+        assert (await _read(process))["method"] == "session/update"
+    else:
+        write = {"sessionId": "S1", "configId": kind, "value": value}
+        if answered:
+            write["answer_value"] = answered[0]
+        await _send(process, {"id": rid, "method": "session/set_config_option", "params": write})
+    assert "result" in await _read(process)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("answered", "kept"), [("default", "m2"), ("m2-full", "m2-full")])
-async def test_a_model_write_is_kept_as_the_model_the_session_was_set_to(
-    home: Path, answered: str, kept: str
+@pytest.mark.parametrize(
+    ("steps", "kept"),
+    [
+        pytest.param([("model", "m2")], "m2", id="pin-answered-with-the-head"),
+        pytest.param([("model", "m2", "m2-full")], "m2-full", id="pin-answered-with-a-real-id"),
+        pytest.param([("model", "m2"), ("effort", "high")], "m2", id="effort-after-the-pin"),
+        pytest.param([("model", "m2"), ("notify", None)], "m2", id="adapter-update-after-the-pin"),
+        pytest.param(
+            [("model", "m2"), ("model", "default")], "default", id="head-picked-after-the-pin"
+        ),
+        pytest.param([("model", "m2"), ("notify", "m3")], "m3", id="real-id-in-a-later-list"),
+    ],
+)
+async def test_the_kept_session_names_the_model_it_was_set_to(
+    home: Path, steps: list[tuple[Any, ...]], kept: str
 ) -> None:
     """claude-agent-acp heads its ``model`` select with the pseudo-model ``default``,
-    which names no model. A write it answers with that entry leaves the session set
-    to the value written, as a start records it, in the cached answer and in the
-    cached options an adopting gateway lays over it. A real id in the answer still
-    wins over the value written."""
+    which names no model, and names it again in every later option list: the answer
+    to a write of any option and its own ``config_option_update``. What an adopting
+    gateway reads, the cached answer with the cached options laid over it, names the
+    model the session was set to: the value written when the answer names the head,
+    a real id the adapter names, and the head when the head was picked."""
     first = await _start(home)
-    new = {"model_select": ["default", "m2", "m2-full"], "model_answer": answered}
+    new = {"model_select": ["default", "m2", "m2-full", "m3"], "model_answer": "default"}
     await _send(first, {"id": 1, "method": "session/new", "params": new})
-    await _read(first)
-    write = {"sessionId": "S1", "configId": "model", "value": "m2"}
-    await _send(first, {"id": 2, "method": "session/set_config_option", "params": write})
-    assert (await _read(first))["result"]["configOptions"][0]["currentValue"] == answered
+    assert "models" not in (await _read(first))["result"], "the real answer has no models block"
+    for rid, step in enumerate(steps, start=2):
+        await _step(first, rid, step)
     await first.detach(first.stdout.consumed_seq)
     second = await _reattach(home, hold=True)
-    answer = second.state.session_answer("S1")
-    assert answer["models"]["currentModelId"] == kept
-    assert answer["configOptions"][0]["currentValue"] == kept
-    (options,) = second.state.cached_updates("S1")
-    assert options["params"]["update"]["configOptions"][0]["currentValue"] == kept
+    assert _model_of(client_keeper._session_answer(second.state, "S1")) == kept
+    assert _model_of(second.state.session_answer("S1")) == kept
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("refused", "reads"), [(False, "pinned-model"), (True, "default")])
+@pytest.mark.parametrize(
+    ("refused", "then", "reads"),
+    [
+        pytest.param(False, None, "pinned-model", id="pin"),
+        pytest.param(True, None, "default", id="refused-pin"),
+        pytest.param(False, "effort", "pinned-model", id="pin-then-effort"),
+        pytest.param(False, "notify", "pinned-model", id="pin-then-adapter-update"),
+    ],
+)
 async def test_a_kept_chat_reads_back_the_model_its_cold_start_named(
-    home: Path, tmp_path: Path, refused: bool, reads: str
+    home: Path, tmp_path: Path, refused: bool, then: str | None, reads: str
 ) -> None:
-    """The adapter answers the pin's write with its pseudo-model ``default``. A
-    start records the pin it wrote, so the header names it, and after a restart
-    the adopted chat must name the same. A pin every spelling of which the adapter
-    refused never runs: the session stays on ``default``, and both read that."""
+    """The adapter answers the pin's write with its pseudo-model ``default``, and
+    names it again after an effort write or in its own option update. A start
+    records the pin it wrote, so the header names it, and after a restart the adopted
+    chat must name the same. A pin every spelling of which the adapter refused never
+    runs: the session stays on ``default``, and both read that. The answers have
+    claude's shape, no ``models`` block, so the model is read from the select."""
     pin = "pinned-model"
     first = await _start(home)
     before = AcpProvider(acp_backend=ACP_BACKEND_CLAUDE, work_dir=tmp_path, model=pin)
@@ -617,6 +656,11 @@ async def test_a_kept_chat_reads_back_the_model_its_cold_start_named(
     before._client._session_id = answer["sessionId"]
     before._client._capture_available_models(answer)
     await before._client._apply_startup_model()
+    if then == "effort":
+        await before._client.set_config_option("effort", "high")
+    elif then == "notify":
+        await _step(first, before._client._next_id, ("notify", None))
+        before._client._next_id += 1
     assert before.served_model == reads
     await first.detach(first.stdout.consumed_seq)
 
