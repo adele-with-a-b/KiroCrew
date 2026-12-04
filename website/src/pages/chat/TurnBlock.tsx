@@ -429,9 +429,11 @@ function findAnsweredRefusalRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  *
  * A recovery after the empty-end notice (`isContinuingAfterWorkNotice`) is the
  * other case: the agent answered, made more tool calls and stopped, so the
- * runner stamped nothing and asked for one continuation. The walk then passes
+ * runner stamped nothing and queued a continuation. The walk then passes
  * the notice and the tool rows above it too, and pins the agent's text it
- * reaches: the answer the person read, which the wrap-up below would fold. The
+ * reaches: the answer the person read, which the wrap-up below would fold. An
+ * agent row that draws no text (`substantiveLength` 0, such as one holding
+ * only a steering note) is passed as well, so it never takes the pin. The
  * tool rows, the notice and the recovery row still fold.
  */
 function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
@@ -444,7 +446,8 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
       const between = items[k]
       if (between.kind !== 'single') break
       if (isContinuingAfterWorkNotice(between.msg)) emptyEnd = true
-      else if (!(isTurnStatusRow(between.msg) || isEnvelopeRow(between.msg) || (emptyEnd && between.msg.role === 'tool'))) break
+      else if (!(isTurnStatusRow(between.msg) || isEnvelopeRow(between.msg) ||
+        (emptyEnd && (between.msg.role === 'tool' || (isAgentTextRow(between) && substantiveLength(between.msg.content) === 0))))) break
       k--
     }
     const cut = k >= 0 ? items[k] : undefined
