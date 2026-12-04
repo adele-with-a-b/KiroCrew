@@ -15,7 +15,10 @@ sent while a prompt runs is answered while the prompt is still running.
   session on ``answer_value``, else ``model_answer`` (an adapter that resolved the
   value to its own default entry), else the value; with ``refuse_models`` it is
   refused as claude-agent-acp refuses a value. ``notify_options`` sends the list as
-  the adapter's own ``config_option_update``, first on ``model`` when given.
+  the adapter's own ``config_option_update``, first on ``model`` when given, and with
+  ``bare`` its ``model`` select offers no options. ``session/load`` answers the
+  session back on its first entry. ``models_block`` adds a ``models`` block naming
+  the same model to ``session/new`` and ``session/load``, as an adapter sending both.
 * ``initialize`` answers protocol 1, and ``session/status`` answers ``open``, as for
   a session the adapter holds.
 * ``echo`` answers its params; with ``gate`` (a FIFO the test made) it first waits
@@ -101,6 +104,16 @@ def _options():
     ]
 
 
+def _session_result():
+    """A claude-shaped ``session/new`` or ``session/load`` answer for ``S1``."""
+    result = {"sessionId": "S1", "modes": {"currentModeId": "default"}}
+    result["configOptions"] = _options()
+    if _session.get("models_block"):
+        listed = [{"modelId": v, "name": v} for v in _session["model_select"]]
+        result["models"] = {"currentModelId": _session["model"], "availableModels": listed}
+    return result
+
+
 def _echo(req_id, params):
     gate = params.get("gate")
     if gate:
@@ -127,8 +140,11 @@ def main():
                 result["models"] = {"currentModelId": "m1", "availableModels": []}
             if params.get("model_select"):
                 _session.update(params, model=params["model_select"][0], effort="medium")
-                result["configOptions"] = _options()
+                result = _session_result()
             _out({"jsonrpc": "2.0", "id": req_id, "result": result})
+        elif method == "session/load" and _session.get("model_select"):
+            _session["model"] = _session["model_select"][0]
+            _out({"jsonrpc": "2.0", "id": req_id, "result": _session_result()})
         elif method == "initialize":
             _out({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}})
         elif method == "session/status":
@@ -154,7 +170,10 @@ def main():
         elif method == "notify_options":
             if params.get("model"):
                 _session["model"] = params["model"]
-            update = {"sessionUpdate": "config_option_update", "configOptions": _options()}
+            options = _options()
+            if params.get("bare"):
+                del options[0]["options"]
+            update = {"sessionUpdate": "config_option_update", "configOptions": options}
             _out(
                 {
                     "jsonrpc": "2.0",

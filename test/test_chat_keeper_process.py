@@ -580,88 +580,157 @@ def _model_of(answer: dict[str, Any]) -> str:
 
 async def _step(process: KeeperProcess, rid: int, step: tuple[Any, ...]) -> None:
     """One later thing the claude-shaped fake is asked to do, read to its answer."""
-    kind, value, *answered = step
+    kind, value, *extra = step
     if kind == "notify":
-        await _send(process, {"id": rid, "method": "notify_options", "params": {"model": value}})
+        params = {"model": value, "bare": "bare" in extra}
+        await _send(process, {"id": rid, "method": "notify_options", "params": params})
         assert (await _read(process))["method"] == "session/update"
+    elif kind == "load":
+        await _send(process, {"id": rid, "method": "session/load", "params": {"sessionId": "S1"}})
     else:
         write = {"sessionId": "S1", "configId": kind, "value": value}
-        if answered:
-            write["answer_value"] = answered[0]
+        if extra:
+            write["answer_value"] = extra[0]
         await _send(process, {"id": rid, "method": "session/set_config_option", "params": write})
     assert "result" in await _read(process)
 
 
+def _gateway_reads(state: Any, tmp_path: Path) -> str:
+    """The model an adopting claude gateway takes from the keeper's cache.
+
+    The read ``client_keeper.adopt_session`` makes: the cached answer with the cached
+    options laid over it, through ``_capture_available_models``."""
+    client = AcpProvider(acp_backend=ACP_BACKEND_CLAUDE, work_dir=tmp_path)._client
+    client._capture_available_models(client_keeper._session_answer(state, "S1"))
+    return client._resolved_model_id or ""
+
+
+_OWN_ROW = {"model_answer": None}
+_MODELS_BLOCK = {"models_block": True}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("steps", "kept"),
+    ("shape", "steps", "kept"),
     [
-        pytest.param([("model", "m2")], "m2", id="pin-answered-with-the-head"),
-        pytest.param([("model", "m2", "m2-full")], "m2-full", id="pin-answered-with-a-real-id"),
-        pytest.param([("model", "m2"), ("effort", "high")], "m2", id="effort-after-the-pin"),
-        pytest.param([("model", "m2"), ("notify", None)], "m2", id="adapter-update-after-the-pin"),
+        pytest.param({}, [("model", "m2")], "m2", id="pin-answered-with-the-head"),
+        pytest.param({}, [("model", "m2", "m2-full")], "m2-full", id="pin-answered-with-a-real-id"),
+        pytest.param({}, [("model", "m2"), ("effort", "high")], "m2", id="effort-after-the-pin"),
         pytest.param(
-            [("model", "m2"), ("model", "default")], "default", id="head-picked-after-the-pin"
+            {}, [("model", "m2"), ("notify", None)], "m2", id="adapter-update-after-the-pin"
         ),
-        pytest.param([("model", "m2"), ("notify", "m3")], "m3", id="real-id-in-a-later-list"),
+        pytest.param(
+            {}, [("model", "m2"), ("model", "default")], "default", id="head-picked-after-the-pin"
+        ),
+        pytest.param(
+            _MODELS_BLOCK,
+            [("model", "m2"), ("notify", "m3")],
+            "m3",
+            id="real-id-in-a-later-list",
+        ),
+        pytest.param(
+            _OWN_ROW,
+            [("model", "m2"), ("notify", "default")],
+            "default",
+            id="adapter-switch-onto-the-head",
+        ),
+        pytest.param(
+            _OWN_ROW, [("model", "m2"), ("load", None)], "default", id="new-answer-after-the-pin"
+        ),
+        pytest.param(
+            _MODELS_BLOCK,
+            [("model", "m2"), ("notify", None, "bare")],
+            "m2",
+            id="option-less-head-after-the-pin",
+        ),
+        pytest.param(
+            _MODELS_BLOCK,
+            [("model", "m2"), ("notify", "m3", "bare")],
+            "m3",
+            id="option-less-real-id-after-the-pin",
+        ),
     ],
 )
 async def test_the_kept_session_names_the_model_it_was_set_to(
-    home: Path, steps: list[tuple[Any, ...]], kept: str
+    home: Path, tmp_path: Path, shape: dict[str, Any], steps: list[tuple[Any, ...]], kept: str
 ) -> None:
     """claude-agent-acp heads its ``model`` select with the pseudo-model ``default``,
-    which names no model, and names it again in every later option list: the answer
-    to a write of any option and its own ``config_option_update``. What an adopting
-    gateway reads, the cached answer with the cached options laid over it, names the
-    model the session was set to: the value written when the answer names the head,
-    a real id the adapter names, and the head when the head was picked."""
+    the entry a model resolved to its own default is named by, and names the model it
+    runs again in every later option list: the answer to a write of any option and
+    its own ``config_option_update``. What an adopting gateway reads from the keeper
+    names the model the session runs: the value written when the write's answer
+    named the head, and the head again after that; a real id the adapter names; the
+    head when the head was picked, or when the adapter moved onto it itself after a
+    write it answered with the written model's own row; a new answer's model over
+    any list cached before it. A select that offers no options is judged by the
+    head of the session's own list."""
     first = await _start(home)
     new = {"model_select": ["default", "m2", "m2-full", "m3"], "model_answer": "default"}
-    await _send(first, {"id": 1, "method": "session/new", "params": new})
-    assert "models" not in (await _read(first))["result"], "the real answer has no models block"
+    await _send(first, {"id": 1, "method": "session/new", "params": {**new, **shape}})
+    answer = (await _read(first))["result"]
+    assert ("models" in answer) is bool(shape.get("models_block")), "claude's has no models block"
     for rid, step in enumerate(steps, start=2):
         await _step(first, rid, step)
     await first.detach(first.stdout.consumed_seq)
     second = await _reattach(home, hold=True)
-    assert _model_of(client_keeper._session_answer(second.state, "S1")) == kept
+    assert _gateway_reads(second.state, tmp_path) == kept
     assert _model_of(second.state.session_answer("S1")) == kept
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("refused", "then", "reads"),
+    ("refused", "own_row", "then", "cold", "adopted"),
     [
-        pytest.param(False, None, "pinned-model", id="pin"),
-        pytest.param(True, None, "default", id="refused-pin"),
-        pytest.param(False, "effort", "pinned-model", id="pin-then-effort"),
-        pytest.param(False, "notify", "pinned-model", id="pin-then-adapter-update"),
+        pytest.param(False, False, None, "pinned-model", "pinned-model", id="pin"),
+        pytest.param(True, False, None, "default", "default", id="refused-pin"),
+        pytest.param(False, False, "effort", "pinned-model", "pinned-model", id="pin-then-effort"),
+        pytest.param(
+            False, False, "notify", "pinned-model", "pinned-model", id="pin-then-adapter-update"
+        ),
+        pytest.param(
+            False, True, "switch", "pinned-model", "default", id="pin-then-adapter-switch"
+        ),
     ],
 )
 async def test_a_kept_chat_reads_back_the_model_its_cold_start_named(
-    home: Path, tmp_path: Path, refused: bool, then: str | None, reads: str
+    home: Path,
+    tmp_path: Path,
+    refused: bool,
+    own_row: bool,
+    then: str | None,
+    cold: str,
+    adopted: str,
 ) -> None:
     """The adapter answers the pin's write with its pseudo-model ``default``, and
     names it again after an effort write or in its own option update. A start
     records the pin it wrote, so the header names it, and after a restart the adopted
     chat must name the same. A pin every spelling of which the adapter refused never
-    runs: the session stays on ``default``, and both read that. The answers have
-    claude's shape, no ``models`` block, so the model is read from the select."""
+    runs: the session stays on ``default``, and both read that. A pin the adapter
+    answered with its own row, after which the adapter moved itself onto its first
+    entry (a fallback, a typed model command), runs that entry: the adopted chat
+    reads ``default``, never the old pin. The answers have claude's shape, no
+    ``models`` block, so the model is read from the select."""
     pin = "pinned-model"
     first = await _start(home)
     before = AcpProvider(acp_backend=ACP_BACKEND_CLAUDE, work_dir=tmp_path, model=pin)
     _wire(before._client, first)
-    new = {"model_select": ["default", pin], "model_answer": "default", "refuse_models": refused}
+    new = {
+        "model_select": ["default", pin],
+        "model_answer": None if own_row else "default",
+        "refuse_models": refused,
+    }
     rid = await before._client._send_request("session/new", new)
     answer = await before._client._wait_for_response(rid)
     before._client._session_id = answer["sessionId"]
     before._client._capture_available_models(answer)
     await before._client._apply_startup_model()
+    assert before.served_model == cold
     if then == "effort":
         await before._client.set_config_option("effort", "high")
-    elif then == "notify":
-        await _step(first, before._client._next_id, ("notify", None))
+    elif then in ("notify", "switch"):
+        moved_to = "default" if then == "switch" else None
+        await _step(first, before._client._next_id, ("notify", moved_to))
         before._client._next_id += 1
-    assert before.served_model == reads
     await first.detach(first.stdout.consumed_seq)
 
     second = await _reattach(home, hold=True)
@@ -672,7 +741,7 @@ async def test_a_kept_chat_reads_back_the_model_its_cold_start_named(
     after._client._resume_session_id = answer["sessionId"]
     await after._client._initialize_session()
     assert client_keeper.adopted(after._client)
-    assert after.served_model == reads
+    assert after.served_model == adopted
 
 
 @pytest.mark.asyncio

@@ -156,19 +156,20 @@ def _model_option_head(options: object) -> str:
     return ""
 
 
-def _accepted_model(options: object, written: str) -> str:
-    """The model an accepted ``model`` write put the session on.
+def _accepted_model(options: object, written: str, head: str) -> tuple[str, bool]:
+    """The model an accepted ``model`` write put the session on, and whether its
+    answer named the *head* of the session's ``model`` select for it.
 
     The answer's ``model`` select names the spelling the adapter runs, which wins
-    over the value written. Its pseudo-model, the head of that select, names no
-    model: an answer that reports it for a write of another value leaves the value
-    written as the one the session was set to, which is also what a start records
-    (``acp.client_model_selection._apply_startup_model``).
+    over the value written. Its pseudo-model, the head, names no model: the adapter
+    answers it for a write of another value only when it resolved that value to its
+    own default entry, so the value written is the one the session was set to, which
+    is also what a start records (``acp.client_model_selection._apply_startup_model``).
     """
     answered = _model_option_value(options)
-    if not answered or (answered != written and answered == _model_option_head(options)):
-        return written
-    return answered
+    if answered and answered != written and answered == head:
+        return written, True
+    return answered or written, False
 
 
 def _with_model_value(options: object, model_id: str) -> object:
@@ -262,6 +263,9 @@ class Keeper:
         #: The model each cached session was set to since its answer (:meth:`_note_model`),
         #: what every cached option list is kept naming (:meth:`_settled_options`).
         self.session_models: dict[str, str] = {}
+        #: The sessions whose noted model came from a model write the adapter
+        #: answered with its select's head: only for them is a later head relabelled.
+        self.answered_with_head: set[str] = set()
         self.attach: _Attachment | None = None
         self.generation = 0
         self.returncode: int | None = None
@@ -481,11 +485,13 @@ class Keeper:
                 if isinstance(answered, str) and answered:
                     self.session_answers[answered] = line
                     self.session_answers.move_to_end(answered)
-                    # A new answer names the session's model itself.
-                    self.session_models.pop(answered, None)
+                    # A new answer names the session's model and options itself: what
+                    # was noted, and the option list cached before it, are stale.
+                    self._forget_session_model(answered)
+                    self.session_updates.get(answered, {}).pop("config_option_update", None)
                     while len(self.session_answers) > _MAX_CACHED_SESSIONS:
                         evicted, _ = self.session_answers.popitem(last=False)
-                        self.session_models.pop(evicted, None)
+                        self._forget_session_model(evicted)
             if req_method == METHOD_SESSION_PROMPT:
                 return None
             return generation
@@ -569,7 +575,10 @@ class Keeper:
             if params.get("configId") == _MODEL_CONFIG_ID and isinstance(params.get("value"), str):
                 # The model the adapter says it now runs, when its answer names
                 # one; else the value it accepted.
-                self._note_model(sid, _accepted_model(options, params["value"]))
+                model, head_answered = _accepted_model(
+                    options, params["value"], self._head_of(sid, options)
+                )
+                self._note_model(sid, model, head_answered=head_answered)
             # Any option's answer carries the whole list, the model select too: it is
             # kept naming the noted model, as an adopting gateway lays it over the
             # session answer.
@@ -588,11 +597,12 @@ class Keeper:
                 line = json.dumps(body).encode("utf-8") + b"\n"
                 self.session_updates.setdefault(sid, {})["config_option_update"] = line
 
-    def _note_model(self, sid: str, model_id: str) -> None:
+    def _note_model(self, sid: str, model_id: str, *, head_answered: bool = False) -> None:
         """Make the cached session answer name *model_id* as the session's model.
 
         Both places an adopting gateway reads it: ``models.currentModelId`` and
-        the ``model`` select's ``currentValue``.
+        the ``model`` select's ``currentValue``. *head_answered*: the model came
+        from a write the adapter answered with its select's head.
         """
         answer = _parse_line(self.session_answers.get(sid, b""))
         result = answer.get("result") if answer is not None else None
@@ -606,25 +616,48 @@ class Keeper:
                 option["currentValue"] = model_id
         self.session_answers[sid] = json.dumps(answer).encode("utf-8") + b"\n"
         self.session_models[sid] = model_id
+        if head_answered:
+            self.answered_with_head.add(sid)
+        else:
+            self.answered_with_head.discard(sid)
+
+    def _forget_session_model(self, sid: str) -> None:
+        self.session_models.pop(sid, None)
+        self.answered_with_head.discard(sid)
+
+    def _head_of(self, sid: str, options: object) -> str:
+        """The head of *options*' ``model`` select, else of the session's cached answer.
+
+        A select that offers no options has no head of its own; the session's list
+        is the one its answer carried.
+        """
+        head = _model_option_head(options)
+        if head:
+            return head
+        answer = _parse_line(self.session_answers.get(sid, b""))
+        result = answer.get("result") if answer is not None else None
+        return _model_option_head(result.get("configOptions")) if isinstance(result, dict) else ""
 
     def _settled_options(self, sid: str, options: object) -> object:
         """*options* as the cache keeps them: naming the model the session was set to.
 
-        claude-agent-acp names its select's head, the pseudo-model ``default``,
-        again in every later option list, the answer to an effort write and its own
-        ``config_option_update`` alike. While the noted model is another id, the
-        list is kept naming that id. A real id a list names is the adapter's word:
-        it wins and is noted. A head the session was set to stays the head.
+        claude-agent-acp names the model it runs in every option list: the answer to
+        any option write and its own ``config_option_update``. A model it resolved to
+        its own default entry is named by the select's head, the pseudo-model
+        ``default``. So after a model write it answered with the head, a later list
+        naming the head is the same model again, and is kept naming the value
+        written. Otherwise the list is the adapter's word, kept as sent: a real id
+        wins and is noted, and so is the head, for a move of its own onto it.
         """
         value = _model_option_value(options)
         if not value:
             return options
-        if value != _model_option_head(options):
-            if value != self.session_models.get(sid):
-                self._note_model(sid, value)
-            return options
         noted = self.session_models.get(sid, "")
-        return _with_model_value(options, noted) if noted and noted != value else options
+        if sid in self.answered_with_head and value == self._head_of(sid, options):
+            return _with_model_value(options, noted) if noted != value else options
+        if value != noted:
+            self._note_model(sid, value)
+        return options
 
     def _track_stdin(self, att: _Attachment, data: bytes) -> None:
         att.stdin_partial.extend(data)
