@@ -10,8 +10,7 @@ import { api } from './client'
 import { READ_GATE_WIDTH, __resetReadGateForTests, asFrontRead, gatedRead } from './readGate'
 import { readCrewWorkers, resetCrewWorkersPoll } from '../lib/crewWorkersPoll'
 import { fetchSlots } from '../store/dashboardSlice'
-import { readSwitchPageEarly, switchSlot } from '../store/chatSlice'
-import { __resetEarlyReadForTests } from '../store/chat/slotSwitch'
+import { __resetEarlyReadForTests, readSwitchPageEarly, switchSlot } from '../store/chatSlice'
 import { createTestStore } from '../test/helpers'
 
 interface Call { url: string; method: string; answer: (r: Response) => void; fail: (e: unknown) => void }

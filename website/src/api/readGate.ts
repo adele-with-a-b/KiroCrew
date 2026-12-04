@@ -18,7 +18,7 @@
  * rail row cannot mount before that list answers. Opening the dashboard queues
  * about thirty reads at once. The page of the chat named in the URL is asked as
  * soon as the chat page is connected, beside the session list
- * (`readSwitchPageEarly`, store/chat/slotSwitch),
+ * (`readSwitchPageEarly`, the chat store's slot switch),
  * and a chat opened later is read once the person opens it; in line order either
  * would go out behind the reads still waiting. A front read still waits for a
  * place, so the reads that are out never exceed `READ_GATE_WIDTH` and a send

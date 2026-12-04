@@ -678,7 +678,7 @@ export function useChatPageSessionController({
     // not-found timeout, so a link that never resolves cannot wedge URL sync.
     popInFlightRef.current = true
     // Before the list is in, the page this open will read goes out now, beside the
-    // list; the open itself still waits here (store/chat/slotSwitch.ts).
+    // list; the open itself still waits here (the chat store's slot switch).
     readSwitchPageEarly(urlSlot, store.getState())
     // `some` on an empty list is false, so an unpopulated slot list waits here
     // too; this effect re-runs when `filteredSlots` arrives.
