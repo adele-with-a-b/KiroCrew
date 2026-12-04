@@ -1,9 +1,11 @@
 """``GET /api/apps`` answers from memory while nothing it read has changed.
 
-The rows the list keeps (``apps.list_memo``) are checked from three sides: a second
-request reads no file and runs on the list's own pool; every kind of change gives a
-new row on the next request (a hand edit, a write by another process, a gateway
-writer, an uninstall); and the answer's bytes are the ones a fresh build gives,
+The rows the list keeps (``apps.list_memo``) are checked from four sides: a second
+request reads no file and runs on the list's own pool; a reader with kept rows is
+answered from them at once while the rest of their check runs behind the answer;
+every kind of change gives a new row (a gateway writer's and the owner's records on
+the next request; a hand edit or a write by another process once the check behind
+an answer has seen it); and the answer's bytes are the ones a fresh build gives,
 for the owner and for every other caller.
 """
 
@@ -51,6 +53,9 @@ from kiro_crew.testing.wait import default_timeout
 def _cold_memo() -> Iterator[None]:
     list_memo.clear()
     yield
+    pending = list_memo.last_check()
+    if pending is not None:
+        pending.result(default_timeout())
     list_memo.clear()
 
 
@@ -121,14 +126,40 @@ def _request(user: str = "guest", method: str = "GET", path: str = "/api/apps", 
     return request
 
 
+async def _settled() -> None:
+    """Wait for the check the last read asked behind its answer, if one is running.
+
+    A read answered from the kept rows returns before the rest of its check has run,
+    so a test's next step never races that check. A blocking wait, not one through
+    the loop: the check needs nothing from the loop, and a wake through the loop's
+    socket can run the test's teardown before the pool's thread is idle again.
+    """
+    pending = list_memo.last_check()
+    if pending is not None:
+        pending.result(default_timeout())
+
+
 async def _get(user: str = "guest") -> bytes:
+    """One read's answer, once the check its answer asked behind it has run."""
     response = await app_routes.handle_list_apps(_request(user))
     assert response.status == 200
+    await _settled()
     return response.body
 
 
 async def _rows(user: str = "guest") -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in json.loads(await _get(user))}
+
+
+async def _rows_once_checked(user: str = "guest") -> dict[str, dict[str, Any]]:
+    """The rows of the read after the check behind an answer has seen a change.
+
+    A change made outside the gateway to anything but the owner's records is found
+    by the check that runs behind an answer: the read right after the change is
+    still answered from the kept rows, and ``_get`` waits for its check.
+    """
+    await _get(user)
+    return await _rows(user)
 
 
 def _fresh_answer(*, owner: bool) -> bytes:
@@ -167,6 +198,47 @@ async def _assert_kept(walks: list[str], user: str = "guest") -> None:
 
 def _record(name: str) -> Path:
     return app_dir(name) / INSTALLED_META_FILENAME
+
+
+def _set_version(name: str, version: str) -> None:
+    """Edit *name*'s record by hand, as an editor or another process does."""
+    record = json.loads(_record(name).read_text(encoding="utf-8"))
+    record["version"] = version
+    _record(name).write_text(json.dumps(record), encoding="utf-8")
+
+
+@contextlib.contextmanager
+def _check_held_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> Iterator[threading.Event]:
+    """Hold every check's stat of *path* until the block ends.
+
+    Yields the event a check sets when it reaches *path*. A build's own stats are
+    never held, so a reader that builds does not wait here.
+    """
+    reached, release = threading.Event(), threading.Event()
+    target = os.path.realpath(path)
+    real = list_memo._stat_sig
+
+    def stat_sig(where: str) -> Any:
+        if getattr(list_memo._local, "seen", None) is None and os.path.realpath(where) == target:
+            reached.set()
+            assert release.wait(default_timeout()), "the held check was never released"
+        return real(where)
+
+    monkeypatch.setattr(list_memo, "_stat_sig", stat_sig)
+    try:
+        yield reached
+    finally:
+        release.set()
+
+
+async def _answered_at_once(user: str = "guest") -> web.Response:
+    """A read's answer, which must come while a check behind an earlier one is held."""
+    task = asyncio.ensure_future(app_routes.handle_list_apps(_request(user)))
+    done, _pending = await asyncio.wait({task}, timeout=default_timeout())
+    if task not in done:
+        task.cancel()
+    assert task in done, "the reader waited for the check of its kept rows"
+    return task.result()
 
 
 def _approve_startup(tmp_path: Path, name: str) -> Path:
@@ -242,6 +314,283 @@ async def test_the_list_runs_on_its_own_pool_not_the_default_one(app_home, tmp_p
     assert len(gzip.decompress(response.body)) >= conditional_get.GZIP_MIN_BYTES
 
 
+# --- the check behind the answer -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_reader_is_answered_from_the_kept_rows_while_their_check_is_held(
+    app_home, tmp_path, monkeypatch
+):
+    _install(tmp_path, "alpha")
+    walks = _count_builds(monkeypatch)
+    first = (await app_routes.handle_list_apps(_request())).body
+
+    with _check_held_at(monkeypatch, _record("alpha")) as reached:
+        answer = await _answered_at_once()
+        assert reached.wait(default_timeout()), "no check ran behind the answer"
+    await _settled()
+
+    assert answer.body == first
+    assert len(walks) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_change_the_held_check_finds_is_in_the_read_after_it(
+    app_home, tmp_path, monkeypatch
+):
+    _install(tmp_path, "alpha")
+    walks = _count_builds(monkeypatch)
+    before = await _rows()
+    _set_version("alpha", "9.9.9")
+
+    with _check_held_at(monkeypatch, _record("alpha")) as reached:
+        stale = json.loads((await _answered_at_once()).body)
+        assert reached.wait(default_timeout()), "no check ran behind the answer"
+        assert len(walks) == 1, "the change was built before its check was released"
+    await _settled()
+    after = await _rows()
+
+    assert before["alpha"]["version"] == "1.0.0"
+    assert [row["version"] for row in stale] == ["1.0.0"]
+    assert after["alpha"]["version"] == "9.9.9"
+    assert len(walks) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_check_behind_the_answer_runs_on_the_lists_own_pool(
+    app_home, tmp_path, monkeypatch
+):
+    _install(tmp_path, "alpha")
+    walks = _count_builds(monkeypatch)
+    await _get()
+    _set_version("alpha", "9.9.9")
+    pool = ThreadPoolExecutor(max_workers=1)
+    asyncio.get_running_loop().set_default_executor(pool)
+    release, started = threading.Event(), threading.Event()
+    pool.submit(lambda: (started.set(), release.wait()))
+    assert started.wait(default_timeout())
+    try:
+        task = asyncio.ensure_future(_rows_once_checked())
+        done, _pending = await asyncio.wait({task}, timeout=default_timeout())
+        if task not in done:
+            task.cancel()
+        assert task in done, "the check behind the answer is queued behind the default executor"
+    finally:
+        release.set()
+
+    assert task.result()["alpha"]["version"] == "9.9.9"
+    assert [name.rsplit("_", 1)[0] for name in walks] == ["mc-appslist", "mc-appslist"]
+
+
+def _revoke_startup(tmp_path: Path) -> Callable[[dict[str, dict[str, Any]]], bool]:
+    startup_modules.set_approval("ghost", False)
+    return lambda rows: rows["ghost"]["startup"]["state"] == "needs-approval"
+
+
+def _mark_disabled(tmp_path: Path) -> Callable[[dict[str, dict[str, Any]]], bool]:
+    protected_app_state.set_owner_disabled("alpha", True)
+    return lambda rows: rows["alpha"]["enabled"] is False
+
+
+def _drop_grants(tmp_path: Path) -> Callable[[dict[str, dict[str, Any]]], bool]:
+    protected_app_state.grants_path("alpha").unlink()
+    return lambda rows: True  # what the row says depends on the app: the build count shows it
+
+
+#: The owner's records the desktop shell or the page decides from, each written
+#: as another process writes it (no clear): name -> the write, which returns how
+#: the next answer shows it.
+_DECISIONS: dict[str, Callable[[Path], Callable[[dict[str, dict[str, Any]]], bool]]] = {
+    "the owner's disable mark": _mark_disabled,
+    "a startup approval revoked": _revoke_startup,
+    "the grants record removed": _drop_grants,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", sorted(_DECISIONS))
+async def test_the_owners_records_show_on_the_very_next_read(
+    app_home, tmp_path, no_confinement, monkeypatch, decision: str
+):
+    """They decide what an app may do, so they are checked before every answer.
+
+    The rest of the check is held: the reader is answered without it.
+    """
+    _install(tmp_path, "alpha")
+    _approve_startup(tmp_path, "ghost")
+    walks = _count_builds(monkeypatch)
+    before = await _rows("owner")
+    assert before["alpha"]["enabled"] is True
+    assert before["ghost"]["startup"]["state"] == "admitted"
+    monkeypatch.setattr(list_memo, "clear", lambda: None)  # that process clears its own
+    shows = _DECISIONS[decision](tmp_path)
+
+    with _check_held_at(monkeypatch, _record("alpha")):
+        answer = await _answered_at_once("owner")
+    await _settled()
+
+    assert shows({row["name"]: row for row in json.loads(answer.body)})
+    assert len(walks) == 2, "the very next read was answered from the kept rows"
+
+
+def test_with_no_kept_rows_the_reader_builds_them_itself() -> None:
+    builds: list[int] = []
+    asked: list[object] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        return [{"build": len(builds)}], True
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def behind(check: Callable[[], None]) -> object:
+            asked.append(check)
+            return pool.submit(check)
+
+        assert list_memo.rows("key", build, behind=behind) == [{"build": 1}]
+        list_memo.clear()
+        assert list_memo.rows("key", build, behind=behind) == [{"build": 2}]
+        assert asked == [], "a read with no kept rows asked for a check"
+
+        assert list_memo.rows("key", build, behind=behind) == [{"build": 2}]
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+
+    assert len(asked) == 1
+    assert builds == [1, 1]
+
+
+def test_at_most_one_check_runs_behind_the_answers(tmp_path, monkeypatch) -> None:
+    watched = tmp_path / "watched.json"
+    watched.write_text("1", encoding="utf-8")
+    asked: list[object] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        return [{"read": watched.read_text(encoding="utf-8")}], True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+
+        def behind(check: Callable[[], None]) -> object:
+            asked.append(check)
+            return pool.submit(check)
+
+        list_memo.rows("key", build, behind=behind)
+        with _check_held_at(monkeypatch, watched) as reached:
+            list_memo.rows("key", build, behind=behind)
+            assert reached.wait(default_timeout())
+            list_memo.rows("key", build, behind=behind)
+            list_memo.rows("key", build, behind=behind)
+            assert len(asked) == 1, "a second check started while one was running"
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+        list_memo.rows("key", build, behind=behind)
+        again = list_memo.last_check()
+        assert again is not None and again is not pending
+        again.result(default_timeout())
+
+    assert len(asked) == 2
+
+
+@pytest.mark.parametrize("when", ["during the check", "during its build"])
+def test_a_clear_behind_the_answer_wins(tmp_path, monkeypatch, when: str) -> None:
+    watched = tmp_path / "watched.json"
+    watched.write_text("1", encoding="utf-8")
+    builds: list[str] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(watched.read_text(encoding="utf-8"))
+        if when == "during its build" and len(builds) == 2:
+            list_memo.clear()  # a writer landed while the check's build was reading
+        return [{"read": builds[-1]}], True
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert list_memo.rows("key", build, behind=pool.submit) == [{"read": "1"}]
+        watched.write_text("22", encoding="utf-8")
+        with _check_held_at(monkeypatch, watched) as reached:
+            assert list_memo.rows("key", build, behind=pool.submit) == [{"read": "1"}]
+            assert reached.wait(default_timeout())
+            if when == "during the check":
+                list_memo.clear()
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+
+    assert list_memo._entry is None, "the check behind the answer kept rows a clear dropped"
+    assert builds == (["1"] if when == "during the check" else ["1", "22"])
+    assert list_memo.rows("key", build) == [{"read": "22"}]
+
+
+def test_a_build_behind_the_answer_that_raises_drops_the_rows_and_warns(tmp_path, caplog) -> None:
+    """The next reader builds the rows itself and meets the error, as a reader always did."""
+    import logging
+
+    watched = tmp_path / "watched.json"
+    watched.write_text("1", encoding="utf-8")
+    builds: list[int] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        read = watched.read_text(encoding="utf-8")
+        if len(builds) > 1:
+            raise OSError("the build broke")
+        return [{"read": read}], True
+
+    caplog.set_level(logging.WARNING, logger=list_memo.logger.name)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        list_memo.rows("key", build, behind=pool.submit)
+        watched.write_text("22", encoding="utf-8")
+        assert list_memo.rows("key", build, behind=pool.submit) == [{"read": "1"}]
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+
+    assert list_memo._entry is None, "rows a failed check could not rebuild are still served"
+    warned = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert [record.getMessage() for record in warned] == [
+        "app list check behind an answer failed; its rows are dropped"
+    ]
+    assert warned[0].exc_info is not None and str(warned[0].exc_info[1]) == "the build broke"
+    with pytest.raises(OSError, match="the build broke"):
+        list_memo.rows("key", build)
+    assert len(builds) == 3
+
+
+def test_a_slow_check_or_build_logs_one_warning_line(tmp_path, monkeypatch, caplog) -> None:
+    """Shaped like the slow hook fire line: which it was, how long, over how many paths, why."""
+    import logging
+
+    watched = tmp_path / "watched.json"
+    watched.write_text("1", encoding="utf-8")
+    clock = iter(range(0, 1_000_000, 1500))  # each reading is 1.5 s after the one before
+    monkeypatch.setattr(list_memo, "_now", lambda: next(clock) / 1000)
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        return [{"read": watched.read_text(encoding="utf-8")}], True
+
+    caplog.set_level(logging.WARNING, logger=list_memo.logger.name)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        list_memo.rows("key", build, behind=pool.submit)
+        kept = list_memo._entry
+        assert kept is not None
+        watched.write_text("22", encoding="utf-8")
+        list_memo.rows("key", build, behind=pool.submit)
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+
+    noted = kept.seen.size()
+    changed = os.path.normpath(str(watched))
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Slow app list build took 1500ms over {noted} paths: cleared",
+        "Slow app list check before the answer took 1500ms over 0 paths: nothing changed",
+        f"Slow app list check behind the answer took 1500ms over 1 paths: {changed}",
+        f"Slow app list build took 1500ms over {noted} paths: {changed}",
+    ]
+    assert {record.levelname for record in caplog.records} == {"WARNING"}
+
+
 # --- every change gives a new row ----------------------------------------------
 
 
@@ -252,11 +601,9 @@ async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path, mon
     walks = _count_builds(monkeypatch)
     before = await _rows()
     await _assert_kept(walks)
-    record = json.loads(_record("alpha").read_text(encoding="utf-8"))
-    record["version"] = "9.9.9"
-    _record("alpha").write_text(json.dumps(record), encoding="utf-8")
+    _set_version("alpha", "9.9.9")
 
-    after = await _rows()
+    after = await _rows_once_checked()
 
     assert len(walks) == 2
     assert before["alpha"]["version"] == "1.0.0"
@@ -266,7 +613,11 @@ async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_a_record_written_by_another_process_shows(app_home, tmp_path, monkeypatch):
-    """The command line writes the record with no call into the gateway."""
+    """The command line writes the record with no call into the gateway.
+
+    A disable writes the owner's mark before the record, and the mark is checked
+    before every answer: the very next read shows it.
+    """
     _install(tmp_path, "alpha")
     walks = _count_builds(monkeypatch)
     assert (await _rows())["alpha"]["enabled"] is True
@@ -317,7 +668,11 @@ async def test_a_disable_through_the_route_shows_with_no_stat_change(
 
 @pytest.mark.asyncio
 async def test_the_owners_disable_mark_alone_shows(app_home, tmp_path, monkeypatch):
-    """The mark is read with a stat only, so its folder is watched entry by entry."""
+    """The mark is read with a stat only, so its folder is watched entry by entry.
+
+    It is one of the owner's records, checked before every answer: the very next
+    read shows it.
+    """
     _install(tmp_path, "alpha")
     walks = _count_builds(monkeypatch)
     assert (await _rows())["alpha"]["enabled"] is True
@@ -372,7 +727,8 @@ async def test_a_changed_ui_byte_withdraws_admission(
 
     (ui / "startup.mjs").write_bytes(b"export default () => 0000\n")
 
-    assert (await _rows("owner"))["ghost"]["startup"]["state"] == "needs-approval"
+    # Until the check behind an answer sees the byte, the static route refuses it.
+    assert (await _rows_once_checked("owner"))["ghost"]["startup"]["state"] == "needs-approval"
     assert len(walks) == 2
 
 
@@ -639,7 +995,8 @@ async def test_a_changed_byte_in_the_protected_copy_withdraws_admission(
 
     (copy / "startup.mjs").write_bytes(b"export default () => 0000\n")
 
-    assert (await _rows("owner"))["ghost"]["startup"]["state"] == "needs-approval"
+    # The copy holds ui/ bytes, not a decision: seen by the check behind an answer.
+    assert (await _rows_once_checked("owner"))["ghost"]["startup"]["state"] == "needs-approval"
     assert len(walks) == 2
 
 
@@ -765,7 +1122,9 @@ async def test_the_answer_is_a_fresh_builds_bytes_for_each_caller(
 
 
 async def _list(user: str = "guest", **headers: str) -> web.Response:
-    return await app_routes.handle_list_apps(_request(user, headers=headers))
+    response = await app_routes.handle_list_apps(_request(user, headers=headers))
+    await _settled()
+    return response
 
 
 @pytest.mark.asyncio

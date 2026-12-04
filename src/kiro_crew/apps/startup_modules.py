@@ -3,10 +3,13 @@
 The contract is ``ui.startup`` in ``docs/app-kit/manifest-reference.md``. The dashboard
 mounts an app's ``ui.startup`` module on every load only while ``GET /api/apps``
 reports its startup state as ``admitted``. That state is computed whenever the list
-is built and never written to disk; the list is rebuilt when a file it read changes
-or a gateway writer clears it (``apps.list_memo``), so a later disable, trust change
-or update applies on the next load. The list only tells the page what to mount: the
-static route below checks every file it sends, whatever the list said:
+is built and never written to disk; the list is rebuilt when a gateway writer clears
+it or a file it read changes (``apps.list_memo``). So a gateway write and the owner's
+records (the disable mark, the startup approval) apply on the next load, and a change
+made outside the gateway to the app's own files (its manifest, its record, a ``ui/``
+byte) applies on the first load after a check of the list that started after the
+change has finished. The list only tells the page what to mount: the static route
+below checks every file it sends, whatever the list said:
 
 * ``denied``: the app is disabled, its execution ceiling is closed, it declares
   something outside the browser (:func:`eligibility_refusal`), or the request is

@@ -28,6 +28,17 @@ Three things a stat of an opened path cannot see are named by the build itself:
 Program files (the standard library, installed packages, this package) are not
 watched: they change with an upgrade, which restarts the gateway.
 
+**When the check runs.** Without a ``behind`` pool (:func:`rows`), the whole check
+runs before the answer, as it always did. With one, a reader with kept rows waits
+only for the parts that decide: the caller's key, the noted values and every path
+noted under a folder the build watched ``pinned`` (the owner's decision records).
+When those hold it is answered from the kept rows at once, and the rest of the check
+runs behind the answer on that pool, at most one at a time. On a difference the
+check rebuilds and swaps the rows under the same lock and generation rule as a
+reader's build, so a :func:`clear` during it still wins. With no kept rows (the
+first request, or after a clear) the reader builds them itself. A check or a build
+that takes :data:`SLOW_WARN_MS` or longer logs one warning line.
+
 shortcut: a change that leaves a watched path's size, inode, mode, modification
 time and change time as they were is not seen until another watched path changes
 or a writer clears. Two cases can do that: a write on a filesystem that keeps no
@@ -35,15 +46,18 @@ change time, and, on a filesystem whose stamps are coarse, two writes in place t
 keep the size and fall in one tick, the first before the stat a build took and the
 second after its read. Upgrade to content hashes if either matters.
 
-**What the kept rows are not.** They are display rows. Nothing that decides what
-an app may do reads them: the static route checks each served file against the
-startup approval itself, an install resolves its source itself, and an app token
-is checked against the record on disk. The rows live in this process only, as
-JSON text, so no caller can change another caller's copy.
+**What the kept rows are not.** They are display rows. Nothing in the gateway that
+decides what an app may do reads them: the static route checks each served file
+against the startup approval itself, an install resolves its source itself, and an
+app token is checked against the record on disk. One client does decide from a row:
+the desktop shell serves a desktop capability only to an app whose row lists it as
+approved, which is why the build pins the owner's records. The rows live in this
+process only, as JSON text, so no caller can change another caller's copy.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -51,7 +65,9 @@ import stat
 import sys
 import sysconfig
 import threading
+import time
 from collections.abc import Callable, Hashable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +76,13 @@ logger = logging.getLogger(__name__)
 
 #: A build that noted more than this many paths and folder entries is not kept.
 _MAX_WATCHED = 50_000
+#: A check or a build that takes this long or longer logs one warning line.
+SLOW_WARN_MS = 1000.0
+
+_Rows = list[dict[str, Any]]
+_Build = Callable[[], tuple[_Rows, bool]]
+#: Runs a check later, off the reader's way: a pool's ``submit``.
+_Behind = Callable[[Callable[[], None]], object]
 
 _StatSig = tuple[int | None, ...] | None
 _Listing = tuple[tuple[str, _StatSig], ...] | None
@@ -77,6 +100,8 @@ class _Seen:
     #: the folder of each opened path -> its entries' names and kinds.
     names: dict[str, _Names] = field(default_factory=dict)
     values: list[tuple[Callable[[], Any], Any]] = field(default_factory=list)
+    #: folders watched ``pinned``, in both spellings (as given, and resolved).
+    pinned: set[str] = field(default_factory=set)
     busy: bool = False
     failed: bool = False
 
@@ -84,12 +109,24 @@ class _Seen:
         listed = sum(len(rows or ()) for _, rows in self.listings.values())
         return len(self.stats) + listed + sum(len(rows or ()) for rows in self.names.values())
 
+    def pinned_paths(self) -> frozenset[str]:
+        """Every noted path at or under a pinned folder."""
+        roots = tuple(self.pinned)
+        noted = set(self.stats) | set(self.listings) | set(self.names)
+        return frozenset(
+            path
+            for path in noted
+            if any(path == root or path.startswith(root + os.sep) for root in roots)
+        )
+
 
 @dataclass(frozen=True)
 class _Entry:
     key: Hashable
     text: str
     seen: _Seen
+    #: The noted paths checked before every answer.
+    pinned: frozenset[str] = frozenset()
 
 
 _local = threading.local()
@@ -97,8 +134,16 @@ _lock = threading.Lock()
 _build_lock = threading.Lock()
 _generation = 0
 _entry: _Entry | None = None
+#: Why nothing is kept, for the slow-build line.
+_empty_because = "nothing built yet"
+#: A check is running behind an answer; never two at once.
+_checking = False
+#: How many checks were asked; names the last one.
+_checks = 0
+_last_check: Future[Any] | None = None
 _hook_installed = False
 _program_roots: tuple[str, ...] | None = None
+_now = time.monotonic
 
 
 def _fields(st: os.stat_result) -> tuple[int, ...]:
@@ -205,15 +250,19 @@ def _audit(event: str, args: tuple[Any, ...]) -> None:
         _note(seen, raw, listing=not opened, opened=opened)
 
 
-def watch(path: Path, *, children: bool = False) -> None:
+def watch(path: Path, *, children: bool = False, pinned: bool = False) -> None:
     """During a build, note folder *path* with every entry's stat. Idle otherwise.
 
     With *children*, also note the files (not the folders) inside each folder in
     *path*: a file there edited in place shows, and a busy sub-folder does not.
+    With *pinned*, every path noted at or under *path* is checked before each answer,
+    never only behind it: for records that decide what an app may do.
     """
     seen = getattr(_local, "seen", None)
     if seen is None:
         return
+    if pinned:
+        seen.pinned.update({os.path.normpath(str(path)), os.path.realpath(str(path))})
     _note(seen, str(path), listing=True)
     if not children:
         return
@@ -229,79 +278,192 @@ def depends_on(read: Callable[[], Any]) -> None:
         seen.values.append((read, read()))
 
 
-def _changed(entry: _Entry, key: Hashable) -> str | None:
-    """What differs from *entry*, or ``None`` while it can be served."""
-    if entry.key != key:
-        return "the caller's key"
+def _value_changed(seen: _Seen) -> str | None:
     try:
-        for read, value in entry.seen.values:
+        for read, value in seen.values:
             if read() != value:
                 return getattr(read, "__name__", "a noted value")
     except Exception:  # noqa: BLE001 - a value that cannot be read is not unchanged
         return "a noted value that raised"
-    for path, sig in entry.seen.stats.items():
-        if _stat_sig(path) != sig:
-            return path
-    for path, (files_only, rows) in entry.seen.listings.items():
-        if _listing(path, files_only) != rows:
-            return path
-    for path, names in entry.seen.names.items():
-        if _names(path) != names:
-            return path
     return None
 
 
-def _served(key: Hashable) -> list[dict[str, Any]] | None:
+def _path_changed(seen: _Seen, wanted: Callable[[str], bool]) -> tuple[str | None, int]:
+    """The first noted path *wanted* keeps that differs now, and how many were looked at."""
+    looked = 0
+    for path, sig in seen.stats.items():
+        if wanted(path):
+            looked += 1
+            if _stat_sig(path) != sig:
+                return path, looked
+    for path, (files_only, rows) in seen.listings.items():
+        if wanted(path):
+            looked += 1 + len(rows or ())
+            if _listing(path, files_only) != rows:
+                return path, looked
+    for path, names in seen.names.items():
+        if wanted(path):
+            looked += 1
+            if _names(path) != names:
+                return path, looked
+    return None, looked
+
+
+def _every_path(_path: str) -> bool:
+    return True
+
+
+def _warn_if_slow(what: str, started: float, paths: int, reason: str) -> None:
+    took_ms = (_now() - started) * 1000.0
+    if took_ms >= SLOW_WARN_MS:
+        logger.warning("Slow app list %s took %dms over %d paths: %s", what, took_ms, paths, reason)
+
+
+def _served(key: Hashable, build: _Build, behind: _Behind | None) -> tuple[_Rows | None, str]:
+    """The caller's copy of the kept rows when they can be served, else why not.
+
+    Without *behind* the whole check runs here. With it, only the key, the noted values
+    and the pinned paths do, and the rest is asked of *behind* after the answer.
+    """
     entry = _entry
     if entry is None:
-        return None
-    changed = _changed(entry, key)
+        return None, _empty_because
+    started = _now()
+    looked = 0
+    changed = "the caller's key" if entry.key != key else _value_changed(entry.seen)
     if changed is None:
-        return json.loads(entry.text)
-    logger.debug("app list rebuilt: %s changed", changed)
-    return None
+        wanted = _every_path if behind is None else entry.pinned.__contains__
+        changed, looked = _path_changed(entry.seen, wanted)
+    _warn_if_slow("check before the answer", started, looked, changed or "nothing changed")
+    if changed is not None:
+        logger.debug("app list rebuilt: %s changed", changed)
+        return None, changed
+    if behind is not None:
+        _check_behind(entry, key, build, behind)
+    return json.loads(entry.text), ""
 
 
-def rows(
-    key: Hashable, build: Callable[[], tuple[list[dict[str, Any]], bool]]
-) -> list[dict[str, Any]]:
+def _build(key: Hashable, build: _Build, generation: int, why: str) -> _Rows:
+    """Build the rows; keep them unless :func:`clear` ran since *generation*.
+
+    The caller holds ``_build_lock``.
+    """
+    global _entry, _empty_because, _hook_installed
+    with _lock:
+        if not _hook_installed:
+            sys.addaudithook(_audit)
+            _hook_installed = True
+    started = _now()
+    seen = _Seen()
+    _local.seen = seen
+    try:
+        built, keep = build()
+    finally:
+        _local.seen = None
+    text = json.dumps(built)
+    _warn_if_slow("build", started, seen.size(), why)
+    keep = keep and not seen.failed and seen.size() <= _MAX_WATCHED
+    with _lock:
+        if _generation == generation:
+            _entry = _Entry(key, text, seen, seen.pinned_paths()) if keep else None
+            if not keep:
+                _empty_because = "the last build was not kept"
+    return json.loads(text)
+
+
+def _check_behind(entry: _Entry, key: Hashable, build: _Build, behind: _Behind) -> None:
+    """Ask *behind* for the rest of *entry*'s check, unless a check is running."""
+    global _checking, _checks, _last_check
+    with _lock:
+        if _checking:
+            return
+        _checking, _checks = True, _checks + 1
+        mine, generation = _checks, _generation
+    try:
+        asked = behind(functools.partial(_check, entry, key, build, generation))
+    except Exception:  # noqa: BLE001 - a pool shutting down: the next reader asks again
+        logger.debug("app list check not started", exc_info=True)
+        _finish()
+        return
+    with _lock:
+        if _checks == mine:
+            _last_check = asked if isinstance(asked, Future) else None
+
+
+def _finish() -> None:
+    global _checking
+    with _lock:
+        _checking = False
+
+
+def _check(entry: _Entry, key: Hashable, build: _Build, generation: int) -> None:
+    """The rest of *entry*'s check, behind an answer: on a difference, a rebuild.
+
+    Whatever raises in it, the check or its build, is one warning and drops the rows,
+    so the next reader builds them and meets the error itself.
+    """
+    global _entry, _empty_because
+    try:
+        started = _now()
+        changed, looked = _path_changed(entry.seen, lambda path: path not in entry.pinned)
+        _warn_if_slow("check behind the answer", started, looked, changed or "nothing changed")
+        if changed is None:
+            return
+        logger.debug("app list rebuilt: %s changed", changed)
+        with _build_lock:
+            with _lock:
+                if _generation != generation or _entry is not entry:
+                    return  # cleared, or a reader built newer rows: theirs stand
+            _build(key, build, generation, changed)
+    except Exception:  # noqa: BLE001 - never silent, and the next reader builds
+        logger.warning(
+            "app list check behind an answer failed; its rows are dropped", exc_info=True
+        )
+        with _lock:
+            if _generation == generation and _entry is entry:
+                _entry = None
+                _empty_because = "the last check behind an answer raised"
+    finally:
+        _finish()
+
+
+def rows(key: Hashable, build: _Build, *, behind: _Behind | None = None) -> _Rows:
     """The caller's own copy of the kept rows, built first when they cannot be served.
 
     *build* returns the rows and whether they may be kept. *key* is everything the
     answer depends on that is not a file: a different key never shares rows.
     Blocking (stats, and the build): run it off the event loop. Two callers at once
     build once, and a build that :func:`clear` overtook is returned but not kept.
+
+    With *behind* (a pool's ``submit``), a caller with kept rows waits only for the
+    key, the noted values and the pinned paths; the rest of the check runs through
+    *behind* after the answer (see the module's "When the check runs").
     """
-    global _entry, _hook_installed
-    served = _served(key)
+    served, why = _served(key, build, behind)
     if served is not None:
         return served
     with _build_lock:
-        served = _served(key)
+        served, why = _served(key, build, behind)
         if served is not None:
             return served
         with _lock:
-            if not _hook_installed:
-                sys.addaudithook(_audit)
-                _hook_installed = True
             generation = _generation
-        seen = _Seen()
-        _local.seen = seen
-        try:
-            built, keep = build()
-        finally:
-            _local.seen = None
-        text = json.dumps(built)
-        keep = keep and not seen.failed and seen.size() <= _MAX_WATCHED
-        with _lock:
-            if _generation == generation:
-                _entry = _Entry(key, text, seen) if keep else None
-        return json.loads(text)
+        return _build(key, build, generation, why)
+
+
+def last_check() -> Future[Any] | None:
+    """The future *behind* gave for the check last asked, running or done.
+
+    ``None`` before any, or when *behind* gave no future. For a test: a read answered
+    from the kept rows returns before its check has run.
+    """
+    return _last_check
 
 
 def clear() -> None:
-    """Drop the kept rows. A build already running returns its rows but keeps none."""
-    global _entry, _generation
+    """Drop the kept rows. A build or a check already running keeps none."""
+    global _empty_because, _entry, _generation
     with _lock:
         _generation += 1
         _entry = None
+        _empty_because = "cleared"
