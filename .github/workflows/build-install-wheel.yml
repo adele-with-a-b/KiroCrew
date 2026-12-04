@@ -15,16 +15,26 @@ name: Build Install Wheel
 # The artifact is named for the full commit sha and holds the wheel,
 # SHA256SUMS and build-info.txt. The wheel's sha256 is published twice: in the
 # run's summary and as its own artifact, `kirocrew-wheel-<sha>.sha256`
-# (SHA256SUMS alone). A consumer takes a wheel only from a `push` or
-# `workflow_dispatch` run of this repository and checks that sha256.
+# (SHA256SUMS alone).
+#
+# Which run is trusted is decided by the consumer alone, from the run's API
+# record and before reading any of its text: `event` is `push`,
+# `head_repository` is this repository, `path` is this file, `head_branch` is a
+# `local/<x.y.z>` branch, and `head_sha` is the commit to install. The sha256
+# comes from that same run and attempt. Artifact names, the summary and logs
+# prove nothing: a pull request runs its own copy of this file and can write
+# all three.
 #
 # Triggers:
 # - push to a `local/<x.y.z>` branch: each merge gets its wheel. Runs from the
 #   file as it is on that branch, whatever the default branch holds.
 # - workflow_dispatch for a named ref: only once this file is on the default
-#   branch; GitHub lists no manual trigger before that.
+#   branch; GitHub lists no manual trigger before that. Its `head_sha` is the
+#   branch the file was taken from, not the commit built (that is in the
+#   artifact name and build-info.txt), so a dispatch wheel is taken by hand.
 # - pull_request changing this file only: proves the build once on the PR's
-#   head. A pull request from a fork builds but uploads nothing.
+#   head. A pull request from a fork skips the uploads, but only as a
+#   courtesy: it runs its own copy of this file and can remove that `if:`.
 #
 # Safe by construction: `contents: read` only, no secret, no token but the
 # run's own (read-only here), no cache, actions pinned by full sha, never
@@ -107,7 +117,8 @@ jobs:
             echo "::error::no release to build on: give the release input, or build a local/<x.y.z> ref"
             exit 1
           fi
-          [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release '$ver' is not like 0.14.0"; exit 1; }
+          # The value is not echoed: until it passes, it is unchecked input.
+          [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the release is not like 0.14.0"; exit 1; }
           # The UI and _build_info come from the v$ver release, so the commit
           # must hold v$ver. Unlike the install tool, which requires the
           # commit's NEWEST release tag to be v$ver, this only requires v$ver
@@ -129,20 +140,30 @@ jobs:
             echo "tree=$(git rev-parse "$sha:website")"
           } >> "$GITHUB_OUTPUT"
 
+      # The run's token is set for this download only, so the build below
+      # (npm, setup.py, pip) never sees it.
+      - name: Download the release wheel
+        env:
+          VER: ${{ steps.src.outputs.ver }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bulk/release"
+          gh release download "v$VER" -R kirodotdev/KiroCrew -p "kirocrew-$VER-py3-none-any.whl" -D "$RUNNER_TEMP/bulk/release"
+
       - name: Build the wheel
         id: build
         env:
           SHA: ${{ steps.src.outputs.sha }}
           VER: ${{ steps.src.outputs.ver }}
           TREE: ${{ steps.src.outputs.tree }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           BULK=$RUNNER_TEMP/bulk
           SRC=$BULK/src
-          mkdir -p "$BULK/release" "$BULK/wheels" "$SRC"
+          mkdir -p "$BULK/wheels" "$SRC"
           rel=$BULK/release/kirocrew-$VER-py3-none-any.whl
-          gh release download "v$VER" -R kirodotdev/KiroCrew -p "kirocrew-$VER-py3-none-any.whl" -D "$BULK/release"
+          [ -f "$rel" ] || { echo "::error::the release wheel was not downloaded"; exit 1; }
           python -m venv "$BULK/venv"
           "$BULK/venv/bin/pip" install -q --upgrade pip
           # The commit's own archive, untouched: the build only ADDS the page
@@ -182,20 +203,29 @@ jobs:
           # Every kiro_crew/ file of the wheel is the commit's file byte for
           # byte (git blob id), except the page under static/dist, the stamp,
           # and CHANGELOG.md, which setup.py copies in from the commit's root.
+          # Any other member must be one of the wheel's own dist-info files.
           git ls-tree -r "$SHA" src/kiro_crew CHANGELOG.md > "$BULK/tree.txt"
           python - "$wheel" "$BULK/tree.txt" <<'PY'
-          import hashlib, sys, zipfile
+          import hashlib, os, sys, zipfile
           wheel, listing = sys.argv[1], sys.argv[2]
           blobs = {}
           for line in open(listing, encoding="utf-8"):
               meta, path = line.rstrip("\n").split("\t", 1)
               if meta.split()[1] == "blob":
                   blobs["kiro_crew/CHANGELOG.md" if path == "CHANGELOG.md" else path[len("src/"):]] = meta.split()[2]
+          dist, version = os.path.basename(wheel).split("-")[:2]
+          info_dir = f"{dist}-{version}.dist-info/"
+          info_files = {"METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt", "zip-safe"}
           equal, bad = 0, []
           with zipfile.ZipFile(wheel) as z:
               for info in z.infolist():
                   name = info.filename
-                  if info.is_dir() or not name.startswith("kiro_crew/"):
+                  if info.is_dir():
+                      continue
+                  if not name.startswith("kiro_crew/"):
+                      rest = name[len(info_dir):] if name.startswith(info_dir) else None
+                      if rest is None or not (rest in info_files or (rest.startswith("licenses/") and "/" not in rest[len("licenses/"):])):
+                          bad.append(name)
                       continue
                   if name.startswith("kiro_crew/static/dist/") or name == "kiro_crew/_build_info.py":
                       continue
@@ -206,7 +236,7 @@ jobs:
                   else:
                       bad.append(name)
           for name in bad:
-              print(f"::error::{name} in the wheel is not the commit's file")
+              print(f"::error::{name} in the wheel is not the commit's file nor an expected dist-info file")
           print(f"{equal} kiro_crew files equal to the commit, {len(bad)} not")
           sys.exit(1 if bad or not equal else 0)
           PY
@@ -248,7 +278,9 @@ jobs:
           echo "out=$OUT" >> "$GITHUB_OUTPUT"
           echo "sum=$RUNNER_TEMP/sum" >> "$GITHUB_OUTPUT"
 
-      # A pull request from a fork never uploads a wheel.
+      # A courtesy, not a guard: a pull request from a fork runs its own copy
+      # of this file and can remove this `if:`. Only the consumer's rule in
+      # the header decides which run's wheel is trusted.
       - name: Upload the wheel
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
