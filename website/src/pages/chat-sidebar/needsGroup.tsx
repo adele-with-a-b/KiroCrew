@@ -7,7 +7,11 @@
  *    a "Needs you" header with the count and "Oldest first", the waiting rows
  *    oldest wait first, each naming its folder on its agent line, then the rest
  *    under "Everything else" with its count. Its usual place leaves it out; a
- *    folder whose every row is in the group keeps its header and its count.
+ *    folder whose every row is in the group keeps its header, its count and
+ *    its new-chat row. A row moving in or out is one element (the list's
+ *    layout id, `SessionRow.tsx`) and keeps keyboard focus; it drags into a
+ *    folder or onto the chat pane as from its place, and the group takes no
+ *    manual order and no drop.
  *  - With it off, in its own place, drawn loud: its folder, the unfiled rows, the
  *    flat or the Conductor lane. Nothing moves to the top and no folder moves.
  *    Under a COLLAPSED folder, the outermost collapsed one that holds it: the
@@ -20,13 +24,15 @@
  *
  *  No group on the board, whose columns are the grouping, nor while a search
  *  ranks the list. The filter chip carries the wait count (`NeedsYouOffChip`), so
- *  the funnel's badge does not; the group's header counts the rows it draws. */
+ *  the funnel's badge does not; the group's header counts the rows it draws
+ *  that wait. */
 import { useMemo, useRef } from 'react'
 import { Hand } from 'lucide-react'
 import type { ChatFolder, NeedsYou } from '../../types'
 import { oldestWaitFirst } from '../../lib/needsYou'
 import { fmtNumber } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
+import { DndDroppable } from '../../components/dnd'
 import type { Slot } from './types'
 import { isPeerRow, sessionRowIdentity } from './rowIdentity'
 import type { LaneRows } from './laneRows'
@@ -38,6 +44,9 @@ export interface NeedsGroup {
    *  not narrow, while a search ranks the list (the ranking is the answer) and on
    *  the board. */
   rows: Slot[]
+  /** How many of `rows` wait now: a row that stopped waiting under the pointer
+   *  keeps its place until the pointer leaves, and is not counted. */
+  waitingCount: number
   /** Chats the "Needs you" filter keeps off the list, or 0 while it does not narrow. */
   hiddenByFilter: number
   /** True while `rows` is the owner's group (headers drawn), false while it is the
@@ -52,22 +61,50 @@ export interface NeedsGroup {
   drawnElsewhere: ReadonlySet<string>
 }
 
+/** The "Needs you" list's drop target id and type: a drop over it does nothing. */
+export const NEEDS_GROUP_DROP_ID = 'needs-you-group'
+
 const NO_ROWS: Slot[] = []
+const sameRows = (a: Slot[], b: Slot[]): boolean => a.length === b.length && a.every((s, i) => s === b[i])
 
 /**
- * Holds what joins a drawn set while the pointer is over the list or a drag runs: a
- * row that STARTS waiting then does not join yet, so nothing moves under the pointer
- * (the hover hold keeps a row already drawn still); it joins when the pointer leaves.
- * Only the wait is held: a row that was already waiting joins at once, so collapsing
- * a folder (the pointer is on its header) shows its waiting rows under it right away.
- * A row that stops waiting leaves at once, because nothing may show a chat the rule
- * says is not waiting.
+ * Holds a drawn set still while the pointer is over the list or a drag runs, so no
+ * row moves out from under the pointer, either way; the set catches up when the
+ * pointer leaves.
+ * - A row that STARTS waiting does not join yet: it stays in its place.
+ * - A row that STOPS waiting keeps its place in the set, drawn from its live slot,
+ *   so it loses the waiting look at once and the header stops counting it
+ *   (`waitingCount`); nothing shows a chat as waiting that is not.
+ * Only a change of wait is held: a row that was already waiting joins at once, so
+ * collapsing a folder (the pointer is on its header) shows its waiting rows under
+ * it right away. A row that leaves the lane (closed, filtered out) leaves at once.
  */
-function useJoinHold(live: Slot[], frozen: boolean, waitingNow: ReadonlySet<string>): Slot[] {
+function useJoinHold(live: Slot[], frozen: boolean, waitingNow: ReadonlySet<string>, laneRows: Slot[]): Slot[] {
   const waitingRef = useRef(waitingNow)
   if (!frozen) waitingRef.current = waitingNow
   const before = waitingRef.current
-  return useMemo(() => (frozen ? live.filter(s => before.has(sessionRowIdentity(s))) : live), [live, frozen, before])
+  const drawnRef = useRef<Slot[]>(live)
+  const drawn = useMemo(() => {
+    // Not held, or the set is not drawn at all (the group turned off, the folder
+    // tree left): the live answer.
+    if (!frozen || live === NO_ROWS) return live
+    const joined = live.filter(s => before.has(sessionRowIdentity(s)))
+    const kept = new Set(joined.map(sessionRowIdentity))
+    const byId = new Map(laneRows.map(s => [sessionRowIdentity(s), s] as const))
+    // The rows drawn before that stopped waiting since stay in their place; the
+    // waiting ones keep the live order around them.
+    const out: Slot[] = []
+    let next = 0
+    for (const prev of drawnRef.current) {
+      const id = sessionRowIdentity(prev)
+      if (kept.has(id)) { if (next < joined.length) out.push(joined[next++]); continue }
+      const now = byId.get(id)
+      if (now && !waitingNow.has(id)) out.push(now)
+    }
+    return next < joined.length ? [...out, ...joined.slice(next)] : out
+  }, [live, frozen, before, waitingNow, laneRows])
+  drawnRef.current = drawn
+  return drawn
 }
 
 /** The outermost collapsed folder on `folderId`'s chain to the root, itself
@@ -114,8 +151,8 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
     () => new Set(listRows.filter(s => needsOf(s) !== null).map(sessionRowIdentity)),
     [listRows, needsOf],
   )
-  const rows = useJoinHold(liveList, frozen, waitingNow)
-  const under = useJoinHold(liveUnder, frozen, waitingNow)
+  const rows = useJoinHold(liveList, frozen, waitingNow, listRows)
+  const under = useJoinHold(liveUnder, frozen, waitingNow, listRows)
   return useMemo(() => {
     const byId = new Map(folders.map(f => [f.id, f] as const))
     const underCollapsed = new Map<string, Slot[]>()
@@ -127,12 +164,13 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
       else underCollapsed.set(holder, [s])
     }
     const drawnElsewhere = new Set([...rows, ...under].map(sessionRowIdentity))
-    // True while the join hold keeps a waiting row back: the list root re-renders
+    // True while the hold keeps a row back or in place: the list root re-renders
     // on the pointer's leave only then.
-    const holding = rows.length !== liveList.length || under.length !== liveUnder.length
+    const holding = !sameRows(rows, liveList) || !sameRows(under, liveUnder)
     const inGroup = grouped && rows.length > 0
-    return { rows, hiddenByFilter, underCollapsed, drawnElsewhere, holding, grouped: inGroup, restCount: inGroup ? listRows.length - rows.length : 0 }
-  }, [rows, under, liveList, liveUnder, folders, folderOf, hiddenByFilter, grouped, listRows.length])
+    const waitingCount = rows.filter(s => waitingNow.has(sessionRowIdentity(s))).length
+    return { rows, waitingCount, hiddenByFilter, underCollapsed, drawnElsewhere, holding, grouped: inGroup, restCount: inGroup ? listRows.length - rows.length : 0 }
+  }, [rows, under, liveList, liveUnder, waitingNow, folders, folderOf, hiddenByFilter, grouped, listRows.length])
 }
 
 /** The "Needs you" chip while the filter is off: how many chats wait, one click
@@ -169,17 +207,22 @@ export function createNeedsGroup(shell: SidebarScope & LaneRows) {
   /** The oldest-first list, drawn while the "Needs you" filter narrows the lane;
    *  null otherwise. */
   const renderNeedsGroup = (): React.ReactNode => {
-    const { rows: groupRows, hiddenByFilter, grouped, restCount } = needsGroup
+    const { rows: groupRows, waitingCount, hiddenByFilter, grouped, restCount } = needsGroup
     if (groupRows.length === 0) return null
     const { rows, navScope, container } = heldLane(groupRows, 'needs', 'needs')
+    // Its own drop target, of a type no drop handler acts on: the list sits inside
+    // the root lane's target, and a chat released over it must not be taken out of
+    // its folder. Rows dragged from it still drop into a folder or onto the pane.
     return (
-      <div data-testid="needs-you-group" data-grouped={grouped ? 'true' : undefined} className="flex flex-col"
-        role={grouped ? 'group' : undefined} aria-label={grouped ? i18nT('pages.chatSidebar.needs_you_group_count', { count: rows.length }) : undefined}>
+      <DndDroppable id={NEEDS_GROUP_DROP_ID} data={{ type: NEEDS_GROUP_DROP_ID }}>
+        {({ setNodeRef }) => (
+      <div ref={setNodeRef} data-testid="needs-you-group" data-grouped={grouped ? 'true' : undefined} className="flex flex-col"
+        role={grouped ? 'group' : undefined} aria-label={grouped ? i18nT('pages.chatSidebar.needs_you_group_count', { count: waitingCount }) : undefined}>
         {grouped && (
           <div className={`${GROUP_HEADER_CLS} text-needs`} data-testid="needs-you-group-header" aria-hidden="true">
             <Hand size={11} className="shrink-0" />
             <span>{i18nT('pages.chatSidebar.filter_needs_you')}</span>
-            <span className="rounded-full px-1.5 leading-[15px] text-[10px] bg-needs text-needs-fg tabular-nums" data-testid="needs-you-group-count">{fmtNumber(rows.length)}</span>
+            <span className="rounded-full px-1.5 leading-[15px] text-[10px] bg-needs text-needs-fg tabular-nums" data-testid="needs-you-group-count">{fmtNumber(waitingCount)}</span>
             <span className="ml-auto font-medium normal-case tracking-[.02em] text-muted">{i18nT('pages.sessionStorage.sort_oldest')}</span>
           </div>
         )}
@@ -197,6 +240,8 @@ export function createNeedsGroup(shell: SidebarScope & LaneRows) {
           </div>
         )}
       </div>
+        )}
+      </DndDroppable>
     )
   }
   /** A lane's rows without the ones the rule draws elsewhere. A waiting

@@ -120,10 +120,6 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
   }
   // The local keys behind `drawnElsewhere` (a peer row is never filed in a folder).
   const drawnElsewhereKeys = new Set([...needsGroup.rows, ...[...needsGroup.underCollapsed.values()].flat()].map(s => s.key))
-  /** Whether the owner's group on top draws a row filed in *folderId*: the folder
-   *  then keeps its header and count but is not empty, so it shows no new-chat row. */
-  const groupDrawsFrom = (folderId: string): boolean =>
-    needsGroup.grouped && [...drawnElsewhereKeys].some(k => slotFolders[k] === folderId)
   // Recursively check if a folder or any descendant contains an unread slot. A
   // waiting row drawn under the collapsed folder is not rolled up: it is on screen.
   const folderTreeHasUnread = (folderId: string, visited = new Set<string>()): boolean => {
@@ -1091,11 +1087,12 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
         <FolderRail name={folder.name} id={folder.id} onToggle={e => toggleListFolderCollapse(folder, e.currentTarget)} />
         {childNodes}
       </div>
-    ) : emptyBody || listNarrowed || isMateManaged(folder, folders) || groupDrawsFrom(folder.id) ? null : (
+    ) : emptyBody || listNarrowed || isMateManaged(folder, folders) ? null : (
       // Default: the empty-folder affordance stays exactly as it was. A newly
       // created (or emptied) expanded folder would otherwise render nothing,
       // leaving the hover-only create control on the header as the only
-      // (invisible-at-rest) way to start a session in it.
+      // (invisible-at-rest) way to start a session in it. A folder whose every
+      // row the "Needs you" group draws keeps it too: its body is as empty.
       <div key={`folder-children-${folder.id}`} className={FOLDER_BODY_CLS}>
         <button key={`folder-newchat-${folder.id}`} type="button" data-testid={`folder-empty-new-chat-${folder.id}`} data-folder-new-chat=""
           // Same three-gesture contract as the folder header's "+" above.

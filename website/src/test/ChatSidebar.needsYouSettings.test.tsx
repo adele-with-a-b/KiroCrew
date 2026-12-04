@@ -24,7 +24,11 @@ vi.mock('framer-motion', async () => {
     React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
       const clean: Record<string, unknown> = {}
       for (const k of Object.keys(props)) {
-        if (k === 'children' || FRAMER_PROPS.has(k)) continue
+        if (k === 'children') continue
+        // The shared-element id is kept, so a test can read that a row is one
+        // element across a move.
+        if (k === 'layoutId') { clean['data-layout-id'] = props[k]; continue }
+        if (FRAMER_PROPS.has(k)) continue
         clean[k] = props[k]
       }
       return React.createElement(tag, { ...clean, ref }, props.children as React.ReactNode)
@@ -200,14 +204,57 @@ describe('the Needs you group on top of Sessions, on by default', () => {
     expect(container.querySelector('[data-testid="filter-chip-needs_you"]')?.textContent).toContain('Needs you · 3')
   })
 
-  it('takes a chat that stops waiting out of the group at once, even under the pointer', async () => {
+  it('keeps a chat that stops waiting under the pointer in its place, no longer waiting, until the pointer leaves', async () => {
     const view = renderSidebar()
     await waitFor(() => expect(groupKeys(view.container)).toHaveLength(3))
     hover(view.container, 'digest')
     view.rerenderSlots(slots.map(s => (s.key === 'flaky' ? { ...s, needs_you: null } : s)) as ChatSlot[])
+    // Its look and the header's count follow at once; its place does not move.
+    await waitFor(() => expect(rowOf(view.container, 'flaky')[0].classList.contains('session-needs-you')).toBe(false))
+    expect(groupKeys(view.container)).toEqual(['train', 'flaky', 'docs'])
+    expect(view.container.querySelector('[data-testid="needs-you-group-count"]')?.textContent).toBe('2')
+    expect(view.container.querySelector('[data-testid="needs-you-group"]')!.getAttribute('aria-label')).toBe('Needs you: 2 chats wait on you')
+    expect(rowOf(view.container, 'flaky')).toHaveLength(1)
+    leave(view.container)
+    await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'docs']))
+    expect(rowOf(view.container, 'flaky')).toHaveLength(1)
+    expect(rowOf(view.container, 'flaky')[0].closest('[data-testid="needs-you-group"]')).toBeNull()
+  })
+
+  it('takes a chat that stops waiting out of the group at once while the pointer is elsewhere', async () => {
+    const view = renderSidebar()
+    await waitFor(() => expect(groupKeys(view.container)).toHaveLength(3))
+    view.rerenderSlots(slots.map(s => (s.key === 'flaky' ? { ...s, needs_you: null } : s)) as ChatSlot[])
     await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'docs']))
     expect(rowOf(view.container, 'flaky')).toHaveLength(1)
     expect(view.container.querySelector('[data-testid="needs-you-group-count"]')?.textContent).toBe('2')
+  })
+
+  it('moves a row between its place and the group as one element: one layout id in both', async () => {
+    const view = renderSidebar()
+    await waitFor(() => expect(groupKeys(view.container)).toHaveLength(3))
+    const layoutIdOf = (key: string) => view.container.querySelector(`[data-slot-key="${key}"]`)!.getAttribute('data-layout-id')
+    const inGroup = layoutIdOf('flaky')
+    expect(inGroup).toBeTruthy()
+    // The same id as a row in the list, so the two places share one namespace.
+    expect(inGroup).toBe(layoutIdOf('digest')!.replace('digest', 'flaky'))
+    view.rerenderSlots(slots.map(s => (s.key === 'flaky' ? { ...s, needs_you: null } : s)) as ChatSlot[])
+    await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'docs']))
+    expect(layoutIdOf('flaky')).toBe(inGroup)
+  })
+
+  it('keeps keyboard focus on a row as it joins the group and as it leaves it', async () => {
+    const view = renderSidebar()
+    await waitFor(() => expect(groupKeys(view.container)).toHaveLength(3))
+    act(() => { rowOf(view.container, 'trip')[0].focus() })
+    expect(document.activeElement).toBe(rowOf(view.container, 'trip')[0])
+    const waiting = slots.map(s => (s.key === 'trip' ? asks('trip', 'Trip planner', 1, 'Q8a Book it?') : s)) as unknown as ChatSlot[]
+    view.rerenderSlots(waiting)
+    await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'flaky', 'docs', 'trip']))
+    expect(document.activeElement).toBe(rowOf(view.container, 'trip')[0])
+    view.rerenderSlots(slots)
+    await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'flaky', 'docs']))
+    expect(document.activeElement).toBe(rowOf(view.container, 'trip')[0])
   })
 
   it('holds a chat that starts waiting in its place until the pointer leaves the list', async () => {
@@ -259,13 +306,14 @@ describe('the Needs you group with folders', () => {
     expect(container.querySelector('[data-testid="needs-you-rest-header"]')!.textContent).toBe('Everything else4')
   })
 
-  it('keeps the header and count of a folder whose only chats wait, and offers no empty-folder row', async () => {
+  it('keeps the header, count and new-chat row of a folder whose only chats wait', async () => {
     const { container } = renderSidebar(filed, { folders, unread: [] })
     await waitFor(() => expect(groupKeys(container)).toHaveLength(5))
     const pebble = container.querySelector<HTMLElement>('[data-folder-row="f-pebble"]')
     expect(pebble).toBeTruthy()
     expect(pebble!.textContent).toContain('Pebble')
-    expect(container.querySelector('[data-testid="folder-empty-new-chat-f-pebble"]')).toBeNull()
+    // Its body draws no row, so it offers a new chat there as an empty folder does.
+    expect(container.querySelector('[data-testid="folder-empty-new-chat-f-pebble"]')).toBeTruthy()
     expect(container.querySelector<HTMLElement>('[data-folder-row="f-quill"]')!.textContent).toContain('3')
   })
 })

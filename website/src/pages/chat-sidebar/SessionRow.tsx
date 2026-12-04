@@ -2,7 +2,7 @@
  *  ordered state resolver, the slot-scoped live state it subscribes to, its
  *  menus and its drag and keyboard gestures. The shell builds the row's `view`
  *  (./rows) and its one `actions` object; the row's memo compares both. */
-import { useRef, useEffect, memo, useMemo, useContext } from 'react'
+import { useRef, useEffect, useLayoutEffect, memo, useMemo, useContext } from 'react'
 import { motion } from 'framer-motion'
 import { X, Pin, VolumeX, EyeOff, VenetianMask, MoreVertical, CornerDownRight, Split, Loader, Loader2, Bot, ExternalLink, Workflow, TriangleAlert, Goal, MessageCircleQuestionMark, ShieldCheck, Hourglass, GripVertical, Moon } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -235,6 +235,31 @@ interface SessionRowProps {
    *  model (./rows): a peer row's view carries no local state. */
   view: SessionRowView
   actions: SessionRowActions
+}
+
+/** The identity of a row that held focus as it unmounted, for the same commit
+ *  only: a row that moves to another parent (into the "Needs you" list on top,
+ *  or back to its place) unmounts there and mounts here, and its new element
+ *  takes the focus back. */
+let rowFocusLeaving: string | null = null
+
+/** Keeps keyboard focus on a row across a move to another parent. React runs a
+ *  removed row's layout cleanup before its element leaves the DOM, and the moved
+ *  row's mount after, in one commit; the mark is cleared after that commit, so a
+ *  later mount of the same chat never takes the focus. */
+function useKeepRowFocus(rowIdentity: string): void {
+  useLayoutEffect(() => {
+    if (rowFocusLeaving === rowIdentity && (document.activeElement === null || document.activeElement === document.body)) {
+      document.querySelector<HTMLElement>(`.session-row[data-session-row="${CSS.escape(rowIdentity)}"]`)?.focus()
+      rowFocusLeaving = null
+    }
+    return () => {
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('.session-row[data-session-row]') : null
+      if (focused?.dataset.sessionRow !== rowIdentity) return
+      rowFocusLeaving = rowIdentity
+      queueMicrotask(() => { if (rowFocusLeaving === rowIdentity) rowFocusLeaving = null })
+    }
+  }, [rowIdentity])
 }
 
 /** One sidebar session row behind a memo boundary, so the 200+ row bodies do
@@ -510,8 +535,17 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     // row as the SAME element across the view toggle and animates it from its
     // tree position into the flat lane (and back). Safe: the two views are
     // ternary branches — never mounted simultaneously — so IDs can't collide.
+    // The "Needs you" list on top shares it too, so a row that starts or stops
+    // waiting moves between its place and the list as one element. Safe for the
+    // same reason: the rule draws a waiting row exactly once (./needsGroup), and
+    // its place leaves it out while the list draws it.
     // Behavior stays keyed on the real scope.
-    const layoutScope = scope === 'flat' || scope === 'conductor' ? 'list' : scope
+    const layoutScope = scope === 'flat' || scope === 'conductor' || scope === 'needs' ? 'list' : scope
+    // The "Needs you" list is ordered oldest wait first, so it takes no manual
+    // order: its rows are no reorder target, and a row dragged from it reorders
+    // nothing (its container matches no other row's). A drop into a folder or
+    // onto the chat pane works as from the row's own place.
+    const inNeedsList = scope === 'needs'
     // List and flat rows use dnd-kit. Board columns retain native HTML5 drag
     // because a card drop there changes status-column membership.
     //
@@ -522,15 +556,17 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     // with a local one — to the WRONG session. Excluded by construction rather
     // than handled per drop target. A remote-EXECUTED local slot is not excluded:
     // its slot is right here, and reordering it is as meaningful as any other.
-    const dndRow = (scope === 'list' || scope === 'flat') && !foreignRow
+    const dndRow = (scope === 'list' || scope === 'flat' || inNeedsList) && !foreignRow
     // Whether THIS row's native drag is in flight, so the unmount cleanup below
     // reports the drag's end only for the row that started it: every other row
     // unmounts freely under the windowing, and must not end a drag it never began.
     const nativeDragInFlight = useRef(false)
     useEffect(() => () => { if (nativeDragInFlight.current) onNativeDragEnd?.() }, [onNativeDragEnd])
-    const reorderContainer = scope === 'flat' ? 'flat' : (s.folder_id || 'root')
-    // An unpinned row takes no manual-order move while "Group by kind" splits the list.
-    const manualOff = !isPinned && manualReorderOff === true
+    useKeepRowFocus(rowIdentity)
+    const reorderContainer = inNeedsList ? 'needs' : scope === 'flat' ? 'flat' : (s.folder_id || 'root')
+    // An unpinned row takes no manual-order move while "Group by kind" splits the
+    // list, and no row of the "Needs you" list takes one, pinned or not.
+    const manualOff = inNeedsList || (!isPinned && manualReorderOff === true)
     // Shown on the rows a drag can place in the manual order.
     const manualHandle = manualSort && !isPinned && dndRow && pinnedReorderEnabled && !manualOff
     // Alt+ArrowUp/Down moves a pinned row in every sort, and an unpinned row
