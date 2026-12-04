@@ -43,16 +43,24 @@ function client(
 
 const MOCHI_PANEL = `${ORIGIN}/app-windows/mochi/panel.html`
 
-function loadWorker(clients: FakeClient[]) {
+/** A banner the worker can list: `registration.getNotifications()`. */
+type ShownBanner = { tag: string; close: ReturnType<typeof vi.fn> }
+
+const banner = (tag: string): ShownBanner => ({ tag, close: vi.fn() })
+
+/** `shown` is what `getNotifications()` answers; left out, the registration has
+ *  no such method, as in a browser older than it. `'fails'` rejects. */
+function loadWorker(clients: FakeClient[], shown?: ShownBanner[] | 'fails') {
   const listeners: Record<string, (e: unknown) => void> = {}
   const openWindow = vi.fn((_url: string) => Promise.resolve())
   const showNotification = vi.fn((_title: string, _opts: unknown) => Promise.resolve())
+  const getNotifications = vi.fn(() => (shown === 'fails' ? Promise.reject(new Error('no')) : Promise.resolve(shown ?? [])))
   const fakeSelf = {
     addEventListener: (kind: string, fn: (e: unknown) => void) => { listeners[kind] = fn },
     location: { origin: ORIGIN },
     skipWaiting: () => {},
     clients: { claim: () => {}, matchAll: async () => clients, openWindow },
-    registration: { showNotification },
+    registration: shown === undefined ? { showNotification } : { showNotification, getNotifications },
   }
   new Function('self', 'caches', 'fetch', readFileSync(SW_PATH, 'utf8'))(
     fakeSelf, { open: async () => ({ addAll: async () => {} }), keys: async () => [] }, () => Promise.resolve({}),
@@ -60,8 +68,8 @@ function loadWorker(clients: FakeClient[]) {
   return { listeners, openWindow, showNotification }
 }
 
-async function push(clients: FakeClient[], notification: { renotify?: boolean } = {}) {
-  const { listeners, showNotification } = loadWorker(clients)
+async function push(clients: FakeClient[], notification: Record<string, unknown> = {}, shown?: ShownBanner[] | 'fails') {
+  const { listeners, showNotification } = loadWorker(clients, shown)
   let pending: Promise<unknown> = Promise.resolve()
   listeners.push({
     data: {
@@ -259,5 +267,62 @@ describe('sw.js push', () => {
     const { openWindow } = await click(undefined, [panel])
     expect(panel.focus).not.toHaveBeenCalled()
     expect(openWindow).toHaveBeenCalledWith('/')
+  })
+})
+
+// A chat's needs-you banner stays on a device until something closes it. The
+// gateway never sends a push for the answer itself (a settled note is passive),
+// so every later push names the banners of answered asks in
+// `data.settled_tags` (`_web_push_payload`), and the worker closes them first.
+describe('sw.js push closes the banners of answered asks', () => {
+  const ANSWERED = 'key:needs-you:needs-you:chat-1'
+  const WAITING = 'key:needs-you:needs-you:chat-2'
+
+  it('closes each banner the push names, and shows its own', async () => {
+    const answered = banner(ANSWERED)
+    const waiting = banner(WAITING)
+    const showNotification = await push([], { data: { url: '/', settled_tags: [ANSWERED] } }, [answered, waiting])
+    expect(answered.close).toHaveBeenCalledTimes(1)
+    expect(waiting.close).not.toHaveBeenCalled()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(showNotification.mock.calls[0][1]).toMatchObject({ tag: 't1' })
+  })
+
+  it('closes them also when a visible connected tab takes the note instead', async () => {
+    const answered = banner(ANSWERED)
+    const visible = client(`${ORIGIN}/chat/abc`, 'visible', 'connected')
+    const showNotification = await push([visible], { data: { url: '/', settled_tags: [ANSWERED] } }, [answered])
+    expect(showNotification).not.toHaveBeenCalled()
+    expect(answered.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('never closes the banner of the tag it is about to show', async () => {
+    const own = banner('t1')
+    const answered = banner(ANSWERED)
+    const showNotification = await push([], { data: { url: '/', settled_tags: ['t1', ANSWERED] } }, [own, answered])
+    expect(own.close).not.toHaveBeenCalled()
+    expect(answered.close).toHaveBeenCalledTimes(1)
+    expect(showNotification).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a string', ANSWERED],
+    ['a list of non-strings', [1, { tag: ANSWERED }, null]],
+    ['no list', undefined],
+  ])('closes nothing for %s', async (_label, settled) => {
+    const answered = banner(ANSWERED)
+    const showNotification = await push([], { data: { url: '/', settled_tags: settled } }, [answered])
+    expect(answered.close).not.toHaveBeenCalled()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+  })
+
+  it('still shows its banner when the list of banners cannot be read', async () => {
+    const showNotification = await push([], { data: { url: '/', settled_tags: [ANSWERED] } }, 'fails')
+    expect(showNotification).toHaveBeenCalledTimes(1)
+  })
+
+  it('still shows its banner where the registration cannot list banners', async () => {
+    const showNotification = await push([], { data: { url: '/', settled_tags: [ANSWERED] } })
+    expect(showNotification).toHaveBeenCalledTimes(1)
   })
 })
