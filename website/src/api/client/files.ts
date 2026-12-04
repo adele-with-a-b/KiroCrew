@@ -2,13 +2,19 @@
  * Files and projects on the gateway host: worktree creation, recent
  * projects, directory, drive and file browsing, project git status/log/tree,
  * named workspaces, reveal/open, the file picker, diff, fuzzy search, path
- * completion, composer and Files-panel uploads, screenshots, and PlantUML
- * diagrams drawn by the host's own `plantuml`.
+ * completion, composer and Files-panel uploads, screenshots, PlantUML
+ * diagrams drawn by the host's own `plantuml`, and a widget's page read from
+ * an .html file.
  */
 
 import { COMPOSER_UPLOAD_PATH, uploadComposerFiles } from '../../utils/composerUpload'
-import { chatSlotParam } from '../../utils/fileReadUrl'
+import { chatSlotParam, fileHtmlUrl } from '../../utils/fileReadUrl'
+import { ApiError } from '../apiError'
 import type { ClientTransport } from './transport'
+
+/** `GET /api/file-html`'s answers about the page itself: bad or refused path (400),
+ *  a sensitive place (403), no file (404), too large (413), not text (415). */
+const FILE_PAGE_REFUSALS: ReadonlySet<number> = new Set([400, 403, 404, 413, 415])
 
 /** Response of POST /api/reveal. When the backend cannot drive a file manager
  *  (a remote or headless session) it degrades to a clipboard copy: `copy` is the
@@ -362,6 +368,23 @@ export function createFilesEndpoints({ post, put, del, j, jfetch: fetch, checkSe
      *  answers keep the code view unjournaled: no renderer (404), not the owner
      *  (403), a diagram PlantUML cannot draw (422, `failed`). A lapsed session's
      *  403 goes through `j`, which starts the refresh. */
+    /** A widget's page from an .html file on the host, as text, read through the
+     *  file viewer's own route (`GET /api/file-html`: the viewer's confinement,
+     *  credential pass and caps). Null for a path with no URL there (not absolute).
+     *  The route's designed refusals (400, 403, 404, 413, 415) reject with an
+     *  unjournaled `ApiError` holding the route's body, for `lib/widgetFileSource.ts`
+     *  to word; a lapsed session and any other failure go through `j`. Not cached:
+     *  the text lives only in the frame that asked (hooks/useFilePage.ts). */
+    filePageText: async (path: string, signal?: AbortSignal): Promise<string | null> => {
+      const url = fileHtmlUrl(path, 'widget')
+      if (!url) return null
+      const res = await fetch(url, { signal, cache: 'no-store' })
+      if (res.ok) return res.text()
+      const lapsed = res.headers.get('X-Auth-Required') === 'true'
+      if (!lapsed && FILE_PAGE_REFUSALS.has(res.status)) throw new ApiError(res.status, res.statusText, await res.text())
+      await j(res)
+      throw new ApiError(res.status, res.statusText)
+    },
     plantUmlSvg: async (source: string): Promise<{ svg: string | null; failed: boolean }> => {
       const res = await post('/api/plantuml/svg', { source })
       const lapsed = res.headers.get('X-Auth-Required') === 'true'

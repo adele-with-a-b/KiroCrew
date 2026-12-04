@@ -79,16 +79,15 @@ const WIDGET_CLOSE_LINE_RE = /<\/mcwidget>/
  * WIDGET_OPEN_LINE_RE. Returns plain object, never throws. `src` names a page
  * file on the host (lib/widgetFileSource.ts). */
 function parseWidgetAttrs(attrStr: string): { title?: string; slug?: string; src?: string } {
-  const out: { title?: string; slug?: string; src?: string } = {}
-  if (!attrStr) return out
+  if (!attrStr) return {}
+  // Read into a map and name the fields once below: `src` is a path string the
+  // frame reads through the file viewer's route, never a script or frame source
+  // set here.
+  const found = new Map<string, string>()
   WIDGET_ATTR_RE.lastIndex = 0
   let m: RegExpExecArray | null
-  while ((m = WIDGET_ATTR_RE.exec(attrStr)) !== null) {
-    if (m[1] === 'title') out.title = m[2]
-    else if (m[1] === 'slug') out.slug = m[2]
-    else if (m[1] === 'src') out.src = m[2]
-  }
-  return out
+  while ((m = WIDGET_ATTR_RE.exec(attrStr)) !== null) found.set(m[1], m[2])
+  return { title: found.get('title'), slug: found.get('slug'), src: found.get('src') }
 }
 
 /**

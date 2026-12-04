@@ -37,20 +37,12 @@ const MINT_PENDING_CEILING_MS = 15_000
  *   other states show (or unmounts it) before anything about the frame has
  *   changed — the accessible name of the control the user just pressed must
  *   not change mid-flight. `pending` is what acknowledges the click.
- *
- * With `filePath`, `srcdoc` is a shell holding `FILE_PAGE_SLOT` and the gateway
- * fills the slot from that .html file on the host (`api.sandboxDocFromFile`,
- * lib/widgetFileSource.ts); `slot` names the chat for its remote-chat guard. The
- * state machine is the same one.
  */
-export function useSandboxDoc(srcdoc: string | null | undefined, filePath?: string, slot?: string): {
+export function useSandboxDoc(srcdoc: string | null | undefined): {
   /** The minted document URL, or null before the first one lands. */
   url: string | null
   /** The last mint attempt failed. `url` may still hold a working document. */
   failed: boolean
-  /** What the last failed attempt rejected with, for a caller that words a
-   *  refusal by its code; `null` once an attempt succeeds. */
-  error: unknown
   /** A mint is in flight. Callers use this to disable their recovery action:
    *  a re-mint can resolve with the SAME url string (a React no-op that fires
    *  no new `load`), so a caller that hides its notice at click time can end up
@@ -66,7 +58,6 @@ export function useSandboxDoc(srcdoc: string | null | undefined, filePath?: stri
 } {
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
-  const [error, setError] = useState<unknown>(null)
   const [pending, setPending] = useState(false)
   const [stalled, setStalled] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -75,7 +66,6 @@ export function useSandboxDoc(srcdoc: string | null | undefined, filePath?: stri
     if (!srcdoc) {
       setUrl(null)
       setFailed(false)
-      setError(null)
       setPending(false)
       setStalled(false)
       return
@@ -92,31 +82,29 @@ export function useSandboxDoc(srcdoc: string | null | undefined, filePath?: stri
       setPending(false)
       setStalled(true)
     }, MINT_PENDING_CEILING_MS)
-    const mint = filePath ? api.sandboxDocFromFile(srcdoc, filePath, slot) : api.sandboxDocUrl(srcdoc)
-    mint
+    api
+      .sandboxDocUrl(srcdoc)
       .then((r) => {
         if (!alive) return
         clearTimeout(ceiling)
         setUrl(r.url)
         setFailed(false)
-        setError(null)
         setPending(false)
         setStalled(false)
       })
-      .catch((e: unknown) => {
+      .catch(() => {
         if (!alive) return
         clearTimeout(ceiling)
         // The previous url is deliberately left in place — see the contract above.
         setFailed(true)
-        setError(e)
         setPending(false)
       })
     return () => {
       alive = false
       clearTimeout(ceiling)
     }
-  }, [srcdoc, filePath, slot, attempt])
+  }, [srcdoc, attempt])
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
-  return { url, failed, error, pending, stalled, retry }
+  return { url, failed, pending, stalled, retry }
 }

@@ -1217,22 +1217,26 @@ The reply text, and so the history, summaries, memory and search kept from it,
 holds the tag and the path only. `register_widgets` skips any widget that names
 `src=` (`ParsedWidget.src`), with or without a body beside it, and the frame
 shows no star, download or new-tab button, so no path copies the page into the
-store. The frame builds its shell as for any
-widget (`buildSrcdoc`, with `FILE_PAGE_SLOT` from `lib/widgetFileSource.ts` where
-the html goes) and posts it with the path to the session-authed
-`POST /api/sandbox-doc/file` (`dashboard/handlers/sandbox_doc_file.py`, owner
-only, refused for a chat that runs remotely). That route reads the file through
-the file viewer's own envelope, `_open_checked` (path validation and its
-denylist, the sensitive-path check, a regular file, no-follow open, bounded
-read), and is stricter on top: an absolute path, `.html` or `.htm` on the name
-asked for and on the file opened, UTF-8 text with no NUL, page and shell together
-within the stash's `_MAX_BYTES`, and the credential pass `/api/file-html` runs. It
-puts the page's text in the slot and stashes the document through the one mint
-(`sandbox_doc.stash_document`), so the frame URL, its token, the CSP header and
-the sandbox are the inline widget's. The answer is the URL only: the page's
-bytes reach the stash and nowhere else. A refusal answers a `code` the frame
-shows in words: `missing` (404), `not_allowed` (403), `too_large` (413) or
-`not_page` (415). The frame re-mints on mount, so a reload reads the file again.
+store, and no slug or message context reaches `useWidgetArtifact`, so nothing
+is probed. No route is added for it: the frame reads the page as text through
+the file viewer's own `GET /api/file-html` (`api.filePageText`,
+`hooks/useFilePage.ts`), with that route's gates and caps as they are (owner
+only, refused for a chat that runs remotely, `_open_checked`'s validation,
+denylist, sensitive-path check, regular file and no-follow open, an `.html` or
+`.htm` name, no NUL, the credential pass, an 8 MiB text bound and four reads in
+flight). The CSP and sandbox that route answers with bind a document, not a
+`fetch` body, so the text reaches the frame's script. The frame then hands it
+to `buildSrcdoc` and the one mint, `POST /api/sandbox-doc`, exactly as an inline
+widget's html: the same parse and re-serialize (an unclosed tag cannot swallow
+the shell's scripts), the theme read from the page's own text, and the same
+frame URL, token, CSP header and sandbox. The text lives in that frame's React
+state only (no query cache, no storage; the height key is the path) and in the
+mint's stash until its single GET. The route's refusals are shown in words
+(`lib/widgetFileSource.ts`): 404 `missing`; 403 and other 400s `not_allowed`;
+400 `not_html` and 415 `not_page`; 413 `too_large`. A path that is not absolute
+is `not_allowed` with no request, and a document over the mint's bound is
+`too_large` before the mint. A lapsed session or a busy read shows the frame's
+own notice. Retry reads the file again, and a reload reads it on mount.
 
 **Retention.** Unclaimed auto-registered artifacts are pruned oldest-first past
 `MAX_AUTO_WIDGET_ARTIFACTS` (200) by `ArtifactStore.prune_auto_widgets`, which

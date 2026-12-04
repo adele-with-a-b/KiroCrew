@@ -220,17 +220,6 @@ export function createArtifactsEndpoints({ get, post, del, patch, j, jfetch: fet
      */
     sandboxDocUrl: (html: string) =>
       post('/api/sandbox-doc', { html }).then(j) as Promise<{ url: string }>,
-    /** The same document URL for a widget whose page is an .html file on the host.
-     *
-     *  `shell` is the frame document `buildSrcdoc` made with `FILE_PAGE_SLOT` where
-     *  the html goes; the gateway reads `path` through the file viewer's checks,
-     *  puts the page in the slot and stashes it, so the page's text never comes
-     *  back here. A refusal names its `code` (`missing`, `not_allowed`,
-     *  `too_large`, `not_page`). `slot` names the chat, for the remote-chat guard.
-     *  See dashboard/handlers/sandbox_doc_file.py. */
-    sandboxDocFromFile: (shell: string, path: string, slot?: string) =>
-      post(`/api/sandbox-doc/file${slot ? `?slot=${encodeURIComponent(slot)}` : ''}`, { path, shell })
-        .then(j) as Promise<{ url: string }>,
     /** Stash a file the page built and get back a same-origin URL that downloads
      *  it as an attachment. For browsers that drop a `blob:` download (an
      *  Android in-app browser). With `encoding: 'base64'` the bytes are kept

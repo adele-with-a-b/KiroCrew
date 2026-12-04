@@ -167,17 +167,7 @@ async def api_stash_sandbox_doc(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": "document is not encodable", "code": "bad_encoding"}, status=400
         )
-    return stash_document(raw, request.remote or "")
 
-
-def stash_document(raw: bytes, remote: str) -> web.Response:
-    """Stash *raw*, an encoded document, and answer the URL a frame loads, or the refusal.
-
-    The one mint: ``POST /api/sandbox-doc`` and the host-file page
-    (``sandbox_doc_file``) both end here, so the stash's caps, its in-flight rule and
-    the client-bound token are the same for both. *remote* is the requesting client's
-    address, the token's binding.
-    """
     doc_id = _secrets.token_urlsafe(16)
     now = time.time()
     with _lock:
@@ -192,7 +182,7 @@ def stash_document(raw: bytes, remote: str) -> web.Response:
                 {"error": "too many documents in flight", "code": "stash_full"},
                 status=503,
             )
-    token = _signer.mint(doc_id, remote)
+    token = _signer.mint(doc_id, request.remote or "")
     return web.json_response({"url": f"{SANDBOX_DOC_PREFIX}{doc_id}/{token}"})
 
 
@@ -292,18 +282,8 @@ async def serve_sandbox_doc(request: web.Request) -> web.Response:
 
 
 def register_sandbox_doc_routes(app: web.Application) -> None:
-    # Lazy: the host-file mint imports this module for the stash.
-    from kiro_crew.dashboard.handlers._shared import guarded_route
-    from kiro_crew.dashboard.handlers.sandbox_doc_file import api_sandbox_doc_from_file
-    from kiro_crew.dashboard.remote_chat_guard import remote_chat_refusal
-
     app.router.add_post("/api/sandbox-doc", api_stash_sandbox_doc)
     app.router.add_get(
         SANDBOX_DOC_PREFIX + "{doc_id}/{token}",
         serve_sandbox_doc,
-    )
-    # A page read from this machine's disk: refused for a chat that runs remotely,
-    # the same guard ``/api/file-raw`` and ``/api/file-html`` carry.
-    app.router.add_post(
-        "/api/sandbox-doc/file", guarded_route(api_sandbox_doc_from_file, remote_chat_refusal)
     )
