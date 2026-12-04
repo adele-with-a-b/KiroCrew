@@ -366,12 +366,6 @@ export function useAppShell() {
       window.removeEventListener('mc-auth-cleared', onCleared)
     }
   }, [])
-  // The browser tab's number, as the owner's "Tab title count" names it
-  // (lib/needsYouCount): the chats that wait on the person by default, the unread
-  // chats on request, or none. No other rail badge reaches the tab.
-  // One number, so the shell renders again only when the tab's number moves.
-  const { tabTitleCount } = useNeedsYouSettings()
-  const tabNumber = useAppSelector(state => tabTitleNumber(tabTitleCount, selectChatsWaitingOnYou(state), selectUnreadChats(state)))
   const approvalCount = useGlobalApprovalCount()
   const terminalEnabled = useTerminalRestoreProbe()
   // True while the terminal panel lives in its own popped-out window: the
@@ -730,6 +724,13 @@ export function useAppShell() {
   const [appNavItems, setAppNavItems] = useState<Array<{ path: string; id: string; label: string; group: string; icon: React.ReactElement }>>([])
   // A rail surface's `configSwitch` (Task Runner's on/off) is server state.
   const { data: railConfig } = useQuery({ queryKey: ['kirocrewConfig'], queryFn: () => api.kirocrewConfig() })
+  // The browser tab's number, as the owner's "Tab title count" names it
+  // (lib/needsYouCount): the chats that wait on the person by default, the unread
+  // chats on request, or none. No other rail badge reaches the tab.
+  // One number, so the shell renders again only when the tab's number moves.
+  // Read after the rail's config read above, so it joins that one request.
+  const { tabTitleCount } = useNeedsYouSettings()
+  const tabNumber = useAppSelector(state => tabTitleNumber(tabTitleCount, selectChatsWaitingOnYou(state), selectUnreadChats(state)))
   const {
     advertisedNavItems, sortedAppGroup, activeAppDragId, appDndSensors,
     handleAppDragStart, handleAppDragEnd, handleAppDragCancel,
