@@ -134,13 +134,15 @@ export function targetsCurrentView(n: Notification, ctx: Pick<BannerGateContext,
 
 /**
  * The full arrival gate, in the order the checks read: the preference, the
- * note's own attention tier, the surfaces that already show it, and the view
+ * note's own attention tier and its producer's no-banner ask, the surfaces that already show it, and the view
  * it describes. Every `false` here is a note that stays in the bell (unread
  * dot and all) without a card.
  */
 export function shouldBannerNote(n: Notification, ctx: BannerGateContext): boolean {
   if (!ctx.enabled) return false
   if (isSilencedNote(n)) return false
+  // Its producer asked for no banner; the bell still holds it, unread.
+  if (n.no_banner) return false
   if (ctx.popoverOpen) return false
   // The feed shows the note, unless a relay Crew tab covers the page.
   if (!ctx.relayCovered && (ctx.pathname === '/notifications' || ctx.pathname.startsWith('/notifications/'))) return false

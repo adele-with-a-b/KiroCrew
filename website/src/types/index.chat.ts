@@ -942,6 +942,11 @@ export interface Notification {
   /** Server-stamped on a replacement no more urgent than the note it replaced:
    *  it lands in the bell, but no sound, banner or OS notification announces it. */
   quiet?: boolean
+  /** Server-stamped when the gateway's producer asked for no banner
+   *  (`NotificationPayload.no_banner`): no in-app banner and no OS
+   *  notification announce it, and the bell, its unread count and the sound
+   *  treat it as any other note. */
+  no_banner?: boolean
   /** Server-stamped on a keyed note that replaced an earlier note under the
    *  same source and key; the feed marks the row as edited. */
   replaced?: boolean
