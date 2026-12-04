@@ -8,10 +8,15 @@ name: Build Install Wheel
 # on an exact node pin), a `compileall` gate on Python 3.12, the stamp with the
 # built tree, then `pip wheel . --no-deps`: a pure py3-none-any wheel.
 #
+# The build starts from an UNTOUCHED `git archive` of the commit and only adds
+# the page (static/dist) and the stamp; a check after the build proves every
+# other kiro_crew/ file in the wheel is the commit's file byte for byte.
+#
 # The artifact is named for the full commit sha and holds the wheel,
-# SHA256SUMS and build-info.txt. The run's summary prints the wheel's sha256
-# and the stamp. A consumer takes a wheel only from a `push` or
-# `workflow_dispatch` run of this repository and checks the sha256 it prints.
+# SHA256SUMS and build-info.txt. The wheel's sha256 is published twice: in the
+# run's summary and as its own artifact, `kirocrew-wheel-<sha>.sha256`
+# (SHA256SUMS alone). A consumer takes a wheel only from a `push` or
+# `workflow_dispatch` run of this repository and checks that sha256.
 #
 # Triggers:
 # - push to a `local/<x.y.z>` branch: each merge gets its wheel. Runs from the
@@ -131,6 +136,9 @@ jobs:
           gh release download "v$VER" -R kirodotdev/KiroCrew -p "kirocrew-$VER-py3-none-any.whl" -D "$BULK/release"
           python -m venv "$BULK/venv"
           "$BULK/venv/bin/pip" install -q --upgrade pip
+          # The commit's own archive, untouched: the build only ADDS the page
+          # (static/dist) and the stamp (_build_info.py), neither of which the
+          # commit holds; the check after the build proves it.
           git archive "$SHA" | tar -x -C "$SRC"
           mkdir -p "$BULK/ui"
           (cd "$BULK/ui" && unzip -q "$rel" 'kiro_crew/static/dist/*' 'kiro_crew/_build_info.py')
@@ -162,6 +170,37 @@ jobs:
           wheel=${wheels[0]}
           stamp=$(unzip -p "$wheel" kiro_crew/_build_info.py | sed -n 's/^WEBSITE_TREE = "\(.*\)"$/\1/p')
           [ "$stamp" = "$TREE" ] || { echo "::error::the wheel's stamp $stamp is not the commit's website tree $TREE"; exit 1; }
+          # Every kiro_crew/ file of the wheel is the commit's file byte for
+          # byte (git blob id), except the page under static/dist, the stamp,
+          # and CHANGELOG.md, which setup.py copies in from the commit's root.
+          git ls-tree -r "$SHA" src/kiro_crew CHANGELOG.md > "$BULK/tree.txt"
+          python - "$wheel" "$BULK/tree.txt" <<'PY'
+          import hashlib, sys, zipfile
+          wheel, listing = sys.argv[1], sys.argv[2]
+          blobs = {}
+          for line in open(listing, encoding="utf-8"):
+              meta, path = line.rstrip("\n").split("\t", 1)
+              if meta.split()[1] == "blob":
+                  blobs["kiro_crew/CHANGELOG.md" if path == "CHANGELOG.md" else path[len("src/"):]] = meta.split()[2]
+          equal, bad = 0, []
+          with zipfile.ZipFile(wheel) as z:
+              for info in z.infolist():
+                  name = info.filename
+                  if info.is_dir() or not name.startswith("kiro_crew/"):
+                      continue
+                  if name.startswith("kiro_crew/static/dist/") or name == "kiro_crew/_build_info.py":
+                      continue
+                  data = z.read(info)
+                  oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+                  if blobs.get(name) == oid:
+                      equal += 1
+                  else:
+                      bad.append(name)
+          for name in bad:
+              print(f"::error::{name} in the wheel is not the commit's file")
+          print(f"{equal} kiro_crew files equal to the commit, {len(bad)} not")
+          sys.exit(1 if bad or not equal else 0)
+          PY
           OUT=$RUNNER_TEMP/out
           mkdir -p "$OUT"
           cp "$wheel" "$OUT/"
@@ -195,7 +234,10 @@ jobs:
             echo "| Release | v$VER, $ui |"
             echo "| Artifact | \`kirocrew-wheel-$SHA\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/sum"
+          cp "$OUT/SHA256SUMS" "$RUNNER_TEMP/sum/SHA256SUMS"
           echo "out=$OUT" >> "$GITHUB_OUTPUT"
+          echo "sum=$RUNNER_TEMP/sum" >> "$GITHUB_OUTPUT"
 
       # A pull request from a fork never uploads a wheel.
       - name: Upload the wheel
@@ -204,5 +246,15 @@ jobs:
         with:
           name: kirocrew-wheel-${{ steps.src.outputs.sha }}
           path: ${{ steps.build.outputs.out }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # The sha256 alone, beside the wheel, so it can be read without the wheel.
+      - name: Upload the wheel's sha256
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kirocrew-wheel-${{ steps.src.outputs.sha }}.sha256
+          path: ${{ steps.build.outputs.sum }}
           if-no-files-found: error
           retention-days: 30
