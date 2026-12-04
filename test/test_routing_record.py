@@ -34,7 +34,7 @@ from kiro_crew.dashboard.routing_record import (
 from kiro_crew.dashboard.state import _ChatSlot
 from kiro_crew.providers.base import EVENT_COMPLETE, EVENT_TEXT_CHUNK, LLMEvent
 
-# A fixed reading of the clock, in whole seconds: 2026-12-03 20:00:00 UTC.
+# A fixed reading of the clock, in whole seconds since the epoch.
 _NOW = 1_796_328_000
 _SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 _OTHER_SID = "ffeeddcc-0000-4000-8000-000000000000"

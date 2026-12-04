@@ -10,7 +10,7 @@ import { stubStripHeights } from './stripHeights'
 import { defaultProps } from './ChatInputTestUtils'
 import { __resetSecondClockForTests } from '../hooks/useSecondClock'
 
-// 2026-12-03 20:00:00 UTC, in whole seconds as the slot carries it.
+// A fixed reading of the clock, in whole seconds as the slot carries it.
 const NOW_S = 1_796_328_000
 
 beforeEach(() => {
