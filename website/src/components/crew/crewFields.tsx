@@ -463,6 +463,25 @@ export function DisplayNameField({ value, onChange, fallback }: { value: string;
   )
 }
 
+/** The one or two lines the profile shows under "About". Saved with the
+ *  editor's footer "Save changes", like the display name above it. */
+export function DescriptionField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const label = i18nT('crewEditorNext.description_label')
+  return (
+    <Field label={label} hint={i18nT('crewEditorNext.description_hint')}>
+      <textarea
+        className="bg-bg-elevated border border-border rounded-md px-3 py-2 text-text text-sm font-body outline-hidden min-w-0 resize-y leading-relaxed transition-colors focus-ring"
+        rows={3}
+        placeholder={i18nT('crewEditorNext.description_placeholder')}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        aria-label={label}
+        data-testid="description-input"
+      />
+    </Field>
+  )
+}
+
 /** What an empty display name falls back to: the crew's key, except for the
  *  built-in Mate, whose empty label reads as its default name everywhere
  *  else in the dashboard -- so its editor must not offer the internal key. */

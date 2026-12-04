@@ -1703,6 +1703,12 @@
     "pages.chat.ownTurns.fold_count_other": "Text of a thin divider line inside a chat that stands for a folded run of turns; {{count}} is how many turns the line holds. A noun phrase, not a sentence. Plural form.",
     "pages.chat.ownTurns.fold_show": "One-word action at the end of a folded divider line in a chat: pressing the line unfolds the turns it holds, in place.",
     "pages.chat.ownTurns.fold_hide": "One-word action at the end of an unfolded divider line in a chat: pressing the line folds its turns back into the line.",
-    "hooks.useKeyboardShortcuts.toggle_own_turns": "Row label in the keyboard shortcuts list for the chord that turns a chat's \"Only my messages\" switch on or off. Quote the switch's name as pages.chat.ownTurns.label translates it."
+    "hooks.useKeyboardShortcuts.toggle_own_turns": "Row label in the keyboard shortcuts list for the chord that turns a chat's \"Only my messages\" switch on or off. Quote the switch's name as pages.chat.ownTurns.label translates it.",
+    "crewEditorNext.section_rules": "Name of a section in the Bot editor's side list (a noun): the Bot's standing instructions, which it follows and cannot edit.",
+    "crewEditorNext.rules_save": "Button that saves the Rules box in the Bot editor (a verb phrase); the box saves on its own, apart from the editor's 'Save changes'.",
+    "crewEditorNext.rules_saving": "Label the Rules box button shows while its save is in flight.",
+    "crewEditorNext.rules_count": "Count under the Rules box: {{n}} characters typed out of the {{max}} the box can hold; both are formatted numbers.",
+    "crewEditorNext.rules_read_again": "Button beside a failed read of the Rules box that reads the rules from the gateway again (a verb phrase).",
+    "crewEditorNext.description_label": "Label of the Bot editor's field for the one or two lines its profile shows under 'About' (a noun)."
   }
 }
