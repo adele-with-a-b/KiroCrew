@@ -106,7 +106,7 @@ async def _freeze_through_the_pass(
         patch.object(c, "retry_eligible", side_effect=refuse),
         patch.object(c, "_call_llm", new_callable=AsyncMock) as turn,
         patch(
-            "kiro_crew.history_consolidation_pass._prompt_rows",
+            "kiro_crew.history_consolidation._prompt_rows",
             side_effect=_recording_prompt_rows(captured),
         ),
     ):
