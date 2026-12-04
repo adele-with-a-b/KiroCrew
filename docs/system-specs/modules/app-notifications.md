@@ -613,6 +613,38 @@ constructs no toast of its own. One event, one constructor, one tag: the OS
 collapses only equal tags, so a second constructor with its own tag is two
 banners for one approval.
 
+**An answered ask closes its banner.** A chat's settled `system.needs_you` note
+(`needs_you_settled`, see "Per-channel settings") keeps the source and key, so
+the tag its raise was shown with. The hook watches the settled needs-you notes
+in the store and, once per settled note, calls `closeNativeNotifications` with
+its tag: it closes the constructor banner this page kept for that tag (the
+newest per tag, at most 64, held by `postNativeNotification`; the desktop app
+shows only through the constructor, and `getNotifications` does not list such
+a banner), and in a browser it asks the page's own service worker registration
+(`getRegistration`, never `ready`) for the banners under that tag and closes
+them, a Web Push banner shown while the page was closed among them. On mount it
+closes every settled note's tag the store holds, so a device that opens the
+dashboard after the answer loses the banner a push left. A chat that asks again
+replaces its settled note, so its banner stays until the next answer. Only this
+source's notes close anything; an embedded pane relayed its banners under the
+parent's tag and closes nothing.
+
+**A needs-you banner's click opens its chat.** A banner the page constructed
+(the desktop app, or a browser with no service worker) has no
+`notificationclick`. For a `needs-you` note the hook sets its `onclick`: it
+calls the desktop bridge's `window.kirocrew.showWindow()` (preload
+`notification:show-window`, honoured by `deep-link-handler.js`
+`installNotificationShow` only from the main window's own document, which runs
+the shell's `showMainWindow({ focus: true })`, the show path a bare
+`kirocrew://` link takes), else `window.focus()` on a shell older than that
+call, then opens the note's own `url` through the shell's in-app link opener
+(`useOpenInAppPath`, with `safeInternalUrl`), and offers the opened chat the
+jump to the ask's row its `mid` and `msg` name (`landOnAskLink`, the jump the
+sessions list's `landOnAsk` offers). Another channel's banner keeps the click it
+had. A banner the service worker showed keeps `sw.js`'s click. Pinned by
+`nativeNotificationSettledClose.test.ts`, `useNativeNotificationSurfaceFlags.test.ts`,
+`notificationSharedTag.test.ts` and `website/electron/test/deep-link-handler.test.js`.
+
 The toast fires **only while the user is away from the window**:
 `isWindowAway()` (`hooks/windowAway.ts`) is `document.hidden ||
 !document.hasFocus()`, both axes because Page Visibility reports an occluded or
@@ -662,8 +694,18 @@ them late.
   service worker and that `sw.js`'s `push` handler reads on Chromium and
   Firefox. Every string field has a budget in serialized bytes so the encrypted
   message stays under 4096 bytes; a deep link over budget becomes `/`. Its
-  fields are the title, the body, `navigate`, `data` (`ts`, `channel`, `url`),
-  `tag` and, for a keyed note, `renotify`; nothing else of the note is sent.
+  fields are the title, the body, `navigate`, `data` (`ts`, `channel`, `url`,
+  and `settled_tags` when it names any), `tag` and, for a keyed note,
+  `renotify`; nothing else of the note is sent.
+- **Answered asks.** A settled needs-you note is passive, so no push is sent
+  for the answer itself. Every later push, of any channel, names in
+  `data.settled_tags` the tags of the settled needs-you notes in the log,
+  newest first, at most 8 (`_settled_needs_you_tags`), never its own tag, and
+  only while the whole payload, as the sender serializes it, stays inside
+  `_PUSH_PAYLOAD_BYTES` (`_with_settled_tags`); with none named the key is
+  absent. `sw.js` closes the banners under those tags before it shows or
+  suppresses its own. A device's open page also closes them (see "OS toast").
+  A device that hears from Crew by neither way keeps the banner until it does.
 - **Needs-you words.** For a `system.needs_you` note the builder reads
   `dashboard.needs_you_push_hide_words` from the config snapshot in memory
   (`_needs_you_words_hidden`) at each push, so a change holds for the next push
@@ -675,7 +717,8 @@ them late.
   setting the builder cannot read sends less, never more. Off, and for every
   other channel, the payload is built as before. `test/test_needs_you_push_body.py`
   drives the real producer and drain to the sender and pins both states, the
-  flip, the unreadable cases, the other channels, the tag and the link.
+  flip, the unreadable cases, the other channels, the tag and the link, and
+  the answered chats a later push names and its budget.
 - **One banner.** The tab toast (`useNativeNotification`) and the push banner use
   the stamped `tag`, so a hidden tab plus a push shows one banner, and both carry
   the note's `url` in `data.url` for `notificationclick`. A keyed note asks for
@@ -692,7 +735,10 @@ them late.
   banner, so a visible tab whose socket was refused never swallows a push.
   `notificationclick` focuses or opens only dashboard windows. A standalone app window (`/app-windows/...`), a popout (`/popout/...`)
   and an embed (`/embed/...`) count as neither: none renders the notification
-  banner or hosts the dashboard's routes, so none is probed or focused. Pinned by
+  banner or hosts the dashboard's routes, so none is probed or focused. Before
+  either, the handler closes the banners `data.settled_tags` names
+  (`closeSettled`), never the tag it shows; a registration with no
+  `getNotifications`, or one that fails, still shows the banner. Pinned by
   `website/src/test/serviceWorkerNotificationClick.test.ts`.
 - **Sender.** `notifications/web_push.py` signs VAPID ES256 and encrypts RFC 8291
   `aes128gcm` with `cryptography`. Its session resolves through

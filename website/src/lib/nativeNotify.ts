@@ -49,6 +49,67 @@ export interface NativeNotifyOptions {
    * the push banner's destination. Not relayed.
    */
   data?: { url?: string }
+  /**
+   * Runs when the user clicks a banner the page itself constructed (the desktop
+   * app, or a browser with no service worker). A banner the service worker
+   * shows is clicked in `sw.js` `notificationclick` instead. Not relayed.
+   */
+  onClick?: () => void
+}
+
+/**
+ * The constructor banners this page raised, the newest per tag, so an answered
+ * ask can close its chat's banner: `getNotifications()` lists only what a
+ * service worker showed, and the desktop app shows through the constructor.
+ * A later banner with the same tag replaced the earlier one on screen, so only
+ * the newest is kept. Bounded: the oldest is dropped past the cap.
+ */
+const KEPT_BANNERS_MAX = 64
+const keptBanners = new Map<string, Notification>()
+
+function keepBanner(tag: string | undefined, n: Notification): void {
+  if (!tag) return
+  keptBanners.delete(tag)
+  keptBanners.set(tag, n)
+  while (keptBanners.size > KEPT_BANNERS_MAX) {
+    const oldest = keptBanners.keys().next().value
+    if (oldest === undefined) break
+    keptBanners.delete(oldest)
+  }
+}
+
+/**
+ * Close this device's OS banners for `tags`: the constructor banners this page
+ * kept, and in a browser the ones its service worker registration lists, a
+ * Web Push banner left from before the page opened among them. Never throws
+ * and never waits on `serviceWorker.ready` (which never settles with no
+ * registration). An embedded pane raised its banners through its parent, under
+ * the parent's own tag, so it closes nothing.
+ */
+export function closeNativeNotifications(tags: readonly string[]): void {
+  const wanted = new Set(tags.filter((t) => typeof t === 'string' && t))
+  if (wanted.size === 0 || isEmbeddedPane()) return
+  for (const tag of wanted) {
+    const kept = keptBanners.get(tag)
+    if (!kept) continue
+    keptBanners.delete(tag)
+    try {
+      kept.close()
+    } catch {
+      /* already gone */
+    }
+  }
+  if (isElectron || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  const sw = navigator.serviceWorker as ServiceWorkerContainer | undefined
+  if (!sw || typeof sw.getRegistration !== 'function') return
+  for (const tag of wanted) {
+    sw.getRegistration()
+      .then((reg) => (reg && typeof reg.getNotifications === 'function' ? reg.getNotifications({ tag }) : []))
+      .then((shown) => {
+        for (const n of shown) if (n.tag === tag) n.close()
+      })
+      .catch(() => { /* a closed banner is best effort */ })
+  }
 }
 
 /** Wire shape a pane posts to its parent. */
@@ -130,7 +191,8 @@ export function postNativeNotification(title: string, options: NativeNotifyOptio
     return
   }
   if (typeof Notification === 'undefined') return
-  deliverNativeNotification(title, { ...options, silent })
+  const { onClick, ...shown } = options
+  deliverNativeNotification(title, { ...shown, silent }, onClick)
 }
 
 /**
@@ -147,11 +209,16 @@ export function postNativeNotification(title: string, options: NativeNotifyOptio
  * notification there can resolve without showing anything. Both paths swallow their
  * errors: an uncaught throw on the WebSocket message path kills the rest of the
  * handler, and an unsupported platform is not the caller's problem.
+ *
+ * A constructor banner is kept by its tag (see `closeNativeNotifications`) and
+ * takes `onClick`; a service-worker banner's click is `sw.js`'s.
  */
-function deliverNativeNotification(title: string, options: NotificationOptions): void {
+function deliverNativeNotification(title: string, options: NotificationOptions, onClick?: () => void): void {
   const withConstructor = () => {
     try {
-      new Notification(title, options)
+      const n = new Notification(title, options)
+      keepBanner(options.tag, n)
+      if (onClick) n.onclick = () => { onClick() }
     } catch {
       /* unsupported platform */
     }
