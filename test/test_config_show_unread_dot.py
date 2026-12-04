@@ -1,4 +1,4 @@
-"""``dashboard.show_unread_dot``: the Settings → Display → Sidebar toggle.
+"""``dashboard.show_unread_dot``: the Unread dot row's Off in Settings → Notifications → Needs you.
 
 On by default, so the per-row unread dot on sidebar session cards stays. A PATCH
 stores a real boolean and the loader reads it back; a non-boolean is refused.

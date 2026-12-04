@@ -330,6 +330,8 @@ export const PANEL_TAB_MAP: Record<string, PanelTarget> = {
   'AppSessionMuteSection.tsx': { tab: 'notifications', params: { sub: 'sources' } },
   // The Web Push toggle NotificationsPanel's Desktop alerts page mounts.
   'NotificationsPushSection.tsx': { tab: 'notifications', params: { sub: 'alerts' } },
+  // The Needs you block, NotificationsPanel's Needs you page.
+  'NotificationsNeedsYouSection.tsx': { tab: 'notifications', params: { sub: 'needs-you' } },
   // The per-channel "Deliver to" route NotificationsPanel's Sources page mounts on
   // each runtime-fetched channel row; mapped so a static control added to it lands
   // on the Sources deep link.

@@ -1,13 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 
 /**
- * Settings → Display → Sidebar: the "Show unread dot on session cards" toggle.
- *
- * Server-persisted (dashboard.show_unread_dot) and read by ChatSidebar. Default
- * ON, so today's dot stays; only a literal `false` reads as off, the same rule
- * the sidebar applies.
+ * Settings → Display → Sidebar: "Show unread dot on session cards" is a
+ * pointer, not a switch. The dot's one control is the Unread dot row in
+ * Notifications › Needs you; this row names the setting and links to it, and
+ * writes nothing.
  */
 
 const { patchConfigMock, kirocrewConfigMock } = vi.hoisted(() => ({
@@ -92,62 +91,42 @@ vi.mock('../hooks/useSessionPalette', () => ({
 
 import { DisplayPanel } from '../pages/settings/DisplayPanel'
 
-const KEY = 'dashboard.show_unread_dot'
 const ROUTE = '/settings?tab=display&sub=sidebar'
+const LABEL = 'Show unread dot on session cards'
 
-function seed(value: unknown) {
-  kirocrewConfigMock.mockImplementation(() =>
-    Promise.resolve({ dashboard: value === undefined ? {} : { show_unread_dot: value } }),
-  )
-}
-
-const toggle = () => screen.findByRole('switch', { name: 'Show unread dot on session cards' })
-
-describe('DisplayPanel → Sidebar show-unread-dot', () => {
+describe('DisplayPanel → Sidebar unread dot pointer', () => {
   beforeEach(() => {
     patchConfigMock.mockReset()
     patchConfigMock.mockImplementation(() => Promise.resolve({}))
-    seed(undefined)
+    kirocrewConfigMock.mockImplementation(() => Promise.resolve({ dashboard: { show_unread_dot: false } }))
   })
 
-  it('reads as ON when the key is absent (the default keeps the dot)', async () => {
+  it('keeps the label and draws no switch for the dot', async () => {
     renderWithProviders(<DisplayPanel />, { route: ROUTE })
-    await waitFor(async () => expect(await toggle()).toHaveAttribute('aria-checked', 'true'))
+    const row = await screen.findByTestId('display-unread-dot-pointer')
+    expect(row).toHaveTextContent(LABEL)
+    await waitFor(() => expect(kirocrewConfigMock).toHaveBeenCalled())
+    expect(screen.queryByRole('switch', { name: LABEL })).toBeNull()
   })
 
-  it('reads as OFF only for a literal false', async () => {
-    seed(false)
+  it('names Notifications › Needs you as a link to the Unread dot row', async () => {
     renderWithProviders(<DisplayPanel />, { route: ROUTE })
-    await waitFor(async () => expect(await toggle()).toHaveAttribute('aria-checked', 'false'))
+    const row = await screen.findByTestId('display-unread-dot-pointer')
+    const link = within(row).getByRole('link')
+    expect(link.getAttribute('href')).toBe('/settings/notifications/needs-you?highlight=notifications.unread-dot')
+    // Where the control lives, in words: the tab's name, then the block's title as
+    // the link, each its own element; no config key.
+    expect(link).toHaveTextContent(/^Needs you$/)
+    const place = within(row).getByTestId('display-unread-dot-place')
+    expect(place.firstElementChild).toHaveTextContent(/^Notifications$/)
+    expect(place.lastElementChild).toBe(link)
+    expect(row).not.toHaveTextContent('dashboard.show_unread_dot')
   })
 
-  it('PATCHes false on click, flipping optimistically', async () => {
-    patchConfigMock.mockImplementation(() => new Promise(() => {}))
+  it('writes nothing', async () => {
     renderWithProviders(<DisplayPanel />, { route: ROUTE })
-    const sw = await toggle()
-    await waitFor(() => expect(sw).not.toHaveAttribute('aria-disabled'))
-    fireEvent.click(sw)
-    await waitFor(() => expect(patchConfigMock).toHaveBeenCalledWith(KEY, false))
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'))
-  })
-
-  it('PATCHes true on click when it is off', async () => {
-    seed(false)
-    renderWithProviders(<DisplayPanel />, { route: ROUTE })
-    const sw = await toggle()
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'))
-    await waitFor(() => expect(sw).not.toHaveAttribute('aria-disabled'))
-    fireEvent.click(sw)
-    await waitFor(() => expect(patchConfigMock).toHaveBeenCalledWith(KEY, true))
-  })
-
-  it('surfaces a catalog message and rolls back when the save fails', async () => {
-    patchConfigMock.mockImplementation(() => Promise.reject(new Error('boom')))
-    renderWithProviders(<DisplayPanel />, { route: ROUTE })
-    const sw = await toggle()
-    await waitFor(() => expect(sw).not.toHaveAttribute('aria-disabled'))
-    fireEvent.click(sw)
-    await waitFor(() => expect(screen.getByText(/Could not save the unread dot setting/)).toBeInTheDocument())
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
+    await screen.findByTestId('display-unread-dot-pointer')
+    await waitFor(() => expect(kirocrewConfigMock).toHaveBeenCalled())
+    expect(patchConfigMock).not.toHaveBeenCalled()
   })
 })

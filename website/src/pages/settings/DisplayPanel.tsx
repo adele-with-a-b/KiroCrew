@@ -1,4 +1,4 @@
-import { Loader2, Eye, Type, SquareTerminal, FileCode, Palette, PanelLeft, Monitor, Sun, Moon, FolderOpen, Clock } from 'lucide-react'
+import { Loader2, Eye, Type, SquareTerminal, FileCode, Palette, PanelLeft, Monitor, Sun, Moon, FolderOpen, Clock, ChevronRight } from 'lucide-react'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useZoomCtx } from '../../hooks/ZoomProvider'
@@ -48,6 +48,7 @@ import { TaskRunnerSetting } from './TaskRunnerSetting'
 import { ThemeScheduleMethodSetting } from './ThemeScheduleMethodSetting'
 import { ChannelsSetting } from './ChannelsSetting'
 import ErrorNotice from '../../components/ErrorNotice'
+import { SettingsLink } from '../../components/SettingsLink'
 import { REMOTE_EDITORS } from '../../utils/remoteEditorUrl'
 import { useImeGuard } from '../../hooks/useImeGuard'
 import { isLatitude, isLongitude, type ThemeSchedule } from '../../utils/themeSchedule'
@@ -291,7 +292,6 @@ export function DisplayPanel({ basePath }: { basePath?: string } = {}) {
   type KirocrewCfg = {
     dashboard?: {
       recent_tint_count?: number
-      show_unread_dot?: boolean
       expand_linked_items?: boolean
       command_bar_enabled?: boolean
       milestones_enabled?: boolean
@@ -333,20 +333,6 @@ export function DisplayPanel({ basePath }: { basePath?: string } = {}) {
   // Steps are computed from the SHOWN count so rapid clicks stack on the
   // in-flight value instead of re-incrementing a stale server value.
   const setTintCount = (n: number) => tintMut.mutate(clampTintCount(n))
-
-  // The per-row unread dot on sidebar cards (dashboard.show_unread_dot). On by
-  // default; only a literal `false` hides it, the same rule ChatSidebar reads.
-  const shownUnreadDot = overlay.shown('dashboard.show_unread_dot', mcQ.data?.dashboard?.show_unread_dot !== false)
-  const [unreadDotError, setUnreadDotError] = useState<string | null>(null)
-  const unreadDotMut = useMutation(overlay.mutationOpts<boolean>({
-    queryKey: ['kirocrewConfig'],
-    mutationFn: (value: boolean) => api.patchConfig('dashboard.show_unread_dot', value),
-    path: () => 'dashboard.show_unread_dot',
-    displayValue: v => v,
-    applyToCache: (cached, value) => setConfigPathValue(cached as KirocrewCfg, 'dashboard.show_unread_dot', value),
-    onFailure: () => setUnreadDotError(i18nT('pages.settings.displayPanel.show_unread_dot_save_failed')),
-    onSupersede: () => setUnreadDotError(null),
-  }))
 
   // Session cards start with their linked-items strip open (dashboard.expand_linked_items).
   // Off by default; only a literal `true` is on, the same rule ChatSidebar reads.
@@ -1585,16 +1571,20 @@ export function DisplayPanel({ basePath }: { basePath?: string } = {}) {
               only things inside it. No hand-off: `shellDraft` and `installValue`
               share this panel and the navigation would unmount them. */}
           <ErrorNotice message={tintError} variant="inline" />
-          <SettingsToggle
-            label={i18nT('pages.settings.displayPanel.show_unread_dot')}
-            checked={shownUnreadDot}
-            onChange={v => unreadDotMut.mutate(v)}
-            disabled={unreadDotMut.isPending || !mcQ.isSuccess}
-            configKey="dashboard.show_unread_dot"
-          />
-          {/* No hand-off: `shellDraft` and `installValue` are unsaved local drafts
-              on this panel that navigation would discard. */}
-          <ErrorNotice message={unreadDotError} variant="inline" />
+          {/* The unread dot is set in Notifications › Needs you, its one control;
+              this row only names that place, in the tab's and the block's own
+              words, as a link to the dot's row. Each name is its own element, the
+              way a path is drawn, so no catalog string is glued to another. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 py-1.5" data-testid="display-unread-dot-pointer">
+            <div className="min-w-0 text-[13px] font-semibold text-text">{i18nT('pages.settings.displayPanel.show_unread_dot')}</div>
+            <div className="flex items-center gap-1 text-[13px] text-muted" data-testid="display-unread-dot-place">
+              <div>{i18nT('settings.tabs.notifications.label')}</div>
+              <ChevronRight size={12} className="shrink-0" aria-hidden="true" />
+              <SettingsLink tab="notifications" sub="needs-you" highlight="notifications.unread-dot" className="text-accent hover:underline">
+                {i18nT('pages.settings.notificationsPanel.needs_you_title')}
+              </SettingsLink>
+            </div>
+          </div>
           {/* Color swatches use raw buttons — circular color dots don't fit SettingsButtonGroup's text-button pattern */}
           <div className="flex flex-col gap-1.5 py-1.5" data-setting-label={i18nT('pages.settings.displayPanel.default_for_new_sessions')}>
             <span className="text-[13px] font-semibold text-text" id="display-default-session-color-label">{i18nT('pages.settings.displayPanel.default_for_new_sessions')}</span>

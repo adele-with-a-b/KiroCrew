@@ -4085,7 +4085,7 @@ class DashboardConfig:
     instance_label: str = ""       # a short name for this gateway: the browser tab title (`<detail> — <label> — <bot>`), a favicon of its initial on the theme accent, and the `origin` of a session transferred to another instance. Run through the bot-name sanitizer at load (letters, digits, space, `_-.`; 50 code points); empty = unset (title and favicon as before, a transfer names the host). Set it in `config.json` or with `kirocrew config set dashboard.instance_label` (not dashboard-editable); the SPA reads it from the authenticated GET /api/dashboard/branding, never /api/theme/boot, so a change shows on the next page load. A pod seed drops it.
     translucent_panels: str = ""   # the Translucent panels (Liquid Glass) switch: "on" | "off"; empty = never chosen on this workspace (the browser's own stored choice holds). See "Dashboard theme persistence" below.
     language: str = ""             # dashboard UI language, BCP-47 (e.g. "en", "zh-CN"); empty = auto-detect from the browser. See "Dashboard UI language" below.
-    show_unread_dot: bool = True   # the per-row unread dot on sidebar session cards (Settings → Display → Sidebar); only a literal false hides it. Folder and aggregate unread counts are unaffected. PATCH-able via /api/config/kirocrew
+    show_unread_dot: bool = True   # the per-row unread dot on sidebar session cards (Settings → Notifications → Needs you, the Unread dot row's Off; Display → Sidebar links there); only a literal false hides it. Folder and aggregate unread counts are unaffected. PATCH-able via /api/config/kirocrew
     needs_you_group: bool = True   # Needs you keys: see "Needs you keys" below. Gather the sessions that wait on the person into one group at the top of the list
     tab_title_count: str = "needs_you"  # "needs_you" | "unread" | "off": what the tab title's number counts
     unread_dot_style: str = "quiet"     # "quiet" | "bright"; hiding the dot stays show_unread_dot = false
@@ -4996,9 +4996,9 @@ its list as `enum`.
   else a 400. Without a curated row the change-card catalog does not classify them
   and `change_cards_settings.resolve_setting` refuses a card for them
   (`setting_not_editable`); `loosening_provenance.py` does not list them either.
-  A Settings control that names one of them with a registry `configKey` makes the
-  generic rule refuse it (`_blocked`), so the change that draws the block also
-  gives each key its write path.
+  So the block's controls name none of them as a `configKey`: a registry key makes
+  the generic rule refuse every save of it (`_blocked`). Its one `configKey` is the
+  dot row's `dashboard.show_unread_dot`, the key with its own curated row.
 - **Live.** `server_runtime/config_watch.py` subscribes `NEEDS_YOU_KEYS` to one
   applier, `dashboard.needs_you`, which pushes a `config` refresh frame; none of
   them carries `restart=True`. A change of `needs_you_count_labelled` also

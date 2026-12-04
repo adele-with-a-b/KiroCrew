@@ -1981,13 +1981,6 @@
       "hint": "Shows Kiro Crew in the system tray, or the menu bar on macOS, so you can open its window or quit from there."
     },
     {
-      "id": "display.show-unread-dot-on-session-cards",
-      "label": "Show unread dot on session cards",
-      "tab": "display",
-      "route": "/settings/display/sidebar?highlight=key%3Adashboard.show_unread_dot",
-      "configKey": "dashboard.show_unread_dot"
-    },
-    {
       "id": "display.sounds",
       "label": "Sounds",
       "tab": "display",
@@ -2076,6 +2069,13 @@
       "description": "Log out of the Kiro sign-in your agents use, or sign in with another account."
     },
     {
+      "id": "notifications.also-tell-me-when-an-ordinary-turn-finishes",
+      "label": "Also tell me when an ordinary turn finishes",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.also-tell-me-when-an-ordinary-turn-finishes",
+      "description": "Off: a finished turn makes no note, banner or push."
+    },
+    {
       "id": "notifications.sound-category-approval",
       "label": "Approvals and questions",
       "tab": "notifications",
@@ -2083,11 +2083,25 @@
       "description": "When the agent needs a tool approval or an answer"
     },
     {
+      "id": "notifications.bell-note-when-a-chat-starts-to-need-you",
+      "label": "Bell note when a chat starts to need you",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.bell-note-when-a-chat-starts-to-need-you",
+      "description": "One note per chat. It updates in place and settles when you answer."
+    },
+    {
       "id": "notifications.sound-category-turn",
       "label": "Conversation handoffs",
       "tab": "notifications",
       "route": "/settings/notifications/percategory?highlight=notifications.sound-category-turn",
       "description": "When a conversation finishes and hands control back to you. Agent questions use the “Approvals and questions” sound instead."
+    },
+    {
+      "id": "notifications.count-labelled-questions-like-q7a",
+      "label": "Count labelled questions like [Q7a]",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.count-labelled-questions-like-q7a",
+      "description": "A line in the last reply that starts with a label in brackets."
     },
     {
       "id": "notifications.sound-category-cron",
@@ -2104,11 +2118,25 @@
       "description": "Fallback sound when no category-specific override is set"
     },
     {
+      "id": "notifications.desktop-banner",
+      "label": "Desktop banner",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.desktop-banner",
+      "description": "Only while this window is in the background."
+    },
+    {
       "id": "notifications.sound-category-heartbeat",
       "label": "Heartbeat",
       "tab": "notifications",
       "route": "/settings/notifications/percategory?highlight=notifications.sound-category-heartbeat",
       "description": "Heartbeat task results"
+    },
+    {
+      "id": "notifications.hide-question-words-on-the-lock-screen",
+      "label": "Hide question words on the lock screen",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.hide-question-words-on-the-lock-screen",
+      "description": "The push names the chat only."
     },
     {
       "id": "notifications.sound-category-dictation",
@@ -2153,6 +2181,13 @@
       "hint": "Skips the notification for a turn that finishes faster than this, so quick replies do not ping you. A turn that stops to ask you something or fails still notifies."
     },
     {
+      "id": "notifications.phone-push",
+      "label": "Phone push",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.phone-push",
+      "description": "Skipped while a dashboard window is in front of you."
+    },
+    {
       "id": "notifications.play-sound-on-new-notifications",
       "label": "Play sound on new notifications",
       "tab": "notifications",
@@ -2171,6 +2206,13 @@
       "tab": "notifications",
       "route": "/settings/notifications/percategory?highlight=notifications.sound-category-agent",
       "description": "When the agent proactively messages you outside a chat"
+    },
+    {
+      "id": "notifications.show-needs-you-at-the-top-of-sessions",
+      "label": "Show “Needs you” at the top of Sessions",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.show-needs-you-at-the-top-of-sessions",
+      "description": "Chats waiting on you get their own group, oldest first."
     },
     {
       "id": "notifications.show-a-banner-while-this-window-is-open",
@@ -2201,11 +2243,26 @@
       "description": "Background subagent completions"
     },
     {
+      "id": "notifications.tab-title-count",
+      "label": "Tab title count",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=notifications.tab-title-count",
+      "description": "What the number in the browser tab means."
+    },
+    {
       "id": "notifications.sound-category-taskrunner",
       "label": "Tasks",
       "tab": "notifications",
       "route": "/settings/notifications/percategory?highlight=notifications.sound-category-taskrunner",
       "description": "Task Runner completions"
+    },
+    {
+      "id": "notifications.unread-dot",
+      "label": "Unread dot",
+      "tab": "notifications",
+      "route": "/settings/notifications/needs-you?highlight=key%3Adashboard.show_unread_dot",
+      "description": "Unread still works in its filter. It just stops shouting.",
+      "configKey": "dashboard.show_unread_dot"
     },
     {
       "id": "notifications.volume",

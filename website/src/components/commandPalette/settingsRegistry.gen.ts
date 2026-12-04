@@ -3368,18 +3368,6 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "settingId": "display.show-tray-icon"
   },
   {
-    "id": "display.show-unread-dot-on-session-cards",
-    "label": "Show unread dot on session cards",
-    "labelKey": "pages.settings.displayPanel.show_unread_dot",
-    "tab": "display",
-    "type": "toggle",
-    "occurrence": 1,
-    "params": {
-      "sub": "sidebar"
-    },
-    "configKey": "dashboard.show_unread_dot"
-  },
-  {
     "id": "display.sounds",
     "label": "Sounds",
     "labelKey": "pages.settings.displayPanel.theme_experience_sounds",
@@ -3520,6 +3508,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "description": "Log out of the Kiro sign-in your agents use, or sign in with another account."
   },
   {
+    "id": "notifications.also-tell-me-when-an-ordinary-turn-finishes",
+    "label": "Also tell me when an ordinary turn finishes",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_turn_done_label",
+    "description": "Off: a finished turn makes no note, banner or push.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
+  },
+  {
     "id": "notifications.sound-category-approval",
     "params": {
       "sub": "percategory"
@@ -3532,6 +3532,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "description": "When the agent needs a tool approval or an answer"
   },
   {
+    "id": "notifications.bell-note-when-a-chat-starts-to-need-you",
+    "label": "Bell note when a chat starts to need you",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_note_label",
+    "description": "One note per chat. It updates in place and settles when you answer.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
+  },
+  {
     "id": "notifications.sound-category-turn",
     "params": {
       "sub": "percategory"
@@ -3542,6 +3554,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "occurrence": 1,
     "label": "Conversation handoffs",
     "description": "When a conversation finishes and hands control back to you. Agent questions use the “Approvals and questions” sound instead."
+  },
+  {
+    "id": "notifications.count-labelled-questions-like-q7a",
+    "label": "Count labelled questions like [Q7a]",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_labelled_label",
+    "description": "A line in the last reply that starts with a label in brackets.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
   },
   {
     "id": "notifications.sound-category-cron",
@@ -3568,6 +3592,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "description": "Fallback sound when no category-specific override is set"
   },
   {
+    "id": "notifications.desktop-banner",
+    "label": "Desktop banner",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_banner_label",
+    "description": "Only while this window is in the background.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
+  },
+  {
     "id": "notifications.sound-category-heartbeat",
     "params": {
       "sub": "percategory"
@@ -3578,6 +3614,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "occurrence": 1,
     "label": "Heartbeat",
     "description": "Heartbeat task results"
+  },
+  {
+    "id": "notifications.hide-question-words-on-the-lock-screen",
+    "label": "Hide question words on the lock screen",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_hide_words_label",
+    "description": "The push names the chat only.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
   },
   {
     "id": "notifications.sound-category-dictation",
@@ -3652,6 +3700,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     }
   },
   {
+    "id": "notifications.phone-push",
+    "label": "Phone push",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_push_label",
+    "description": "Skipped while a dashboard window is in front of you.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
+  },
+  {
     "id": "notifications.play-sound-on-new-notifications",
     "label": "Play sound on new notifications",
     "labelKey": "pages.settings.notificationsPanel.play_sound_on_new_notifications",
@@ -3685,6 +3745,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "occurrence": 1,
     "label": "Proactive agent messages",
     "description": "When the agent proactively messages you outside a chat"
+  },
+  {
+    "id": "notifications.show-needs-you-at-the-top-of-sessions",
+    "label": "Show “Needs you” at the top of Sessions",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_group_label",
+    "description": "Chats waiting on you get their own group, oldest first.",
+    "tab": "notifications",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
   },
   {
     "id": "notifications.show-a-banner-while-this-window-is-open",
@@ -3735,6 +3807,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "description": "Background subagent completions"
   },
   {
+    "id": "notifications.tab-title-count",
+    "label": "Tab title count",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_tab_count_label",
+    "description": "What the number in the browser tab means.",
+    "tab": "notifications",
+    "type": "buttonGroup",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    }
+  },
+  {
     "id": "notifications.sound-category-taskrunner",
     "params": {
       "sub": "percategory"
@@ -3745,6 +3829,19 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "occurrence": 1,
     "label": "Tasks",
     "description": "Task Runner completions"
+  },
+  {
+    "id": "notifications.unread-dot",
+    "label": "Unread dot",
+    "labelKey": "pages.settings.notificationsPanel.needs_you_unread_dot_label",
+    "description": "Unread still works in its filter. It just stops shouting.",
+    "tab": "notifications",
+    "type": "buttonGroup",
+    "occurrence": 1,
+    "params": {
+      "sub": "needs-you"
+    },
+    "configKey": "dashboard.show_unread_dot"
   },
   {
     "id": "notifications.volume",
