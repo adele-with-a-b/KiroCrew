@@ -59,6 +59,9 @@ def _captured(monkeypatch, state: DashboardState) -> tuple[list[dict], list[dict
 
 
 def _payload(title: str, **fields) -> NotificationPayload:
+    # system.agent is passive by default; a note here asks for "default" unless the
+    # case names a level, so the flags are what keeps it off a surface.
+    fields.setdefault("priority", "default")
     return NotificationPayload(
         source="system", channel="system.agent", title=title, body="", **fields
     )
@@ -258,7 +261,7 @@ class TestOnlyTheGatewaySetsThem:
         request = _json_request(
             _app(state),
             "/api/notifications/agent",
-            {"title": "t", "no_banner": True, "no_push": True},
+            {"title": "t", "priority": "default", "no_banner": True, "no_push": True},
         )
         request["internal_auth"] = True
         resp = await api_notification_agent_push(request)
