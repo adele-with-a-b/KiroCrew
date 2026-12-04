@@ -8,6 +8,11 @@ sent while a prompt runs is answered while the prompt is still running.
   and send no update, as claude-agent-acp does. ``session/set_config_option``
   answers the written option (or ``answer_value``) as the session's ``configOptions``
   and sends no update.
+* With ``model_select`` (a list of ids), ``session/new`` answers claude-agent-acp's
+  shape instead: a ``model`` select of those ids, on the first, its pseudo-model.
+  A ``model`` write is then answered with that select on ``model_answer`` when given
+  (an adapter that reports its pseudo-model for the write), and with
+  ``refuse_models`` it is refused as claude-agent-acp refuses a value.
 * ``initialize`` answers protocol 1, and ``session/status`` answers ``open``, as for
   a session the adapter holds.
 * ``echo`` answers its params; with ``gate`` (a FIFO the test made) it first waits
@@ -32,6 +37,7 @@ import threading
 
 _lock = threading.Lock()
 _answers = {}
+_session = {}
 
 
 def _out(obj):
@@ -82,6 +88,11 @@ def _prompt(req_id, params):
     _out({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
 
 
+def _model_select(value):
+    options = [{"value": v, "name": v} for v in _session["model_select"]]
+    return {"id": "model", "type": "select", "currentValue": value, "options": options}
+
+
 def _echo(req_id, params):
     gate = params.get("gate")
     if gate:
@@ -106,6 +117,12 @@ def main():
             result = {"sessionId": "S1", "modes": {"currentModeId": "default"}}
             if params.get("models"):
                 result["models"] = {"currentModelId": "m1", "availableModels": []}
+            if params.get("model_select"):
+                _session.update(params)
+                ids = params["model_select"]
+                listed = [{"modelId": v, "name": v} for v in ids]
+                result["models"] = {"currentModelId": ids[0], "availableModels": listed}
+                result["configOptions"] = [_model_select(ids[0])]
             _out({"jsonrpc": "2.0", "id": req_id, "result": result})
         elif method == "initialize":
             _out({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1}})
@@ -118,6 +135,13 @@ def main():
             # value to another spelling of the model it runs.
             value = params.get("answer_value", params.get("value"))
             option = {"id": params.get("configId"), "currentValue": value}
+            if params.get("configId") == "model" and _session.get("model_select"):
+                if _session.get("refuse_models"):
+                    text = f"Invalid value for config option model: {value}"
+                    error = {"code": -32603, "message": text}
+                    _out({"jsonrpc": "2.0", "id": req_id, "error": error})
+                    continue
+                option = _model_select(_session.get("model_answer") or value)
             _out({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": [option]}})
         elif method == "umask":
             mask = os.umask(0)

@@ -22,6 +22,7 @@ from spawn_test_helpers import unblocked_signals
 
 from kiro_crew import chat_keeper, platform_compat
 from kiro_crew.acp import client_keeper
+from kiro_crew.acp.transport_errors import AcpError
 from kiro_crew.agent_sdk.backends import ACP_BACKEND_CLAUDE
 from kiro_crew.chat_keeper import records
 from kiro_crew.chat_keeper.spawn import KeeperSpawn
@@ -515,7 +516,9 @@ async def test_a_model_config_option_the_old_gateway_set_reaches_the_next_one(ho
 
 
 def _wire(client: Any, process: KeeperProcess) -> None:
-    """Send *client*'s requests through *process*; each waits for the next frame."""
+    """Send *client*'s requests through *process*; each waits for the next frame.
+
+    An error answer raises, as the client's own wait raises it."""
 
     async def send(method: str, params: dict[str, Any]) -> int:
         rid = client._next_id
@@ -525,7 +528,10 @@ def _wire(client: Any, process: KeeperProcess) -> None:
 
     async def wait(rid: int, **_: Any) -> dict[str, Any]:
         msg = await _read(process)
-        assert msg.get("id") == rid and "result" in msg, msg
+        assert msg.get("id") == rid, msg
+        if "error" in msg:
+            raise AcpError(msg["error"]["message"], code=msg["error"]["code"])
+        assert "result" in msg, msg
         return msg["result"]
 
     client._send_request = send
@@ -564,6 +570,65 @@ async def test_a_pinned_chat_kept_across_a_restart_reads_back_its_pin(
     assert client_keeper.adopted(after._client)
     assert after.served_model == pin
     assert not after.serves_another_model(pin)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answered", "kept"), [("default", "m2"), ("m2-full", "m2-full")])
+async def test_a_model_write_is_kept_as_the_model_the_session_was_set_to(
+    home: Path, answered: str, kept: str
+) -> None:
+    """claude-agent-acp heads its ``model`` select with the pseudo-model ``default``,
+    which names no model. A write it answers with that entry leaves the session set
+    to the value written, as a start records it, in the cached answer and in the
+    cached options an adopting gateway lays over it. A real id in the answer still
+    wins over the value written."""
+    first = await _start(home)
+    new = {"model_select": ["default", "m2", "m2-full"], "model_answer": answered}
+    await _send(first, {"id": 1, "method": "session/new", "params": new})
+    await _read(first)
+    write = {"sessionId": "S1", "configId": "model", "value": "m2"}
+    await _send(first, {"id": 2, "method": "session/set_config_option", "params": write})
+    assert (await _read(first))["result"]["configOptions"][0]["currentValue"] == answered
+    await first.detach(first.stdout.consumed_seq)
+    second = await _reattach(home, hold=True)
+    answer = second.state.session_answer("S1")
+    assert answer["models"]["currentModelId"] == kept
+    assert answer["configOptions"][0]["currentValue"] == kept
+    (options,) = second.state.cached_updates("S1")
+    assert options["params"]["update"]["configOptions"][0]["currentValue"] == kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("refused", "reads"), [(False, "pinned-model"), (True, "default")])
+async def test_a_kept_chat_reads_back_the_model_its_cold_start_named(
+    home: Path, tmp_path: Path, refused: bool, reads: str
+) -> None:
+    """The adapter answers the pin's write with its pseudo-model ``default``. A
+    start records the pin it wrote, so the header names it, and after a restart
+    the adopted chat must name the same. A pin every spelling of which the adapter
+    refused never runs: the session stays on ``default``, and both read that."""
+    pin = "pinned-model"
+    first = await _start(home)
+    before = AcpProvider(acp_backend=ACP_BACKEND_CLAUDE, work_dir=tmp_path, model=pin)
+    _wire(before._client, first)
+    new = {"model_select": ["default", pin], "model_answer": "default", "refuse_models": refused}
+    rid = await before._client._send_request("session/new", new)
+    answer = await before._client._wait_for_response(rid)
+    before._client._session_id = answer["sessionId"]
+    before._client._capture_available_models(answer)
+    await before._client._apply_startup_model()
+    assert before.served_model == reads
+    await first.detach(first.stdout.consumed_seq)
+
+    second = await _reattach(home, hold=True)
+    after = AcpProvider(acp_backend=ACP_BACKEND_CLAUDE, work_dir=tmp_path, model=pin)
+    _wire(after._client, second)
+    # What the spawn sets when it finds this chat's keeper (``acp.client_start``).
+    after._client._process = after._client._keeper_adopting = second
+    after._client._resume_session_id = answer["sessionId"]
+    await after._client._initialize_session()
+    assert client_keeper.adopted(after._client)
+    assert after.served_model == reads
 
 
 @pytest.mark.asyncio

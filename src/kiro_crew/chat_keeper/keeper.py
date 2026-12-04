@@ -133,6 +133,58 @@ def _model_option_value(options: object) -> str:
     return ""
 
 
+def _model_option_head(options: object) -> str:
+    """The first value the ``model`` select of a ``configOptions`` list offers, or ``""``.
+
+    claude-agent-acp heads that list with its pseudo-model ``default``, the entry it
+    reports for a session with no model setting. One level of option groups is
+    looked into, as ``acp.session_handle_model_selection._select_options`` does.
+    """
+    for option in options if isinstance(options, list) else ():
+        if not isinstance(option, dict) or option.get("id") != _MODEL_CONFIG_ID:
+            continue
+        entries = option.get("options")
+        for entry in entries if isinstance(entries, list) else ():
+            if not isinstance(entry, dict):
+                continue
+            nested = entry.get("options")
+            for choice in [entry, *(nested if isinstance(nested, list) else ())]:
+                value = choice.get("value") if isinstance(choice, dict) else None
+                if isinstance(value, str) and value:
+                    return value
+        return ""
+    return ""
+
+
+def _accepted_model(options: object, written: str) -> str:
+    """The model an accepted ``model`` write put the session on.
+
+    The answer's ``model`` select names the spelling the adapter runs, which wins
+    over the value written. Its pseudo-model, the head of that select, names no
+    model: an answer that reports it for a write of another value leaves the value
+    written as the one the session was set to, which is also what a start records
+    (``acp.client_model_selection._apply_startup_model``).
+    """
+    answered = _model_option_value(options)
+    if not answered or (answered != written and answered == _model_option_head(options)):
+        return written
+    return answered
+
+
+def _with_model_value(options: object, model_id: str) -> object:
+    """*options* with the ``model`` select's ``currentValue`` set to *model_id*."""
+    if not isinstance(options, list):
+        return options
+    return [
+        (
+            {**option, "currentValue": model_id}
+            if isinstance(option, dict) and option.get("id") == _MODEL_CONFIG_ID
+            else option
+        )
+        for option in options
+    ]
+
+
 def _id_key(value: Any) -> str | None:
     """A JSON-RPC id as a dict key (ints and strings never collide)."""
     if isinstance(value, bool) or value is None:
@@ -502,7 +554,11 @@ class Keeper:
             if params.get("configId") == _MODEL_CONFIG_ID and isinstance(params.get("value"), str):
                 # The model the adapter says it now runs, when its answer names
                 # one; else the value it accepted.
-                self._note_model(sid, _model_option_value(options) or params["value"])
+                accepted = _accepted_model(options, params["value"])
+                self._note_model(sid, accepted)
+                # The cached options name it too: an adopting gateway lays them
+                # over the session answer.
+                options = _with_model_value(options, accepted)
             if isinstance(options, list) and (
                 sid in self.session_updates or len(self.session_updates) < _MAX_CACHED_SESSIONS
             ):
