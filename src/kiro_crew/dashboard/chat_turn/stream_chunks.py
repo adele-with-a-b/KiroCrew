@@ -172,8 +172,14 @@ async def _on_text_chunk(
             # answers no one, so it is kept as its notice first.
             _keep_text_after_quiet_end(turn)
             turn._held_for_steer = True
-        if steer_pending or not turn._held_for_steer:
-            turn._held_after_terminal.append(event)
+        elif turn._held_for_steer and not steer_pending:
+            # The steer was taken back (or the backend dropped it) before the
+            # model read it, so the run held for it answers no one either: it
+            # is kept as its notice here, and the text from now on is held as
+            # it was before the steer came.
+            _keep_text_after_quiet_end(turn)
+            turn._held_for_steer = False
+        turn._held_after_terminal.append(event)
         return None
     if not echo_checked and not event.control_notice and not turn.has_assistant_text:
         # A segment that opens like the backend's alternation placeholder
@@ -374,9 +380,11 @@ def _keep_text_after_quiet_end(turn: _ChatTurn) -> None:
     Called where the held run ends: a person's steer becoming pending, the next
     tool call, the steer's echo, the turn's end. While the turn runs, text held
     for a person's steer is :func:`_release_held_text`'s, which never hands it
-    here. At the turn's end that steer was not read: it goes back on the queue
-    and runs as its own turn, so the text held for it answers no one and is kept
-    here too, before that turn's rows. The chunks are joined and go
+    here, until that steer is taken back unread: then the run answers no one
+    and is kept here where the steer left. At the turn's end that steer was not
+    read: it goes back on the queue and runs as its own turn, so the text held
+    for it answers no one and is kept here too, before that turn's rows. The
+    chunks are joined and go
     through the segment's redaction as ONE text, so a credential cut across two
     chunks is whole when the redactor reads it. The backend's placeholder is
     taken out first (``_ALTERNATION_PLACEHOLDER``): a run that is only that keeps

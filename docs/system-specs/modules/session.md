@@ -2250,7 +2250,12 @@ against sweep completeness, and are torn down at `close_all`.
   keep (`_keep_text_after_quiet_end`, the same writer and the same notice row
   as with no steer) saves it before the turn's tail requeues the steer, so the
   row sits above that turn's rows, and the WARNING still counts it. A run that
-  is empty, only whitespace or only the placeholder saves no row.
+  is empty, only whitespace or only the placeholder saves no row. A steer taken
+  back unread (an Unsend or an Edit, or the backend dropping the steers it held)
+  ends the run held for it at the next chunk: that run answers no one and is kept
+  as its notice there, by the same writer, and the text after it is held as it
+  was before the steer came, so it is kept where its own run ends. The steer
+  itself is settled as the take-back settles it; nothing here queues it.
   Tool calls are never held: the text held so far goes out just before the
   next tool call renders (`_release_held_text(before_tool=True)`), streamed when
   held for a steer and as its notice otherwise, so the transcript keeps the

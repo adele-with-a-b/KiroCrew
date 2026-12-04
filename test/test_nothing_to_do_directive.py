@@ -1640,6 +1640,88 @@ class TestDashboardRunnerHonoursTheSignal:
         ] == [(words, TEXT_AFTER_QUIET_END_NOTICE)]
 
     @pytest.mark.asyncio
+    async def test_a_credential_in_text_held_for_a_requeued_steer_is_redacted_in_its_notice(
+        self, tmp_path, monkeypatch
+    ):
+        """Text held for a steer the turn never read goes through the one writer, so
+        a token the stream cut in two is whole when the redactor reads it, and
+        neither half is saved. The steer still goes back on the queue once."""
+        state = _stub_state(tmp_path)
+        slot = state.get_or_create_slot("steer-requeued-credential")
+        slot._titled = True
+        steer = "are you still there?"
+        token = github_classic()
+        queue_calls, _ = await self._end_before_the_steer_is_read(
+            state, slot, monkeypatch, [steer], ["the token is " + token[:9], token[9:] + " now"]
+        )
+        kept = [
+            m["content"]
+            for m in slot.messages
+            if (m.get("meta") or {}).get("notice") == TEXT_AFTER_QUIET_END_NOTICE
+        ]
+        assert len(kept) == 1, slot.messages
+        assert kept[0].startswith("the token is ") and kept[0].endswith(" now")
+        assert token[:9] not in kept[0] and token[9:] not in kept[0], kept
+        assert sum(steer in args for args, _kwargs in queue_calls) == 1, queue_calls
+
+    @pytest.mark.asyncio
+    async def test_text_after_a_steer_taken_back_is_kept_as_its_notice(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A person steered into a quiet-ended turn, the model wrote, the person took
+        the steer back before the model read it, and the model wrote more. None of
+        it answers anyone, and none of it is lost: the run held for the steer is
+        kept as its notice where the steer left, the text after it is held again
+        and kept where its own run ends, each once and in the model's order. A
+        steer taken back is not queued again."""
+        state = _stub_state(tmp_path)
+        slot = state.get_or_create_slot("steer-taken-back")
+        slot._titled = True
+        steer = "are you still there?"
+        first = "Checked CI once more: all green."
+        second = "The release notes are drafted too."
+        admit, take_back = object(), object()
+        events = [
+            _core_call("nothing_to_do", "tc-quiet"),
+            _result(
+                session_directive.encode("nothing_to_do", {}, "Quiet end requested."), "tc-quiet"
+            ),
+            admit,
+            AcpEvent(kind=EVENT_TEXT_CHUNK, text=first),
+            take_back,
+            AcpEvent(kind=EVENT_TEXT_CHUNK, text=second),
+            AcpEvent(kind=EVENT_COMPLETE, stop_reason="end_turn"),
+        ]
+
+        def _stream():
+            for ev in events:
+                if ev is admit:
+                    slot._pending_steers.append(steer)
+                    continue
+                if ev is take_back:
+                    # What a take-back leaves for the hold to read: the steer
+                    # has left the pending list, and it was never echoed.
+                    slot._pending_steers.remove(steer)
+                    continue
+                yield ev
+
+        with caplog.at_level("WARNING", logger="kiro_crew.dashboard.chat_runner"):
+            queue_calls = await _drive_turn(state, slot, _stream(), monkeypatch)
+        assert [m for m in slot.messages if m.get("role") == "assistant"] == [], slot.messages
+        assert not any(
+            c.args and c.args[0] == "chat_chunk" for c in state.broadcast_ws.call_args_list
+        )
+        notices = [
+            m["content"]
+            for m in slot.messages
+            if (m.get("meta") or {}).get("notice") == TEXT_AFTER_QUIET_END_NOTICE
+        ]
+        assert notices == [first, second], slot.messages
+        assert not any(steer in args for args, _kwargs in queue_calls), queue_calls
+        violations = [r for r in caplog.records if "Turn-end contract violation" in r.getMessage()]
+        assert len(violations) == 1 and "2 model event(s)" in violations[0].getMessage()
+
+    @pytest.mark.asyncio
     async def test_a_compacted_quiet_end_queues_no_continuation(self, tmp_path, monkeypatch):
         """An automatic compaction completed mid-turn, then the turn ended on
         ``nothing_to_do`` and the model echoed the filler. The dropped text
