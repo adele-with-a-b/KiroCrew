@@ -13,6 +13,11 @@ API server):
   * ``kirocrew.gateway.request.duration`` — a histogram (ms) of per-request
     handling latency. Attrs: ``method``, ``route_template``, ``status_class``.
 
+The same reading leaves one WARNING line in the gateway log for a request that
+took :data:`~kiro_crew.metrics.slow_requests.SLOW_REQUEST_MS` or longer, with the
+same method and route template, the status and the milliseconds
+(:mod:`kiro_crew.metrics.slow_requests`).
+
 PRIVACY (hard rule): these metrics NEVER carry prompts, message content,
 tokens, real request paths, query strings, user ids, or secrets. The only
 request-derived labels are:
@@ -49,6 +54,7 @@ from typing import TYPE_CHECKING, Callable, FrozenSet, Optional
 from aiohttp import web
 
 from kiro_crew.metrics.provider import get_recorder
+from kiro_crew.metrics.slow_requests import SLOW_REQUEST_MS, UNMATCHED_ROUTE, SlowRequestLog
 
 if TYPE_CHECKING:  # annotation-only; avoids any import-time coupling
     from collections.abc import Awaitable
@@ -112,9 +118,7 @@ def collect_route_templates(app: "web.Application") -> FrozenSet[str]:
     return frozenset(templates)
 
 
-def route_template(
-    request: "web.Request", known: FrozenSet[str]
-) -> str:
+def route_template(request: "web.Request", known: FrozenSet[str]) -> str:
     """Return the request's matched route TEMPLATE, or :data:`UNKNOWN_ROUTE`.
 
     The template is taken from the matched route's ``resource.canonical`` and is
@@ -135,9 +139,7 @@ def route_template(
     return UNKNOWN_ROUTE
 
 
-def record_boot_to_ready(
-    duration_ms: float, *, server: str, outcome: str = "ready"
-) -> None:
+def record_boot_to_ready(duration_ms: float, *, server: str, outcome: str = "ready") -> None:
     """Emit the ``kirocrew.gateway.boot.duration`` histogram (best-effort).
 
     Args:
@@ -182,11 +184,17 @@ def make_route_latency_middleware(
     a ``finally`` (so both success and error responses are timed), and NEVER
     lets a telemetry failure alter the response — the original response is
     returned and the original exception re-raised unchanged.
+
+    A request that took ``SLOW_REQUEST_MS`` or longer also goes to this
+    middleware's own :class:`~kiro_crew.metrics.slow_requests.SlowRequestLog`,
+    which writes its gateway log line. The clock is this module's ``time`` name,
+    read once before the handler and once after it.
     """
     # Mutable closure cell: {"known": <frozenset or None>}. aiohttp's frozen
     # Application mapping forbids caching on app[...] post-setup, so we cache
     # here instead.
     _cache: dict[str, Optional[FrozenSet[str]]] = {"known": known}
+    slow_log = SlowRequestLog()
 
     @web.middleware  # type: ignore[misc]
     async def route_latency_middleware(
@@ -221,8 +229,7 @@ def make_route_latency_middleware(
             # count proves that headers/body were already committed. Exclude that
             # partial-response lifetime too instead of polluting the highest bucket.
             response_committed = (
-                response is None
-                and request.writer.output_size > output_size_before
+                response is None and request.writer.output_size > output_size_before
             )
             stream_lifetime = (
                 response_committed
@@ -234,14 +241,26 @@ def make_route_latency_middleware(
             )
             if not stream_lifetime:
                 try:
-                    elapsed_ms = (time.monotonic() - start) * 1000.0
+                    end = time.monotonic()
+                    elapsed_ms = (end - start) * 1000.0
+                    method = method_label(request.method)
+                    route = route_template(request, templates)
+                    if elapsed_ms >= SLOW_REQUEST_MS:
+                        slow_log.note(
+                            method=method,
+                            route=UNMATCHED_ROUTE if route == UNKNOWN_ROUTE else route,
+                            status=status,
+                            took_ms=elapsed_ms,
+                            response=response,
+                            now=end,
+                        )
                     get_recorder().histogram(
                         REQUEST_METRIC,
                         elapsed_ms,
                         unit="ms",
                         attrs={
-                            "method": method_label(request.method),
-                            "route_template": route_template(request, templates),
+                            "method": method,
+                            "route_template": route,
                             "status_class": status_class(status),
                         },
                         description="Gateway per-route request latency (ms).",

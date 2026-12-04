@@ -53,7 +53,8 @@ list here as the inventory. Tests: `test/metrics/`.
 | `recorder_build.py` | `_Build` (what one recorder build produced, installed under `provider._lock`) and `_agent_key()` (the `agent.acp_backend` / `agent.provider` pair the `kirocrew.harness` resource is read from). Re-exported by `provider.py`, still the import path. |
 | `local_exporter.py` | `JsonlShardStore` holds the shard, rotation and retention logic below, keyed by a file-name prefix; the span sink (`tracing/exporter.py`, prefix `spans`) reuses it. `JsonlMetricExporter` — appends one JSON line per export cycle to `<dir>/metrics-YYYY-MM-DD-<pid>.jsonl` (default dir `~/.kiro/crew/metrics`). Per-PID single-writer shards keep append + rotation lock-free, so concurrent exporters do not lose DELTA cycles. A private `.metrics.lock` serializes only retention sweeps; pruning skips canonical shards owned by live PIDs or modified within the safety window. **Bounded retention (rec #14):** shards rotate before an append exceeds `max_total_mb`; closed/expired shards are pruned directly by age and oldest-first size. Pruning is throttled to at most once per 300s and fully best-effort. Dir mode is 0o700, file mode 0o600, and nothing egresses the host. Declares DELTA `preferred_temporality` for Counter/UpDownCounter/Histogram so daily aggregation is an element-wise sum across cycles/PIDs; the map itself lives in `metrics/temporality.py`, which owns it for the OTLP leg too (declaring it inline here is what let that leg ship CUMULATIVE for the same instruments with nothing failing). Observable counters are deliberately NOT mapped and would export CUMULATIVE: the delta baseline lives in the provider, which is rebuilt in-process on a telemetry consent change, so DELTA would re-emit the process-lifetime total once per rebuild. Nothing registers an observable counter today — the process CPU/GC readings and the inventory probe-failure count are lifetime-total GAUGES, which is what removed the last cumulative series — so the entry guards the next one; the aggregator still reduces cumulative streams window-relative (deterministic identity boundary + time-ordered legacy reset detection + first-in-window baseline) for the shards written before that switch. **Process identity:** each record is stamped once at resource level with `kirocrew.process.start_time` (`schema.RESOURCE_ATTR_PROCESS_START_TIME`) — the writing process's OS start-time token from `platform_compat.own_process_start_time()`, module-cached so provider rebuilds inside one process stamp the SAME value, and reboot-unique (Linux start ticks + boot UUID; macOS microsecond `proc_pidinfo` instant; Windows creation FILETIME). A read that cannot honor one-token-one-process (unreadable boot UUID, no `libproc`, 1s-only sources) emits NO token rather than an aliasable coarse one — a degraded token would merge lifetimes AND mute the reset heuristic that catches merges. The shard-filename PID plus this token identify a process beyond PID reuse, making the aggregator's cumulative reset detection deterministic. The stamp lands on the serialized JSONL line, never on the SDK `Resource` — that `Resource` also feeds the opt-in OTLP reader, and this host-local token must not egress. Fail-soft: when the platform read is unavailable the field is absent and the aggregator's legacy value heuristic applies. Resource level, not a metric attribute, so it never multiplies series cardinality. |
 | `temporality.py` | Single owner of the instrument-kind -> temporality map, for the local sink AND the opt-in OTLP leg. `delta_preference()` returns a fresh DELTA map for Counter/UpDownCounter/Histogram (ObservableCounter deliberately absent, gauges never applicable); `otlp_preference()` returns it, or `None` to stand aside when `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` is set. Exists because the map lived inline in `local_exporter.__init__` while `_build_otlp_reader` passed nothing, so the two destinations reported the same instruments DELTA on disk and CUMULATIVE on the wire with nothing failing. |
-| `http_metrics.py` | Gateway HTTP observability (rec #1): `record_boot_to_ready()` (boot-to-ready histogram) + `make_route_latency_middleware()` (per-route latency, wired as the outermost middleware on both `start_dashboard`/`start_api_server`). Bounds `route_template` cardinality via `collect_route_templates()` (build-time snapshot) + `route_template()` (`__unknown__` fallback); clamps `method` to a fixed allowlist and `status_class` to `1xx`..`5xx`/`other`. Upgraded WebSocket connections and `text/event-stream` SSE responses are excluded because their handler elapsed time is connection/turn lifetime, not HTTP request latency. Best-effort — a telemetry failure never alters a response. |
+| `http_metrics.py` | Gateway HTTP observability (rec #1): `record_boot_to_ready()` (boot-to-ready histogram) + `make_route_latency_middleware()` (per-route latency, wired as the outermost middleware on both `start_dashboard`/`start_api_server`). Bounds `route_template` cardinality via `collect_route_templates()` (build-time snapshot) + `route_template()` (`__unknown__` fallback); clamps `method` to a fixed allowlist and `status_class` to `1xx`..`5xx`/`other`. Upgraded WebSocket connections and `text/event-stream` SSE responses are excluded because their handler elapsed time is connection/turn lifetime, not HTTP request latency. Best-effort — a telemetry failure never alters a response. The same reading feeds the slow-request line (next row). |
+| `slow_requests.py` | The gateway log's slow-request line: `SlowRequestLog`, one per built latency middleware, writes one WARNING line for a request that took `SLOW_REQUEST_MS` (500) or longer, at most `LINES_PER_MINUTE` (120) a minute plus one count line. `LONG_WAIT_ROUTES` names the routes whose time is a deliberate wait. See "The slow-request line" below. |
 
 ## Recorder lifecycle & threading
 
@@ -1176,6 +1177,50 @@ proves this against real OTEL data points: 100 distinct ids yield exactly ONE
 `method` / `route_template` / `status_class` — no prompt, content, token, path,
 query, user id, or secret is ever recorded, and every string label still passes
 the recorder's `redact()` guardrail.
+
+### The slow-request line
+
+The gateway log runs at WARNING and has no access log, so a slow page load could
+not be traced to the request that held it up. The latency middleware closes that
+gap with the reading it already takes: a request that took
+`slow_requests.SLOW_REQUEST_MS` (500 ms) or longer leaves one line, written by the
+`kiro_crew.metrics.slow_requests` logger, whether or not telemetry is on:
+
+```
+Slow request GET /api/sessions/{key}/messages 200 812ms 10432 bytes
+```
+
+The fields are the clamped `method`, the route TEMPLATE the histogram labels with
+(`unmatched` for the `__unknown__` sentinel), the status, the milliseconds and,
+when the answer already knows its length (a `web.Response` body), the size. Nothing
+else is read into it: no query string, header, cookie, token, body, chat title,
+message text or login name.
+
+- **Streams.** The middleware's `stream_lifetime` rule skips the line exactly as it
+  skips the histogram: a WebSocket, a `text/event-stream` answer, or an answer
+  already committed when the handler raised. They are skipped rather than timed to
+  the first byte: the first byte is written inside the handler, and seeing it would
+  need a hook on every response, which the fast path does not pay.
+- **Long waits.** A route whose handler holds the request while it waits on
+  purpose for something outside the gateway is named in
+  `slow_requests.LONG_WAIT_ROUTES` and leaves no line: `/api/ask-question` (until
+  the person answers), `/api/agent-ask/{ask_id}/wait` (one wait slice),
+  `/api/browser/ask/poll`, `/api/spawn/{agent_id}/resume` (`wait_secs`) and
+  `/v1/crew/events` (`wait`). A wait route added elsewhere is not found by any
+  marker; it belongs in that set.
+- **Cost.** The fast path is the two clock reads the histogram already took and a
+  compare. No lock and no I/O unless a line is written.
+- **Flood guard.** At most `LINES_PER_MINUTE` (120) lines a minute per middleware:
+  enough for a whole page load and a refresh when a stall makes every request
+  slow. The rest are counted, and one `Slow requests: N more over 500ms not logged
+  in the last minute` line is written when the next minute's first slow request
+  arrives.
+- **Clock.** `http_metrics`' own `time` name, read once before and once after the
+  handler; the guard is handed the after-reading, so a test freezes one name.
+- **Never changes an answer.** The line is written inside the same `try` as the
+  histogram, and `SlowRequestLog.note` catches its own failure.
+
+Tests: `test/metrics/test_slow_request_line.py`.
 
 ## Dashboard handler
 
