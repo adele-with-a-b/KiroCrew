@@ -264,7 +264,7 @@ def test_a_reply_between_peers_cuts_in(tmp_path):
     """Conductor to conductor: neither created the other, and the reply still
     reaches the turn that asked."""
     state = _make_state(tmp_path)
-    asker = _live(_slot(state, "chat-blick-conductor"))
+    asker = _live(_slot(state, "chat-sample-conductor"))
     peer = _live(_slot(state, "chat-fork-conductor"))
     _send(state, asker, peer, steer=False)
 
@@ -301,7 +301,7 @@ def test_a_held_reply_keeps_its_ask_for_when_the_person_is_not_driving(tmp_path)
     """The owner's standing holds a peer's reply too, and the ask it kept lets the
     same reply cut in once nobody's standing is at stake."""
     state = _make_state(tmp_path)
-    asker = _live(_slot(state, "chat-blick-conductor"))
+    asker = _live(_slot(state, "chat-sample-conductor"))
     peer = _live(_slot(state, "chat-fork-conductor"))
     asker._turn_owner_sent = True
     _send(state, asker, peer, steer=False)

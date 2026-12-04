@@ -20,12 +20,12 @@ describe('the app_status_changed frame', () => {
   function seeded() {
     const qc = new QueryClient()
     const keys = [
-      probe('dashboard:chat-7', 'ref-links'),
-      probe('dashboard:chat-8', 'ref-links'),
+      probe('dashboard:chat-7', 'sample-notes'),
+      probe('dashboard:chat-8', 'sample-notes'),
       probe('dashboard:chat-7', 'other-app'),
-      pill('ref-links'),
+      pill('sample-notes'),
       // An app whose name starts with the other's: the `:` boundary keeps it out.
-      pill('ref-links-two'),
+      pill('sample-notes-two'),
       ['apps'],
     ]
     for (const k of keys) qc.setQueryData(k, { seeded: true })
@@ -36,14 +36,14 @@ describe('the app_status_changed frame', () => {
 
   it('re-asks only that app: its chips in that chat, and its top-bar pills', () => {
     const { qc, stale } = seeded()
-    handleAppStatusChanged(qc, { app: 'ref-links', session_key: 'dashboard:chat-7' })
-    expect(stale()).toEqual(['dashboard:chat-7|ref-links', 'pill|ref-links:waiting'])
+    handleAppStatusChanged(qc, { app: 'sample-notes', session_key: 'dashboard:chat-7' })
+    expect(stale()).toEqual(['dashboard:chat-7|sample-notes', 'pill|sample-notes:waiting'])
   })
 
   it('re-asks that app in every chat when no session is named', () => {
     const { qc, stale } = seeded()
-    handleAppStatusChanged(qc, { app: 'ref-links' })
-    expect(stale()).toEqual(['dashboard:chat-7|ref-links', 'dashboard:chat-8|ref-links', 'pill|ref-links:waiting'])
+    handleAppStatusChanged(qc, { app: 'sample-notes' })
+    expect(stale()).toEqual(['dashboard:chat-7|sample-notes', 'dashboard:chat-8|sample-notes', 'pill|sample-notes:waiting'])
   })
 
   it('refetches a mounted pill at once, with no poll', async () => {
@@ -51,13 +51,13 @@ describe('the app_status_changed frame', () => {
     let reads = 0
     // Mounted as the top bar mounts it; never stale, so only the frame moves it.
     const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children)
-    renderHook(() => useQuery({ queryKey: pill('ref-links'), queryFn: async () => ++reads, staleTime: Infinity }), { wrapper })
+    renderHook(() => useQuery({ queryKey: pill('sample-notes'), queryFn: async () => ++reads, staleTime: Infinity }), { wrapper })
     await waitFor(() => expect(reads).toBe(1))
-    act(() => { handleAppStatusChanged(qc, { app: 'ref-links' }) })
+    act(() => { handleAppStatusChanged(qc, { app: 'sample-notes' }) })
     await waitFor(() => expect(reads).toBe(2))
   })
 
-  it.each([[{}], [{ app: '' }], [{ app: 7 }], [null], ['ref-links']])('ignores a frame with no app: %j', (data) => {
+  it.each([[{}], [{ app: '' }], [{ app: 7 }], [null], ['sample-notes']])('ignores a frame with no app: %j', (data) => {
     const { qc, stale } = seeded()
     handleAppStatusChanged(qc, data)
     expect(stale()).toEqual([])

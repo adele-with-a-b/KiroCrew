@@ -1223,12 +1223,12 @@ rebindable in Settings → Shortcuts) takes them to:
 
 ```json
 {
-  "text": "Blick 1h 12m +3",
+  "text": "Sample Notes 1h 12m +3",
   "tone": "danger",
   "tooltip": "Tap a row to answer it there.",
   "heading": "Waiting on you · 4",
   "rows": [
-    { "lead": "1h 12m", "text": "Blick Q3a", "detail": "Ship Blick 0.9 tonight?", "tone": "danger",
+    { "lead": "1h 12m", "text": "Sample Notes Q3a", "detail": "Ship Sample Notes 0.9 tonight?", "tone": "danger",
       "target": { "sid": "chat-4", "panelTab": "questions", "arg": { "view": "waiting", "label": "Q4a" } } }
   ],
   "go": { "label": "Go to oldest", "target": { "sid": "chat-4", "panelTab": "questions" } }

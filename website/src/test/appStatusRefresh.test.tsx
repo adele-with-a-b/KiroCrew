@@ -34,17 +34,17 @@ describe('useAppStatusRefresh', () => {
   }
 
   it('posts for its own app, with no manifest declaration, one chat or every chat', async () => {
-    const { result } = mount('ref-links')
+    const { result } = mount('sample-notes')
     await act(async () => { await result.current({ sessionKey: 'dashboard:chat-7' }) })
     await act(async () => { await result.current() })
     expect(requests).toEqual([
-      { path: '/api/apps/ref-links/status-changed', method: 'POST', body: { session_key: 'dashboard:chat-7' } },
-      { path: '/api/apps/ref-links/status-changed', method: 'POST', body: {} },
+      { path: '/api/apps/sample-notes/status-changed', method: 'POST', body: { session_key: 'dashboard:chat-7' } },
+      { path: '/api/apps/sample-notes/status-changed', method: 'POST', body: {} },
     ])
   })
 
   it('sends every call, even two in a row', async () => {
-    const { result } = mount('ref-links')
+    const { result } = mount('sample-notes')
     await act(async () => {
       await result.current({ sessionKey: 'dashboard:chat-7' })
       await result.current({ sessionKey: 'dashboard:chat-7' })

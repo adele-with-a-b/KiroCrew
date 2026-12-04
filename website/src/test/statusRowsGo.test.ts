@@ -66,8 +66,8 @@ describe('normalizeStatusTarget', () => {
 
 describe('normalizeStatusRows / normalizeStatusGo', () => {
   it('reads a row', () => {
-    expect(normalizeStatusRows([{ lead: '1h 12m', text: 'Blick', detail: 'Q3a Ship it?', tone: 'danger', target }]))
-      .toEqual([{ lead: '1h 12m', text: 'Blick', detail: 'Q3a Ship it?', tone: 'danger', target }])
+    expect(normalizeStatusRows([{ lead: '1h 12m', text: 'Sample Notes', detail: 'Q3a Ship it?', tone: 'danger', target }]))
+      .toEqual([{ lead: '1h 12m', text: 'Sample Notes', detail: 'Q3a Ship it?', tone: 'danger', target }])
   })
 
   it('caps the rows and maps an unknown tone to muted', () => {
@@ -78,13 +78,13 @@ describe('normalizeStatusRows / normalizeStatusGo', () => {
   })
 
   it('draws a row with a bad target as text, and skips an empty row', () => {
-    const out = normalizeStatusRows([{ text: 'Blick', target: { sid: '' } }, { lead: '4m' }, 'junk', null])
-    expect(out).toEqual([{ lead: '', text: 'Blick', detail: '', tone: 'muted' }])
+    const out = normalizeStatusRows([{ text: 'Sample Notes', target: { sid: '' } }, { lead: '4m' }, 'junk', null])
+    expect(out).toEqual([{ lead: '', text: 'Sample Notes', detail: '', tone: 'muted' }])
   })
 
   it('strips control and bidi characters and caps by code point', () => {
-    const [row] = normalizeStatusRows([{ text: 'Bl\u202Eick\u0007', detail: '😀'.repeat(200), target }])
-    expect(row.text).toBe('Blick')
+    const [row] = normalizeStatusRows([{ text: 'Sample\u202E Notes\u0007', detail: '😀'.repeat(200), target }])
+    expect(row.text).toBe('Sample Notes')
     expect(Array.from(row.detail)).toHaveLength(160)
   })
 
@@ -97,39 +97,39 @@ describe('normalizeStatusRows / normalizeStatusGo', () => {
 
 describe('?status=<app>:<item>', () => {
   it('parses an item key and refuses anything else', () => {
-    expect(parseStatusCardParam('ref-links:waiting')).toBe('ref-links:waiting')
-    for (const v of [null, '', 'ref-links', ':waiting', 'a:b:c', 'A B:c', 'x'.repeat(200) + ':y']) {
+    expect(parseStatusCardParam('sample-notes:waiting')).toBe('sample-notes:waiting')
+    for (const v of [null, '', 'sample-notes', ':waiting', 'a:b:c', 'A B:c', 'x'.repeat(200) + ':y']) {
       expect(parseStatusCardParam(v)).toBeNull()
     }
   })
 
   it('is taken once, by the bar that holds the item, while fresh', () => {
-    requestStatusCard('ref-links:waiting', 1000)
+    requestStatusCard('sample-notes:waiting', 1000)
     expect(takeStatusCardRequest(['other:item'], 1000)).toBeNull()
-    expect(takeStatusCardRequest(['ref-links:waiting'], 1000 + STATUS_CARD_WAIT_MS)).toBe('ref-links:waiting')
-    expect(takeStatusCardRequest(['ref-links:waiting'], 1000 + STATUS_CARD_WAIT_MS)).toBeNull()
+    expect(takeStatusCardRequest(['sample-notes:waiting'], 1000 + STATUS_CARD_WAIT_MS)).toBe('sample-notes:waiting')
+    expect(takeStatusCardRequest(['sample-notes:waiting'], 1000 + STATUS_CARD_WAIT_MS)).toBeNull()
   })
 
   it('opens nothing once the wait is over', () => {
-    requestStatusCard('ref-links:waiting', 1000)
-    expect(takeStatusCardRequest(['ref-links:waiting'], 1001 + STATUS_CARD_WAIT_MS)).toBeNull()
+    requestStatusCard('sample-notes:waiting', 1000)
+    expect(takeStatusCardRequest(['sample-notes:waiting'], 1001 + STATUS_CARD_WAIT_MS)).toBeNull()
   })
 
   it('the chat page hands the URL parameter to the bar', () => {
-    renderHookWithProviders(() => useStatusLinks({ statusParam: 'ref-links:waiting', activeSlot: null, open: () => 'not_on_screen' }))
-    expect(takeStatusCardRequest(['ref-links:waiting'])).toBe('ref-links:waiting')
+    renderHookWithProviders(() => useStatusLinks({ statusParam: 'sample-notes:waiting', activeSlot: null, open: () => 'not_on_screen' }))
+    expect(takeStatusCardRequest(['sample-notes:waiting'])).toBe('sample-notes:waiting')
   })
 })
 
 describe('a go landing on its chat', () => {
-  const go = { to: target.sid, from: 'chat-1-1', appName: 'ref-links', pending: { target: { kind: 'panelTab' as const, id: 'questions' }, arg: target.arg } }
+  const go = { to: target.sid, from: 'chat-1-1', appName: 'sample-notes', pending: { target: { kind: 'panelTab' as const, id: 'questions' }, arg: target.arg } }
 
   it('hands its tab request over once, then keeps the way back', () => {
     const open = vi.fn(() => true)
     setActiveStatusGo(go)
     renderHookWithProviders(() => useStatusLinks({ statusParam: null, activeSlot: target.sid, open }))
     expect(open).toHaveBeenCalledTimes(1)
-    expect(open).toHaveBeenCalledWith(target.sid, 'ref-links', { kind: 'panelTab', id: 'questions' }, target.arg)
+    expect(open).toHaveBeenCalledWith(target.sid, 'sample-notes', { kind: 'panelTab', id: 'questions' }, target.arg)
     expect(getActiveStatusGo()).toEqual({ ...go, pending: null })
   })
 

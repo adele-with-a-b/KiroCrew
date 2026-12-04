@@ -196,7 +196,7 @@ async def test_a_row_is_the_conductor_item_shape_minus_the_masked_field():
 
 @pytest.mark.asyncio
 async def test_a_story_no_worker_is_on_reads_as_backlog_and_takes_no_seat_on_the_page():
-    """Blick's shape: no plan anywhere, one worker. The page gets the answer, not the key."""
+    """A sample board: no plan anywhere, one worker. The page gets the answer, not the key."""
     waiting, working = _item(title="waiting"), _item(title="working")
     _bind(working)
     body, _ = await _call(_state({WORKER: _slot()}), CONDUCTOR)
@@ -216,7 +216,7 @@ async def test_a_story_no_worker_is_on_reads_as_backlog_and_takes_no_seat_on_the
 async def test_a_board_nobody_planned_fills_its_steps_and_machines_from_facts(monkeypatch):
     """The wiped board: no plan on any row. Each row's step and its worker's machine
     are worked out on the read, and nothing of it is written to the ledger."""
-    monkeypatch.setattr("kiro_crew.relay_client.lease.default_display_name", lambda: "M5")
+    monkeypatch.setattr("kiro_crew.relay_client.lease.default_display_name", lambda: "test-mac")
     waiting, working, with_pr, merged = (
         _item(title="waiting"),
         _item(title="working"),
@@ -240,7 +240,7 @@ async def test_a_board_nobody_planned_fills_its_steps_and_machines_from_facts(mo
     steps = {item_id: (rows[item_id].get("plan") or {}).get("step") for item_id in rows}
     assert steps == {waiting: "todo", working: "build", with_pr: "review", merged: "merged"}
     assert "runs_on" not in rows[waiting]
-    assert {rows[i]["runs_on"] for i in (working, with_pr, merged)} == {"M5"}
+    assert {rows[i]["runs_on"] for i in (working, with_pr, merged)} == {"test-mac"}
     # Derived, never stored: the ledger still holds no plan on any of them.
     assert all(item.plan is None for item in wl.list_work_items(CONDUCTOR))
 

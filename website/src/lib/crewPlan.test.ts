@@ -26,7 +26,7 @@ describe('boardPlan', () => {
   })
 
   it('puts the stories the server reads as waiting in the backlog, oldest first, on a board never planned', () => {
-    // Blick's shape: open rows with no plan, two of them with a worker.
+    // A sample board: open rows with no plan, two of them with a worker.
     const rows = ['a1', 'a2', 'a3', 'a4', 'a5'].map(id => item(id, undefined, { in_backlog: true, has_worker: false }))
     rows[1] = { ...rows[1], in_backlog: false, has_worker: true }
     rows[3] = { ...rows[3], in_backlog: false, has_worker: true }

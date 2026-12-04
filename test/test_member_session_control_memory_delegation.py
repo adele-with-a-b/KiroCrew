@@ -1025,14 +1025,14 @@ class TestShadowedTemplateDispatch:
         # owner and its row persists no id; `require_memory_store` refuses either.
         config_path = tmp_path / "config.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        config["memory_stores"]["conductor-notes"] = {"memory_version": 1}
-        config["agents"]["conductor"] = {"memory_store": "conductor-notes"}
+        config["memory_stores"]["sample-notes"] = {"memory_version": 1}
+        config["agents"]["conductor"] = {"memory_store": "sample-notes"}
         config_path.write_text(json.dumps(config), encoding="utf-8")
         forget_declared_stores(monkeypatch)
         legacy = resolve_member_execution(KiroCrewConfig.load(), "conductor")
         # The exact shape the cause must not misname: id-less, on a private store.
         assert legacy.member_id is None
-        assert legacy.store.store_id == "conductor-notes"
+        assert legacy.store.store_id == "sample-notes"
         caller.memory_store = legacy.store.legacy_name
         bind_session_execution(slot_history_key(caller), legacy, replace_existing=True)
 
@@ -1046,7 +1046,7 @@ class TestShadowedTemplateDispatch:
         assert error.value.code == "memory_delegation_denied"
         assert error.value.status == 403
         assert "worker" not in error.value.message
-        assert "conductor-notes" not in error.value.message
+        assert "sample-notes" not in error.value.message
         assert state.creator_slot_count(caller.key) == 0
         causes = [
             r.getMessage() for r in caplog.records if "memory delegation refused" in r.getMessage()
@@ -1058,7 +1058,7 @@ class TestShadowedTemplateDispatch:
         assert "no vouched identity" in causes[0]
         # The log is not a second disclosure channel either.
         assert "member-worker" not in causes[0]
-        assert "conductor-notes" not in causes[0]
+        assert "sample-notes" not in causes[0]
 
     def test_a_bare_stock_worker_pick_takes_the_template_on_the_callers_store(
         self, tmp_path, monkeypatch, _fresh_create_budget
