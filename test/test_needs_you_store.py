@@ -39,6 +39,14 @@ def _frozen(_floor_monkeypatch: pytest.MonkeyPatch) -> None:
     ManualClock(NOW).install(_floor_monkeypatch, slot_projection)
 
 
+@pytest.fixture(autouse=True)
+def _no_chat_logged_behind() -> Iterator[None]:
+    """Each test starts and ends with no chat logged as far behind, whatever ran before."""
+    needs_you._behind.clear()
+    yield
+    needs_you._behind.clear()
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> Iterator[Store]:
     made = Store(tmp_path)
