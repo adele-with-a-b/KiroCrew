@@ -8179,7 +8179,7 @@
         "try_a_different_search": "다른 검색어로 시도하세요",
         "needs_you_group": "응답 필요 ({{count}})",
         "quiet_notes_other": "조용한 알림 {{count}}개",
-        "finished_turn_line": "일반 턴이 끝나도 알림은 남지 않습니다. <settings>설정</settings>에서 켤 수 있습니다."
+        "finished_turn_line": "일반 턴이 끝나도 여기에는 알림이 남지 않아요. 자리를 비운 동안 데스크톱 팝업을 받으려면 <settings>설정</settings>에서 켜세요."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "자리에 없을 때도 알림 받기",

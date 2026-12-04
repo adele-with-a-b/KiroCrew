@@ -8392,7 +8392,7 @@
         "needs_you_group": "তোমাকে দরকার ({{count}})",
         "quiet_notes_one": "{{count}}টি নীরব নোট",
         "quiet_notes_other": "{{count}}টি নীরব নোট",
-        "finished_turn_line": "সাধারণ টার্ন শেষ হলে কোনো নোট আসে না। <settings>সেটিংস</settings>-এ এটি চালু করো।"
+        "finished_turn_line": "সাধারণ টার্ন শেষ হলে এখানে কোনো নোট আসে না। তুমি দূরে থাকলে ডেস্কটপ পপ-আপ পেতে <settings>সেটিংস</settings>-এ এটি চালু করো।"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "দূরে থাকলেও সতর্কবার্তা পাও",

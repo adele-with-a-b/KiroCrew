@@ -3442,7 +3442,7 @@
         "needs_you_group": "Needs you ({{count}})",
         "quiet_notes_one": "{{count}} quiet note",
         "quiet_notes_other": "{{count}} quiet notes",
-        "finished_turn_line": "No note for an ordinary finished turn. Turn it on in <settings>Settings</settings>."
+        "finished_turn_line": "An ordinary finished turn makes no note here. For a desktop pop-up while you are away, turn it on in <settings>Settings</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Get alerted when you're away",

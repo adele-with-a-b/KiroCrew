@@ -8605,7 +8605,7 @@
         "quiet_notes_one": "{{count}} note silencieuse",
         "quiet_notes_many": "{{count}} notes silencieuses",
         "quiet_notes_other": "{{count}} notes silencieuses",
-        "finished_turn_line": "Un tour ordinaire terminé ne laisse pas de note. Active-la dans les <settings>Réglages</settings>."
+        "finished_turn_line": "Un tour ordinaire terminé ne laisse pas de note ici. Pour une alerte sur le bureau quand tu es absent, active-la dans les <settings>Réglages</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Soyez alerté même en votre absence",

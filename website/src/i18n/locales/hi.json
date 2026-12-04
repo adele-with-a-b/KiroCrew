@@ -8392,7 +8392,7 @@
         "needs_you_group": "तुम्हारी ज़रूरत ({{count}})",
         "quiet_notes_one": "{{count}} शांत नोट",
         "quiet_notes_other": "{{count}} शांत नोट",
-        "finished_turn_line": "सामान्य टर्न पूरा होने पर कोई नोट नहीं बनता। इसे <settings>सेटिंग</settings> में चालू करो।"
+        "finished_turn_line": "सामान्य टर्न पूरा होने पर यहाँ कोई नोट नहीं बनता। तुम्हारे दूर रहने पर डेस्कटॉप पॉप-अप के लिए इसे <settings>सेटिंग</settings> में चालू करो।"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "दूर रहने पर भी अलर्ट पाओ",

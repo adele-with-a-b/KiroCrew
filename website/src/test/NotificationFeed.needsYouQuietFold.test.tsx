@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { screen, fireEvent, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { renderWithProviders, createTestStore } from './helpers'
 import NotificationFeed from '../components/notifications/NotificationFeed'
 import { noteText } from '../components/notifications/notifMeta'
+import { NavigationLeaveGuardProvider, useRegisterNavigationLeaveGuard } from '../components/NavigationLeaveGuard'
 import { CHAT_COMPLETE_NOTIFY_KEY } from '../hooks/chatCompleteNotify'
+import { api } from '../api/client'
 import type { RootState } from '../store'
 import type { Notification } from '../types'
 
@@ -126,16 +129,95 @@ describe('NotificationFeed: quiet notes fold into one row per date group', () =>
     expect(screen.getByText('Muted one')).toBeTruthy()
     expect(screen.queryByText('Quiet one')).toBeNull()
   })
+
+  describe('a day clear', () => {
+    const day = () => [
+      mkN({ ts: '2026-07-24T10:58:00Z', title: 'Loud one', priority: 'default', job_id: 'a' }),
+      mkN({ ts: '2026-07-24T10:57:00Z', title: 'Quiet one', priority: 'passive', job_id: 'b' }),
+    ]
+    beforeEach(() => { vi.mocked(api.deleteNotification).mockClear() })
+
+    it('leaves the notes of a closed fold, which were never drawn', async () => {
+      renderFeed(day())
+      const clear = screen.getByRole('button', { name: 'Clear Today' })
+      fireEvent.click(clear)
+      fireEvent.click(clear)
+      await waitFor(() => expect(api.deleteNotification).toHaveBeenCalledTimes(1))
+      expect(api.deleteNotification).toHaveBeenCalledWith('2026-07-24T10:58:00Z')
+    })
+
+    it('takes the notes of an open fold, which are on screen', async () => {
+      renderFeed(day())
+      fireEvent.click(screen.getByRole('button', { name: '1 quiet note' }))
+      const clear = screen.getByRole('button', { name: 'Clear Today' })
+      fireEvent.click(clear)
+      fireEvent.click(clear)
+      await waitFor(() => expect(api.deleteNotification).toHaveBeenCalledTimes(2))
+      expect(api.deleteNotification).toHaveBeenCalledWith('2026-07-24T10:57:00Z')
+    })
+  })
+})
+
+describe('NotificationFeed: Up/Down walk past a quiet fold', () => {
+  const notes = () => [
+    mkN({ ts: '2026-07-24T10:58:00Z', title: 'Loud today', priority: 'default', job_id: 'a' }),
+    mkN({ ts: '2026-07-24T10:57:00Z', title: 'Quiet today', priority: 'passive', job_id: 'b' }),
+    mkN({ ts: '2026-07-23T10:00:00Z', title: 'Loud yesterday', priority: 'default', job_id: 'c' }),
+  ]
+  const opener = (title: string) => screen.getByRole('button', { name: `Open notification: ${title}` })
+  /** Presses `key` where focus is; true when the feed claimed the keystroke. */
+  const press = (key: string) => !fireEvent.keyDown(document.activeElement!, { key })
+
+  it('steps over a closed fold to the next day and back', () => {
+    renderFeed(notes())
+    opener('Loud today').focus()
+    expect(press('ArrowDown')).toBe(true)
+    expect(document.activeElement).toBe(opener('Loud yesterday'))
+    expect(press('ArrowUp')).toBe(true)
+    expect(document.activeElement).toBe(opener('Loud today'))
+  })
+
+  it('steps into an open fold\'s notes and out of it', () => {
+    renderFeed(notes())
+    fireEvent.click(screen.getByRole('button', { name: '1 quiet note' }))
+    opener('Loud today').focus()
+    expect(press('ArrowDown')).toBe(true)
+    expect(document.activeElement).toBe(opener('Quiet today'))
+    expect(press('ArrowDown')).toBe(true)
+    expect(document.activeElement).toBe(opener('Loud yesterday'))
+    expect(press('ArrowUp')).toBe(true)
+    expect(document.activeElement).toBe(opener('Quiet today'))
+  })
 })
 
 describe('NotificationFeed: the last line', () => {
-  it('says a finished turn makes no note, and links to the setting that turns it on', () => {
+  it('says a finished turn makes no note here, and where its desktop pop-up is turned on', () => {
     renderFeed([mkN({ title: 'Loud one' })])
     const line = screen.getByTestId('notification-feed-finished-turn-line')
-    expect(line.textContent).toBe('No note for an ordinary finished turn. Turn it on in Settings.')
+    expect(line.textContent).toBe(
+      'An ordinary finished turn makes no note here. For a desktop pop-up while you are away, turn it on in Settings.',
+    )
     expect(within(line).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe(
       '/settings/notifications/needs-you',
     )
+  })
+
+  it('asks the leave guard before its Settings link leaves the page', () => {
+    const guard = vi.fn(() => false)
+    function Guarded({ children }: { children: ReactNode }) {
+      useRegisterNavigationLeaveGuard(guard)
+      return <>{children}</>
+    }
+    const store = createTestStore({ notifications: { items: [mkN({ title: 'Loud one' })], clearSeq: 0 } as RootState['notifications'] })
+    renderWithProviders(
+      <NavigationLeaveGuardProvider>
+        <Guarded><NotificationFeed selectedTs={null} onSelect={() => {}} variant="panel" /></Guarded>
+      </NavigationLeaveGuardProvider>,
+      { store },
+    )
+    const line = screen.getByTestId('notification-feed-finished-turn-line')
+    fireEvent.click(within(line).getByRole('link', { name: 'Settings' }))
+    expect(guard).toHaveBeenCalled()
   })
 
   it('is gone once the person turned that note on', () => {

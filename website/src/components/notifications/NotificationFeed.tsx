@@ -2,9 +2,10 @@ import { safeSetItem } from '../../utils/safeStorage'
 import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { Bell, BellOff, Check, CheckCheck, ChevronRight, Layers, X } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { shallowEqual } from 'react-redux'
 import { useGuardedLeave } from '../NavigationLeaveGuard'
+import { SettingsLink } from '../SettingsLink'
 import { useAppSelector, useAppDispatch } from '../../store'
 import { clearNotifications, ackAllNotifications, deleteNotification, decideApprovalRow, dismissLocalApprovalRow, approvalMarks, rowPhase, isSilencedNote } from '../../store/notificationsSlice'
 import { useChatCompleteNotify } from '../../hooks/chatCompleteNotify'
@@ -49,9 +50,6 @@ function withoutChannel(set: ReadonlySet<string>, channel: string): ReadonlySet<
 /** The key of the bell's first group, the notes that need the person now. A
  *  machine key, never a date label, so it never collides with one. */
 const NEEDS_YOU_GROUP = 'needs_you_group'
-
-/** Where the "Also tell me when an ordinary turn finishes" switch lives. */
-const FINISHED_TURN_SETTING_URL = '/settings/notifications/needs-you'
 
 /** An unread note that needs the person: a chat that waits on them, or an
  *  approval. A quiet one (a settled or muted chat's note) is not. */
@@ -300,7 +298,8 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
   const [refocusTick, setRefocusTick] = useState(0)
   const neighbourOf = useCallback((tsList: string[]): string | null => {
     const gone = new Set(tsList)
-    const rows = Array.from(stackedGroups.values()).flat().map(r => r.n.ts)
+    // A quiet fold is a button, not a note row: it names no row to focus.
+    const rows = Array.from(stackedGroups.values()).flat().filter(r => !r.quietFold).map(r => r.n.ts)
     let last = -1
     rows.forEach((ts, i) => { if (gone.has(ts)) last = i })
     return rows.slice(last + 1).find(ts => !gone.has(ts))
@@ -426,7 +425,9 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
     const fromTs = row?.getAttribute('data-ts')
     if (!step || !fromTs || e.target !== row?.querySelector('[role="button"]')) return
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-    const rows = Array.from(stackedGroups.values()).flat()
+    // A quiet fold's row carries its first note, which an open fold also draws
+    // as a row of its own: the step walks the note rows only.
+    const rows = Array.from(stackedGroups.values()).flat().filter(r => !r.quietFold)
     const next = rows[rows.findIndex(r => r.n.ts === fromTs) + step]
     const nextOpenControl = next && e.currentTarget.querySelector<HTMLElement>(`[data-ts="${CSS.escape(next.n.ts)}"] [role="button"]`)
     if (!nextOpenControl) return
@@ -654,8 +655,12 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
               : group
             // A day's clear skips every approval: reading one does not resolve
             // it, so it must stay for its own Approve/Reject decision. The Needs
-            // you group has no clear: each of its notes settles on its own.
-            const dayClearable = isNeedsYou ? [] : (groups.get(group) ?? []).filter(g => !keepsOutOfDayClear(g)).map(g => g.ts)
+            // you group has no clear: each of its notes settles on its own. A
+            // closed quiet fold's notes were never drawn, so they stay too.
+            const quietShut = !expandedStacks.has(`${group}:quiet`)
+            const dayClearable = isNeedsYou ? [] : (groups.get(group) ?? [])
+              .filter(g => !keepsOutOfDayClear(g) && !(quietShut && foldsQuietly(g)))
+              .map(g => g.ts)
             return (
             <div key={group} className="mb-3" data-testid={isNeedsYou ? 'notification-feed-needs-you' : undefined}>
               {/* The group's own clear sits on its header, so "clear" acts on
@@ -1064,13 +1069,18 @@ export default function NotificationFeed({ selectedTs, onSelect, variant = 'pane
             )
           })
         )}
-        {/* The bell's last line: an ordinary finished turn makes no note unless
-            the person turned that note on, so the bell says where. */}
+        {/* The bell's last line: an ordinary finished turn makes no note here.
+            Its one switch gives a desktop pop-up while the person is away
+            (`shouldNotifyOnChatComplete`), so the line says that, and where.
+            SettingsLink asks the leave guard before it leaves the page. In the
+            bell sheet the line floats on the background by decision, as the
+            empty inbox's label does: a press on its text dismisses the sheet,
+            and its link is a control. */}
         {!notifyTurnDone && (
           <p data-testid="notification-feed-finished-turn-line" className="px-1 pt-1 pb-2 text-[11px] text-muted">
             <Trans
               i18nKey="components.notifications.notificationFeed.finished_turn_line"
-              components={{ settings: <Link to={FINISHED_TURN_SETTING_URL} className="text-accent hover:underline" /> }}
+              components={{ settings: <SettingsLink tab="notifications" sub="needs-you" /> }}
             />
           </p>
         )}

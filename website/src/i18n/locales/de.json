@@ -8392,7 +8392,7 @@
         "needs_you_group": "Braucht dich ({{count}})",
         "quiet_notes_one": "{{count}} stiller Hinweis",
         "quiet_notes_other": "{{count}} stille Hinweise",
-        "finished_turn_line": "Ein normaler fertiger Turn hinterlässt keinen Hinweis. Schalte ihn in den <settings>Einstellungen</settings> ein."
+        "finished_turn_line": "Ein normaler fertiger Turn hinterlässt hier keinen Hinweis. Für ein Desktop-Pop-up, während du weg bist, schalte es in den <settings>Einstellungen</settings> ein."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Lass dich benachrichtigen, wenn du weg bist",

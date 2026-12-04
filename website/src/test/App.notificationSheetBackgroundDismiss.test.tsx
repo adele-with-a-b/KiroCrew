@@ -280,8 +280,9 @@ describe('Notification Center sheet — a press on its background dismisses it',
  * pressed, and nothing else would notice. This walk is what notices. Every
  * element a press can land on must be material (the selector below), or
  * background by a decision recorded at its composition site: the list is the
- * strip a press below the last card lands on, the empty inbox's label floats
- * directly on the background, and a group heading is not a card. Anything else
+ * strip a press below the last card lands on, the empty inbox's label and the
+ * list's last line about finished turns float directly on the background, and
+ * a group heading is not a card. Anything else
  * that renders its own text is unmarked, and fails here by name.
  */
 describe('Notification Center sheet — everything composed into it is material or background by decision', () => {
@@ -289,7 +290,7 @@ describe('Notification Center sheet — everything composed into it is material 
   // sheet, a press on anything else inside the popover dismisses it.
   const MATERIAL = '.notif-material, [data-notif-row], [data-nc-material], button, a, input, textarea, select, [role="button"]'
   const BACKGROUND_CONTAINER = '[data-testid="notification-feed-list"]'
-  const BACKGROUND_LABEL = '[data-testid="notification-feed-empty"]'
+  const BACKGROUND_LABEL = '[data-testid="notification-feed-empty"], [data-testid="notification-feed-finished-turn-line"]'
 
   const ownText = (el: Element) => Array.from(el.childNodes)
     .filter(n => n.nodeType === Node.TEXT_NODE)

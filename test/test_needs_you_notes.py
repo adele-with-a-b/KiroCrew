@@ -1419,6 +1419,28 @@ async def test_a_waiting_note_names_its_copy_and_keeps_its_english(bell: Bell, s
 
 
 @pytest.mark.asyncio
+async def test_a_waiting_note_with_no_words_names_the_count_of_the_other_asks(bell: Bell):
+    await bell.warm()
+    slot = _slot(key="chat-1")
+
+    def edit(rows: list[dict]) -> None:
+        rows[0]["needs_you"] = {
+            "count": 3,
+            "oldest_ts": NOW - 60,
+            "first_words": "",
+            "row_id": None,
+            "kinds": ["labelled"],
+            "ask_ids": ["label:Q4a", "label:Q4b", "label:Q4c"],
+        }
+        rows[0]["needs_you_person"] = {"person_ts": NOW - 90, "standing_ids": []}
+
+    await bell.show(slot, edit=edit)
+    note = bell.note()
+    assert note["body"] == "and 2 more"
+    assert note["i18n"] == {"id": "needs_you_more", "params": {"chat": _chat(note), "count": 2}}
+
+
+@pytest.mark.asyncio
 async def test_a_settled_note_names_answered_or_no_longer_waiting(bell: Bell, store: Store):
     await bell.warm()
     slot = _moved_on()

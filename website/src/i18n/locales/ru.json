@@ -8818,7 +8818,7 @@
         "quiet_notes_few": "{{count}} тихие заметки",
         "quiet_notes_many": "{{count}} тихих заметок",
         "quiet_notes_other": "{{count}} тихой заметки",
-        "finished_turn_line": "Обычный завершённый ход не оставляет заметки. Включи это в <settings>Настройках</settings>."
+        "finished_turn_line": "Обычный завершённый ход не оставляет здесь заметки. Чтобы получать всплывающее окно на рабочем столе, пока тебя нет, включи это в <settings>Настройках</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Получайте оповещения, когда вас нет",

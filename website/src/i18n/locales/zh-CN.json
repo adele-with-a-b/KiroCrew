@@ -8179,7 +8179,7 @@
         "try_a_different_search": "换个搜索词试试",
         "needs_you_group": "需要你（{{count}}）",
         "quiet_notes_other": "{{count}} 条静默提醒",
-        "finished_turn_line": "普通轮次结束不会生成提醒。可在<settings>设置</settings>中开启。"
+        "finished_turn_line": "普通轮次结束不会在这里生成提醒。想在你离开时收到桌面弹窗，可在<settings>设置</settings>中开启。"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "离开时也能收到提醒",

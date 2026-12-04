@@ -8605,7 +8605,7 @@
         "quiet_notes_one": "{{count}} nota silenciosa",
         "quiet_notes_many": "{{count}} notas silenciosas",
         "quiet_notes_other": "{{count}} notas silenciosas",
-        "finished_turn_line": "Un turno normal que termina no deja nota. Actívalo en <settings>Ajustes</settings>."
+        "finished_turn_line": "Un turno normal que termina no deja nota aquí. Para un aviso de escritorio mientras no estás, actívalo en <settings>Ajustes</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Recibe avisos cuando no estés",

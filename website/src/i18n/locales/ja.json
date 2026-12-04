@@ -8179,7 +8179,7 @@
         "try_a_different_search": "別の検索を試す",
         "needs_you_group": "あなた待ち（{{count}}）",
         "quiet_notes_other": "静かな通知 {{count}} 件",
-        "finished_turn_line": "通常のターンが終わっても通知は残りません。<settings>設定</settings>でオンにできます。"
+        "finished_turn_line": "通常のターンが終わってもここには通知が残りません。離れている間にデスクトップのポップアップを受け取るには、<settings>設定</settings>でオンにできます。"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "離席中も通知を受け取る",

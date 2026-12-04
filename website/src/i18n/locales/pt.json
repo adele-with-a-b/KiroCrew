@@ -8605,7 +8605,7 @@
         "quiet_notes_one": "{{count}} nota silenciosa",
         "quiet_notes_many": "{{count}} notas silenciosas",
         "quiet_notes_other": "{{count}} notas silenciosas",
-        "finished_turn_line": "Um turno comum que termina não gera nota. Ative em <settings>Configurações</settings>."
+        "finished_turn_line": "Um turno comum que termina não gera nota aqui. Para um aviso na área de trabalho enquanto você está fora, ative em <settings>Configurações</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Receba alertas quando estiver longe",
