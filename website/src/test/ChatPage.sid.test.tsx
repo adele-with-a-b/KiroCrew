@@ -556,9 +556,9 @@ describe('ChatPage ?sid= URL parameter', () => {
       expect(store.getState().chat.activeSlot).toBe('chat-9-900')
     })
 
-    /** A late list entry proves the key exists, but its transcript can still fail
-     *  to load. Recovery must replace the stale not-found verdict with the
-     *  existing open-session failure instead of clearing every visible error. */
+    /** A late list entry proves the key exists, but its transcript can still fail to load:
+     *  here both reads of its page fail (the one asked at mount beside the list, and the open's own).
+     *  Recovery must replace the stale not-found verdict with the open-session failure, not clear every error. */
     it('keeps a visible error when the late session detail cannot load', async () => {
       vi.useFakeTimers()
       const report = recordError({
@@ -568,10 +568,7 @@ describe('ChatPage ?sid= URL parameter', () => {
         code: 'slot_detail_failed',
         endpoint: '/api/chat/slots/chat-9-900',
       })
-      // Two reads fail: the page asked at mount beside the chat list, and the open's own read.
-      vi.mocked(api.chatSlotDetail)
-        .mockRejectedValueOnce(new Error(report.message))
-        .mockRejectedValueOnce(new Error(report.message))
+      vi.mocked(api.chatSlotDetail).mockRejectedValueOnce(new Error(report.message)).mockRejectedValueOnce(new Error(report.message))
       const { store } = renderChatPage({ route: '/chat?sid=chat-9-900', slots: [], slotsLoaded: false })
       await act(async () => { store.dispatch(sseSlots(slots)) })
       await act(async () => { await vi.advanceTimersByTimeAsync(5100) })
