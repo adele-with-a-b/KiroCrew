@@ -67,8 +67,9 @@ export interface ResolvedLinkPreview {
   sessionKey: boolean
   /** A pinned card may put its chat into the answering mode (`answering/answeringMode.ts`). */
   answering: boolean
-  /** A clicked card stands as a block in the chat, under its label's text (`linkPreviewBlock.ts`). */
-  block: boolean
+  /** A clicked card stands as a block in the chat, under its label's text (`linkPreviewBlock.ts`):
+   *  `true` on every screen, `'desk'` on a desk screen only (`deskScreen`). */
+  block: boolean | 'desk'
   /** The app's display name (its manifest's), for what Crew writes about it. */
   title: string
   /** Which install of the module this is (entry, version, install and update time). A frame
@@ -137,7 +138,8 @@ export function resolveLinkPreviews(apps: readonly AppLike[]): ResolvedLinkPrevi
       answering: p.answering === true && p.sessionKey === true && grant?.sessionKey === true && grant?.answering === true,
       // A block needs the chat (it is found by its message), so the same approval;
       // it is no grant of its own: where a card is drawn is Crew's, and says nothing new to the app.
-      block: p.block === true && p.sessionKey === true && grant?.sessionKey === true,
+      // `'desk'` (level 41) under the same conditions; any other value is no block.
+      block: p.sessionKey === true && grant?.sessionKey === true ? (p.block === true ? true : p.block === 'desk' ? 'desk' : false) : false,
       title: typeof app.manifest?.displayName === 'string' && app.manifest.displayName.trim() ? app.manifest.displayName.trim() : app.name,
       // `updatedAt` too: a same-version Sync replaces the files and keeps installedAt.
       revision: JSON.stringify([entry, app.version ?? '', app.installedAt ?? '', app.updatedAt ?? '']),

@@ -100,5 +100,9 @@
  * `why: 'sent'`, `unconfirmed: true` says the answer to the send was lost, so the
  * message may or may not be in the chat and the card can keep its answers; a
  * confirmed send carries no such field, and an older Crew never sends it.
+ * Level 41 adds the second form of a link-preview provider's `block`, the string
+ * `"desk"`: its clicked card stands as a block on a desk screen only (the desktop
+ * form with a fine primary pointer) and floats elsewhere, as with no `block`. An
+ * older Crew reads only `block: true`, so it reads `"desk"` as no block.
  */
-export const APP_SDK_LEVEL = 40
+export const APP_SDK_LEVEL = 41

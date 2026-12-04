@@ -85,6 +85,16 @@ function holderOf(el: Element): HTMLElement | null {
   return null
 }
 
+/** Whether this screen is a desk screen, for a provider whose card stands as a
+ *  block there only (`block: 'desk'`): the desktop form (`phoneForm`, the
+ *  layer's `useIsMobile()`, the one form signal of `website/docs/narrow-viewport.md`)
+ *  and a fine primary pointer, so a phone and a touch tablet are not. Asked at
+ *  each show; a block already standing is not asked again. */
+export function deskScreen(phoneForm: boolean): boolean {
+  if (phoneForm || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(pointer: fine)').matches
+}
+
 /** Where a card asked for at the label `span` stands as a block: its chat's
  *  holder and the label's name. Null when it cannot (a chat with no holder, a
  *  farm copy, a label in no block or no row): the card floats. */

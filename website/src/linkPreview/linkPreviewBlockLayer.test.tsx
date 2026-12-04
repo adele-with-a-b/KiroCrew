@@ -9,6 +9,13 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 vi.mock('../components/trustedClick', () => ({ isTrustedClick: () => true, isTrustedKey: () => true, isTrustedEvent: () => true }))
 const listApps = vi.fn()
 vi.mock('../api/client', () => ({ api: { listApps: () => listApps() } }))
+// The screen the layer reads at a show: Crew's phone form (`useIsMobile`) and
+// whether the primary pointer is fine (`(pointer: fine)`, faked below).
+const form = vi.hoisted(() => ({ phone: false, fine: true }))
+vi.mock('../hooks/useIsMobile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hooks/useIsMobile')>()),
+  useIsMobile: () => form.phone,
+}))
 
 import { createElement } from 'react'
 import { render, waitFor, act, fireEvent } from '@testing-library/react'
@@ -54,10 +61,16 @@ const hides = (f: HTMLIFrameElement) => sentTo(f).filter((m) => m.type === 'hide
 const ask = (frame: HTMLIFrameElement, type: string, data: Record<string, unknown> = {}) =>
   act(async () => { fromFrame(frame, type, { invocation: shows(frame).at(-1)?.invocation ?? 0, ...data }) })
 
+/** The app, declaring `block` as given. */
+const appWith = (block: unknown) => ({
+  ...APP,
+  manifest: { contributes: { linkPreviews: [{ ...APP.manifest.contributes.linkPreviews[0], block }] } },
+})
+
 let chat: TestChat
 /** The layer with the app, and one reply holding `[R4]` and `[R5]` in the chat on screen. */
-async function mount(): Promise<{ r4: HTMLElement; r5: HTMLElement }> {
-  listApps.mockResolvedValue([APP])
+async function mount(block: unknown = true): Promise<{ r4: HTMLElement; r5: HTMLElement }> {
+  listApps.mockResolvedValue([appWith(block)])
   const mod = await import('./LinkPreviewLayer')
   mod.setLinkPreviewMintForTest(mint)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -103,8 +116,25 @@ async function pinnedBlock(r4: HTMLElement) {
   return block
 }
 
+/** `matchMedia` with a fine primary pointer as `form.fine` says, and nothing else matching. */
+const media = (query: string) => ({
+  matches: query === '(pointer: fine)' && form.fine,
+  media: query,
+  onchange: null,
+  addEventListener() {},
+  removeEventListener() {},
+  addListener() {},
+  removeListener() {},
+  dispatchEvent: () => false,
+})
+let realMedia: PropertyDescriptor | undefined
+
 let boxes: { mockRestore: () => void } | null = null
 beforeEach(() => {
+  form.phone = false
+  form.fine = true
+  realMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: media })
   vi.useFakeTimers({ shouldAdvanceTime: true })
   boxes = vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   setTextPatternWorkerFactoryForTest(worker)
@@ -119,6 +149,31 @@ afterEach(async () => {
   mint.mockClear()
   document.body.replaceChildren()
   vi.useRealTimers()
+  if (realMedia) Object.defineProperty(window, 'matchMedia', realMedia)
+  else delete (window as { matchMedia?: unknown }).matchMedia
+})
+
+describe('LinkPreviewLayer: a block on desk screens only', () => {
+  it.each<[string, unknown, { phone: boolean; fine: boolean }, boolean]>([
+    ['"desk" on a desk screen: a block, as with true', 'desk', { phone: false, fine: true }, true],
+    ['"desk" on a narrow screen: the floating frame, and no block made on hover', 'desk', { phone: true, fine: true }, false],
+    ['"desk" on a wide screen with a coarse pointer: the floating frame', 'desk', { phone: false, fine: false }, false],
+    ['true on a narrow screen with a coarse pointer: a block, unchanged', true, { phone: true, fine: false }, true],
+  ])('%s', async (_name, block, screenIs, inChat) => {
+    Object.assign(form, screenIs)
+    const { r4 } = await mount(block)
+    fireEvent.pointerOver(r4)
+    await ready()
+    await run(1000)
+    // A hover makes the block's frame only where a click would stand it there (`warmBlock`).
+    expect(blockFrame() !== undefined).toBe(inChat)
+    fireEvent.click(r4)
+    await ready()
+    expect(blockFrame() !== undefined).toBe(inChat)
+    const shown = shows((inChat ? blockFrame() : floatingFrame()) as HTMLIFrameElement).at(-1)
+    expect(shown).toMatchObject({ text: '[R4]', trigger: 'click' })
+    expect(shown?.placement === 'block').toBe(inChat)
+  })
 })
 
 describe('LinkPreviewLayer: a block the app pinned', () => {

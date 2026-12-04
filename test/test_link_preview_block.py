@@ -1,8 +1,9 @@
 """A link-preview card as a block in the chat: the manifest field and the frame's show.
 
-* ``block: true`` (with ``sessionKey: true``) is declared, validated and serialized;
-  a non-boolean ``block`` and one without ``sessionKey`` are refused. It has no grant
-  of its own: the dashboard honours it only with the approved session key.
+* ``block: true`` and ``block: "desk"`` (with ``sessionKey: true``) are declared,
+  validated and serialized; any other value and one without ``sessionKey`` are
+  refused. It has no grant of its own: the dashboard honours it only with the
+  approved session key.
 * The frame's ``show`` hands the provider ``placement: 'block'`` and the ``width``
   Crew set only when both arrive; a block show without a usable width is a
   floating show to the card.
@@ -49,10 +50,20 @@ def test_a_provider_that_does_not_declare_it_has_none():
 
 
 def test_the_manifest_refuses_a_loose_or_chatless_block():
-    loose = LinkPreviewConfig.from_dict(_provider(block="yes"))
-    assert loose.block is False
-    assert any("block must be true or false" in e for e in loose.validate())
+    for value in ("yes", "Desk", 1, None):
+        loose = LinkPreviewConfig.from_dict(_provider(block=value))
+        assert loose.block is False
+        assert any("block must be true, false or 'desk'" in e for e in loose.validate()), value
     chatless = LinkPreviewConfig.from_dict(_provider(block=True, sessionKey=False))
+    assert any("block needs sessionKey" in e for e in chatless.validate())
+
+
+def test_the_manifest_takes_a_block_on_desk_screens_only_and_writes_it_back():
+    desk = LinkPreviewConfig.from_dict(_provider(block="desk"))
+    assert desk.validate() == []
+    assert desk.block == "desk"
+    assert desk.to_dict()["block"] == "desk"
+    chatless = LinkPreviewConfig.from_dict(_provider(block="desk", sessionKey=False))
     assert any("block needs sessionKey" in e for e in chatless.validate())
 
 

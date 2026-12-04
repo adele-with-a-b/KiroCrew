@@ -3248,9 +3248,11 @@ and level 39 lets a card open its own tab or session control on the click's gran
 on screen (a label with nothing to show opens the box and nothing in the chat moves), and adds
 the unpin's `keepOpen` (`card.pin(false, { keepOpen: true })`: a block pinned during its click's
 show is that click's card again instead of closing, [manifest reference](manifest-reference.md)),
-and level 40 adds the answering mode's `unconfirmed` on its `ended` event (`unconfirmed: true` beside
-`why: 'sent'` when the answer to the send was lost, so the card can keep its answers, [manifest reference](manifest-reference.md)).
-Levels 21 to 40 are this fork's; each level includes every level below it. Several seams
+level 40 adds the answering mode's `unconfirmed` on its `ended` event (`unconfirmed: true` beside
+`why: 'sent'` when the answer to the send was lost, so the card can keep its answers, [manifest reference](manifest-reference.md)),
+and level 41 adds `block: "desk"`, a card that stands as a block on a desk screen only and floats
+elsewhere ([manifest reference](manifest-reference.md)).
+Levels 21 to 41 are this fork's; each level includes every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
 feature-detects it, never the level alone. Read it
