@@ -20,8 +20,8 @@ export const isTurnEnd = (msg: { role?: string; meta?: unknown }): boolean =>
 
 /**
  * `isTurnEnd`, or the row a turn watched live ended on: the store marks it
- * (`meta.turnEnded`, `finalizeTurnTranscript` in store/chat/runState.ts) when
- * the turn ends, before the slot refresh brings the server's stamp. For the
+ * (`meta.turnEnded`, in the store's run-state step `finalizeTurnTranscript`)
+ * when the turn ends, before the slot refresh brings the server's stamp. For the
  * readers that draw or speak a reply the way its turn's end does (a reply
  * written wholly inside a thinking block); the fold and turn-boundary readers
  * keep `isTurnEnd`, the server's stamp.
