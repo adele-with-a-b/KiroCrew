@@ -127,7 +127,8 @@ the page bridge in `app-window-preload.js`, the one-avatar-across-displays drag
 hand-off in `app-window-span.js`, placement beside an anchor in
 `app-window-placement.js`); main.js composes it next to the companion surfaces,
 with `dashboard-session.js` raising the dashboard on a session for a page that
-asks. What a hosted page may ask beyond its own windows is the app's approved
+asks. The host is the shell's one reader of its gateway's `/api/apps`: the
+companion surfaces take its answers through `app-list-feed.js` instead of asking. What a hosted page may ask beyond its own windows is the app's approved
 `permissions.desktopCapabilities`, each with one implementation the shell's own
 windows share: `capture-trust.js` (screen capture), `app-local-files.js` (reveal a
 file, open an image) and `app-window-gateways.js` (which crew an app's windows show). A shell owner of a global shortcut (the summon hotkey,

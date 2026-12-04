@@ -231,12 +231,12 @@ test("a record the window host serves stands the whole pet down, a remote's incl
   // The host draws Mochi on this computer once its record declares a `desktop`
   // block; the built-in pet keeping a remote alive beside it would draw it twice.
   const probe = MAIN.slice(
-    MAIN.indexOf("async function mochiEnabledState("),
-    MAIN.indexOf("\n}", MAIN.indexOf("async function mochiEnabledState(")),
+    MAIN.indexOf("function mochiStateOf("),
+    MAIN.indexOf("\n}", MAIN.indexOf("function mochiStateOf(")),
   );
   // What the probe answers is localMochiState's (instanceGate.test.js), hosted included.
   const readAt = probe.indexOf("const state = localMochiState(apps);");
-  assert.ok(readAt !== -1 && probe.indexOf("resolve(state);", readAt) !== -1, "the probe must answer localMochiState");
+  assert.ok(readAt !== -1 && probe.indexOf("return state;", readAt) !== -1, "the probe must answer localMochiState");
   assert.ok(
     MAIN.includes('if (state === "hosted" || (state === "disabled" && hostDisabledMeansTeardown('),
     "hosted must take the teardown without asking whether a remote is still usable",

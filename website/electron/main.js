@@ -69,6 +69,7 @@ const { createMetricsRecorder } = require("./perf-metrics");
 const { initMochi, shutdownMochi } = require("./mochi/index");
 const { borrowSessionToken, sessionCookieHeader } = require("./mochi-session-token");
 const { createAppWindowHost } = require("./app-window-host");
+const { createAppListFeed } = require("./app-list-feed");
 const { clearCacheOnUpgrade } = require("./upgrade-cache");
 const {
   initCrewCompanion,
@@ -978,6 +979,9 @@ app.whenReady().then(async () => {
   } catch (error) {
     glog("app-window-prefs: store unavailable — " + (error && error.message));
   }
+  // The window host below reads this gateway's app list once a tick; the two
+  // companion surfaces take its answer instead of asking themselves.
+  const appListFeed = createAppListFeed();
   // Optional companion surfaces start only after the primary gateway handoff.
   // Both are best-effort and must never block an otherwise usable dashboard.
   initMochi({
@@ -987,6 +991,7 @@ app.whenReady().then(async () => {
     getMainWindow: () => windows.getMainWindow(),
     // Seeded from Mochi's own store before the host below reads them.
     hostStores: { gatewayStore: store, prefsStore: appWindowPrefsStore },
+    appListFeed,
   });
   const appWindowDisplays = path.join(app.getPath("userData"), "app-window-displays.json");
   try {
@@ -1002,6 +1007,7 @@ app.whenReady().then(async () => {
       surfaceApp: SURFACE_APP,
       userDataDir: app.getPath("userData"),
       displayMemoryPath: appWindowDisplays,
+      appListFeed,
     });
   } catch (error) {
     glog("crew-companion: init failed — " + (error && error.message));
@@ -1022,6 +1028,7 @@ app.whenReady().then(async () => {
       // Which crew each app's windows show is this computer's choice, kept by the shell.
       gatewayStore: store,
       prefsStore: appWindowPrefsStore,
+      appListFeed,
     });
     appWindowHost.start();
   } catch (error) {

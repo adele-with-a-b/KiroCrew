@@ -77,6 +77,8 @@ tightenStoreFileMode(machineStore.path, { log: (m) => glog(`mochi store mode: ${
 // Injected by initMochi(); placeholders keep every function definable at load.
 let BACKEND_URL = "";
 let fetchGatewayAuth = async () => ({ value: "" });
+/** The pet's look at the window host's read of `/api/apps` (../app-list-feed.js); null = it asks. */
+let appListLook = null;
 
 /**
  * Open Mochi's pet overlay when the builtin is enabled.
@@ -607,6 +609,9 @@ function mochiInstanceLog(message) {
  * pet included.
  */
 async function mochiEnabledState() {
+  // The window host's read, when one landed since the pet's previous look: no request.
+  const shared = appListLook ? appListLook.look() : null;
+  if (shared) return mochiStateOf(shared.status, shared.body);
   const auth = await gatewayToken();
   if (!auth.value) { probeLog("no gateway token — cannot query /api/apps"); return "unknown"; }
   return new Promise((resolve) => {
@@ -621,29 +626,21 @@ async function mochiEnabledState() {
           res.resume();
           // Drop a rejected credential so the next tick re-resolves one.
           if (res.statusCode === 401 || res.statusCode === 403) cachedGatewayAuth = { value: "" };
-          probeLog(`/api/apps returned HTTP ${res.statusCode}`);
-          resolve("unknown");
+          resolve(mochiStateOf(res.statusCode));
           return;
         }
         let data = "";
         res.on("data", (c) => { data += c; });
         res.on("end", () => {
+          let payload;
           try {
-            const payload = JSON.parse(data);
-            const apps = Array.isArray(payload) ? payload : payload.apps || [];
-            const state = localMochiState(apps);
-            if (!apps.some((a) => a && a.name === MOCHI_APP)) {
-              probeLog(`mochi not among ${apps.length} installed apps`);
-            } else if (state === "hosted") {
-              probeLog("mochi served by the desktop window host — the built-in pet stands down");
-            } else {
-              probeLog(state === "enabled" ? "mochi enabled — opening pet" : "mochi installed but disabled");
-            }
-            resolve(state);
+            payload = JSON.parse(data);
           } catch (err) {
             probeLog(`/api/apps response unparseable: ${err.message}`);
             resolve("unknown");
+            return;
           }
+          resolve(mochiStateOf(200, payload));
         });
         res.on("error", () => resolve("unknown"));
       }
@@ -652,6 +649,33 @@ async function mochiEnabledState() {
     req.on("timeout", () => { req.destroy(); resolve("unknown"); });
     req.end();
   });
+}
+
+/**
+ * The pet's state from one answer to this computer's `/api/apps`, its own or the
+ * window host's: *status* is the HTTP status (null when no response came) and
+ * *payload* a 200's parsed body. Logged once per outcome (probeLog).
+ */
+function mochiStateOf(status, payload) {
+  if (status !== 200) {
+    if (status !== null) probeLog(`/api/apps returned HTTP ${status}`);
+    return "unknown";
+  }
+  try {
+    const apps = Array.isArray(payload) ? payload : payload.apps || [];
+    const state = localMochiState(apps);
+    if (!apps.some((a) => a && a.name === MOCHI_APP)) {
+      probeLog(`mochi not among ${apps.length} installed apps`);
+    } else if (state === "hosted") {
+      probeLog("mochi served by the desktop window host — the built-in pet stands down");
+    } else {
+      probeLog(state === "enabled" ? "mochi enabled — opening pet" : "mochi installed but disabled");
+    }
+    return state;
+  } catch (err) {
+    probeLog(`/api/apps response unparseable: ${err.message}`);
+    return "unknown";
+  }
 }
 
 /**
@@ -1037,9 +1061,10 @@ async function reconcileMochi() {
   // For a remote instance that is its own query token. For self, keep the
   // credential's delivery mode: a borrowed browser session is a Cookie header,
   // while a newly minted local credential is a query token. Reuse the cached
-  // credential, never mint here: the reconcile probes already clear
-  // cachedGatewayAuth on a genuine 401/403, so gatewayToken() re-resolves only
-  // when the old one was truly rejected. Resolving every tick while a non-auth
+  // credential, never mint here: a genuine 401/403 already cleared
+  // cachedGatewayAuth, the pet's own probe's or the window host's (onRefused in
+  // initMochi), so gatewayToken() re-resolves only when a credential was truly
+  // rejected. Resolving every tick while a non-auth
   // 4xx/5xx keeps an overlay blanked would churn session nonces and evict
   // pending auth links.
   if (hasBlankedOverlay()) {
@@ -1172,7 +1197,9 @@ function startMochiWatcher() {
   ipcMain.handle("mochi-instances:apply-now", async () => {
     try {
       // A run that STARTS now: joining an in-flight tick could re-apply the value
-      // that tick already read, from before the save landed.
+      // that tick already read, from before the save landed. For the same reason it
+      // takes no read of the window host's sent before now (../app-list-feed.js).
+      if (appListLook) appListLook.forget();
       await reconcileMochiAfterCurrent();
       return { ok: true };
     } catch (err) {
@@ -1429,6 +1456,9 @@ function startMochiWatcher() {
     if (timer && typeof timer.unref === "function") timer.unref();
   };
   function runReconcileTick() {
+    // The timer that fired is spent: a cadence reset during this tick must leave the
+    // rescheduling to this tick's own finally, or two timer chains would run.
+    timer = null;
     reconcileMochiOnce()
       .then((outcome) => {
         reconcileDelay = nextReconcileDelay(reconcileDelay, outcome);
@@ -1465,7 +1495,8 @@ function startMochiWatcher() {
  * fetchMochiGatewayAuth and mochi-session-token.js) and answers
  * `{ value, viaCookie }`, and the gateway-launch logger. `hostStores` are the
  * desktop window host's gateway-choice and binding stores, seeded from Mochi's
- * own (hostHandOff.js) before main.js creates the host.
+ * own (hostHandOff.js) before main.js creates the host. `appListFeed` hands on the
+ * host's reads of `/api/apps` (../app-list-feed.js); without it the pet asks itself.
  */
 function initMochi(deps) {
   BACKEND_URL = deps.backendUrl;
@@ -1490,6 +1521,18 @@ function initMochi(deps) {
   } catch {
     /* module shape changed */
   }
+  // The window host's read of this list stands in for the pet's own, and an answer
+  // that says something new for the pet reconciles it at once (../app-list-feed.js).
+  appListLook = deps.appListFeed ? deps.appListFeed.consumer({
+    stateOf: (answer) => {
+      const state = mochiStateOf(answer.status, answer.body);
+      return state === "unknown" ? null : state;
+    },
+    onChange: () => { reconcileMochiAfterCurrent().catch(() => {}); },
+    // The host's read was refused: the pet's credential may be dead too (a
+    // restart), so its next use resolves a new one, as its own refused probe would.
+    onRefused: () => { cachedGatewayAuth = { value: "" }; },
+  }) : null;
   startMochiWatcher();
 }
 
