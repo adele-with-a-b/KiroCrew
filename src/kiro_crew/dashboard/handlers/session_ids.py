@@ -54,7 +54,7 @@ from typing import Any
 from aiohttp import web
 
 from kiro_crew.dashboard.chat_utils import effective_session_key
-from kiro_crew.dashboard.handlers.sessions_parts.app_scope import (
+from kiro_crew.dashboard.handlers.sessions import (
     _app_not_found,
     _audit_app_allow,
     _audit_app_decision,
