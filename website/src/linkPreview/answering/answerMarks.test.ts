@@ -177,7 +177,7 @@ describe('the mode writes the page’s marks', () => {
     expect(marks()).toEqual(['own [Q1a] sent: go, but phone first', 'own [Q6a] sent: skip'])
   })
 
-  it('a refused send puts them back to kept; a lost answer leaves them sending', async () => {
+  it('a refused send puts them back to kept; a lost answer marks them not confirmed, never sent', async () => {
     await patterns()
     enter()
     hand(HANDED, 1, [{ message: { ts: 't1' }, text: '[Q1a]', words: 'go, but phone first' }])
@@ -186,7 +186,21 @@ describe('the mode writes the page’s marks', () => {
     expect(marks()).toEqual(['own [Q1a] kept: go, but phone first'])
     answer = async () => ({ kind: 'unconfirmed' })
     await mode.pressSend()
-    expect(marks()).toEqual(['own [Q1a] sending: go, but phone first'])
+    expect(marks()).toEqual(['own [Q1a] unconfirmed: go, but phone first'])
+  })
+
+  it('a label answered again after a lost answer is kept again, and the next send settles it', async () => {
+    await patterns()
+    enter()
+    hand(HANDED, 1, [{ message: { ts: 't1' }, text: '[Q1a]', words: 'go, but phone first' }])
+    answer = async () => ({ kind: 'unconfirmed' })
+    await mode.pressSend()
+    enter()
+    hand(HANDED, 1, [{ message: { ts: 't1' }, text: '[Q1a]', words: 'go, but phone first' }])
+    expect(marks()).toEqual(['own [Q1a] kept: go, but phone first'])
+    answer = async () => ({ kind: 'sent' })
+    await mode.pressSend()
+    expect(marks()).toEqual(['own [Q1a] sent: go, but phone first'])
   })
 
   it('the kept mark outlives Escape and goes when the chat on screen changes', async () => {

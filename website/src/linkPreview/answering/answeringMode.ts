@@ -164,8 +164,9 @@ export interface ModeDeps {
   /** The app's name as Crew lists it. */
   appTitle(key: string, appName: string): string
   post(frame: PreviewFrame, msg: ToFrame): void
-  /** Say a line in the chat's live region. */
-  say?(what: 'entered' | EndReason, count: number): void
+  /** Say a line in the chat's live region; `unconfirmed` on a send whose answer
+   *  was lost. */
+  say?(what: 'entered' | EndReason, count: number, unconfirmed: boolean): void
   /** The page's clock in ms (`performance.now()`), for the relayed press. */
   now?(): number
 }
@@ -309,7 +310,7 @@ export class AnsweringMode {
         this.named = Boolean(msg.setup.question)
         reply(true)
         this.emit()
-        if (!s) this.deps.say?.('entered', 0)
+        if (!s) this.deps.say?.('entered', 0, false)
         // The line put by when this provider's block went from under them, in
         // this chat: theirs again, told to the card as the draft it is.
         const back = this.putBy
@@ -546,6 +547,6 @@ export class AnsweringMode {
     this.forget()
     this.tell(s, { kind: 'ended', why, ...(unconfirmed ? { unconfirmed: true as const } : {}) })
     this.emit()
-    this.deps.say?.(why, count)
+    this.deps.say?.(why, count, unconfirmed)
   }
 }

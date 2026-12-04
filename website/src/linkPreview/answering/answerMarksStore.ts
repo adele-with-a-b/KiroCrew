@@ -1,8 +1,9 @@
 /**
  * The small marks Crew draws after an app's labels in the chat: "kept: <words>"
  * while an answer is handed, "Sending…" while the send goes, and the label
- * dimmed with a check and "You: <words>" after it. Drawn by `AnswerMarks.tsx`,
- * never as message text.
+ * dimmed with a check and "You: <words>" after it, or "Delivery not confirmed
+ * yet." when the send's answer was lost. Drawn by `AnswerMarks.tsx`, never as
+ * message text.
  *
  * Where a mark comes from:
  * - A card's `hand` may carry `answers: [{ message: { ts, id? }, text, words }]`
@@ -34,7 +35,7 @@ export const MAX_MARK_WORDS_CHARS = 200
  *  shortcut: a fixed bound; raise it if a card asks more questions in one message. */
 export const MAX_ANSWER_MARKS = 50
 
-export type MarkState = 'kept' | 'sending' | 'sent'
+export type MarkState = 'kept' | 'sending' | 'sent' | 'unconfirmed'
 
 /** One answer as a card hands it and as the sent row records it. */
 export interface AnswerItem {
@@ -217,11 +218,11 @@ export function sendingMarks(slot: string, owner: string, text: string): AnswerI
 }
 
 /** The send's answer: `sent` turns `owner`'s sending marks sent, `refused` puts
- *  them back to kept. A send that may have gone out (`unconfirmed`) leaves them
- *  sending: no check before Crew says sent. */
+ *  them back to kept, and a send that may have gone out (`unconfirmed`) marks
+ *  them unconfirmed: no check before Crew says sent. */
 export function settleMarks(slot: string, owner: string, outcome: 'sent' | 'refused' | 'unconfirmed'): void {
-  if (chat !== slot || outcome === 'unconfirmed') return
-  const state: MarkState = outcome === 'sent' ? 'sent' : 'kept'
+  if (chat !== slot) return
+  const state: MarkState = outcome === 'refused' ? 'kept' : outcome
   if (!marks.some((m) => m.owner === owner && m.state === 'sending')) return
   set(marks.map((m) => (m.owner === owner && m.state === 'sending' ? { ...m, state } : m)))
 }
