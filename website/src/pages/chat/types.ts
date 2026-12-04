@@ -37,12 +37,13 @@ export interface OwnTurnsFold {
   /** Open: the line is a header and the run's rows follow it as rows of their own. */
   open: boolean
   /** The label and first words of a question that waits on the person, as the
-   *  sessions list shows them; `''` when the line says it waits and the record
-   *  gave no words;
-   *  null when the line says nothing of a wait. */
+   *  sessions list shows them; `''` when the line says it waits with no words
+   *  (the record gave none, or the oldest's row is drawn); null when the line
+   *  says nothing of a wait. */
   needs: string | null
   /** How many asks wait, on the line nearest the composer, when the record
-   *  names no row or a row that is not loaded, so no drawn row holds them.
+   *  names no row or one that is not loaded, or names a drawn row while more
+   *  than one waits and the line's run starts after it (`ownTurnsFold.ts`).
    *  Absent on every other line. */
   asks?: number
 }

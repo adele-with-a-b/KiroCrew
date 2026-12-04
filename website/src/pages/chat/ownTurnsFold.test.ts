@@ -163,12 +163,24 @@ describe('a question that waits on the person', () => {
     }
   })
 
-  it('more than one waiting and the named row loaded: its turn stays drawn, and no line says anything of the wait', () => {
+  it('more than one waiting and the named row loaded: its turn stays drawn, and the last line after it says the count with no words', () => {
     const oldest = ask()
     const all = [checkIn('early'), reply(), typed(), reply(), checkIn('report'), oldest, typed('later'), reply(), checkIn('again'), reply(), typed('last'), reply()]
     const { out, lines } = fold(all, { needs: { rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count: 2 } })
-    expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([[1, null, 0], [1, null, 0]])
+    expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([[1, null, 0], [1, '', 2]])
     expect(shown(out)).toEqual([...all.slice(2, 8), ...all.slice(10)])
+  })
+
+  // A chat an installed app's store of waiting asks knows: the record counts
+  // every waiting record and names the OLDEST one's reply, so a newer ask can
+  // sit in a later reply that folds.
+  it('the named row loaded in a turn the person typed, a second label in a later turn nobody typed: the last line says the count with no words', () => {
+    const named = row('assistant', '[Q1a] Which region?', { mid: 'm-ask' })
+    const newer = row('assistant', '[Q2a] Which size?', { mid: 'm-later' })
+    const all = [checkIn('early'), reply(), typed('pick'), named, checkIn('later'), reply('looking'), row('tool', 'ran'), newer, typed('newest'), reply()]
+    const { out, lines } = fold(all, { needs: { rowId: 'm-ask', words: 'Q1a · Which region?', count: 2 } })
+    expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([[1, null, 0], [1, '', 2]])
+    expect(shown(out)).toEqual([all[2], named, ...all.slice(-2)])
   })
 
   // The named row as the FIRST row of its run (a note from another chat that
@@ -186,13 +198,13 @@ describe('a question that waits on the person', () => {
       return { before: [checkIn('a'), reply('a')], turn: [checkIn('b'), asks], after: [checkIn('c'), reply('c')], asks }
     }],
   ] as const) {
-    it(`the named row ${where} in its run: its turn stays drawn, one waiting or two, the run around it folds, and no line counts the asks`, () => {
+    it(`the named row ${where} in its run: its turn stays drawn, one waiting or two, the run around it folds, and only with two the line after it counts`, () => {
       const { before, turn, after } = build()
       const all = [typed(), reply(), ...before, ...turn, ...after, typed('later'), reply()]
       const head = before.length ? [[1, null, 0]] : []
       for (const count of [1, 2]) {
         const { out, lines } = fold(all, { needs: { rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count } })
-        expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([...head, [1, null, 0]])
+        expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([...head, count > 1 ? [1, '', 2] : [1, null, 0]])
         expect(shown(out)).toEqual([all[0], all[1], ...turn, ...all.slice(-2)])
       }
     })
@@ -243,18 +255,20 @@ describe('a chat where nearly every turn is one nobody typed and several asks wa
     expect(drawn(out)).toEqual(all)
   })
 
-  it('three wait and the named row is loaded: its turn stays drawn, the turns before and after it fold as lines of their own, and no line counts the asks', () => {
+  it('three wait and the named row is loaded: its turn stays drawn, the turns before and after it fold as lines of their own, and only the last line, after it, counts the asks', () => {
     const asks = row('assistant', '[Q1a] Which region?', { mid: 'm-ask' })
     const askTurn = [checkIn('asks'), reply('looking'), row('tool', 'ran'), asks]
     const { first, second, newest, all } = shape(askTurn)
     const { out, lines } = fold(all, { needs: { rowId: 'm-ask', words: WORDS, count: 3 } })
-    expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([[4, null, 0], [8, null, 0], [6, null, 0]])
+    expect(lines.map(l => [l.count, l.needs, l.asks ?? 0])).toEqual([[4, null, 0], [8, null, 0], [6, '', 3]])
     expect(shown(out)).toEqual([...first, ...second, ...askTurn, ...newest])
   })
 
-  // On the gateway a labelled question comes only from the newest reply, of a
-  // turn the person started: every ask the record counts sits in that drawn
-  // reply, so a line above it that counted them would point at nothing.
+  // For a chat no app's store of waiting asks knows, the gateway reads labelled
+  // questions from the newest reply only, of a turn the person started: every
+  // ask the record counts sits in that drawn reply, so a line above it that
+  // counted them would point at nothing. (A chat a store knows can hold newer
+  // asks in later replies; see the case of a second label in a later turn.)
   it('the newest reply holds two labelled asks: the line above it says nothing of them', () => {
     const { first, all } = shape()
     const runA = all.slice(first.length, all.findIndex(m => m.content === 'two'))

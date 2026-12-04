@@ -23,11 +23,16 @@
  * text and counts nothing of its own. The record names the row of the oldest
  * ask only. When it names no row, or one that is not loaded, its asks could sit
  * in any line: the line nearest the composer says how many wait, with the
- * oldest's words. When the named row is loaded, its turn is drawn and the
- * other asks are drawn too (the gateway reads labelled questions from the
- * newest reply only, and an approval or a form keeps its own turn drawn), so no
- * line says anything of the wait. A wait is never inside closed lines that say
- * nothing.
+ * oldest's words. When the named row is loaded, its turn is drawn. With one
+ * ask waiting nothing more is said. With more than one, the newer asks may sit
+ * in later replies: for a chat an installed app's store of waiting asks knows,
+ * the record counts every waiting record and names the oldest one's reply
+ * (only for a chat no store knows do labelled questions come from the newest
+ * reply alone). So the line nearest the composer says "Needs you" and the
+ * count, without words, when its run starts after the named row; a last run
+ * that lies before it could hold no newer ask, and says nothing. An approval
+ * or a form keeps its own turn drawn. A wait is never inside closed lines that
+ * say nothing.
  *
  * @module pages/chat/ownTurnsFold
  */
@@ -201,12 +206,15 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
     }
     if (from >= 0) runs.push({ from, to: items.length })
     if (runs.length === 0) { prev = new Map(); return items }
-    // When the record names no row, or one that is not loaded, its asks could
-    // sit in any line, so the line nearest the composer carries how many wait
-    // and the oldest's words. With the named row loaded, its turn is drawn and
-    // so are the others (see the module note), so no line says anything.
-    const namedLoaded = !!named && messages.some(m => m.meta?.mid === named)
-    const unplaced = needs && !namedLoaded ? needs.count : 0
+    // What the line nearest the composer carries (see the module note). No row
+    // named, or one not loaded: the count and the oldest's words. The named row
+    // loaded and more than one waiting: the count alone, when that last run
+    // starts after the named row and so could hold a newer ask.
+    const namedAt = named ? messages.findIndex(m => m.meta?.mid === named) : -1
+    let lastStart = -1
+    eachMessageIndex(items[runs[runs.length - 1].from], (idx) => { if (lastStart < 0 || idx < lastStart) lastStart = idx })
+    const unplaced = !needs ? 0 : namedAt < 0 ? needs.count : needs.count > 1 && lastStart > namedAt ? needs.count : 0
+    const words = namedAt < 0 ? needs?.words ?? '' : ''
 
     const next = new Map<string, DisplayItem & { kind: 'turn' }>()
     const out: DisplayItem[] = []
@@ -224,13 +232,13 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
       // A run always holds the prompt of its first turn; the fallback keeps a
       // line drawable if a row kind this module does not know breaks that.
       const lead = members[0] ?? `${run.from}`
-      const carries = !!needs && unplaced > 0 && r === runs.length - 1
+      const carries = unplaced > 0 && r === runs.length - 1
       const fold: OwnTurnsFold = {
         id: FOLD_KEY_PREFIX + lead,
         members,
         count: Math.max(1, members.length),
         open: members.some(id => openIds.has(id)),
-        needs: carries && needs ? needs.words : null,
+        needs: carries ? words : null,
         ...(carries ? { asks: unplaced } : {}),
       }
       const held = fold.open ? [] : flatten(rows)

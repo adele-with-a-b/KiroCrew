@@ -72,12 +72,18 @@ it was given when nothing folds.
   Then the fold line nearest the composer says **Needs you** in the list's
   colour, how many asks wait (the list's own "open asks" words), and the
   oldest's label and first words. The other lines say nothing of the wait.
-- When the named row is loaded, no line says anything of the wait. The record
-  names the oldest ask's row only, but the other asks are drawn too: the
-  gateway reads labelled questions from the newest reply only, so they sit in
-  that same row, and an approval or a form keeps its own turn drawn. Naming
-  every waiting ask's row would take a new field on every sessions-list row;
-  it is not done.
+- When the named row is loaded and one ask waits, no line says anything of
+  the wait.
+- When the named row is loaded and more than one waits, the record names the
+  oldest ask's row only. For a chat an installed app's store of waiting asks
+  knows, it counts every waiting record and names the oldest one's reply, so
+  the newer asks can sit in later replies, in turns that fold. (Only for a chat
+  no store knows does the gateway read labelled questions from the newest reply
+  alone.) So the fold line nearest the composer says **Needs you** and the
+  count, without words, when its run starts after the named row's message; a
+  last run that lies before the named row could hold no newer ask and says
+  nothing. An approval or a form keeps its own turn drawn. Naming every waiting
+  ask's row would take a new field on every sessions-list row; it is not done.
 
 A fold line is a display row of kind `turn` carrying `ownFold`. Closed, it holds
 every row of its run. Open, it is a
