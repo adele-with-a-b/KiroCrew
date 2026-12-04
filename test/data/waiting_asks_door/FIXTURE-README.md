@@ -1,12 +1,12 @@
-# door-fixture: a small test store for the ref-links store's door, read contract 1
+# door-fixture: a small test store for the store's door, read contract 1
 
-A folder to copy whole into another repo. It holds no real path, name, host or chat: every key, word and
-time in it is made up. The contract it serves is the ref-links README's part "The door's read contract"
-(number 1: the views `door_chats_v1` and `door_waiting_v1`).
+A small test store's folder. It holds no real path, name, host or chat: every key, word and
+time in it is made up. The contract it serves is the store's read contract, number 1 (the views
+`door_chats_v1` and `door_waiting_v1`).
 
 | File | What it is |
 |---|---|
-| `schema.sql` | The store's schema as a new file of the store's own code holds it. Generated, never edited by hand; the store's repo fails a test when it differs. Only the two views may be read. |
+| `schema.sql` | The store's schema as a new file of the store's own code holds it. Generated, never edited by hand; the store's own test fails when it differs. Only the two views may be read. |
 | `rows.sql` | Four chats' rows; it only inserts. |
 | `read_door.py` | The read recipe of a second process, standard library only (Python 3.9 and later). |
 

@@ -1,5 +1,5 @@
--- The ref-links store's schema, as a new file of the store's code holds it (sqlite_master, in order).
--- Made by the store's code, never by hand: tests/test_door_fixture.py --schema prints it, and the test
+-- The store's schema, as a new file of the store's code holds it (sqlite_master, in order).
+-- Made by the store's code, never by hand: the store's own test prints it, and that test
 -- fails when this file differs. Only door_chats_v1 and door_waiting_v1 may be read (read contract 1).
 
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;

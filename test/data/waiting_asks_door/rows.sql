@@ -1,4 +1,4 @@
--- The ref-links store's door, read contract 1: a small test store's rows. Every key, word and time is made up.
+-- The store's door, read contract 1: a small test store's rows. Every key, word and time is made up.
 -- Run it on a store file that has the schema already (schema.sql, or one the store's own code made); it only
 -- inserts. Times are UTC epoch seconds (2026-11-25, 10:00 to 13:00); stamps are the transcript's ISO form.
 -- Four chats:

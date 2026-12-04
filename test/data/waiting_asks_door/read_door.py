@@ -1,5 +1,5 @@
-"""Read the ref-links store's door, read contract 1, as a second process: the recipe, in Python's standard
-library (3.9 and later). The contract itself is the store's README, "The door's read contract".
+"""Read the store's door, read contract 1, as a second process: the recipe, in Python's standard
+library (3.9 and later). The contract itself is the store's read contract, number 1.
 
     python3 read_door.py <store file>      one JSON line: {chat key: [its waiting questions]}, or null
 

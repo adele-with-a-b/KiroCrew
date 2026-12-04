@@ -1,14 +1,14 @@
 """The store's own test store, read as the gateway reads a real one (its read contract 1).
 
-``test/data/waiting_asks_door/`` is the store's fixture folder, copied whole: its
-schema as a new file of the store's own code holds it, four made-up chats' rows,
-and its read recipe ``read_door.py``, laid out by black for this repository's
-format gate with every statement as the store wrote it. The file is built here
-in WAL mode, the journal every writer of the store sets, and read by the
-gateway's reader through the two views an app declares. Crew stamps its row of
-each reply 2 s after the transcript did (the store's ``through_at``), and every
-row is drawn an hour after the fixture's last reply, so a chat the store has
-read is counted by its record.
+``test/data/waiting_asks_door/`` is the store's fixture folder, with its comments
+reworded and ``read_door.py`` laid out by black for this repository's format
+gate; every statement, row and column is the store's. It holds the store's schema
+as a new file of the store's own code holds it, four made-up chats' rows, and its
+read recipe. The file is built here in WAL mode, the journal every writer of the
+store sets, and read by the gateway's reader through the two views an app
+declares. Crew stamps its row of each reply 2 s after the transcript did (the
+store's ``through_at``), and every row is drawn an hour after the fixture's last
+reply, so a chat the store has read is counted by its record.
 """
 
 from __future__ import annotations
