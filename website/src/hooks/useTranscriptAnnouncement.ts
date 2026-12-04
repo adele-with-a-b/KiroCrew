@@ -47,6 +47,7 @@ import { parseGrill } from '../app-sdk/protocol/grillMarker'
 import { isNoteRow } from '../lib/noteContract'
 import { resolveInjectCard } from '../pages/chat/RecoveryCard'
 import { stripAppEnvelope } from '../pages/chat/groupDisplayItems'
+import { isTurnEnd } from '../lib/turnEnd'
 
 /**
  * How long the region keeps a settled reply before releasing it, in ms.
@@ -117,9 +118,11 @@ export function rowIdentity(row: AnnouncementTail | undefined): string {
  * order `AssistantMessage` strips the rest: collapsed inline reasoning, a
  * `[GRILL:]` card, the `[OPTIONS:]` pills, and steering acknowledgments.
  * Speaking the raw content would read those out as if they were the answer.
+ * `turnEnd`: the row ended its turn (`isTurnEnd`), so a reply with nothing
+ * outside its blocks is spoken as the bubble draws it, the blocks as its answer.
  */
-export function assistantSpokenSource(content: string): string {
-  const thinkingCleaned = extractInlineThinking(content).cleaned
+export function assistantSpokenSource(content: string, turnEnd = false): string {
+  const thinkingCleaned = extractInlineThinking(content, { wholeIsAnswer: turnEnd }).cleaned
   const { text: grillCleaned, grill } = parseGrill(thinkingCleaned)
   const prose = extractSteeringAcks(parseOptions(grillCleaned).text).cleaned
   // A `[GRILL:]` line draws a proposal card the reader has to answer, so its
@@ -310,6 +313,7 @@ export function useTranscriptAnnouncement(
   settledTailRef.current = isStreaming ? '' : tailId
   const tailMid = typeof lastMsg?.meta?.mid === 'string' ? lastMsg.meta.mid : ''
   const tailGatewayNotice = !!lastMsg?.meta?.notice
+  const tailTurnEnd = !!lastMsg && isTurnEnd(lastMsg)
   const userSpeaker = tailUserSpeaker.speaker
   const tailOwn = tailUserSpeaker.own
   const inject = injectSpoken(lastMsg)
@@ -401,7 +405,7 @@ export function useTranscriptAnnouncement(
     // An error row's content is the prose its card shows; a reply's source is
     // reduced the way its bubble shows it. A row whose text is invisible (a
     // quiet monitor cycle's zero-width reply) is not spoken.
-    const source = role === 'assistant' ? assistantSpokenSource(content ?? '') : (content ?? '')
+    const source = role === 'assistant' ? assistantSpokenSource(content ?? '', tailTurnEnd) : (content ?? '')
     if (isInvisibleOnly(messageAnnouncementText(source))) return
     const said = `${role}\n${source}`
     // The row just spoken, back from the reload as a server copy that did not
@@ -412,7 +416,7 @@ export function useTranscriptAnnouncement(
     lastSpokenTailRef.current = { said, mid: tailMid, count: rowCount }
     const speaker = assistantName || i18nT('pages.chat.assistantMessage.speaker_heading')
     hold(spoken(speaker, source), false)
-  }, [isStreaming, role, systemNotice, content, tailId, tailMid, tailGatewayNotice, userSpeaker, tailOwn, injectSpeaker, injectSource, rowCount, hold, assistantName, sessionKey, loaded])
+  }, [isStreaming, role, systemNotice, content, tailId, tailMid, tailGatewayNotice, tailTurnEnd, userSpeaker, tailOwn, injectSpeaker, injectSource, rowCount, hold, assistantName, sessionKey, loaded])
   // Approvals. The scroller's old live region read a permission row as it
   // appeared; without it, and with the banner suppressed for the chat on
   // screen, the agent would sit blocked with nothing said. Each request is

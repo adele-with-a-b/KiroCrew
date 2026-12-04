@@ -75,8 +75,13 @@ function lineStartFrom(text: string, pos: number): number {
  * is simply later in the stream, and without it the scratchpad types itself
  * out as prose until the block completes. A finished reply keeps an unclosed
  * opener as written, since nothing more is coming to close it.
+ *
+ * `wholeIsAnswer` is for the row that ENDED its turn (`isTurnEnd`): when it
+ * has no prose outside its blocks, the blocks are its answer. Off by default,
+ * because the gateway also saves the text before each tool call as a finished
+ * row of its own, and there a block with nothing after it is the plan.
  */
-export function extractInlineThinking(text: string, { hidePartial = false }: { hidePartial?: boolean } = {}): InlineThinking {
+export function extractInlineThinking(text: string, { hidePartial = false, wholeIsAnswer = false }: { hidePartial?: boolean; wholeIsAnswer?: boolean } = {}): InlineThinking {
   if (!text.includes('thinking>')) return { cleaned: text, thinking: '' }
   const parts: string[] = []
   let out = ''
@@ -144,15 +149,15 @@ export function extractInlineThinking(text: string, { hidePartial = false }: { h
   if (!removed) return { cleaned: text, thinking: '' }
   const cleaned = out + text.slice(cursor)
   const thinking = parts.join('\n\n')
-  // A finished reply with no prose outside its blocks wrote its whole answer
+  // A turn-end reply with no prose outside its blocks wrote its whole answer
   // inside them. Split as reasoning, the bubble would be empty and the answer
   // behind a row that starts closed, so the blocks are the answer. A marker
   // left outside (the `[OPTIONS:]` pills, the keep-visible tag) draws no prose
   // of its own, so it does not count, and it stays after the answer for the
   // readers that parse it. While streaming, prose may still come after the
-  // block, so the split stays.
+  // block, so the split stays; on a step row the block is the plan.
   const rest = cleaned.trim()
-  if (!hidePartial && thinking && stripKeepVisibleMarker(stripOptionMarkers(rest)).trim() === '') {
+  if (wholeIsAnswer && !hidePartial && thinking && stripKeepVisibleMarker(stripOptionMarkers(rest)).trim() === '') {
     return { cleaned: [thinking, rest].filter(Boolean).join('\n\n'), thinking: '' }
   }
   return { cleaned, thinking }
