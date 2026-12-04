@@ -51,7 +51,7 @@ The reading, in SQL, inside one short read transaction of a read-only connection
 exactly this, then closes the connection):
 
 ```sql
-SELECT name FROM sqlite_master WHERE type = 'view';   -- both door_chats_v1 and door_waiting_v1, or stop (wokeignore:rule=master)
+SELECT name FROM sqlite_master WHERE type = 'view';   -- both door_chats_v1 and door_waiting_v1, or stop; wokeignore:rule=master
 SELECT key, through_at, seen_at, quiet_at FROM door_chats_v1;
 SELECT w.key, w.epoch, w.label, w.asked_at, w.line, w.reply_ts, w.crew_mid, w.crew_ts,
        w.turn_by_person, w.asks_owner
