@@ -628,14 +628,25 @@ def _restore_kept(state: Any, slot: Any, entry: HeldMode) -> bool:
 async def _post(state: Any, slot: Any, entry: HeldMode, *, kept: bool) -> None:
     """One bell note and one chat row about *entry*'s mode, kept or turned off."""
     from kiro_crew.dashboard.state import load_window_off_loop
+    from kiro_crew.notifications.bus import NotificationValidationError, payload_from_legacy
 
+    note_meta = {"slot": slot.key, "approval_mode": entry.mode}
     if kept:
         title, body = kept_note_title(entry.mode), kept_note_body(entry.mode, slot.display_title)
         text, meta = kept_row_text(entry.mode), {"approval_mode": entry.mode}
+        # The mode the person chose is still on, so nothing waits on them: the note
+        # lands in the bell with no banner, sound, unread count or phone push.
+        payload = payload_from_legacy("agent", title, body, note_meta)
+        payload.priority = "passive"
+        try:
+            state.notification_bus.push(payload)
+        except NotificationValidationError:
+            logger.warning("Dropped the kept-mode note for %s", entry.key, exc_info=True)
     else:
         title, body = note_title(entry.mode), note_body(entry.mode, slot.display_title)
         text, meta = row_text(entry.mode), {"kind": ROW_KIND, "approval_mode": entry.mode}
-    state.notify("agent", title, body, meta={"slot": slot.key, "approval_mode": entry.mode})
+        # A mode turned off changes how the chat runs, so this note still interrupts.
+        state.notify("agent", title, body, meta=note_meta)
     # A restored chat's window may still be on disk; appending reads it, so the read
     # happens off the loop first.
     await load_window_off_loop(slot)
