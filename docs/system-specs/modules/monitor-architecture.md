@@ -423,6 +423,23 @@ further fall at the same `tight` or `critical` level
 (`resource_pressure.worker_growth()`). Each is a token in the same seen set, the
 first two charged to the posture rate entry and a growth step to its item's own
 budget; the thresholds and wake texts are in `src/kiro_crew/docs/work-ledger.md`.
+The posture the probe reads (`resource_pressure.current_posture()` and
+`posture_causes()`) is the one the notifier announces, not each raw sample: the
+notifier keeps the level and causes (memory, each low temp root's space or
+inodes) it last published, and `hold_posture` publishes a worse reading (a higher
+level, or a cause not held) at once and a better one only after it has held
+`RECOVERY_HOLD_SECS` (600 s) without a break, on the notifier's own injected
+clock. A reading that falls back inside the hold equals the announced posture,
+so it publishes nothing, pulls no patrol forward and leaves the person-wait
+fingerprint (`posture:<level>:<causes>`) unchanged; a reading sitting on a line
+wakes on its first crossing only. The posture token is `posture:<level>` plus
+each sorted cause, and `ample` wakes only once any posture token was seen
+(`ledger_wake.woke_with_prefix`). A step of decline is measured only on an axis
+at the announced level, so none is taken while a better reading holds; the worker
+growth step reads the announced level too. `resource_status`, the dispatch gates
+and the `[RESOURCES]` line read the live probe and are unchanged. The notifier
+keeps nothing across a gateway start: its first reading is announced as it is,
+and pulls only when it is not ample.
 So a worker that reports `progress` and stops, again and again, is one stall, not
 one per report; the item's `stale` flag still shows on every read and on the
 patrol's floor turn. The stall's observation key carries the episode too, so the

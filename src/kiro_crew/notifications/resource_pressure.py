@@ -135,6 +135,12 @@ DISK_CRITICAL_FREE_INODES = 200
 
 _POSTURE_RANK = {POSTURE_AMPLE: 0, POSTURE_TIGHT: 1, POSTURE_CRITICAL: 2}
 
+# How long a better posture must hold, without a break, before the watches announce
+# it; a worse one is announced at once. It trades a recovery reaching the conductors
+# up to this late for one wake per real crossing of a reading that sits on a line,
+# where every flip of it would otherwise wake each of them.
+RECOVERY_HOLD_SECS = 600.0
+
 # While the posture STAYS tight or critical, one more wake each time free memory
 # (GB) or the worst temp root's free space (percentage points) falls this far
 # below the reading at the last posture wake (rfc-resource-control.md §4.2).
@@ -154,10 +160,16 @@ WORKER_HOST_SHARE = 0.25
 WORKER_SHARE_REARM = 0.20
 WORKER_GROWTH_STEP_GB = 2.0
 
-# The combined host posture last sampled, as ``(level, reading)``, or ``None``
-# before the first sample. Written on the loop by the gateway's one notifier and
-# read by the work-ledger probe on its worker thread; a tuple swap is atomic.
+# The combined host posture the watches announce, as ``(level, reading)``, or
+# ``None`` before the first sample: a worse reading replaces it at once, a better one
+# once it has held RECOVERY_HOLD_SECS, and the same posture refreshes its reading.
+# Written on the loop by the gateway's one notifier and read by the work-ledger
+# probe on its worker thread; a tuple swap is atomic.
 _current_posture: tuple[str, str] | None = None
+
+# The causes of that announced posture, sorted: ``"memory"`` and each low temp-root
+# axis (``disk_causes``). Swapped with the tuple above.
+_posture_causes: tuple[str, ...] = ()
 
 # ``(token, text)`` for the latest same-level step of decline, or ``None`` when
 # the level has not worsened since it began. The token carries the level and the
@@ -174,8 +186,41 @@ _session_marks: dict[str, tuple[float, bool]] = {}
 
 
 def current_posture() -> tuple[str, str] | None:
-    """The combined memory-and-disk posture and its one-line reading, or ``None``."""
+    """The announced memory-and-disk posture and its one-line reading, or ``None``."""
     return _current_posture
+
+
+def posture_causes() -> tuple[str, ...]:
+    """The announced posture's causes, sorted; empty for ``ample``."""
+    return _posture_causes
+
+
+def hold_posture(
+    announced: tuple[str, frozenset[str]] | None,
+    better_since: float | None,
+    level: str,
+    causes: frozenset[str],
+    now: float,
+) -> tuple[bool, float | None]:
+    """Whether a reading is announced, and when the better spell it belongs to began.
+
+    Worse than *announced* (a higher level, or a cause it did not hold) is announced
+    at once. The same posture is not, and ends any better spell. Better (a lower
+    level, or fewer causes at the level) is announced once it has held
+    :data:`RECOVERY_HOLD_SECS` since *better_since*, the spell's first reading. With
+    nothing announced yet, the reading is announced as it is.
+    """
+    if announced is None:
+        return True, None
+    held, held_causes = announced
+    if _POSTURE_RANK[level] > _POSTURE_RANK[held] or not causes <= held_causes:
+        return True, None
+    if (level, causes) == announced:
+        return False, None
+    since = now if better_since is None else better_since
+    if now - since >= RECOVERY_HOLD_SECS:
+        return True, None
+    return False, since
 
 
 def worsened() -> tuple[str, str] | None:
@@ -292,14 +337,26 @@ def disk_posture(readings: "list[TempHeadroom]") -> tuple[str, str]:
     return level, "; ".join(named)
 
 
-def _read_disk_posture() -> tuple[str, str, float | None]:
-    """Measure every temp root: posture, reading and the worst free-space percent.
+def disk_causes(readings: "list[TempHeadroom]") -> frozenset[str]:
+    """Each low axis of each temp root *disk_posture* names: ``"<root> space"`` or
+    ``"<root> inodes"``, so inodes joining space is a cause of its own."""
+    return frozenset(
+        f"{reading.root} {axis}"
+        for reading in readings
+        for axis, low in (("space", reading.low_space), ("inodes", reading.low_inodes))
+        if low
+    )
+
+
+def _read_disk_posture() -> tuple[str, str, float | None, frozenset[str]]:
+    """Measure every temp root: posture, reading, the worst free-space percent and
+    the causes.
 
     Blocking; runs in the probe's worker thread.
     """
     readings = [r for r in (temp_headroom(root) for root in temp_roots()) if r is not None]
     worst = min((r.free_space_pct for r in readings), default=None)
-    return (*disk_posture(readings), worst)
+    return (*disk_posture(readings), worst, disk_causes(readings))
 
 
 def _out_of_view_memory_stall_us() -> int | None:
@@ -419,8 +476,11 @@ class ResourcePressureNotifier:
         # The disk reading taken beside the last memory probe, in the worker thread.
         self._disk: tuple[str, str] = (POSTURE_AMPLE, "")
         self._disk_free_pct: float | None = None
-        # The combined level last published; a change of it pulls conductors forward.
-        self._posture_level: str | None = None
+        self._disk_causes: frozenset[str] = frozenset()
+        # The level and causes last announced (published), and when the unbroken
+        # spell of better readings began; a change of it pulls conductors forward.
+        self._announced: tuple[str, frozenset[str]] | None = None
+        self._better_since: float | None = None
         self._psi_fn = psi_fn
         # The newest PSI reading, written by the worker thread with the probe and
         # read on the loop after the probe returned in time.
@@ -610,6 +670,7 @@ class ResourcePressureNotifier:
                 disk = self._disk_fn()
                 self._disk = (disk[0], disk[1])
                 self._disk_free_pct = disk[2] if len(disk) > 2 else None
+                self._disk_causes = frozenset(disk[3]) if len(disk) > 3 else frozenset()
             except Exception:
                 logger.debug("disk posture read failed", exc_info=True)
             status = self._probe()
@@ -727,38 +788,54 @@ class ResourcePressureNotifier:
         # docstring).
 
     def observe_posture(self, status: ResourceStatus) -> None:
-        """Publish the combined memory-and-disk posture; pull conductors on a change.
+        """Publish the memory-and-disk posture to announce; pull conductors when it moves.
 
         The pull only moves each watching conductor's patrol tick forward
         (``conductor_wake.wake_for_posture_change``); the work-ledger probe reads
-        :func:`current_posture` on that tick and decides the one wake per level
-        change. An unknown memory reading is a non-signal here too. The first
-        reading after start pulls only when it is not ample. While the level stays
-        tight or critical, a fall by one step (:data:`WORSEN_STEPS`) below the
-        reading at the last posture wake publishes a new :func:`worsened` and pulls
-        again; a recovery inside the level wakes nobody and leaves that reference
-        where it is, so one input that recovers and falls back steps at most once
-        until the other input steps (rfc-resource-control.md §4.2).
+        :func:`current_posture` on that tick and wakes once per announced posture.
+        :func:`hold_posture` decides what is announced: a reading worse than the
+        announced posture at once, a better one once it has held, so a reading that
+        sits on a line announces its first crossing and nothing more. An unknown
+        memory reading is a non-signal here too. The first reading after start is
+        announced as it is, and pulls only when it is not ample. While the announced
+        level stays tight or critical, a fall by one step (:data:`WORSEN_STEPS`)
+        below the reading at the last posture wake publishes a new :func:`worsened`
+        and pulls again; a recovery inside the level wakes nobody and leaves that
+        reference where it is, so one input that recovers and falls back steps at
+        most once until the other input steps (rfc-resource-control.md §4.2).
         """
-        global _current_posture, _worsened
+        global _current_posture, _posture_causes, _worsened
         combined = combined_posture(status, self._disk)
         if combined is None:
             return
-        _current_posture = combined
         level = combined[0]
+        causes = self._disk_causes | (
+            {"memory"} if status.decision_posture != POSTURE_AMPLE else set()
+        )
         reading = (status.available_gb, self._disk_free_pct)
-        previous, self._posture_level = self._posture_level, level
-        if level != previous:
+        previous = self._announced
+        announce, self._better_since = hold_posture(
+            previous, self._better_since, level, causes, self._clock()
+        )
+        if announce or previous is None:
+            self._announced = (level, causes)
+            _current_posture, _posture_causes = combined, tuple(sorted(causes))
             self._worsen_ref, _worsened = reading, None
             self._period, self._decline_count = self._period + 1, 0
             if previous is not None or level != POSTURE_AMPLE:
                 self._on_posture_change()
             return
-        step = WORSEN_STEPS.get(level)
+        if (level, causes) == previous:
+            # The posture stands; only its figures moved.
+            _current_posture = combined
+        held = previous[0]
+        step = WORSEN_STEPS.get(held)
         if step is None:
             return
+        # Only an axis at the announced level binds, so no step is taken while a
+        # better reading holds.
         moved = self._step_of_decline(
-            reading, step, (status.decision_posture == level, self._disk[0] == level)
+            reading, step, (status.decision_posture == held, self._disk[0] == held)
         )
         if moved is None:
             return
@@ -768,9 +845,9 @@ class ResourcePressureNotifier:
         self._decline_count += 1
         disk = "-" if reading[1] is None else f"{reading[1]:.0f}"
         _worsened = (
-            f"{level}:{self._started:.3f}.{self._period}:{self._decline_count}"
+            f"{held}:{self._started:.3f}.{self._period}:{self._decline_count}"
             f":mem{reading[0]:.1f}:disk{disk}",
-            f"host posture still {level} and worse ({moved})",
+            f"host posture still {held} and worse ({moved})",
         )
         self._on_posture_change()
 

@@ -405,6 +405,12 @@ inodes).
   (memory 3.1 GB free; /tmp 6% free)`.
 - Only boards with an active work-ledger patrol loop are watched
   (`_watched_boards`), so a conductor that armed no patrol is not woken.
+- The posture read is the one the notifier announces: a worse reading (a higher
+  level, or a cause, memory or a temp root's space or inodes, that the announced
+  one did not hold) at once, a better one only after it has held 10 minutes
+  without a break (`resource_pressure.RECOVERY_HOLD_SECS`). A reading sitting on
+  a line therefore wakes once, not on every flip, and the observation key carries
+  the causes beside the level.
 - This is the wake #37164 removed, rebuilt without the `host_pressure` record:
   #36481 needed the record because its probe read a cross-process file; the
   probe runs in the gateway, so it reads the posture directly.

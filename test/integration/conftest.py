@@ -224,9 +224,9 @@ cross-home flake three tests later.
      refresh that lands after a boot's snapshot would otherwise publish the
      previous home's apps into the next boot; the handle would keep the next
      boot from subscribing again once ``config.live`` dropped the subscription.
-   * ``notifications.resource_pressure._current_posture`` and ``_worsened``
-     -- the host posture the notifier last sampled and its latest step of
-     decline. Every sample replaces them with that moment's reading, so two
+   * ``notifications.resource_pressure._current_posture``, ``_posture_causes``
+     and ``_worsened`` -- the host posture the notifier last announced, its
+     causes and its latest step of decline. Samples replace them, so two
      boots on one runner can leave different values; a fresh process has
      neither, and the next boot's work-ledger probe must not read the last
      boot's posture before its own first sample. The rootdir conftest resets
@@ -890,6 +890,7 @@ def _reset_home_bound_globals() -> None:
     governance._CONFIRM_PATTERNS_MEMO = None
     recall_pool._settings_cache = None
     resource_pressure._current_posture = None
+    resource_pressure._posture_causes = ()
     resource_pressure._worsened = None
     # The kept-grant boot state (verdict, recorders, the chats prompt writer): a
     # second boot reads its own home's records, as a fresh process would.
@@ -923,6 +924,7 @@ def _reset_home_bound_globals() -> None:
     with diag_threads._prev_lock:
         diag_threads._prev_reading.clear()
     resource_pressure._current_posture = None
+    resource_pressure._posture_causes = ()
     resource_pressure._worsened = None
     # Cleared in place, never rebound: the second-boot witness compares each
     # container's identity.
