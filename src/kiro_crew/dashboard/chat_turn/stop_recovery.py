@@ -495,7 +495,6 @@ async def _turn_persist_and_settle(turn: _ChatTurn) -> None:
     _turn_cost_usd = turn._turn_cost_usd
     _turn_credits = turn._turn_credits
     _turn_elapsed_ms = turn._turn_elapsed_ms
-    _turn_footer_model = turn._turn_footer_model
     _turn_msg_boundary = turn._turn_msg_boundary
     _turn_start_mid = turn._turn_start_mid
     slot = turn.slot
@@ -512,7 +511,7 @@ async def _turn_persist_and_settle(turn: _ChatTurn) -> None:
             _turn_credits,
             _turn_cost_usd,
             turn_boundary=_turn_msg_boundary,
-            model=_turn_footer_model,
+            model=turn._turn_footer_model,
             ttft_ms=_ttft_visible.ms,
             first_event_ms=turn._first_event.ms,
             turn_start_mid=_turn_start_mid,
