@@ -43,6 +43,7 @@ from kiro_crew.dashboard import token_secret
 from kiro_crew.dashboard.chat_handlers import api_chat_mode
 from kiro_crew.dashboard.chat_utils import _history_key_for, slot_history_key
 from kiro_crew.dashboard.crewmate_approval import seed_for_turn
+from kiro_crew.dashboard.state import DashboardState
 from kiro_crew.execution_context import read_session_execution
 from kiro_crew.safety_override import safety_override
 from kiro_crew.testing.wait import async_wait_until, await_until
@@ -295,6 +296,54 @@ class TestAUserStopEndsTheMode:
         after = await _boot(home)
         try:
             assert after.get_slot(KEY)._trust is True
+        finally:
+            await _settle(after)
+
+
+class TestHowLoudEachNoteIs:
+    """A kept mode needs nothing from the person; a mode turned off does."""
+
+    @pytest.fixture
+    def pushed(self, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+        """Every note handed to Web Push by any state booted in the test."""
+        sent: list[dict] = []
+        monkeypatch.setattr(
+            DashboardState, "_fan_out_web_push", lambda self, note: sent.append(note)
+        )
+        return sent
+
+    @pytest.mark.asyncio
+    async def test_the_kept_note_is_passive_and_reaches_no_phone(
+        self, home: Path, pushed: list[dict]
+    ) -> None:
+        before = await _booted_with_mode(home, "trust")
+        chat_persistence.save_all_slots_to_history(before)
+
+        after = await _boot(home)
+        try:
+            [note] = _notes_for(after)
+            assert note["title"] == "Trust mode was kept after a restart"
+            assert note["priority"] == "passive"
+            assert [n for n in pushed if n.get("slot") == KEY] == []
+        finally:
+            await _settle(after)
+
+    @pytest.mark.asyncio
+    async def test_the_turned_off_note_interrupts(
+        self, home: Path, pushed: list[dict], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = await _booted_with_mode(home, "trust")
+        chat_persistence.save_all_slots_to_history(before)
+        monkeypatch.setattr(
+            "kiro_crew.approval_mode_policy.session_mode_permitted", lambda mode: mode == "normal"
+        )
+
+        after = await _boot(home)
+        try:
+            [note] = _notes_for(after)
+            assert note["title"] == "Trust mode was turned off by a restart"
+            assert note["priority"] == "default"
+            assert [n["title"] for n in pushed if n.get("slot") == KEY] == [note["title"]]
         finally:
             await _settle(after)
 

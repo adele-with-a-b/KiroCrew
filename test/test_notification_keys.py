@@ -39,9 +39,7 @@ def _make_state(monkeypatch, tmp_path) -> DashboardState:
     )
 
 
-def _agent_payload(title: str, *, key: str | None = None, priority: str | None = "default"):
-    # system.agent is passive by default; these cases ask for an audible note so
-    # the retention cap, the unread count and Web Push see it.
+def _agent_payload(title: str, *, key: str | None = None, priority: str | None = None):
     return NotificationPayload(
         source="system",
         channel="system.agent",

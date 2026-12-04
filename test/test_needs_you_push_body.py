@@ -249,9 +249,6 @@ def test_the_fixed_sentence_is_the_gateways_constant():
 async def test_hide_words_on_leaves_every_other_channels_push_alone(phone: Phone):
     await phone.warm()
     phone.hide(True)
-    # Both are passive by default; the person raised them, so they reach the phone.
-    for channel in ("system.agent", "system.turn"):
-        phone.state.notification_channel_settings.update(channel, priority="default")
     phone.state.notify("agent", "Build finished", "Ship tonight? 42 rows", url="/chat?sid=b")
     phone.state.notify("approval", "Approve Bash", "purge the walrus archive")
     phone.state.notify("agent", "Turn stopped", "The heron job died", channel="system.turn")

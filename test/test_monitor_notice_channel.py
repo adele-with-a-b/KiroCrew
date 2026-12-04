@@ -167,8 +167,6 @@ class TestGatewayNoticesLandOnMonitorChannel:
     def test_muting_monitor_silences_notices_but_not_agent_notes(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
         state.notification_channel_settings.update(MONITOR_CHANNEL, muted=True)
-        # Both channels are passive by default; raise system.agent so its note counts.
-        state.notification_channel_settings.update("system.agent", priority="default")
 
         GatewayOrchestrator._notify_nudge_expired(_orch(state), _merged_monitor_loop())
         GatewayOrchestrator._notify_nudge_expired(_orch(state), _capped_legacy_loop())
@@ -202,7 +200,7 @@ class TestSettingsListing:
         assert entry["source"] == "system"
         assert entry["registered"] is True
         assert entry["protected"] is False
-        assert entry["default_priority"] == "passive"
+        assert entry["default_priority"] == "default"
 
 
 class TestApprovalHoldNotice:

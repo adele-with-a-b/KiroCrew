@@ -27,7 +27,6 @@ from kiro_crew.dashboard.messaging_api import proactive_send
 from kiro_crew.dashboard.notification_coordinator import unread_count
 from kiro_crew.dashboard.state import DashboardState, _ChatSlot
 from kiro_crew.notifications.bus import (
-    SYSTEM_CHANNELS,
     NotificationPayload,
     NotificationValidationError,
     payload_from_legacy,
@@ -44,11 +43,6 @@ def _make_state(monkeypatch, tmp_path) -> DashboardState:
         lessons=MagicMock(),
         start_time=0.0,
     )
-
-
-#: The priority an unmuted system.agent note keeps: the channel's own default
-#: (passive). A muted session's note is told apart by its ``silenced`` stamp.
-_AGENT_DEFAULT = SYSTEM_CHANNELS["system.agent"]
 
 
 def _open(
@@ -71,15 +65,12 @@ def _open(
 
 
 def _publish(state: DashboardState, session: str | None, **over) -> dict:
-    # Asks for "default" out loud: system.agent is passive by default, and these
-    # cases measure what the session mute takes away from an audible note.
     fields = dict(
         source="system",
         channel="system.agent",
         title="Build finished",
         body="42 rows",
         publisher_session=session,
-        priority="default",
     )
     fields.update(over)
     return state.notification_bus.push(NotificationPayload(**fields))
@@ -191,7 +182,7 @@ class TestSinkAppliesThePublishersMute:
     def test_an_approval_from_a_muted_worker_still_notifies(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
         worker = _open(state, "chat-2-200", muted=True)
-        note = _publish(state, worker, channel="system.approval", kind="approval", priority=None)
+        note = _publish(state, worker, channel="system.approval", kind="approval")
         assert note["priority"] == "critical"
         assert "silenced" not in note
         assert unread_count(state._notification_log) == 1
@@ -240,7 +231,7 @@ class TestSinkAppliesThePublishersMute:
                 meta={"publisher_session": victim},
             )
         )
-        assert note["priority"] == _AGENT_DEFAULT
+        assert note["priority"] == "default"
         assert "silenced" not in note
 
     def test_a_malformed_publishing_session_is_rejected(self):
@@ -307,7 +298,7 @@ class TestAgentPushRoute:
             )
             assert resp.status == 200
         row = state._notification_log[-1]
-        assert row["priority"] == _AGENT_DEFAULT
+        assert row["priority"] == "default"
         assert "silenced" not in row
 
     @pytest.mark.asyncio
@@ -359,7 +350,7 @@ class TestAgentPushRoute:
             )
             assert resp.status == 200
             note = (await resp.json())["note"]
-        assert note["priority"] == _AGENT_DEFAULT
+        assert note["priority"] == "default"
         assert "silenced" not in note
 
     @pytest.mark.asyncio
@@ -374,7 +365,7 @@ class TestAgentPushRoute:
             )
             assert resp.status == 200
             note = (await resp.json())["note"]
-        assert note["priority"] == _AGENT_DEFAULT
+        assert note["priority"] == "default"
         assert "silenced" not in note
 
 
@@ -449,42 +440,26 @@ class TestSendMessageBellFallback:
         assert unread_count(state._notification_log) == 0
 
     @pytest.mark.asyncio
-    async def test_a_muted_workers_question_with_choices_is_not_silenced(
-        self, monkeypatch, tmp_path
-    ):
-        # The question keeps its channel's own level (system.agent: passive by
-        # default); the session mute does not touch it.
+    async def test_a_muted_workers_question_with_choices_still_rings(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
         worker = _open(state, "chat-2-200", muted=True)
         await _send_message_fallback(state, worker, options=["Ship it", "Hold"])
-        assert state._notification_log[-1]["priority"] == _AGENT_DEFAULT
+        assert state._notification_log[-1]["priority"] == "default"
         assert "silenced" not in state._notification_log[-1]
+        assert unread_count(state._notification_log) == 1
 
     @pytest.mark.asyncio
-    async def test_an_unmuted_workers_fallback_note_keeps_its_channel_level(
-        self, monkeypatch, tmp_path
-    ):
+    async def test_an_unmuted_workers_fallback_note_rings_as_before(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
         worker = _open(state, "chat-2-200")
         await _send_message_fallback(state, worker)
-        assert state._notification_log[-1]["priority"] == _AGENT_DEFAULT
-        assert "silenced" not in state._notification_log[-1]
+        assert state._notification_log[-1]["priority"] == "default"
+        assert unread_count(state._notification_log) == 1
 
     @pytest.mark.asyncio
-    async def test_a_caller_with_no_attested_session_keeps_its_channel_level(
-        self, monkeypatch, tmp_path
-    ):
+    async def test_a_caller_with_no_attested_session_rings_as_before(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
         _open(state, "chat-2-200", muted=True)
         await _send_message_fallback(state, "")
-        assert state._notification_log[-1]["priority"] == _AGENT_DEFAULT
-        assert "silenced" not in state._notification_log[-1]
-
-    @pytest.mark.asyncio
-    async def test_a_raised_agent_channel_makes_the_question_ring(self, monkeypatch, tmp_path):
-        state = _make_state(monkeypatch, tmp_path)
-        state.notification_channel_settings.update("system.agent", priority="default")
-        worker = _open(state, "chat-2-200", muted=True)
-        await _send_message_fallback(state, worker, options=["Ship it", "Hold"])
         assert state._notification_log[-1]["priority"] == "default"
         assert unread_count(state._notification_log) == 1

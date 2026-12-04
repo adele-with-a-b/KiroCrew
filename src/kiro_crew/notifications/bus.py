@@ -30,93 +30,84 @@ PRIORITIES = ("critical", "default", "passive")
 _DEFAULT_PRIORITY = "default"
 _SYSTEM_SOURCE = "system"
 
-_PASSIVE_PRIORITY = "passive"
-
 # System channels mostly mirror the legacy notification kinds one-to-one;
 # system.monitor is the exception (its notes keep kind "agent", see below).
-# Values are the channel's default priority (RFC "Priority semantics").
-# Only two kinds interrupt by default: an approval, which blocks an agent turn
-# (critical), and a chat that waits on the person (system.needs_you, default).
-# Every other system channel is passive: its notes land in the bell without a
-# banner, sound, OS toast, unread count or phone push until the person raises
-# the channel in Settings -> Notifications -> Sources. A producer that asks for
-# a priority out loud keeps it (NotificationBus.push), and a level the person
-# stored for a channel wins over both (notifications/settings.py).
+# Values are the channel's default priority (RFC "Priority semantics"):
+# approval is critical (blocks an agent turn); subagent is passive (the
+# completion event already injects into the originating chat session).
 SYSTEM_CHANNELS: dict[str, str] = {
-    "system.cron": _PASSIVE_PRIORITY,
-    "system.heartbeat": _PASSIVE_PRIORITY,
-    "system.hook": _PASSIVE_PRIORITY,
-    # Agent-written notes and Crew's own one-time notices, among them the note
-    # per Trust chat after a restart the person did not choose
-    # (dashboard/chat_trust_restart.py).
-    "system.agent": _PASSIVE_PRIORITY,
+    "system.cron": _DEFAULT_PRIORITY,
+    "system.heartbeat": _DEFAULT_PRIORITY,
+    "system.hook": _DEFAULT_PRIORITY,
+    "system.agent": _DEFAULT_PRIORITY,
     "system.approval": "critical",
-    # The completion event already injects into the originating chat session.
-    "system.subagent": _PASSIVE_PRIORITY,
-    "system.taskrunner": _PASSIVE_PRIORITY,
+    "system.subagent": "passive",
+    "system.taskrunner": _DEFAULT_PRIORITY,
     # A staged skill candidate is invisible until a human approves it, so the
     # note is the ONLY surface that says it exists -- but it blocks no agent
-    # turn, so it waits in the bell.
-    "system.skills": _PASSIVE_PRIORITY,
+    # turn, so it is default, not critical.
+    "system.skills": _DEFAULT_PRIORITY,
     # Auto-approve lifecycle: notably an expiry that lands while an unattended
     # loop is running, where the note is the only trace that the run stopped being
-    # able to act. Not critical by the same rule as skills above: the prompt
-    # that actually blocks a turn has its own critical channel (system.approval),
-    # and this is the report about it, not the prompt.
-    "system.safety_override": _PASSIVE_PRIORITY,
-    # Host resource pressure: a memory threshold crossing. The producer
-    # escalates the entering-critical note explicitly
-    # (see notifications/resource_pressure.py).
-    "system.resources": _PASSIVE_PRIORITY,
+    # able to act. Default rather than critical by the same rule as skills above:
+    # the prompt that actually blocks a turn has its own critical channel
+    # (system.approval), and this is the report about it, not the prompt.
+    "system.safety_override": _DEFAULT_PRIORITY,
+    # Host resource pressure: a memory threshold crossing. The channel
+    # default stays `default`; the producer escalates the entering-critical
+    # note explicitly (see notifications/resource_pressure.py).
+    "system.resources": _DEFAULT_PRIORITY,
     # Monitoring-loop lifecycle notices (a watch finished, spent its budget,
     # stopped on a blocker or a stalled verdict). A separate channel lets the
     # user mute them without muting system.agent, which carries the notes
     # agents write for a human decision. Same default priority as
-    # system.agent.
-    "system.monitor": _PASSIVE_PRIORITY,
+    # system.agent: nothing changes until the user mutes or re-prioritises it.
+    "system.monitor": _DEFAULT_PRIORITY,
     # A dashboard terminal shell that exited with a non-zero code; its tab
     # closed with it, so the note is where the code is left to read.
-    "system.terminal": _PASSIVE_PRIORITY,
+    "system.terminal": _DEFAULT_PRIORITY,
     # A crewmate's message in its DM thread (dashboard/member_message_notes.py).
     # Its own channel so the user can mute crewmate chatter without muting
     # system.agent; the note keeps kind "agent", as system.monitor's do.
-    "system.member": _PASSIVE_PRIORITY,
+    # Passive: the note lands in the bell without a banner, sound or OS toast
+    # until the user raises the channel in Settings -> Notifications.
+    "system.member": "passive",
     # An installed app has a newer version published. Its own channel for the
     # same reason system.monitor has one: this is the one system note a user
     # may reasonably never want, and without a channel of its own it would
     # fall back to system.agent, where muting it also mutes the notes agents
-    # write for a human decision. Nothing is blocked: the app keeps working on
-    # the version it has.
-    "system.apps": _PASSIVE_PRIORITY,
+    # write for a human decision. Default priority -- nothing is blocked, the
+    # app keeps working on the version it has.
+    "system.apps": _DEFAULT_PRIORITY,
     # The gateway's own update notices (legacy kind "update"): an update that
     # needs a step from the user, and an agent asking to update the app. Its own
     # channel so muting them leaves system.agent alone; its settings start as a
-    # copy of system.agent's (notifications/settings.py).
-    "system.update": _PASSIVE_PRIORITY,
-    # A chat turn that DIED with nothing left to recover it (a provider error,
-    # a content-filter refusal, a sign-out, a terminal transport death). Without
-    # it the only trace of a dead turn is the inline error card in the
-    # transcript, which an operator in another session never sees. Its own
-    # channel, not system.agent, so the user can mute dead-turn alerts without
-    # muting the notes agents write for a human decision. The producer sets
-    # each note's priority by its cause, from one table
-    # (dashboard/chat_turn/turn_reply_seams.py), so this default is the level of
-    # a note that names no cause. Deduped per session via group_key and
-    # attributed to the publishing session so that session's own mute applies.
-    "system.turn": _PASSIVE_PRIORITY,
+    # copy of system.agent's (notifications/settings.py). Default priority.
+    "system.update": _DEFAULT_PRIORITY,
+    # A chat turn that DIED with an error the user must act on -- a provider
+    # 5xx / throttle, a content-filter refusal, or a terminal transport death
+    # ("start a new chat" / "please retry"). Without it the only trace of a
+    # dead turn is the inline error card in the transcript, which an operator
+    # in another session never sees. Its own channel, not system.agent, so the
+    # user can mute dead-turn alerts without muting the notes agents write for
+    # a human decision. Default priority: the note lands in the bell with the
+    # channel's configured sound/banner but blocks no turn -- the prompt that
+    # does (an approval) has its own critical channel. Deduped per session via
+    # group_key and attributed to the publishing session so that session's
+    # own mute applies (the note is suppressed when the user has muted it).
+    "system.turn": _DEFAULT_PRIORITY,
     # The opt-in weekly note that agent tool failures keep coming back
     # (dashboard/repeated_failures_notice.py). Its own channel so muting it
-    # leaves system.agent alone. It blocks nothing.
-    "system.memory": _PASSIVE_PRIORITY,
+    # leaves system.agent alone. Default priority: it blocks nothing.
+    "system.memory": _DEFAULT_PRIORITY,
     # A team Crew the person can now open through the relay
     # (relay_viewer/crew_notices.py), once per Crew. Its own channel so muting
-    # it leaves system.agent alone. It blocks nothing.
-    "system.relay": _PASSIVE_PRIORITY,
+    # it leaves system.agent alone. Default priority: it blocks nothing.
+    "system.relay": _DEFAULT_PRIORITY,
     # A chat that starts to wait on the owner (dashboard/needs_you_notes.py):
     # one note per chat. Its own channel so the owner can mute it or change its
-    # priority without touching system.agent. Default priority, so it
-    # interrupts: an approval, the one ask that blocks a turn, keeps its own
-    # critical channel.
+    # priority without touching system.agent. Default priority: an approval,
+    # the one ask that blocks a turn, keeps its own critical channel.
     "system.needs_you": _DEFAULT_PRIORITY,
 }
 

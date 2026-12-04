@@ -315,28 +315,7 @@ class TestPriority:
     def test_channel_default_priority_applied(self):
         bus, _ = _make_bus()
         note = bus.push(
-            NotificationPayload(source="system", channel="system.needs_you", title="t", body="b")
-        )
-        assert note["priority"] == "default"
-
-    def test_a_quiet_system_channel_defaults_to_passive(self):
-        bus, _ = _make_bus()
-        note = bus.push(
             NotificationPayload(source="system", channel="system.cron", title="t", body="b")
-        )
-        assert note["priority"] == "passive"
-
-    def test_only_an_approval_and_a_waiting_chat_interrupt_by_default(self):
-        """Every other system channel lands in the bell without a banner, sound or push."""
-        loud = {channel: p for channel, p in SYSTEM_CHANNELS.items() if p != "passive"}
-        assert loud == {"system.approval": "critical", "system.needs_you": "default"}
-
-    def test_a_producer_priority_wins_over_a_quiet_channel(self):
-        bus, _ = _make_bus()
-        note = bus.push(
-            NotificationPayload(
-                source="system", channel="system.agent", title="t", body="b", priority="default"
-            )
         )
         assert note["priority"] == "default"
 
@@ -574,7 +553,7 @@ class TestNormalizeNote:
         note = normalize_note({"kind": "cron", "title": "t", "body": "b", "ts": "2026-01-01"})
         assert note["channel"] == "system.cron"
         assert note["source"] == "system"
-        assert note["priority"] == SYSTEM_CHANNELS["system.cron"] == "passive"
+        assert note["priority"] == "default"
 
     def test_legacy_approval_row_gets_critical(self):
         note = normalize_note({"kind": "approval", "title": "t", "body": "b"})
