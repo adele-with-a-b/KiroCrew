@@ -6,6 +6,7 @@ with a temporary data home; closed chats are real transcripts the slot save wrot
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import patch
 
@@ -114,6 +115,11 @@ async def _closed(state, smap, name: str, **slot_kw) -> str:
     return key
 
 
+async def _rewrite_line(state, key: str, fields: dict[str, Any]) -> None:
+    """Change a closed chat's saved metadata line, off the loop as the gateway writes it."""
+    await asyncio.to_thread(state.conversation_log.update_metadata, key, fields)
+
+
 def _open(state, smap, name: str, **slot_kw):
     slot = state.get_or_create_slot(name, **slot_kw)
     slot.agent = "live-agent"
@@ -197,12 +203,12 @@ async def test_incognito_temporary_and_live_worker_chats_are_never_listed(
     flagged = await _closed(state, smap, "flagged", origin=SlotOrigin.USER)
     smap.set_flag(flagged, "incognito", True)
     temporary = await _closed(state, smap, "temporary", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(temporary, {"memory_mode": "temporary"})
+    await _rewrite_line(state, temporary, {"memory_mode": "temporary"})
     spaced = await _closed(state, smap, "spaced-mode", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(spaced, {"memory_mode": "Incognito "})
+    await _rewrite_line(state, spaced, {"memory_mode": "Incognito "})
     # A mode no reader knows cannot be judged, open or closed.
     unknown = await _closed(state, smap, "unknown-mode", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(unknown, {"memory_mode": "weird"})
+    await _rewrite_line(state, unknown, {"memory_mode": "weird"})
     _open(state, smap, "open-unknown", origin=SlotOrigin.USER).memory_mode = "weird"
     _open(state, smap, "open-incognito", origin=SlotOrigin.USER).memory_mode = "incognito"
     worker = _open(state, smap, "worker", origin=SlotOrigin.USER)
@@ -218,7 +224,7 @@ async def test_incognito_temporary_and_live_worker_chats_are_never_listed(
 async def test_a_chat_another_chat_opened_follows_the_one_switch(state, smap, audit, form) -> None:
     """Listed with ``dispatched: true`` in the shipped form, left out in the other."""
     child = await _closed(state, smap, "child", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(child, {"created_by": "dashboard:parent"})
+    await _rewrite_line(state, child, {"created_by": "dashboard:parent"})
     _open(state, smap, "live-child", origin=SlotOrigin.USER)._created_by = "dashboard:parent"
     plain = await _closed(state, smap, "plain", origin=SlotOrigin.USER)
     status, body = await _get(state, APP)
@@ -263,7 +269,7 @@ async def test_a_planted_row_cannot_widen_the_answer(state, smap, audit) -> None
     channel = state.conversation_log._path("slack:9.9")
     channel.write_text('{"_type": "metadata", "origin": "user"}\n', encoding="utf-8")
     linked = await _closed(state, smap, "linked", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(linked, {"linked_session_key": "slack:9.9"})
+    await _rewrite_line(state, linked, {"linked_session_key": "slack:9.9"})
     broken = await _closed(state, smap, "broken", origin=SlotOrigin.USER)
     path = state.conversation_log._path(broken)
     path.write_text("not json\n" + path.read_text().split("\n", 1)[1], encoding="utf-8")
@@ -297,9 +303,9 @@ async def test_the_sid_filter_finds_one_chat_by_any_of_its_ids(state, smap, audi
 async def _private_chats(state, smap) -> dict[str, str]:
     """One private chat of each kind the route can tell, plus an ordinary one."""
     temporary = await _closed(state, smap, "tmp", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(temporary, {"memory_mode": "temporary"})
+    await _rewrite_line(state, temporary, {"memory_mode": "temporary"})
     incognito = await _closed(state, smap, "inc", origin=SlotOrigin.USER)
-    state.conversation_log.update_metadata(incognito, {"memory_mode": "incognito"})
+    await _rewrite_line(state, incognito, {"memory_mode": "incognito"})
     flagged = await _closed(state, smap, "flag", origin=SlotOrigin.USER)
     smap.set_flag(flagged, "temporary", True)
     _open(state, smap, "live", origin=SlotOrigin.USER).memory_mode = "incognito"
@@ -327,7 +333,7 @@ async def test_a_private_chat_is_named_only_by_an_id_the_caller_sent(state, smap
 @pytest.mark.asyncio
 async def test_a_private_chat_outside_the_scope_is_not_named(state, smap, audit) -> None:
     theirs = await _closed(state, smap, "theirs", app="other-app", origin=SlotOrigin.APP)
-    state.conversation_log.update_metadata(theirs, {"memory_mode": "temporary"})
+    await _rewrite_line(state, theirs, {"memory_mode": "temporary"})
     status, body = await _get(state, APP, query="?sid=theirs-s1&sid=theirs-s2")
     assert (status, body) == (200, {"chats": [], "private_sids": []})
 
