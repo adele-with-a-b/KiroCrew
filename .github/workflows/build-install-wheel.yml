@@ -1,0 +1,208 @@
+name: Build Install Wheel
+
+# Builds the fork's install wheel for ONE commit, the same way the local
+# install tool builds it, so an install can take a ready wheel instead of
+# building one: the commit's `git archive`, the release wheel's UI and
+# `_build_info.py` reused when the commit's `website/` tree equals the
+# release's WEBSITE_TREE (else `npm ci --ignore-scripts` and `npm run build`
+# on an exact node pin), a `compileall` gate on Python 3.12, the stamp with the
+# built tree, then `pip wheel . --no-deps`: a pure py3-none-any wheel.
+#
+# The artifact is named for the full commit sha and holds the wheel,
+# SHA256SUMS and build-info.txt. The run's summary prints the wheel's sha256
+# and the stamp. A consumer takes a wheel only from a `push` or
+# `workflow_dispatch` run of this repository and checks the sha256 it prints.
+#
+# Triggers:
+# - push to a `local/<x.y.z>` branch: each merge gets its wheel. Runs from the
+#   file as it is on that branch, whatever the default branch holds.
+# - workflow_dispatch for a named ref: only once this file is on the default
+#   branch; GitHub lists no manual trigger before that.
+# - pull_request changing this file only: proves the build once on the PR's
+#   head. A pull request from a fork builds but uploads nothing.
+#
+# Safe by construction: `contents: read` only, no secret, no token but the
+# run's own (read-only here), no cache, actions pinned by full sha, never
+# `pull_request_target`.
+
+on:
+  push:
+    branches:
+      - "local/*"
+  pull_request:
+    branches:
+      - "local/*"
+    paths:
+      - ".github/workflows/build-install-wheel.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full commit sha to build"
+        required: true
+        type: string
+      release:
+        description: "Release it stands on, like 0.14.0 (empty: from a local/<x.y.z> ref)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build install wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history (blobless) for `git describe` against the release tags;
+      # the build itself reads only the one commit's archive.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          # cache disabled: the wheel is installed as built; an Actions cache
+          # is writable from any branch (zizmor cache-poisoning).
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          # The install tool's own node (its `npm run build` runs on it).
+          node-version: 26.13.1
+          # cache disabled: same reason as above.
+
+      - name: Resolve the commit and its release
+        id: src
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_REF: ${{ github.ref_name }}
+          PR_BASE: ${{ github.base_ref }}
+          IN_REF: ${{ inputs.ref }}
+          IN_RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          # The release the build stands on: the input when given, else the
+          # local/<x.y.z> branch it is built for, as the install tool does.
+          case "$EVENT" in
+            push) branch=$PUSH_REF ;;
+            pull_request) branch=$PR_BASE ;;
+            *) branch=$IN_REF ;;
+          esac
+          if [ -n "$IN_RELEASE" ]; then
+            ver=$IN_RELEASE
+          elif [[ $branch =~ ^local/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            ver=${BASH_REMATCH[1]}
+          else
+            echo "::error::no release to build on: give the release input, or build a local/<x.y.z> ref"
+            exit 1
+          fi
+          [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release '$ver' is not like 0.14.0"; exit 1; }
+          # The UI and _build_info come from the v$ver release, so the commit's
+          # newest release tag must be v$ver exactly. The fork carries no
+          # release tags: they are read from the release repository.
+          git fetch -q --no-tags --filter=blob:none https://github.com/kirodotdev/KiroCrew.git '+refs/tags/v*:refs/tags/v*'
+          on=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$sha" 2>/dev/null || true)
+          [ "$on" = "v$ver" ] || { echo "::error::$sha is on ${on:-no release tag}, not v$ver"; exit 1; }
+          {
+            echo "sha=$sha"
+            echo "ver=$ver"
+            echo "tree=$(git rev-parse "$sha:website")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the wheel
+        id: build
+        env:
+          SHA: ${{ steps.src.outputs.sha }}
+          VER: ${{ steps.src.outputs.ver }}
+          TREE: ${{ steps.src.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BULK=$RUNNER_TEMP/bulk
+          SRC=$BULK/src
+          mkdir -p "$BULK/release" "$BULK/wheels" "$SRC"
+          rel=$BULK/release/kirocrew-$VER-py3-none-any.whl
+          gh release download "v$VER" -R kirodotdev/KiroCrew -p "kirocrew-$VER-py3-none-any.whl" -D "$BULK/release"
+          python -m venv "$BULK/venv"
+          "$BULK/venv/bin/pip" install -q --upgrade pip
+          git archive "$SHA" | tar -x -C "$SRC"
+          mkdir -p "$BULK/ui"
+          (cd "$BULK/ui" && unzip -q "$rel" 'kiro_crew/static/dist/*' 'kiro_crew/_build_info.py')
+          rel_tree=$(sed -n 's/^WEBSITE_TREE = "\(.*\)"$/\1/p' "$BULK/ui/kiro_crew/_build_info.py")
+          mkdir -p "$SRC/src/kiro_crew/static"
+          if [ "$TREE" = "$rel_tree" ]; then
+            cp -R "$BULK/ui/kiro_crew/static/dist" "$SRC/src/kiro_crew/static/dist"
+            ui="the release's UI"
+          else
+            # node_modules lives beside the source, as in the install tool's
+            # cache. --ignore-scripts: no dependency's install script runs.
+            DEPS=$BULK/webdeps
+            mkdir -p "$DEPS"
+            cp "$SRC/website/package.json" "$SRC/website/package-lock.json" "$SRC/website/.npmrc" "$DEPS/"
+            (cd "$DEPS" && npm ci --ignore-scripts --no-audit --no-fund)
+            ln -s "$DEPS/node_modules" "$SRC/website/node_modules"
+            (cd "$SRC/website" && npm run build)
+            cp -R "$SRC/website/dist" "$SRC/src/kiro_crew/static/dist"
+            ui="its own UI"
+          fi
+          # A syntax error builds a wheel that cannot start: stop it here. The
+          # bytecode goes to a side folder so no .pyc lands in the wheel.
+          PYTHONPYCACHEPREFIX=$BULK/pycache python -m compileall -q "$SRC/src/kiro_crew"
+          sed "s/^WEBSITE_TREE = .*/WEBSITE_TREE = \"$TREE\"/" "$BULK/ui/kiro_crew/_build_info.py" > "$SRC/src/kiro_crew/_build_info.py"
+          (cd "$SRC" && "$BULK/venv/bin/pip" wheel . --no-deps -q -w "$BULK/wheels")
+          shopt -s nullglob
+          wheels=("$BULK"/wheels/*-py3-none-any.whl)
+          [ "${#wheels[@]}" -eq 1 ] || { echo "::error::expected one py3-none-any wheel, found ${#wheels[@]}"; ls -la "$BULK/wheels"; exit 1; }
+          wheel=${wheels[0]}
+          stamp=$(unzip -p "$wheel" kiro_crew/_build_info.py | sed -n 's/^WEBSITE_TREE = "\(.*\)"$/\1/p')
+          [ "$stamp" = "$TREE" ] || { echo "::error::the wheel's stamp $stamp is not the commit's website tree $TREE"; exit 1; }
+          OUT=$RUNNER_TEMP/out
+          mkdir -p "$OUT"
+          cp "$wheel" "$OUT/"
+          name=$(basename "$wheel")
+          (cd "$OUT" && sha256sum "$name" > SHA256SUMS)
+          wsha=$(cut -d' ' -f1 "$OUT/SHA256SUMS")
+          size=$(stat -c %s "$wheel")
+          {
+            echo "commit $SHA"
+            echo "release v$VER"
+            echo "release wheel sha256 $(sha256sum "$rel" | cut -d' ' -f1)"
+            echo "ui $ui"
+            echo "website tree $TREE"
+            echo "wheel $name"
+            echo "wheel size $size"
+            echo "wheel sha256 $wsha"
+            echo "python $(python -V 2>&1 | cut -d' ' -f2)"
+            echo "pip $("$BULK/venv/bin/pip" --version | cut -d' ' -f2)"
+            echo "node $(node --version)"
+            echo "npm $(npm --version)"
+          } > "$OUT/build-info.txt"
+          {
+            echo "### Install wheel for \`$SHA\`"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Wheel | \`$name\` |"
+            echo "| sha256 | \`$wsha\` |"
+            echo "| Size | $size bytes |"
+            echo "| Page tree stamp (WEBSITE_TREE) | \`$TREE\` |"
+            echo "| Release | v$VER, $ui |"
+            echo "| Artifact | \`kirocrew-wheel-$SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "out=$OUT" >> "$GITHUB_OUTPUT"
+
+      # A pull request from a fork never uploads a wheel.
+      - name: Upload the wheel
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kirocrew-wheel-${{ steps.src.outputs.sha }}
+          path: ${{ steps.build.outputs.out }}
+          if-no-files-found: error
+          retention-days: 30
