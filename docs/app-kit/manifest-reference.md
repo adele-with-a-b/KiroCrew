@@ -1866,7 +1866,9 @@ answer kept so far in one press:
   `enter(setup)` and in each `update(...)` while the question your card is at is
   the only open one, or none is open; an `update` without it means it is not.
   Crew's mode line and its button then read `↵ send N answers` in place of
-  `↵ next`, while the line holds words to keep. With each `hand`, add `left`: a
+  `↵ next`, while the line holds words to keep and, when your last `hand` said
+  `left: 0` and answers the line as it stands (its `rev` is the line's latest),
+  that hand's text holds them. With each `hand`, add `left`: a
   whole number from 0, how many waiting questions of the chat have neither a
   kept answer nor "Later", counted after the answers in that message. When the
   person presses Enter there, Crew keeps the words as on any Enter (you are told
