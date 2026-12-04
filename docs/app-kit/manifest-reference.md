@@ -1888,7 +1888,8 @@ answer kept so far in one press:
   `words` is the answer as your text holds it, on one line. Crew draws a small
   mark after that label: "kept: <words>" while the mode is on and after Escape,
   "Sending…" while the send goes, and after the send the label dimmed with a
-  check and "You: <words>". Crew drops an entry with no `message`, one whose
+  check and "You: <words>", or "Delivery not confirmed yet." when Crew could
+  not learn whether it went. Crew drops an entry with no `message`, one whose
   message is not loaded in the chat or does not hold the label, one whose label
   is not your provider's, and one whose `words` your handed text does not hold,
   so a mark never shows words that are not in the message; at most `count`

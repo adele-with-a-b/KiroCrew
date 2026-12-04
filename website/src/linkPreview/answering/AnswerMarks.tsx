@@ -1,7 +1,7 @@
 /**
  * Draws the marks after an app's labels in the chat on screen (`answerMarksStore.ts`):
  * "kept: <words>", "Sending…", and after the send the label dimmed with a check
- * and "You: <words>".
+ * and "You: <words>", or "Delivery not confirmed yet." when its answer was lost.
  *
  * A mark is attributes on the label's own span (`data-answer-mark` with the
  * state, `data-answer-mark-text` with Crew's words), and a style rule draws the
@@ -45,6 +45,11 @@ export function markWords(mark: AnswerMark): { shown: string; said: string } {
   if (mark.state === 'sending') {
     const sending = i18nT('components.linkPreview.answering.sending')
     return { shown: sending, said: sending }
+  }
+  if (mark.state === 'unconfirmed') {
+    // The chat's own words for a send whose answer was lost.
+    const unconfirmed = i18nT('pages.chatPage.delivery_unconfirmed_pending')
+    return { shown: unconfirmed, said: unconfirmed }
   }
   if (mark.state === 'sent') {
     return {
@@ -120,13 +125,17 @@ export function drawAnswerMarks(root: ParentNode, chat: string | null, marks: re
 }
 
 /** The marks for the chat on screen: the page's own first, then the sent ones
- *  its loaded rows record. The rows are walked again only when the chat, the
- *  labels' owners or the rows changed (`sentOf`). */
+ *  its loaded rows record. A page mark whose send was not confirmed goes once a
+ *  loaded row records that send (the same label with the same words). The rows
+ *  are walked again only when the chat, the labels' owners or the rows changed
+ *  (`sentOf`). */
 function marksOnScreen(): { chat: string | null; marks: readonly AnswerMark[] } {
   const page = answersPage()
   if (!page) return { chat: null, marks: [] }
   const own = answerMarksChat() === page.slot ? answerMarks() : []
-  return { chat: page.slot, marks: [...own, ...sentOf(page.slot, page.rows?.() ?? [])] }
+  const sent = sentOf(page.slot, page.rows?.() ?? [])
+  const proven = (m: AnswerMark) => m.state === 'unconfirmed' && sent.some((s) => s.message.ts === m.message.ts && s.text === m.text && s.words === m.words)
+  return { chat: page.slot, marks: [...own.filter((m) => !proven(m)), ...sent] }
 }
 
 let readSlot: string | null = null

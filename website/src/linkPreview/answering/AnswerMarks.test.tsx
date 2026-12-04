@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, onTestFinished } from 'vitest'
 import { act, render } from '@testing-library/react'
 import AnswerMarks, { drawAnswerMarks } from './AnswerMarks'
-import type { AnswerMark, MarkRow } from './answerMarksStore'
+import { keepMarks, resetAnswerMarksForTest, sendingMarks, settleMarks, type AnswerMark, type MarkRow } from './answerMarksStore'
 import { setAnswersPage } from './answersPage'
 import { resetTextPatternsForTest, setLinkPreviewTextPatterns, setTextPatternWorkerFactoryForTest, textPatternHits } from '../textPatterns'
 import { scanTexts, type FromWorker, type ToWorker } from '../textPatternScan'
@@ -96,6 +96,12 @@ describe('drawAnswerMarks', () => {
     expect(spanFor(row, '[Q1a]')?.style.getPropertyValue('--answer-mark-check')).toBe('url("check")')
   })
 
+  it('a mark whose send was not confirmed says so, to the eye and to a reader, and is not drawn as sent', () => {
+    const row = message('t1', 'm1')
+    draw('chat-7', [mark({ state: 'unconfirmed' })], 'url("check")')
+    expect(shown(row, '[Q1a]')).toBe('unconfirmed|Delivery not confirmed yet.|Delivery not confirmed yet.')
+  })
+
   it('the mark is not the message’s text: the span’s own words are unchanged', () => {
     const row = message('t1', 'm1')
     const before = row.textContent
@@ -168,5 +174,33 @@ describe('AnswerMarks', () => {
     rows = [...rows, row('t3')]
     await change()
     expect(walks).toBe(5)
+  })
+
+  it.each<[string, string, string]>([
+    ['the same words: the row’s sent mark replaces it', WORDS, `sent|You: ${WORDS}|Sent. You: ${WORDS}`],
+    ['other words for that label: it stays', 'after lunch', 'unconfirmed|Delivery not confirmed yet.|Delivery not confirmed yet.'],
+  ])('a mark whose send was not confirmed, and a loaded row that records a send of %s', async (_name, words, after) => {
+    const item = { message: { ts: 't1', id: 'm1' }, text: '[Q1a]', words: WORDS }
+    let rows: MarkRow[] = [{ role: 'assistant', content: TEXT, ts: 't1', meta: { mid: 'm1' } }]
+    const clear = setAnswersPage({ slot: 'chat-7', chatTitle: 'garden-log', rows: () => rows, send: async () => ({ kind: 'refused' }) })
+    keepMarks('chat-7', KEY, [item])
+    sendingMarks('chat-7', KEY, `[Q1a] ${WORDS}`)
+    settleMarks('chat-7', KEY, 'unconfirmed')
+    const root = message('t1', 'm1')
+    const view = render(<AnswerMarks />)
+    onTestFinished(() => { view.unmount(); clear(); resetAnswerMarksForTest() })
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
+    const change = () => act(async () => {
+      document.body.append(document.createTextNode('.'))
+      await Promise.resolve()
+      await frame()
+      await frame()
+    })
+    await change()
+    expect(shown(root, '[Q1a]')).toBe('unconfirmed|Delivery not confirmed yet.|Delivery not confirmed yet.')
+    // A person's row, stored by the gateway, records a send for that label.
+    rows = [...rows, { role: 'user', content: `[Q1a] ${words}`, ts: 't2', meta: { mid: 'm2', answers: { count: 1, app: 'Answer Cards', items: [{ ...item, words }] } } }]
+    await change()
+    expect(shown(root, '[Q1a]')).toBe(after)
   })
 })

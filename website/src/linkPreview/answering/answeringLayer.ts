@@ -17,11 +17,13 @@ export function currentAnsweringMode(providers: () => readonly ResolvedLinkPrevi
     granted: (key) => find(key)?.answering === true,
     appTitle: (key, appName) => find(key)?.title ?? appName,
     post: (frame, msg) => postToFrame(frame.el, msg),
-    say: (what, count) => {
+    say: (what, count, unconfirmed) => {
       sayStepLine(
         what === 'entered' ? i18nT('components.linkPreview.answering.say_entered')
-          : what === 'sent' ? i18nT('components.linkPreview.answering.answers_sent', { count })
-            : i18nT('components.linkPreview.answering.say_ended'),
+          // A send whose answer was lost: the chat's own words for it, never "sent".
+          : what === 'sent' && unconfirmed ? i18nT('pages.chatPage.delivery_unconfirmed_pending')
+            : what === 'sent' ? i18nT('components.linkPreview.answering.answers_sent', { count })
+              : i18nT('components.linkPreview.answering.say_ended'),
       )
     },
   })
