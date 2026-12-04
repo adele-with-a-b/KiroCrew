@@ -108,12 +108,21 @@ jobs:
             exit 1
           fi
           [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::release '$ver' is not like 0.14.0"; exit 1; }
-          # The UI and _build_info come from the v$ver release, so the commit's
-          # newest release tag must be v$ver exactly. The fork carries no
-          # release tags: they are read from the release repository.
+          # The UI and _build_info come from the v$ver release, so the commit
+          # must hold v$ver. Unlike the install tool, which requires the
+          # commit's NEWEST release tag to be v$ver, this only requires v$ver
+          # to be an ancestor: the tool's answer depends on which tags its
+          # clone happens to hold, and a run must not. A newer release tag
+          # the commit also holds is a notice, never an error. The release
+          # tags are read from the release repository.
           git fetch -q --no-tags --filter=blob:none https://github.com/kirodotdev/KiroCrew.git '+refs/tags/v*:refs/tags/v*'
+          git merge-base --is-ancestor "v$ver" "$sha" 2>/dev/null || { echo "::error::$sha does not hold the release tag v$ver"; exit 1; }
           on=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$sha" 2>/dev/null || true)
-          [ "$on" = "v$ver" ] || { echo "::error::$sha is on ${on:-no release tag}, not v$ver"; exit 1; }
+          if [ "$on" != "v$ver" ]; then
+            echo "::notice::$sha also holds the newer release tag $on; it is built on v$ver, the release its branch or input names"
+            echo "> **Notice:** this commit also holds the newer release tag \`$on\`; it is built on \`v$ver\`, the release its branch or input names." >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          fi
           {
             echo "sha=$sha"
             echo "ver=$ver"
