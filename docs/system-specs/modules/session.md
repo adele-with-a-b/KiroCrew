@@ -4453,6 +4453,16 @@ last. Apps read it through `GET /api/chat/slots/{slot}/sids`
 sidebar `title` (`display_title`); who may call it is the `SLOT_SCOPE` row of
 `SLOT_ROUTE_POLICIES` ([app-kit-platform](app-kit-platform.md)).
 
+`SessionMap.sid_rows()` reads every row the same way in one hold of the map lock:
+`key`, `sid`, `history`, `full`, `discarded_sid`, `provider`, `agent_override` and
+`private` (a privacy flag is on). A row stored under a spelling the alias folds
+rewrite (a bare Slack timestamp, `dashboard:dashboard_<name>`) is not listed, since
+every gateway read reaches a row by its canonical key. Its reader is
+`GET /api/chat/session-ids` (`dashboard/handlers/session_ids.py`), which answers
+those ids for every chat a caller may see, open or closed, and never the row's
+links, `cwd`, flags or engine fields; who may call it and which chats it lists are
+in [app-kit-platform](app-kit-platform.md).
+
 ### Asking for a fresh conversation on a slot that stays open
 
 `POST /api/chat/slots/{slot}/reset-conversation` drops one slot's resume pointer

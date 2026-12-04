@@ -1313,6 +1313,41 @@ class SessionMap:
         )
 
     @_guarded
+    def sid_rows(self) -> list[dict]:
+        """Every canonically keyed row's ids, provider, agent override and privacy.
+
+        One dict per row, read as one unit under the map lock: ``key``; ``sid``,
+        ``history`` and ``full`` as :meth:`sid_record` reads them; ``discarded_sid``;
+        ``provider``; ``agent_override`` (``""`` when absent or not a string); and
+        ``private``, whether the row carries a privacy flag. A row stored under a
+        spelling the alias folds of :meth:`_resolve_alias` rewrite (a bare Slack
+        timestamp, ``dashboard:dashboard_<name>``) is not listed: the gateway reaches
+        a row by its canonical key only. Its reader is ``GET /api/chat/session-ids``
+        (``dashboard/handlers/session_ids.py``). No disk, no mutation.
+        """
+        rows: list[dict] = []
+        for key, entry in self._data.items():
+            if not isinstance(entry, dict) or canonical_key(key) != key:
+                continue
+            if key.startswith("dashboard:dashboard_"):
+                continue
+            current, history, full = _sid_history.past_sids(entry)
+            override = entry.get("agent_override")
+            rows.append(
+                {
+                    "key": key,
+                    "sid": current,
+                    "discarded_sid": bounded_session_id(entry.get("discarded_sid")) or "",
+                    "history": history,
+                    "full": full,
+                    "provider": _sid_history.provider_label(entry),
+                    "agent_override": override if isinstance(override, str) else "",
+                    "private": bool(_privacy_flags_on(entry)),
+                }
+            )
+        return rows
+
+    @_guarded
     def reserve_generation(self, session_key: str) -> None:
         """Persist the generation in *session_key* before its first provider turn.
 
