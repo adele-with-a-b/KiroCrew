@@ -1522,7 +1522,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
-| `block` | boolean or `"desk"` | Optional, needs `sessionKey: true` (level 38; `"desk"` level 41). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. `true` does so on every screen; `"desk"` only on a desk screen (a window at least 768 px wide, Crew's desktop layout, whose primary pointer is fine: a mouse or a trackpad), and elsewhere the card floats as with no `block`. Any other value refuses the install. A dashboard older than level 41 reads `"desk"` as no block. No grant of its own: it holds only with an approved `sessionKey` |
+| `block` | boolean or `"desk"` | Optional, needs `sessionKey: true` (level 38; `"desk"` level 41). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. `true` does so on every screen; `"desk"` only on a desk screen (a window at least 768 px wide, Crew's desktop layout, whose primary pointer is fine: a mouse or a trackpad), and elsewhere the card floats as with no `block`. Any other value refuses the install. A Kiro Crew below level 41 refuses a `block` that is not a boolean, so an app that declares `"desk"` does not install or update there; set `minKiroCrewVersion` so the refusal names the floor. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1981,9 +1981,10 @@ or an unpin ends it. A hover card still floats. What your card does differently:
   block already standing stays when the window changes.
 
 `block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
-floats. `block: "desk"` needs `APP_SDK_LEVEL >= 41`: a dashboard at level 38 to 40
-honours only `block: true`, so it reads `"desk"` as no block and your card floats on
-every screen. `keepOpen` on the unpin, and a click's open with no card on screen, need
+floats. `block: "desk"` needs `APP_SDK_LEVEL >= 41`: a Kiro Crew below level 41
+refuses a manifest whose `block` is not a boolean ("block must be true or false"),
+so an app that declares `"desk"` does not install or update there. Set
+`minKiroCrewVersion` so the refusal names the floor. `keepOpen` on the unpin, and a click's open with no card on screen, need
 `APP_SDK_LEVEL >= 39`.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
