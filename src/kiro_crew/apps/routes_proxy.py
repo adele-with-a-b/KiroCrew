@@ -59,6 +59,13 @@ _PROXY_TIMEOUT = 30  # seconds
 #: something -- an event or a comment heartbeat -- at least this often.
 _PROXY_IDLE_TIMEOUT = 60  # seconds
 
+#: Characters a forwarded path's segments keep as the decoded path holds them
+#: (RFC 3986's sub-delims EXCEPT ``;``, plus ``:`` and ``@``, plus the path
+#: separator ``/``): never ``%``, ``?``, ``#``, ``;``, a backslash, a space, a
+#: control character or non-ASCII. See ``handle_app_api_proxy``'s own comment
+#: on why this one escape must hold.
+_PATH_SEGMENT_SAFE = "/:@!$&'()*+,="
+
 
 def _is_event_stream(content_type: str) -> bool:
     """Whether a proxied response is a server-sent-event stream.
@@ -410,14 +417,30 @@ async def handle_app_api_proxy(
             status=502,
         )
 
-    # Build target URL — preserve the exact wire encoding of path and query
-    # params so the gateway's HMAC signature matches what the backend sees on
-    # self.path. `request.query_string` is DECODED by aiohttp, so signing it causes
-    # HMAC verification to fail closed (401) whenever query parameters contain
-    # percent-encodable characters like spaces, non-ASCII, or '+'. The gateway's
-    # own ``?token=`` credential is dropped first, so what is signed is what is sent.
+    # Build target URL. `request.query_string` is DECODED by aiohttp, so
+    # signing it causes HMAC verification to fail closed (401) whenever query
+    # parameters contain percent-encodable characters like spaces, non-ASCII,
+    # or '+'; `raw_qs` below stays in its wire form instead. The gateway's own
+    # ``?token=`` credential is dropped first, so what is signed is what is
+    # sent.
+    #
+    # `path` (`match_info["path"]`) is aiohttp's router's own one-time decode
+    # of the caller's path -- the same text `_is_waiting_asks_route` and
+    # `_is_memory_provider_route` judged above. `quote(path, safe=...)`
+    # re-escapes it before it is spliced into the forwarded target, so a
+    # backend's own single decode of the request line it receives reproduces
+    # exactly that text, never a shorter or different one: what the fence
+    # judged and what is forwarded are the same value by construction. The
+    # `safe` set keeps a path segment's own legal characters (RFC 3986's
+    # sub-delims except `;`, plus `:` and `@`) as the decoded path holds
+    # them; `%`, `?`, `#`, `;`, a backslash, a space, every control
+    # character and non-ASCII stay escaped.
     raw_qs = _forwarded_query(request.rel_url.raw_query_string)
-    target_path = f"/api/{path}" + (f"?{raw_qs}" if raw_qs else "")
+    # Imported here, not at module level, for the reason `_is_memory_provider_route` gives.
+    from urllib.parse import quote
+
+    escaped_path = quote(path, safe=_PATH_SEGMENT_SAFE)
+    target_path = f"/api/{escaped_path}" + (f"?{raw_qs}" if raw_qs else "")
     target_url = yarl.URL(f"{backend_url}{target_path}", encoded=True)
     wire_target = target_url.raw_path_qs
 
