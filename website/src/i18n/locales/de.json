@@ -8320,8 +8320,8 @@
         "needs_you_title": "{{chat}} braucht dich",
         "needs_you_waiting_more_body_one": "{{words}} · und {{count}} weitere",
         "needs_you_waiting_more_body_other": "{{words}} · und {{count}} weitere",
-        "needs_you_more_body_one": "und {{count}} weitere",
-        "needs_you_more_body_other": "und {{count}} weitere",
+        "needs_you_more_body_one": "Noch {{count}} wartet",
+        "needs_you_more_body_other": "Noch {{count}} warten",
         "needs_you_answered_body": "Beantwortet · Hinweis hat sich von selbst erledigt",
         "needs_you_no_longer_waiting_body": "Wartet nicht mehr · Hinweis hat sich von selbst erledigt"
       },

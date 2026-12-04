@@ -8530,9 +8530,9 @@
         "needs_you_waiting_more_body_one": "{{words}} · y {{count}} más",
         "needs_you_waiting_more_body_many": "{{words}} · y {{count}} más",
         "needs_you_waiting_more_body_other": "{{words}} · y {{count}} más",
-        "needs_you_more_body_one": "y {{count}} más",
-        "needs_you_more_body_many": "y {{count}} más",
-        "needs_you_more_body_other": "y {{count}} más",
+        "needs_you_more_body_one": "Hay {{count}} más en espera",
+        "needs_you_more_body_many": "Hay {{count}} más en espera",
+        "needs_you_more_body_other": "Hay {{count}} más en espera",
         "needs_you_answered_body": "Respondida · la nota se cerró sola",
         "needs_you_no_longer_waiting_body": "Ya no espera · la nota se cerró sola"
       },

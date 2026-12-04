@@ -173,7 +173,8 @@ describe('noteText: a needs-you note reads its words from the catalog', () => {
   })
 
   it('counts the waiting asks when the first has no words', () => {
-    expect(noteText(stamped('needs_you_more', { chat: 'Plan', count: 3 })).body).toBe('and 3 more')
+    expect(noteText(stamped('needs_you_more', { chat: 'Plan', count: 3 })).body).toBe('3 more are waiting')
+    expect(noteText(stamped('needs_you_more', { chat: 'Plan', count: 1 })).body).toBe('1 more is waiting')
   })
 
   it('keeps the person\'s own words as stored for a single waiting ask', () => {

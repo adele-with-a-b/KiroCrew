@@ -8110,7 +8110,7 @@
         "relay_crews_available_body": "クルーの切り替えメニューの「リモート Crew」から開けます。",
         "needs_you_title": "{{chat}} があなたを待っています",
         "needs_you_waiting_more_body_other": "{{words}} · ほか {{count}} 件",
-        "needs_you_more_body_other": "ほか {{count}} 件",
+        "needs_you_more_body_other": "ほかに {{count}} 件が待っています",
         "needs_you_answered_body": "回答済み · 通知は自動で閉じました",
         "needs_you_no_longer_waiting_body": "待機終了 · 通知は自動で閉じました"
       },

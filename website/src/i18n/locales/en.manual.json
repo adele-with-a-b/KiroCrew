@@ -3412,8 +3412,8 @@
         "needs_you_title": "{{chat}} needs you",
         "needs_you_waiting_more_body_one": "{{words}} · and {{count}} more",
         "needs_you_waiting_more_body_other": "{{words}} · and {{count}} more",
-        "needs_you_more_body_one": "and {{count}} more",
-        "needs_you_more_body_other": "and {{count}} more",
+        "needs_you_more_body_one": "{{count}} more is waiting",
+        "needs_you_more_body_other": "{{count}} more are waiting",
         "needs_you_answered_body": "Answered · note settled on its own",
         "needs_you_no_longer_waiting_body": "No longer waiting · note settled on its own"
       },

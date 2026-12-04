@@ -8320,8 +8320,8 @@
         "needs_you_title": "{{chat}}-এর তোমাকে দরকার",
         "needs_you_waiting_more_body_one": "{{words}} · আরও {{count}}টি",
         "needs_you_waiting_more_body_other": "{{words}} · আরও {{count}}টি",
-        "needs_you_more_body_one": "আরও {{count}}টি",
-        "needs_you_more_body_other": "আরও {{count}}টি",
+        "needs_you_more_body_one": "আরও {{count}}টি অপেক্ষায় আছে",
+        "needs_you_more_body_other": "আরও {{count}}টি অপেক্ষায় আছে",
         "needs_you_answered_body": "উত্তর মিলেছে · নোট নিজে থেকে বন্ধ হয়েছে",
         "needs_you_no_longer_waiting_body": "আর অপেক্ষা নেই · নোট নিজে থেকে বন্ধ হয়েছে"
       },

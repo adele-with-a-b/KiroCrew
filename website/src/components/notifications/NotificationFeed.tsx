@@ -46,9 +46,9 @@ function withoutChannel(set: ReadonlySet<string>, channel: string): ReadonlySet<
   return next
 }
 
-/** The key of the bell's first group, the notes that need the person now. Not a
- *  date label, so it never collides with one. */
-const NEEDS_YOU_GROUP = '\u0000needs-you'
+/** The key of the bell's first group, the notes that need the person now. A
+ *  machine key, never a date label, so it never collides with one. */
+const NEEDS_YOU_GROUP = 'needs_you_group'
 
 /** Where the "Also tell me when an ordinary turn finishes" switch lives. */
 const FINISHED_TURN_SETTING_URL = '/settings/notifications/needs-you'

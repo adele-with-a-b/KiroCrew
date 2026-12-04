@@ -7442,8 +7442,8 @@
         "needs_you_title": "[{{chat}} ñèèðş ýøù ···············]",
         "needs_you_waiting_more_body_one": "[{{words}} · àñð {{count}} ɱøŕè ···········]",
         "needs_you_waiting_more_body_other": "[{{words}} · àñð {{count}} ɱøŕè ···········]",
-        "needs_you_more_body_one": "[àñð {{count}} ɱøŕè ··············]",
-        "needs_you_more_body_other": "[àñð {{count}} ɱøŕè ··············]",
+        "needs_you_more_body_one": "[{{count}} ɱøŕè ìş ẁàìţìñğ ··············]",
+        "needs_you_more_body_other": "[{{count}} ɱøŕè àŕè ẁàìţìñğ ···············]",
         "needs_you_answered_body": "[Àñşẁèŕèð · ñøţè şèţţĺèð øñ ìţş øẁñ ·················]",
         "needs_you_no_longer_waiting_body": "[Ñø ĺøñğèŕ ẁàìţìñğ · ñøţè şèţţĺèð øñ ìţş øẁñ ······················]"
       },

@@ -8110,7 +8110,7 @@
         "relay_crews_available_body": "크루 전환 메뉴의 원격 Crew에서 열 수 있습니다.",
         "needs_you_title": "{{chat}}에서 응답이 필요합니다",
         "needs_you_waiting_more_body_other": "{{words}} · 외 {{count}}개",
-        "needs_you_more_body_other": "외 {{count}}개",
+        "needs_you_more_body_other": "{{count}}개가 더 기다리고 있어요",
         "needs_you_answered_body": "답변됨 · 알림이 저절로 닫혔습니다",
         "needs_you_no_longer_waiting_body": "더 이상 기다리지 않음 · 알림이 저절로 닫혔습니다"
       },

@@ -8530,9 +8530,9 @@
         "needs_you_waiting_more_body_one": "{{words}} · e {{count}} altra",
         "needs_you_waiting_more_body_many": "{{words}} · e altre {{count}}",
         "needs_you_waiting_more_body_other": "{{words}} · e altre {{count}}",
-        "needs_you_more_body_one": "e {{count}} altra",
-        "needs_you_more_body_many": "e altre {{count}}",
-        "needs_you_more_body_other": "e altre {{count}}",
+        "needs_you_more_body_one": "Ancora {{count}} in attesa",
+        "needs_you_more_body_many": "Ancora {{count}} in attesa",
+        "needs_you_more_body_other": "Ancora {{count}} in attesa",
         "needs_you_answered_body": "Risposta data · nota chiusa da sola",
         "needs_you_no_longer_waiting_body": "Non aspetta più · nota chiusa da sola"
       },

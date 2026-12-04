@@ -8320,8 +8320,8 @@
         "needs_you_title": "{{chat}} को तुम्हारी ज़रूरत है",
         "needs_you_waiting_more_body_one": "{{words}} · {{count}} और",
         "needs_you_waiting_more_body_other": "{{words}} · {{count}} और",
-        "needs_you_more_body_one": "{{count}} और",
-        "needs_you_more_body_other": "{{count}} और",
+        "needs_you_more_body_one": "{{count}} और इंतज़ार में है",
+        "needs_you_more_body_other": "{{count}} और इंतज़ार में हैं",
         "needs_you_answered_body": "जवाब मिल गया · नोट अपने आप बंद हुआ",
         "needs_you_no_longer_waiting_body": "अब इंतज़ार नहीं · नोट अपने आप बंद हुआ"
       },
