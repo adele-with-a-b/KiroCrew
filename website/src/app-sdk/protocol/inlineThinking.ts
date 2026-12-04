@@ -19,6 +19,9 @@
  * indent, fence run and opener are counted and compared at the line start.
  */
 
+import { stripKeepVisibleMarker } from './keepVisibleMarker'
+import { stripOptionMarkers } from './optionMarker'
+
 /** Tag names, without brackets, that open a reasoning block. */
 const TAG_NAMES = ['thinking', 'antml:thinking'] as const
 
@@ -139,5 +142,18 @@ export function extractInlineThinking(text: string, { hidePartial = false }: { h
     lineStart = lineStartFrom(text, cursor)
   }
   if (!removed) return { cleaned: text, thinking: '' }
-  return { cleaned: out + text.slice(cursor), thinking: parts.join('\n\n') }
+  const cleaned = out + text.slice(cursor)
+  const thinking = parts.join('\n\n')
+  // A finished reply with no prose outside its blocks wrote its whole answer
+  // inside them. Split as reasoning, the bubble would be empty and the answer
+  // behind a row that starts closed, so the blocks are the answer. A marker
+  // left outside (the `[OPTIONS:]` pills, the keep-visible tag) draws no prose
+  // of its own, so it does not count, and it stays after the answer for the
+  // readers that parse it. While streaming, prose may still come after the
+  // block, so the split stays.
+  const rest = cleaned.trim()
+  if (!hidePartial && thinking && stripKeepVisibleMarker(stripOptionMarkers(rest)).trim() === '') {
+    return { cleaned: rest ? `${thinking}\n\n${rest}` : thinking, thinking: '' }
+  }
+  return { cleaned, thinking }
 }
