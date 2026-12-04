@@ -21,10 +21,13 @@
  * Which question waits, and its words, come from the caller (the same record
  * the sessions list draws its "Needs you" from): this module reads no message
  * text and counts nothing of its own. The record names the row of the oldest
- * ask only. So when more than one ask waits, or the named row is not loaded or
- * there is none, the asks the rows cannot point to could sit in any line: the
- * line nearest the composer says how many wait, with the oldest's words when
- * its row is not drawn. A wait is never inside closed lines that say nothing.
+ * ask only. When it names no row, or one that is not loaded, its asks could sit
+ * in any line: the line nearest the composer says how many wait, with the
+ * oldest's words. When the named row is loaded, its turn is drawn and the
+ * other asks are drawn too (the gateway reads labelled questions from the
+ * newest reply only, and an approval or a form keeps its own turn drawn), so no
+ * line says anything of the wait. A wait is never inside closed lines that say
+ * nothing.
  *
  * @module pages/chat/ownTurnsFold
  */
@@ -198,13 +201,12 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
     }
     if (from >= 0) runs.push({ from, to: items.length })
     if (runs.length === 0) { prev = new Map(); return items }
-    // The asks the rows cannot point to: every one when the named row is not
-    // loaded (or there is none), and the others too when more than one waits,
-    // since the record names the oldest's row only. They could sit in any
-    // line, so the line nearest the composer carries how many wait, and the
-    // oldest's words when its row is not drawn.
+    // When the record names no row, or one that is not loaded, its asks could
+    // sit in any line, so the line nearest the composer carries how many wait
+    // and the oldest's words. With the named row loaded, its turn is drawn and
+    // so are the others (see the module note), so no line says anything.
     const namedLoaded = !!named && messages.some(m => m.meta?.mid === named)
-    const unplaced = needs && (needs.count > 1 || !namedLoaded) ? needs.count : 0
+    const unplaced = needs && !namedLoaded ? needs.count : 0
 
     const next = new Map<string, DisplayItem & { kind: 'turn' }>()
     const out: DisplayItem[] = []
@@ -228,7 +230,7 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
         members,
         count: Math.max(1, members.length),
         open: members.some(id => openIds.has(id)),
-        needs: carries && needs ? (namedLoaded ? '' : needs.words) : null,
+        needs: carries && needs ? needs.words : null,
         ...(carries ? { asks: unplaced } : {}),
       }
       const held = fold.open ? [] : flatten(rows)
