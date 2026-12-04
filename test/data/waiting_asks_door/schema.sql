@@ -1,4 +1,4 @@
--- The store's schema, as a new file of the store's code holds it (sqlite_master, in order).
+-- The store's schema, as a new file of the store's code holds it (the schema table, in order).
 -- Made by the store's code, never by hand: the store's own test prints it, and that test
 -- fails when this file differs. Only door_chats_v1 and door_waiting_v1 may be read (read contract 1).
 

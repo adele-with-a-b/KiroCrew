@@ -96,8 +96,8 @@ class ChatAsks(NamedTuple):
     #: The closed labels whose newest record is answered.
     answered_labels: frozenset[str] = frozenset()
     #: Epoch seconds, by the store writer's own clock, of its last write for the
-    #: chat; ``None`` when unreadable. ``through_at`` is the transcript's stamp
-    #: instead, a clock that need not agree with Crew's (``needs_you.store_has_read``).
+    #: chat; ``None`` when unreadable. A write, not a read of any one reply: it
+    #: shows only that the store is alive for the chat (``needs_you.store_alive``).
     seen_at: float | None = None
 
 

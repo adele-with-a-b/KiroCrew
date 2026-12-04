@@ -472,8 +472,7 @@ The row build reads the snapshot with a dictionary lookup and does no disk
 work. The list of declaring apps is read again every 60 seconds. The gateway
 writes nothing to the store and reads no table but the two views.
 
-The kept connection holds to four rules (the store's read contract allows a
-kept connection on exactly these terms):
+The kept connection holds to four rules:
 
 1. No read transaction and no statement stays open after a read: every cursor
    is closed, and a failed query rolls its transaction back before the error
@@ -483,8 +482,9 @@ kept connection on exactly these terms):
    again (or reads "no store") before any query.
 3. The only PRAGMA it runs is `PRAGMA data_version`, read-only, as its change
    sign; the busy wait is the connect's own `timeout`, set by no PRAGMA.
-4. A check runs about every second (`CHECK_EVERY_SECS`), so a handle on a
-   replaced file lives at most about one second.
+4. A check runs about every second (`CHECK_EVERY_SECS`), and a handle on a
+   replaced file is dropped at the next check. A check already in flight can
+   first wait up to the busy limit (2000 ms) on each of its statements.
 
 **The rule** (`needs_you.store_view`, merged in `SlotProjection.to_dict`):
 
@@ -508,25 +508,33 @@ kept connection on exactly these terms):
   because a chat restored from metadata without a creation time carries the time
   of that restore. A legacy chat whose held rows are all newer than that false
   time can still drop an older record. A record with no readable time is kept.
-- Whether the store has read a reply (`needs_you.store_has_read`): `through_at`
-  is the transcript's own stamp of the newest reply the store read, while the
-  reply's row in Crew carries the time Crew wrote it, a moment later, and the
-  store's read contract does not promise the two clocks agree. So a reply is
-  read when its stamp is at or before `through_at`, or when the store's own
-  write time for the chat (`seen_at`, the writer's clock on the gateway's
-  machine) is at or after it. A chat with no `through_at`, or an unreadable
-  stamp, has not been read.
-- The store can be one reply behind. For the newest reply the store has not read
-  yet, the newest-reply rule applies to that one reply, less every label the
-  store already holds: a waiting one is counted once, a closed one is not lit
-  again. A label reused after a renumbering can so light up to one read late.
+- Two questions are asked of Crew's own stamp of the chat's newest finished
+  reply, and they are kept apart. `through_at` is the transcript's own stamp of
+  the newest reply the store read; `seen_at` is the store writer's clock at its
+  last write for the chat, which can be an answer the app sent or a read cut
+  short, so it never shows that a reply was read.
+  - (a) Has the store read the reply: its stamp is at or before `through_at`. A
+    null `through_at`, or an unreadable stamp, is not read. Crew stamps its row
+    a moment after the transcript did, so a reply the store has read can still
+    read as unread; the label filter in the next point keeps a question from
+    counting twice or an answered one from lighting again.
+  - (b) Is the store alive for the chat (`needs_you.store_alive`): the stamp is
+    at or before `through_at`, or `seen_at` is no more than
+    `STORE_ALIVE_SLACK_SECS` (120 s) before the stamp, or after it. The slack
+    covers the store writing just before Crew stamps its own row of the same
+    reply. Only the far-behind rule below asks this.
+- The store can be one reply behind. For the newest reply the store has not
+  read, by (a), the newest-reply rule applies to that one reply, less every
+  label the store already holds: a waiting one is counted once, a closed one is
+  not lit again. A label reused after a renumbering can so light up to one read
+  late.
 - A reply's `[OPTIONS:]` line counts as before, unless one of that reply's
   labels still waits in the store (the choices answer it).
 - A store that stopped reading a chat cannot keep it lit: when no turn runs and
   the chat's newest finished reply has waited more than `STORE_BEHIND_MAX_SECS`
-  (300 s) unread (the store has not read it, as above, and its stamp is that
-  long before now), the chat reads by the newest-reply rule, and one log line
-  says so. The gap
+  (300 s) while the store is not alive for the chat (by (b), and its stamp is
+  that long before now), the chat reads by the newest-reply rule, and one log
+  line says so. The gap
   between two replies is not measured: a reply that landed a moment ago is
   simply the one reply the store has not read yet.
 - "Not now": a counting record asked at or before the app's mark for the chat

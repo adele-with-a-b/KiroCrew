@@ -452,38 +452,83 @@ def test_a_long_gap_between_two_replies_does_not_make_the_store_behind(store: St
     assert chat("[Q7a] is settled: shipping tonight.").to_dict()["needs_you"] is None
 
 
-def _idle_after_q7a() -> _ChatSlot:
-    """A chat that asked ``[Q7a]``, went on, and has sat idle for over ten minutes since."""
+# ── whether the store read the newest reply, and whether it is alive for the chat ──
+
+
+def _asked_again_in_the_newest_reply(newest: str) -> _ChatSlot:
+    """A chat whose newest reply, 200 s ago, came after the one the store read last."""
     return _slot(
         _person("Plan the release.", NOW - 1000),
         _reply("Ready.\n[Q7a] Ship tonight? I would.", NOW - 900, "m-ask"),
-        _person("Later. Fix the flaky test first.", NOW - 800),
-        _reply("The test is fixed.", NOW - 700, "m-last"),
+        _person("What else is open?", NOW - 300),
+        _reply(newest, NOW - 200, "m-new"),
     )
 
 
-def test_a_reply_crew_stamped_after_the_transcript_did_is_read_by_the_store(store: Store):
-    # The transcript stamped the newest reply 2 s before Crew wrote its own row of it,
-    # and the store wrote the chat 1 s after that: the store has read the reply.
-    slot = _idle_after_q7a()
-    store.chat(KEY, NOW - 702, seen_at=NOW - 699)
+def test_a_write_after_the_newest_reply_is_not_a_read_of_it(store: Store):
+    # The store wrote the chat after the newest reply (an answer the app sent, a read
+    # cut short) but read only as far as the earlier reply: the new question counts.
+    slot = _asked_again_in_the_newest_reply("[Q8a] Ship the docs too? I would.")
+    store.chat(KEY, NOW - 902, seen_at=NOW - 150)
+    assert store.read()
+    value = slot.to_dict()["needs_you"]
+    assert (value["count"], value["ask_ids"], value["row_id"]) == (1, ["label:Q8a"], "m-new")
+
+
+def test_an_unread_replys_new_label_counts_beside_the_stores_waiting_one_once(store: Store):
+    slot = _asked_again_in_the_newest_reply("[Q7a] Still open.\n[Q8a] Ship the docs too? I would.")
+    store.chat(KEY, NOW - 902, seen_at=NOW - 150)
     store.ask(KEY, "Q7a", NOW - 902, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
     assert store.read()
+    value = slot.to_dict()["needs_you"]
+    assert (value["count"], value["ask_ids"]) == (2, ["label:Q7a", "label:Q8a"])
+
+
+def _idle_after_q7a(newest_at: float) -> _ChatSlot:
+    """A chat that asked ``[Q7a]``, went on, and has sat idle since its newest reply."""
+    return _slot(
+        _person("Plan the release.", newest_at - 600),
+        _reply("Ready.\n[Q7a] Ship tonight? I would.", newest_at - 500, "m-ask"),
+        _person("Later. Fix the flaky test first.", newest_at - 100),
+        _reply("The test is fixed.", newest_at, "m-last"),
+    )
+
+
+def _asked_q7a_before(store: Store, newest_at: float, *, through_at: float, seen_at: float) -> None:
+    # The transcript stamped the asking reply 2 s before Crew wrote its own row of it.
+    store.chat(KEY, through_at, seen_at=seen_at)
+    store.ask(KEY, "Q7a", newest_at - 502, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
+    assert store.read()
+
+
+def test_an_idle_chat_keeps_its_older_store_question(store: Store):
+    # The transcript stamped the newest reply 2 s before Crew wrote its own row of it,
+    # and the store wrote the chat 1 s after that, 400 s ago.
+    slot = _idle_after_q7a(NOW - 400)
+    _asked_q7a_before(store, NOW - 400, through_at=NOW - 402, seen_at=NOW - 399)
     value = slot.to_dict()["needs_you"]
     assert (value["count"], value["ask_ids"], value["row_id"]) == (1, ["label:Q7a"], "m-ask")
 
 
-def test_a_store_that_wrote_before_crews_stamp_is_still_behind(
+def test_a_store_that_wrote_just_before_crews_stamp_is_alive(store: Store):
+    # Its last write came 5 s before Crew's row of the newest reply, and nothing since.
+    slot = _idle_after_q7a(NOW - 400)
+    _asked_q7a_before(store, NOW - 400, through_at=NOW - 902, seen_at=NOW - 405)
+    value = slot.to_dict()["needs_you"]
+    assert (value["count"], value["ask_ids"]) == (1, ["label:Q7a"])
+
+
+def test_a_store_that_stopped_writing_falls_back_to_the_newest_reply(
     store: Store, caplog: pytest.LogCaptureFixture
 ):
-    # Its last write came before Crew's row of the newest reply: it has not read it.
-    slot = _idle_after_q7a()
-    store.chat(KEY, NOW - 902, seen_at=NOW - 750)
-    store.ask(KEY, "Q7a", NOW - 902, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
-    assert store.read()
+    newest_at = NOW - needs_you.STORE_BEHIND_MAX_SECS - 1
+    slot = _idle_after_q7a(newest_at)
+    _asked_q7a_before(store, newest_at, through_at=newest_at - 600, seen_at=newest_at - 600)
     with caplog.at_level(logging.WARNING, logger=needs_you.__name__):
         assert slot.to_dict()["needs_you"] is None
-    assert any("far behind" in record.getMessage() for record in caplog.records)
+        assert slot.to_dict()["needs_you"] is None
+    said = [r.getMessage() for r in caplog.records if "far behind" in r.getMessage()]
+    assert len(said) == 1
 
 
 def test_a_reference_the_person_marked_as_a_question_lights_the_chat(store: Store):

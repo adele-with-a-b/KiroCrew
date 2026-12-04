@@ -3669,9 +3669,16 @@ key, the exact string your processes get as `KIROCREW_SESSION_KEY`), `through_at
 seconds of the newest reply read for the chat, by the transcript's own stamp),
 `seen_at` (epoch seconds, by your writer's own clock, of its last write for the chat, or
 null) and `quiet_at` (epoch seconds of the person's last "Not now" for the chat, or
-null). A chat with no row is counted by the newest-reply rule. The gateway reads a reply
-as read by your store when its stamp is at or before `through_at`, or at or before
-`seen_at`.
+null). A chat with no row is counted by the newest-reply rule.
+
+The gateway asks two things of Crew's own stamp of the chat's newest reply, which can
+be a moment later than the transcript's stamp of it. (a) Your store has read that reply
+when the stamp is at or before `through_at`; a null `through_at` means not read. An
+unread reply's own question labels then count beside your records, less every label you
+hold. (b) Your store is alive for the chat when the stamp is at or before `through_at`,
+or `seen_at` is no more than 120 s before the stamp, or after it; `seen_at` never shows
+that a reply was read. When no turn runs and the newest reply is more than 300 s old with
+your store not alive for the chat, the chat is counted by the newest-reply rule.
 
 The gateway reads both views in one read transaction, on a read-only connection with a
 busy wait of 2000 ms, and runs no PRAGMA but `PRAGMA data_version`.

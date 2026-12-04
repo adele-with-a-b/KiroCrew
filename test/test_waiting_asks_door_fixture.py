@@ -8,7 +8,8 @@ read recipe. The file is built here in WAL mode, the journal every writer of the
 store sets, and read by the gateway's reader through the two views an app
 declares. Crew stamps its row of each reply 2 s after the transcript did (the
 store's ``through_at``), and every row is drawn an hour after the fixture's last
-reply, so a chat the store has read is counted by its record.
+reply: the store is alive for each chat it shows (its ``seen_at`` is after Crew's
+stamp), so each such chat is counted by its records.
 """
 
 from __future__ import annotations

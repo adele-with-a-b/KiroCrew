@@ -448,9 +448,15 @@ def reply_asks(
     return [Ask(kinds, ids, ts, reply.words, reply.row_id)]
 
 
-#: A chat whose newest finished reply has waited this long unread by the store is
-#: read by the newest-reply rule: the store stopped reading it.
+#: A chat whose newest finished reply has waited this long while the store is not
+#: alive for it (:func:`store_alive`) is read by the newest-reply rule.
 STORE_BEHIND_MAX_SECS = 300.0
+
+#: How long before Crew's own stamp of the newest reply the store's last write
+#: for the chat (``seen_at``) may lie and still show the store alive for it. It
+#: bounds the store writing just before Crew stamps its own row of the same
+#: reply (from a hook, say); a write any time after the stamp shows it alive too.
+STORE_ALIVE_SLACK_SECS = 120.0
 
 #: Chats last seen that far behind, so the log says it once per chat. Bounded.
 _behind: set[str] = set()
@@ -498,7 +504,9 @@ class StoreView(NamedTuple):
         if reply is None:
             return None
         chat = self.chat
-        behind = not store_has_read(chat, ask_epoch(reply.ts))
+        asked = ask_epoch(reply.ts)
+        # An unreadable stamp on either side reads as "not read yet".
+        behind = asked is None or chat.through_at is None or asked > chat.through_at
         labels = (
             tuple(
                 label
@@ -521,22 +529,22 @@ class StoreView(NamedTuple):
         return reply._replace(labels=labels, options=options, words=words)
 
 
-def store_has_read(chat: Any, stamp: float | None) -> bool:
-    """Whether the store has read the reply Crew stamped *stamp*, epoch seconds.
+def store_alive(chat: Any, stamp: float) -> bool:
+    """Whether the store is still writing *chat*, around the reply Crew stamped *stamp*.
 
-    *chat* is the store's record (``waiting_asks_store.ChatAsks``). Its
-    ``through_at`` is the transcript's own stamp of the newest reply the store
-    read, and Crew stamps its row of the same reply when Crew writes it, a moment
-    later: the store's read contract does not promise the two clocks agree. So a
-    reply is read when its stamp is at or before ``through_at``, or when the
-    store wrote the chat (``seen_at``, the writer's clock on the gateway's own
-    machine) at or after it. An unreadable stamp, and a chat the store has read
-    no reply of, read as "not read yet".
+    *chat* is the store's record (``waiting_asks_store.ChatAsks``); *stamp* is
+    Crew's own stamp of the chat's newest finished reply, in epoch seconds. The
+    store is alive for the chat when it has read that far (*stamp* at or before
+    ``through_at``), or when its last write for the chat (``seen_at``, the
+    writer's clock on the gateway's own machine) is no more than
+    :data:`STORE_ALIVE_SLACK_SECS` before *stamp*, or after it. A write is not a
+    read of that reply (it can be an answer the app sent, or a read cut short),
+    so this decides only whether the store's records still stand
+    (:func:`store_view`), never whether the reply's own labels were read.
     """
-    through = chat.through_at
-    if stamp is None or through is None:
-        return False
-    return stamp <= through or (chat.seen_at is not None and chat.seen_at >= stamp)
+    if chat.through_at is not None and stamp <= chat.through_at:
+        return True
+    return chat.seen_at is not None and chat.seen_at >= stamp - STORE_ALIVE_SLACK_SECS
 
 
 def store_line_words(row: Any) -> str:
@@ -615,10 +623,10 @@ def store_view(
 
     *chat* is the store's record under the chat's exact session key (*key*), or
     ``None``. When the chat's newest finished reply has waited more than
-    :data:`STORE_BEHIND_MAX_SECS` unread by the store (:func:`store_has_read`
-    says no, and its stamp is that long before *now*), the record reads as no
-    record, so a store that stopped being written cannot keep an answered
-    question lit.
+    :data:`STORE_BEHIND_MAX_SECS` while the store is not alive for the chat
+    (:func:`store_alive` says no, and its stamp is that long before *now*), the
+    record reads as no record, so a store that stopped being written cannot keep
+    an answered question lit.
 
     A waiting question counts unless it is addressed to the chat's dispatching
     session (it still counts in a chat that runs Conductor mode: a worker's row
@@ -642,7 +650,7 @@ def store_view(
     if (
         not turn_running
         and newest is not None
-        and not store_has_read(chat, newest)
+        and not store_alive(chat, newest)
         and now - newest > STORE_BEHIND_MAX_SECS
     ):
         if key not in _behind and len(_behind) < _BEHIND_MAX:

@@ -47,7 +47,7 @@ def read(path):
         con = sqlite3.connect(
             "file:%s?mode=ro" % urllib.request.pathname2url(path),
             uri=True,
-            timeout=BUSY_MS / 1000.0,
+            timeout=BUSY_MS / 1000.0,  # flake-ok: the store's busy wait, not a test wait
             isolation_level=None,
         )
     except sqlite3.Error:

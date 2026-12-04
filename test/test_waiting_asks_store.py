@@ -246,21 +246,22 @@ def test_both_views_are_read_in_one_snapshot(store: Store):
     assert (chat.through_at, chat.waiting, chat.closed_labels) == (200.0, (), {"Q1a"})
 
 
-def test_a_failed_view_read_leaves_no_transaction_open(store: Store):
+@pytest.mark.parametrize("fails", ["BEGIN", "SELECT key, through_at", "SELECT key, label"])
+def test_a_failed_view_read_leaves_no_transaction_open(store: Store, fails: str):
     _one_question(store)
     store.ask(KEY, "Q1b", 91.0)  # the sign moves, so the next check reads the views
     real = store.reader._conn
 
-    class LockedOnQuestions:
+    class LockedAt:
         def execute(self, sql: str) -> Any:
-            if sql.startswith("SELECT key, label"):
+            if sql.startswith(fails):
                 raise sqlite3.OperationalError("database is locked")
             return real.execute(sql)
 
         def close(self) -> None:
             real.close()
 
-    store.reader._conn = LockedOnQuestions()
+    store.reader._conn = LockedAt()
     assert store.read() is False  # busy once: the last good copy stays
     assert real.in_transaction is False
 
