@@ -14,6 +14,7 @@ import { mergePreservedPastes } from '../../utils/pasteTokens'
 import { errMessage, isMissingSlotError, type StatusRejection } from '../../utils/thunkError'
 import { i18nT } from '../../i18n/t'
 import { sessionDisplayTitle } from '../../utils/sessionDisplayTitle'
+import { sessionShortNameFrom } from '../../utils/sessionKeys'
 import { recentErrors, recordError, redactSecrets, type ErrorReport } from '../../utils/errorReport'
 import { chatSlotDetailPath } from '../../api/chatSlotPaths'
 import { asFrontRead } from '../../api/readGate'
@@ -200,6 +201,61 @@ function slotNoticeName(state: RootState, key: string): string | undefined {
   return slot ? sessionDisplayTitle(slot) : undefined
 }
 
+type SlotPage = Awaited<ReturnType<typeof fetchSlotDetail>>
+
+/** The first page of the chat the address names, asked on a start while the chat
+ *  list is still on its way (`readSwitchPageEarly`), for the switch into that chat
+ *  to take. The next switch, into any chat, takes it or drops it. */
+let earlyRead: { key: string; limit: number | undefined; page: Promise<SlotPage> } | null = null
+
+/** Test seam: forget an early read. */
+export function __resetEarlyReadForTests(): void {
+  earlyRead = null
+}
+
+/** On a start, ask now the page the switch into *urlSlot* will read, so it and the
+ *  chat list travel together instead of one after the other. Only the read moves:
+ *  the switch still waits for the list to name the chat (the page's own gate), and
+ *  takes this read only if the list then says nothing in it changed since
+ *  (`earlyPageStillCurrent`). Nothing is asked without a full key in the address,
+ *  once the list is in, or twice for the same chat. A front read, as the switch's
+ *  own is: the person is waiting on this page. */
+export function readSwitchPageEarly(urlSlot: string | null, state: RootState): void {
+  if (!urlSlot || isUnsafeKey(urlSlot) || sessionShortNameFrom(urlSlot) || state.dashboard?.slotsLoaded) return
+  if (earlyRead?.key === urlSlot) return
+  const limit = slotSwitchFetchLimit({ cached: state.chat.slotMessages?.[safeKey(urlSlot)]?.length ?? 0 })
+  const page = asFrontRead(() => fetchSlotDetail(urlSlot, limit))
+  page.catch(() => {}) // a failed one is never taken: the switch reads again
+  earlyRead = { key: urlSlot, limit, page }
+}
+
+/** Whether a page read before the list answered still shows the chat as the list
+ *  now does: listed, idle on both sides, the same turn, and no message newer than
+ *  the page's newest. Otherwise the switch reads again, as it did before. */
+function earlyPageStillCurrent(page: SlotPage, state: RootState, key: string): boolean {
+  const row = state.dashboard?.slots?.find(s => s.key === key)
+  if (!row || row.running || row.stopping || page.running || page.stopping) return false
+  if ((row.turn ?? null) !== (page.turn ?? null) || (row.turn_gen ?? null) !== (page.turn_gen ?? null)) return false
+  const listed = slotLastTsOf(state.dashboard, key)
+  if (!listed) return true
+  const newest = newestServerRowTs(page.messages)
+  return !!newest && Date.parse(newest) >= Date.parse(listed)
+}
+
+/** The switch's first page: the early read when it was for this chat at this
+ *  limit and is still current, else a read now. */
+async function firstSwitchPage(key: string, limit: number | undefined, getState: () => RootState): Promise<SlotPage> {
+  const early = earlyRead
+  earlyRead = null
+  if (early && early.key === key && early.limit === limit) {
+    const page = await early.page.catch(() => null)
+    if (page && earlyPageStillCurrent(page, getState(), key)) return page
+  }
+  // Inside `asFrontRead`: the person is waiting on this page, so it takes the
+  // next free place among the reads (api/readGate).
+  return asFrontRead(() => fetchSlotDetail(key, limit))
+}
+
 export const switchSlot = createAsyncThunk<
   Awaited<ReturnType<typeof fetchSlotDetail>>,
   SwitchSlotArg,
@@ -255,9 +311,7 @@ export const switchSlot = createAsyncThunk<
       const cachedRows = state.slotMessages?.[safeKey(key)] ?? []
       const cached = cachedRows.length
       const limit = slotSwitchFetchLimit({ cached })
-      // Inside `asFrontRead`: the person is waiting on this page, so it takes the
-      // next free place among the reads (api/readGate).
-      const first = await asFrontRead(() => fetchSlotDetail(key, limit))
+      const first = await firstSwitchPage(key, limit, getState as () => RootState)
       // Coverage, MEASURED from the rows the window returned against the rows this
       // tab already holds. The older count-based check had to assume a hole whenever
       // it had no earlier server total to subtract -- true on every first visit to a

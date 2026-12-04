@@ -10,7 +10,8 @@ import { api } from './client'
 import { READ_GATE_WIDTH, __resetReadGateForTests, asFrontRead, gatedRead } from './readGate'
 import { readCrewWorkers, resetCrewWorkersPoll } from '../lib/crewWorkersPoll'
 import { fetchSlots } from '../store/dashboardSlice'
-import { switchSlot } from '../store/chatSlice'
+import { readSwitchPageEarly, switchSlot } from '../store/chatSlice'
+import { __resetEarlyReadForTests } from '../store/chat/slotSwitch'
 import { createTestStore } from '../test/helpers'
 
 interface Call { url: string; method: string; answer: (r: Response) => void; fail: (e: unknown) => void }
@@ -217,5 +218,127 @@ describe('a read a person is waiting on', () => {
     await settle()
     expect(reads()).toBe(READ_GATE_WIDTH + 1)
     expect(calls.at(-1)?.url).toContain('root-4')
+  })
+})
+
+describe('the chat the address names, on a start', () => {
+  const KEY = 'chat-1-100'
+  const PAGE = {
+    messages: [{ role: 'user', content: 'hello', ts: '2026-12-01T10:00:00.000Z', meta: { mid: 'm-1' } }],
+    running: false, stopping: false, turn: 3, turn_gen: 'g1', total: 1, has_more: false,
+  }
+  const row = (extra: Record<string, unknown> = {}) => ({
+    key: KEY, title: 'Plan the week', messages: 1, running: false,
+    last_ts: '2026-12-01T10:00:00.000Z', turn: 3, turn_gen: 'g1', ...extra,
+  })
+  const notFound = () => new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+  const pageReads = (key = KEY) => calls.filter(c => c.method === 'GET' && c.url.startsWith(`/api/chat/slots/${key}?`))
+  /** The newest ask for the chat list. */
+  const listRead = () => calls.filter(c => c.url === '/api/chat/slots?crew=all').at(-1)
+  beforeEach(() => { __resetEarlyReadForTests() })
+  /** A start: the chat list is asked, and the page of the chat the address names. */
+  const start = async (urlSlot: string | null = KEY) => {
+    const store = createTestStore()
+    void store.dispatch(fetchSlots())
+    readSwitchPageEarly(urlSlot, store.getState())
+    await settle()
+    return store
+  }
+
+  it('asks its first page at once, beside the chat list, not after it', async () => {
+    await start()
+    // Neither has answered: both are out together.
+    expect(listRead()).toBeDefined()
+    expect(pageReads()).toHaveLength(1)
+  })
+
+  it('asks nothing early with no chat in the address, a short name, or a list already in', async () => {
+    await start(null)
+    await start('chat-7') // a short name: the list says which session it means
+    const loaded = createTestStore()
+    void loaded.dispatch(fetchSlots())
+    await settle()
+    listRead()!.answer(json([row()]))
+    await settle()
+    readSwitchPageEarly(KEY, loaded.getState())
+    await settle()
+    expect(calls.filter(c => c.url.startsWith('/api/chat/slots/'))).toEqual([])
+  })
+
+  it('a page that lands before the list is the one the open shows, and is not read again', async () => {
+    const store = await start()
+    pageReads()[0].answer(json(PAGE))
+    await settle()
+    listRead()!.answer(json([row()]))
+    await settle()
+
+    await store.dispatch(switchSlot(KEY))
+
+    expect(pageReads()).toHaveLength(1)
+    const state = store.getState()
+    expect(state.chat.activeSlot).toBe(KEY)
+    expect(state.chat.messages.map(m => m.content)).toEqual(['hello'])
+    // The title drawn for it is the list's row, which is in by then.
+    expect(state.dashboard.slots.find(s => s.key === KEY)?.title).toBe('Plan the week')
+  })
+
+  it('a page the list shows to be older, or a running chat, is read again when it opens', async () => {
+    for (const extra of [{ last_ts: '2026-12-01T10:05:00.000Z' }, { running: true }]) {
+      calls = []
+      __resetReadGateForTests()
+      __resetEarlyReadForTests()
+      const store = await start()
+      pageReads()[0].answer(json(PAGE))
+      listRead()!.answer(json([row(extra)]))
+      await settle()
+      const opening = store.dispatch(switchSlot(KEY))
+      await settle()
+      expect(pageReads()).toHaveLength(2)
+      pageReads()[1].answer(json({ ...PAGE, ...('running' in extra ? { running: true } : {}) }))
+      await opening
+    }
+  })
+
+  it('an early read that answered not found is not taken: the open reads again, and a 404 takes today\'s path', async () => {
+    const store = await start()
+    pageReads()[0].answer(notFound())
+    listRead()!.answer(json([row()]))
+    await settle()
+
+    const opening = store.dispatch(switchSlot(KEY))
+    await settle()
+    expect(pageReads()).toHaveLength(2)
+    pageReads()[1].answer(notFound())
+    const result = await opening
+
+    expect(switchSlot.rejected.match(result)).toBe(true)
+    expect((result.payload as { status?: number } | undefined)?.status).toBe(404)
+  })
+
+  it('an early read for one chat is not taken by an open of another', async () => {
+    const store = await start('chat-2-200')
+    const opening = store.dispatch(switchSlot(KEY))
+    await settle()
+    expect(pageReads()).toHaveLength(1)
+    pageReads()[0].answer(json(PAGE))
+    await opening
+    expect(pageReads('chat-2-200')).toHaveLength(1)
+  })
+
+  it('the early read is a front read inside the width of four, and the app list stays one', async () => {
+    for (let i = 0; i < READ_GATE_WIDTH + 3; i++) void api.crewWorkers(`root-${i}`).catch(() => undefined)
+    expect(reads()).toBe(READ_GATE_WIDTH)
+    readSwitchPageEarly(KEY, createTestStore().getState())
+    void api.listApps().catch(() => undefined)
+    // Front reads still wait for a place: nothing goes out past the width.
+    expect(reads()).toBe(READ_GATE_WIDTH)
+
+    calls[0].answer(json({ workers: [] }))
+    await settle()
+    expect(reads()).toBe(READ_GATE_WIDTH + 1)
+    expect(calls.at(-1)?.url).toContain(`/api/chat/slots/${KEY}?`)
+    calls[1].answer(json({ workers: [] }))
+    await vi.waitFor(() => expect(reads()).toBe(READ_GATE_WIDTH + 2))
+    expect(calls.at(-1)?.url).toBe('/api/apps')
   })
 })
