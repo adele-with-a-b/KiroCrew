@@ -143,6 +143,9 @@ PERSON_CHECKPOINT_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/chat/slots/follow-default"),
         ("POST", "/api/chat/slots/follow-default"),
         ("POST", "/api/chat/slots/import"),
+        # Every chat's session ids, open or closed (handlers/session_ids.py): an app
+        # is judged in the handler, a dashboard session must be the owner's.
+        ("GET", "/api/chat/session-ids"),
     }
 )
 

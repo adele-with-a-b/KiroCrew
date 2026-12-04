@@ -6,16 +6,20 @@ session map holds and no other route gives for a closed chat. This route answers
 those and nothing else. It never returns a title, a word of a chat, a path, a
 channel binding, a privacy flag or the key of the chat that opened another.
 
-**Who may call it.** An app token reaches it only through its own exact
-``permissions.api`` entry, ``=/api/chat/session-ids``, in the list the owner
+**Who may call it.** Any caller whose request carries an app claim is that app,
+whatever carried the claim: an app token, or an internal-secret call the token
+middleware derived an app for (an app's agent). It is served only through its own
+exact ``permissions.api`` entry, ``=/api/chat/session-ids``, in the list the owner
 approved. A wider entry the token middleware also admits (``/api/chat``,
 ``/api/*``, ``*``) is refused here with the uniform 404, so an app that holds the
 slot routes gains no closed chat without a new approval. An app sees the chats its
 approved slot scope shows it: a live chat by the slot list's rule
 (``ws_event_scope.app_sees_slot``, plus the foreign-binding refusal of the sids
 route), a closed one by the same rule on its saved owner app and origin
-(``ws_event_scope.app_sees_saved_chat``). The person and internal callers get every
-chat that passes the other checks.
+(``ws_event_scope.app_sees_saved_chat``). A dashboard session (an empty app claim)
+must be the owner's: the slot checkpoint refuses any other with ``403 owner_only``
+(``slot_ownership.PERSON_CHECKPOINT_ROUTES``). The owner, and an internal caller
+with no app claim at all, get every chat that passes the other checks.
 
 **Which chats.** Each map row gets one verdict; a row that cannot be judged is
 left out:
@@ -110,6 +114,17 @@ def _mode_verdict(mode: object) -> str | None:
     return _PRIVATE if normalized in INCOGNITO_MEMORY_MODES else _OPEN
 
 
+def _line_text(meta: dict[str, Any], field: str) -> str | None:
+    """The line's *field* as text: ``""`` when absent or null, None for any other non-string.
+
+    Fail closed: a ``false``, ``0`` or ``[]`` is not read as an empty value.
+    """
+    value = meta.get(field)
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else None
+
+
 def _saved_facts(log: Any, key: str) -> dict[str, Any] | None:
     """What a closed chat's metadata line says, or None when it cannot be judged.
 
@@ -127,8 +142,8 @@ def _saved_facts(log: Any, key: str) -> dict[str, Any] | None:
     if not readable or not isinstance(meta, dict) or meta.get("linked_session_key"):
         return None
     mode = _mode_verdict(meta.get("memory_mode"))
-    app, origin = meta.get("app") or "", meta.get("origin") or ""
-    if mode is None or not isinstance(app, str) or not isinstance(origin, str):
+    app, origin = _line_text(meta, "app"), _line_text(meta, "origin")
+    if mode is None or app is None or origin is None:
         return None
     return {
         "app": app,
@@ -156,8 +171,34 @@ def _saved_facts_of(log: Any, keys: list[str]) -> dict[str, dict[str, Any] | Non
     return {key: _saved_facts(log, key) for key in keys}
 
 
-def _live_facts(slots: list[Any], workers: dict[str, tuple[str, bool]]) -> dict[str, Any] | None:
-    """What the live slots on one key say, or None when one of them rules the key out."""
+def _live_workers(state: Any) -> dict[str, tuple[str, bool]] | None:
+    """Each live slot's Crew Mode stamps as the slot frame sends them, or None on a fault.
+
+    The frame's ``parent`` edges and the settled flag, as every other reader passes
+    them (``chat_resume_all._crew_roots``), so an adopted worker counts as one.
+    """
+    from kiro_crew import crew_mode
+    from kiro_crew.dashboard.session_control_parts.crew_filing import _frame_parents
+
+    try:
+        return crew_mode.live_stamps(
+            state._slots, _frame_parents(state), settled=crew_mode.lineage_is_settled()
+        )
+    except Exception:
+        logger.warning("session ids: Crew Mode stamps unavailable", exc_info=True)
+        return None
+
+
+def _live_facts(
+    slots: list[Any], workers: dict[str, tuple[str, bool]] | None
+) -> dict[str, Any] | None:
+    """What the live slots on one key say, or None when one of them rules the key out.
+
+    With no stamps (*workers* None) no live slot's worker status can be told, so the
+    key is ruled out.
+    """
+    if workers is None:
+        return None
     private = False
     for slot in slots:
         mode = _mode_verdict(getattr(slot, "memory_mode", None))
@@ -259,18 +300,15 @@ async def api_chat_session_ids(request: web.Request) -> web.Response:
     ``agent``, ``created_at``, ``closed`` and, while :data:`LIST_DISPATCHED` is on,
     ``dispatched``. With up to :data:`MAX_SIDS` ``sid`` values, ``chats`` keeps the
     chats a sent id belongs to and ``private_sids`` lists the sent ids that belong
-    to a private chat; an id two chats hold names neither.
+    to a private chat; an id two chats the caller may see hold names neither.
     """
-    from kiro_crew import crew_mode
     from kiro_crew.dashboard.slot_ownership import _declared_slot_scope
 
     state = request.app["state"]
+    # An app claim makes the caller that app whatever carried it, an internal-secret
+    # call included; an empty claim reached here only as the owner (the checkpoint).
     request_app = str(request.get("app") or "")
-    as_app = bool(
-        request_app
-        and not request.get("is_dashboard_user")
-        and request.get("internal_auth") is not True
-    )
+    as_app = bool(request_app)
     scope: frozenset[str] | None = None
     if as_app:
         if not await _own_entry_held(request_app):
@@ -289,7 +327,7 @@ async def api_chat_session_ids(request: web.Request) -> web.Response:
     live: dict[str, list[Any]] = {}
     for slot in list(state._slots.values()):
         live.setdefault(effective_session_key(slot), []).append(slot)
-    workers = crew_mode.live_stamps(state._slots)
+    workers = _live_workers(state)
     log = getattr(state, "conversation_log", None)
     closed_keys = [row["key"] for row in rows if row["key"] not in live]
     saved: dict[str, dict[str, Any] | None] = {}

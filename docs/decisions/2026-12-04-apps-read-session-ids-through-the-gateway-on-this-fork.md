@@ -60,11 +60,20 @@ absent chat proves nothing. Reading `session_map.json` as a file is no contract.
   a private dashboard chat is marked by its slot's `memory_mode`, which its line
   keeps.
 - Known gap, accepted: the saved metadata line a closed chat is judged from is a
-  file the agent's own tools can write. A rewritten `origin` or `app` can make a
-  chat visible to an app, which then reads that chat's ids, agent and creation
-  time. That is the same trust the `history_deleted` frame and the app filter of
-  `/api/sessions` already place in the line. No gateway-held record is built for
-  it.
+  file the agent's own tools can write. An agent that rewrites its chat's line can
+  change `origin` or `app` and make the chat visible to an app; it can remove
+  `memory_mode`, and a closed private dashboard chat is then listed to an app in
+  scope; it can change `linked_session_key` and `created_by`, which decide
+  whether the chat is judged at all and its `dispatched` flag; and it chooses the
+  text of `agent` and `created_at`. The app then reads that chat's ids, agent and
+  creation time. That is the same trust the `history_deleted` frame and the app
+  filter of `/api/sessions` already place in the line. No gateway-held record is
+  built for it.
+- Who is served unscoped: only the owner's dashboard session and an internal call
+  that carries no app claim at all (the gateway's own). A dashboard session that is
+  not the owner's is refused `403 owner_only` by the slot checkpoint, as on the
+  per-chat ids route. A caller whose request carries an app claim is that app,
+  whatever carried it, an app's agent on the internal transport included.
 - No App Kit seam level names the route: a number of this fork's own would collide
   with upstream's numbering. An app learns the host offers the route by calling it;
   an absent route answers a `404` without the `slot_not_found` code.

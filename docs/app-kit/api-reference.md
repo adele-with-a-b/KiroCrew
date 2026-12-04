@@ -2190,15 +2190,17 @@ agent, else the agent a closed chat's saved record runs on, else the one its
 saved line names, else `null`. `created_at` is the chat's creation time, `null`
 when it was not saved. `dispatched` is `true` for a chat another chat opened; the
 answer never says which chat. Nothing else is in the answer: no title, no
-message, no path, no channel.
+message, no path, no channel. `agent`, `provider` and `created_at` are text an
+agent may have written: treat them as untrusted.
 
 Add `sid=<id>` up to 100 times (`?sid=a&sid=b`; more is `400 too_many_sids`, and
-a value that is not a session id is `400 bad_sid`). `chats` then holds the chats
+a value that is not a session id is `400 bad_sid`); 100 ids fit one request only
+at ordinary id length. `chats` then holds the chats
 a sent id is the current, discarded or past id of, and the answer also carries
 `private_sids`: the sent ids that belong to an incognito or temporary chat you
 would otherwise be shown. That is all it says about such a chat: never its key,
-never an id you did not send. An id two chats hold names neither. Without `sid`
-there is no `private_sids` key.
+never an id you did not send. An id that two chats you may see both hold names
+neither. Without `sid` there is no `private_sids` key.
 
 Which chats: those your slot scope shows, as the route above (a closed one by the
 owner app and origin its saved line keeps), and only these: a `dashboard:` chat

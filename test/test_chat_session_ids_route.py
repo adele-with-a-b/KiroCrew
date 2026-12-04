@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from chat_test_helpers import _make_app
 from slot_ownership_checkpoint_helpers import (  # noqa: F401 -- fixtures are requested by name
@@ -22,6 +23,8 @@ from slot_ownership_checkpoint_helpers import (  # noqa: F401 -- fixtures are re
 )
 
 from kiro_crew.dashboard.handlers import session_ids
+from kiro_crew.dashboard.handlers.slot_sids import api_chat_slot_sids
+from kiro_crew.dashboard.slot_ownership import slot_ownership_middleware
 from kiro_crew.dashboard.state import SlotOrigin
 from kiro_crew.dashboard.token_auth_app_scope import app_token_path_allowed
 from kiro_crew.session_map import SessionMap
@@ -31,6 +34,7 @@ _CACHE = "kiro_crew.dashboard.ws_event_scope._declared_cache"
 _ALLOWLIST = "kiro_crew.dashboard.token_auth._app_api_allowlist"
 _SELECTION = "kiro_crew.session_agent_selection.session_agent_selection_name"
 _STAMPS = "kiro_crew.crew_mode.live_stamps"
+_PARENTS = "kiro_crew.dashboard.session_control_parts.crew_filing._frame_parents"
 _OWN = ("=/api/chat/session-ids",)
 #: What the consuming app holds today: its own prefix, two chat entries, one config entry.
 _HELD = (f"/api/apps/{APP}", "=/api/chat", "/api/chat/slots", "=/api/config/app-store")
@@ -397,3 +401,92 @@ async def test_a_closed_chat_without_a_record_falls_back_to_its_line(state, smap
     with patch(_SELECTION, return_value=None):
         _status, body = await _get(state, "")
     assert [(row["key"], row["agent"]) for row in body["chats"]] == [(key, "line-agent")]
+
+
+def _claims(**claims: Any):
+    """Middleware publishing exactly *claims*, as the token middleware would; ``app``
+    left out means no app claim at all (the gateway's own internal call)."""
+
+    @web.middleware
+    async def identity(request: web.Request, handler):
+        for name, value in claims.items():
+            request[name] = value
+        return await handler(request)
+
+    return identity
+
+
+async def _call(state, claims: dict[str, Any], method: str = "GET", entries=_OWN, events=_USER):
+    """The route and its sids sibling behind the real slot checkpoint, as *claims*."""
+    app = web.Application(middlewares=[_claims(**claims), slot_ownership_middleware])
+    app["state"] = state
+    app.router.add_get(session_ids.ROUTE, session_ids.api_chat_session_ids)
+    app.router.add_get("/api/chat/slots/{slot}/sids", api_chat_slot_sids)
+    with (
+        patch(_EVENTS, return_value=events),
+        patch.dict(_CACHE, clear=True),
+        patch(_ALLOWLIST, return_value=entries),
+    ):
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.request(method, session_ids.ROUTE)
+            sibling = await client.request(method, "/api/chat/slots/mine/sids")
+            body = await resp.json() if method == "GET" else None
+            return resp.status, body, sibling.status
+
+
+_NON_OWNER = {"app": "", "user": "U0SOMEONEELSE", "is_dashboard_user": True}
+_OWNER = {"app": "", "user": "local-app", "is_dashboard_user": True}
+
+
+@pytest.mark.asyncio
+async def test_a_non_owner_dashboard_session_gets_the_siblings_refusal(state, smap, audit) -> None:
+    """An empty app claim that is not the owner is refused 403 ``owner_only``, as on sids."""
+    mine = await _closed(state, smap, "mine", origin=SlotOrigin.USER)
+    state.get_or_create_slot("mine", origin=SlotOrigin.USER)
+    status, body, sibling = await _call(state, _NON_OWNER)
+    assert (status, body["code"], sibling) == (403, "owner_only", 403)
+    assert (await _call(state, _NON_OWNER, method="HEAD"))[::2] == (403, 403)
+    status, body, _sibling = await _call(state, _OWNER)
+    assert status == 200 and mine in _keys(body)
+
+
+@pytest.mark.asyncio
+async def test_an_apps_agent_on_the_internal_transport_is_that_app(state, smap, audit) -> None:
+    """An app claim the internal transport derived needs the app's entry and scope."""
+    mine = await _closed(state, smap, "mine", origin=SlotOrigin.USER)
+    theirs = await _closed(state, smap, "theirs", app="other-app", origin=SlotOrigin.APP)
+    agent = {"app": APP, "internal_auth": True, "is_dashboard_user": False}
+    assert (await _call(state, agent, entries=()))[:2] == (404, _NOT_FOUND)
+    assert (await _call(state, agent, method="HEAD", entries=()))[0] == 404
+    status, body, _sibling = await _call(state, agent)
+    assert (status, _keys(body)) == (200, [mine])
+    status, body, _sibling = await _call(state, {"internal_auth": True}, entries=())
+    assert (status, _keys(body)) == (200, sorted([mine, theirs]))
+
+
+@pytest.mark.asyncio
+async def test_an_adopted_live_worker_is_never_listed(state, smap, audit) -> None:
+    """The worker test reads the frame's parent edges, and fails closed on a fault."""
+    root = _open(state, smap, "root", origin=SlotOrigin.USER)
+    root.agent = root.crew_mode_agent = "my-conductor"
+    _open(state, smap, "adopted", origin=SlotOrigin.USER)
+    closed = await _closed(state, smap, "closed", origin=SlotOrigin.USER)
+    parents = {"adopted": {"slot": "root", "key": "root"}}
+    with patch(_PARENTS, return_value=parents):
+        status, body = await _get(state, "")
+    assert (status, _keys(body)) == (200, sorted([closed, "dashboard:root"]))
+    with patch(_STAMPS, side_effect=RuntimeError("stamps")):
+        status, body = await _get(state, "")
+    assert (status, _keys(body)) == (200, [closed])
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_type_app_or_origin_fails_closed(state, smap, audit) -> None:
+    """``false``, ``0`` and ``[]`` are not read as an empty owner app or origin."""
+    for name, fields in (("f", {"app": False}), ("z", {"origin": 0}), ("e", {"origin": []})):
+        key = await _closed(state, smap, name, origin=SlotOrigin.USER)
+        await _rewrite_line(state, key, fields)
+    plain = await _closed(state, smap, "plain", origin=SlotOrigin.USER)
+    for caller in (APP, ""):
+        status, body = await _get(state, caller)
+        assert (status, _keys(body)) == (200, [plain])
