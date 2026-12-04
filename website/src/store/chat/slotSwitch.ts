@@ -218,8 +218,8 @@ export function __resetEarlyReadForTests(): void {
  *  the switch still waits for the list to name the chat (the page's own gate), and
  *  takes this read only if the list then says nothing in it changed since
  *  (`earlyPageStillCurrent`). Nothing is asked without a full key in the address,
- *  once the list is in, or twice for the same chat. A front read, as the switch's
- *  own is: the person is waiting on this page. */
+ *  once the list is in, or again while one for the same chat is held. A front read,
+ *  as the switch's own is: the person is waiting on this page. */
 export function readSwitchPageEarly(urlSlot: string | null, state: RootState): void {
   if (!urlSlot || isUnsafeKey(urlSlot) || sessionShortNameFrom(urlSlot) || state.dashboard?.slotsLoaded) return
   if (earlyRead?.key === urlSlot) return
@@ -242,12 +242,20 @@ function earlyPageStillCurrent(page: SlotPage, state: RootState, key: string): b
   return !!newest && Date.parse(newest) >= Date.parse(listed)
 }
 
+/** Whether the list's row lets the switch wait for an early page at all: listed and
+ *  idle. Known when the switch starts, so a row that refuses the page costs no wait. */
+function rowMayTakeEarlyPage(state: RootState, key: string): boolean {
+  const row = state.dashboard?.slots?.find(s => s.key === key)
+  return !!row && !row.running && !row.stopping
+}
+
 /** The switch's first page: the early read when it was for this chat at this
- *  limit and is still current, else a read now. */
+ *  limit, the row allows it and it is still current, else a read now. An early read
+ *  not taken settles on its own (its rejection is already handled). */
 async function firstSwitchPage(key: string, limit: number | undefined, getState: () => RootState): Promise<SlotPage> {
   const early = earlyRead
   earlyRead = null
-  if (early && early.key === key && early.limit === limit) {
+  if (early && early.key === key && early.limit === limit && rowMayTakeEarlyPage(getState(), key)) {
     const page = await early.page.catch(() => null)
     if (page && earlyPageStillCurrent(page, getState(), key)) return page
   }

@@ -299,6 +299,24 @@ describe('the chat the address names, on a start', () => {
     }
   })
 
+  it('a running chat does not wait for an early read still on its way: the open asks its own page at once', async () => {
+    const store = await start()
+    listRead()!.answer(json([row({ running: true })]))
+    await settle()
+
+    const opening = store.dispatch(switchSlot(KEY))
+    await settle()
+    // The early read has not answered, and the open has already asked its own page.
+    expect(pageReads()).toHaveLength(2)
+    pageReads()[1].answer(json({ ...PAGE, running: true }))
+    await opening
+
+    // The early read settles on its own, and nothing reads the page again.
+    pageReads()[0].answer(json(PAGE))
+    await settle()
+    expect(pageReads()).toHaveLength(2)
+  })
+
   it('an early read that answered not found is not taken: the open reads again, and a 404 takes today\'s path', async () => {
     const store = await start()
     pageReads()[0].answer(notFound())
