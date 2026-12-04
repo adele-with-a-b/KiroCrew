@@ -141,6 +141,27 @@ describe('AssistantMessage, an answer written wholly inside <thinking>', () => {
     expect(deriveFollowUpOptions(step, false).followUpOptions).toEqual([])
   })
 
+  it('draws the row a live turn ended on as the reply before the refresh brings its stats', () => {
+    // The store marks it when the turn ends (`meta.turnEnded`); the server's
+    // `turn_stats` come only with the slot refresh.
+    const LIVE = { turnEnded: true }
+    const turn = [
+      { role: 'user', content: 'go', cls: '', ts: '1' },
+      { role: 'assistant', content: WHOLE, cls: '', meta: LIVE },
+    ] as unknown as ChatMessage[]
+    const ctx: MessageRenderContext = {
+      index: 1, messages: turn, running: false, key: 'k', hideCardOwnedOAuth: false,
+      autoDeniedIds: new Set<string>(), wrapper: children => children, row: children => children,
+    }
+    const entry = resolveRenderer(turn[1], defaultMessageRenderers)
+    const drawn = render(<>{entry!.render(turn[1], ctx)}</>)
+    expect(drawn.getByTestId('md').textContent).toBe('The whole answer.')
+    expect(drawn.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
+    expect(searchableText(turn[1])).toBe('The whole answer.')
+    const offer = [turn[0], { role: 'assistant', content: '<thinking>\nPick one.\n[OPTIONS: A | B]\n</thinking>', meta: LIVE }] as unknown as ChatMessage[]
+    expect(deriveFollowUpOptions(offer, false).followUpOptions).toEqual(['A', 'B'])
+  })
+
   it('searches the drawn answer of the turn-end row, and not a step row\'s plan', () => {
     expect(searchableText({ role: 'assistant', content: WHOLE, cls: '', meta: STATS } as unknown as ChatMessage)).toBe('The whole answer.')
     expect(searchableText({ role: 'assistant', content: WHOLE, cls: '' } as unknown as ChatMessage)).toBe('')

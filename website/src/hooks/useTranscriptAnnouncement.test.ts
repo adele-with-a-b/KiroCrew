@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 
-import { ANNOUNCEMENT_HOLD_MS, announcementTail, pendingApprovalsOf, sentSpokenSource, useTranscriptAnnouncement } from './useTranscriptAnnouncement'
+import { ANNOUNCEMENT_HOLD_MS, announcementTail, pendingApprovalsOf, sentSpokenSource, useTranscriptAnnouncement, type AnnouncementTail } from './useTranscriptAnnouncement'
 
 const streaming = { role: 'streaming', content: 'partial' }
 const settled = (content: string) => ({ role: 'assistant', content })
@@ -623,5 +623,34 @@ describe('useTranscriptAnnouncement sent messages', () => {
   it('names an attachment by its file name, never its marker or path', () => {
     expect(sentSpokenSource('review this\n[attached_file 1] /home/u/docs/report.pdf\n[attached_dir 2] /home/u/src/'))
       .toBe('review this\nreport.pdf\nsrc')
+  })
+})
+
+// A watched turn whose whole reply sits inside a thinking block. The live row
+// carries no `turn_stats` when the turn ends; the store marks it then
+// (`meta.turnEnded`), and the slot refresh brings the server copy, with the
+// same identity, later.
+describe('useTranscriptAnnouncement, a reply written wholly inside <thinking>', () => {
+  const WHOLE = '<thinking>\nThe whole answer.\n</thinking>'
+  const live: AnnouncementTail = { role: 'streaming', content: WHOLE, meta: { clientTs: 'c1' } }
+
+  it('speaks the live row the turn ended on as its answer', () => {
+    const { result, rerender } = renderHook(
+      ({ msg }) => useAnnouncement(msg, msg.role === 'streaming').announcement,
+      { initialProps: { msg: live } },
+    )
+    rerender({ msg: { role: 'assistant', content: WHOLE, meta: { clientTs: 'c1', turnEnded: true } } })
+    expect(result.current).toBe('Kiro Crew: The whole answer.')
+  })
+
+  it('does not count a tail with nothing to say as heard, so its server copy is spoken', () => {
+    const { result, rerender } = renderHook(
+      ({ msg }) => useAnnouncement(msg, msg.role === 'streaming').announcement,
+      { initialProps: { msg: live } },
+    )
+    rerender({ msg: { role: 'assistant', content: WHOLE, meta: { clientTs: 'c1' } } })
+    expect(result.current).toBe('')
+    rerender({ msg: { role: 'assistant', content: WHOLE, meta: { clientTs: 'c1', mid: 'm1', turn_stats: { duration_ms: 900 } } } })
+    expect(result.current).toBe('Kiro Crew: The whole answer.')
   })
 })
