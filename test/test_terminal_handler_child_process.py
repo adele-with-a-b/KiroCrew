@@ -717,10 +717,10 @@ class TestAbnormalExitNotification:
 
         return NotificationBus(sink=notes.append)
 
-    def test_system_terminal_is_a_registered_default_channel(self):
+    def test_system_terminal_is_a_registered_passive_channel(self):
         from kiro_crew.notifications.bus import SYSTEM_CHANNELS
 
-        assert SYSTEM_CHANNELS["system.terminal"] == "default"
+        assert SYSTEM_CHANNELS["system.terminal"] == "passive"
 
     @pytest.mark.asyncio
     async def test_a_non_zero_exit_publishes_one_note_naming_the_code(self):
@@ -740,7 +740,7 @@ class TestAbnormalExitNotification:
         assert note["channel"] == "system.terminal"
         assert note["kind"] == "terminal"
         assert note["source"] == "system"
-        assert note["priority"] == "default"
+        assert note["priority"] == "passive"
         assert note["title"] == "Terminal exited abnormally"
         assert note["body"] == "The shell exited with code 137."
         assert note["group_key"] == "terminal-exit"

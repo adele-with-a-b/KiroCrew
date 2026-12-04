@@ -792,6 +792,24 @@ _TURN_DIED_BODIES: dict[_TurnDiedNote, str] = {
         "The chat stalled and could not recover. Open the chat to start a new one."
     ),
 }
+#: Each cause's note priority: the one place a later choice changes how loud a
+#: dead turn is (all passive, all default, or a different split). "default"
+#: interrupts (banner, sound, OS toast, phone push) where the person must act
+#: before the chat can go on: sign in again, read the error, or see why the
+#: model declined. "passive" lands in the bell only: a dropped connection, a
+#: restarting agent process, a stall or a busy chat, which a gateway restart
+#: leaves in every chat that was mid-turn. A level the person stores for the
+#: ``system.turn`` channel wins over this table (notifications/settings.py).
+_TURN_DIED_PRIORITY: dict[_TurnDiedNote, str] = {
+    "chat_stopped_signed_out": "default",
+    "chat_stopped_error": "default",
+    "chat_stopped_refused": "default",
+    "chat_stopped_connection_dropped": "passive",
+    "chat_stopped_agent_restarting": "passive",
+    "chat_stopped_unrecovered": "passive",
+    "chat_stopped_busy": "passive",
+    "chat_stopped_stalled": "passive",
+}
 
 
 def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
@@ -808,9 +826,9 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
 
     Called ONLY from the TERMINAL arms (never a ``will_retry`` recovery, which
     needs nothing from the user): the turn is over and the next move is the
-    operator's. Minimal by design -- a default-priority bell entry on
-    ``system.turn`` with a deep link to the session. "When/how loud" the issue
-    left open, so there is no new sound category or settings beyond the channel
+    operator's. Minimal by design -- a bell entry on ``system.turn`` with a
+    deep link to the session, at the priority :data:`_TURN_DIED_PRIORITY` gives
+    its cause. There is no new sound category or settings beyond the channel
     itself; a user who wants it louder (or muted) raises (or mutes) the channel
     in Settings -> Notifications.
 
@@ -868,6 +886,8 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
             publisher_session=slot.key or None,
             i18n={"id": note},
         )
+        # How loud this cause is, from the one table.
+        payload.priority = _TURN_DIED_PRIORITY[note]
         # One stacked bell row per session, not one per death.
         if session_key:
             payload.group_key = f"turn-died:{session_key}"

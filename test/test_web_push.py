@@ -438,6 +438,23 @@ def test_fanout_fires_for_normal_note(monkeypatch, tmp_path):
     assert scheduled[0]["title"] == "approve"
 
 
+def test_an_agent_note_at_its_channel_default_reaches_no_web_push(monkeypatch, tmp_path):
+    """system.agent is passive by default, so its note lands in the bell and pushes
+    nothing; a level the person stores for the channel brings the push back."""
+    state = _make_state(monkeypatch, tmp_path)
+    state.broadcast_ws = MagicMock()
+    scheduled: list[dict] = []
+    monkeypatch.setattr(state, "_fan_out_web_push", lambda note: scheduled.append(note))
+
+    state.notify("agent", "Trust was kept after a restart", "b")
+    assert [n["priority"] for n in state._notification_log] == ["passive"]
+    assert scheduled == []
+
+    state.notification_channel_settings.update("system.agent", priority="default")
+    state.notify("agent", "Trust was kept after a restart", "b")
+    assert [n["priority"] for n in scheduled] == ["default"]
+
+
 def test_web_push_payload_shape(monkeypatch, tmp_path):
     from kiro_crew.dashboard.state_parts.dashboard_services import _web_push_payload
 

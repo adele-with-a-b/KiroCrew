@@ -46,7 +46,10 @@ async def _unread(client: TestClient) -> int:
 
 
 def _deliver(state: DashboardState, ts: str, **extra: object) -> None:
-    state._deliver_note({"ts": ts, "kind": "cron", "title": ts, "body": "b", **extra})
+    # Stamped as the bus stamps every note it delivers: a row with no priority
+    # reads back as a legacy row and takes the cron channel's passive default.
+    note = {"ts": ts, "kind": "cron", "channel": "system.cron", "priority": "default"}
+    state._deliver_note({**note, "title": ts, "body": "b", **extra})
 
 
 @pytest.mark.asyncio

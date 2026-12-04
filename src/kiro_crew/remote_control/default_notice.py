@@ -92,6 +92,9 @@ async def announce(state: Any) -> bool:
                 NotificationPayload(
                     source=SOURCE,
                     channel=CHANNEL,
+                    # Asked out loud: system.agent is quiet by default, and this
+                    # once-per-install note says other people can reach this
+                    # Crew, which the person may want to turn off at once.
                     priority="default",
                     title=TITLE,
                     body=TEXT,

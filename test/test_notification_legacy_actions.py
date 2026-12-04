@@ -32,7 +32,8 @@ def test_skills_is_a_registered_system_channel():
     # A staged candidate is invisible until approved, so the note is the only
     # surface announcing it -- it must not land on the generic agent fallback.
     assert "system.skills" in SYSTEM_CHANNELS
-    assert SYSTEM_CHANNELS["system.skills"] == "default"
+    # It blocks no turn, so it waits in the bell without a banner or sound.
+    assert SYSTEM_CHANNELS["system.skills"] == "passive"
 
 
 def test_legacy_payload_carries_url_and_actions(sink):

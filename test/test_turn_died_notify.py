@@ -78,8 +78,35 @@ def _fire(
 class TestTheChannelExists:
     def test_system_turn_is_a_registered_system_channel(self) -> None:
         assert "system.turn" in SYSTEM_CHANNELS
-        # Default priority: a dead turn is a bell entry, not a blocking prompt.
-        assert SYSTEM_CHANNELS["system.turn"] == "default"
+        # Passive by default: the producer sets each note's priority by its cause.
+        assert SYSTEM_CHANNELS["system.turn"] == "passive"
+
+
+#: What the person should get for each cause, written out here so a change to the
+#: producer's table shows up as a failing test: "default" interrupts where the
+#: person must act, "passive" lands in the bell only.
+_EXPECTED_PRIORITY = {
+    "chat_stopped_signed_out": "default",
+    "chat_stopped_error": "default",
+    "chat_stopped_refused": "default",
+    "chat_stopped_connection_dropped": "passive",
+    "chat_stopped_agent_restarting": "passive",
+    "chat_stopped_unrecovered": "passive",
+    "chat_stopped_busy": "passive",
+    "chat_stopped_stalled": "passive",
+}
+
+
+class TestItsPriorityComesFromItsCause:
+    def test_one_table_names_every_cause(self) -> None:
+        assert set(cr._TURN_DIED_PRIORITY) == set(get_args(cr._TurnDiedNote))
+        assert set(_EXPECTED_PRIORITY) == set(get_args(cr._TurnDiedNote))
+
+    @pytest.mark.parametrize("note_id", get_args(cr._TurnDiedNote))
+    def test_each_cause_lands_at_its_priority(self, note_id: str) -> None:
+        state = BusState()
+        cr._notify_turn_died(FakeTurn(FakeSlot(), state), note_id)
+        assert state.delivered[0]["priority"] == _EXPECTED_PRIORITY[note_id]
 
 
 class TestItNotifiesAHumanSession:

@@ -173,6 +173,8 @@ class TestSinkIntegration:
         # it can be muted without muting the notes agents send.
         state = _make_state(monkeypatch, tmp_path)
         state.notification_channel_settings.update("system.update", muted=True)
+        # Both channels are passive by default; raise system.agent so its note counts.
+        state.notification_channel_settings.update("system.agent", priority="default")
         state.notify("update", "Kiro Crew 9.9.9 needs the installer to finish", "Run it.")
         state.notify("agent", "PR #1 parked: needs your call", "Decide the design question.")
         [update_note] = [n for n in state._notification_log if n["kind"] == "update"]
@@ -181,6 +183,24 @@ class TestSinkIntegration:
         assert update_note["silenced"] is True
         assert "silenced" not in agent_note
         assert unread_count(state._notification_log) == 1  # only the agent note counts
+
+    def test_a_stored_priority_wins_over_a_quiet_channel_default(self, monkeypatch, tmp_path):
+        """A level the person stored for a channel wins through apply, as before the
+        channel defaults went quiet; a channel left at its default follows the code."""
+        state = _make_state(monkeypatch, tmp_path)
+        state.notification_channel_settings.update("system.cron", priority="default")
+        state.notification_channel_settings.update("system.turn", priority="passive")
+        state.notify("cron", "Nightly job failed", "b")
+        state.notify("heartbeat", "Heartbeat done", "b")
+        by_channel = {n["channel"]: n for n in state._notification_log}
+        assert by_channel["system.cron"]["priority"] == "default"
+        assert by_channel["system.heartbeat"]["priority"] == "passive"
+        assert unread_count(state._notification_log) == 1  # only the raised cron note counts
+        # A stored level also wins over a producer's own ask (a dead turn's cause table).
+        note = state.notification_channel_settings.apply(
+            {"channel": "system.turn", "priority": "default"}
+        )
+        assert note["priority"] == "passive"
 
     def test_passive_priority_never_counts_toward_badge(self, monkeypatch, tmp_path):
         state = _make_state(monkeypatch, tmp_path)
@@ -240,7 +260,9 @@ class TestChannelSettingsApi:
         assert by_name["my-app.alerts"]["settings"] == {"muted": True}
         assert by_name["my-app.alerts"]["source"] == "my-app"
         assert by_name["system.approval"]["protected"] is True
-        assert by_name["system.cron"]["default_priority"] == "default"
+        # The page shows "Default: <level>" from this, so a quiet channel says so.
+        assert by_name["system.cron"]["default_priority"] == "passive"
+        assert by_name["system.needs_you"]["default_priority"] == "default"
 
     @pytest.mark.asyncio
     async def test_list_names_the_bridge_transports_with_a_sink(self, monkeypatch, tmp_path):

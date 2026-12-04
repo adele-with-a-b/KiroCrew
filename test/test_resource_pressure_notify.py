@@ -62,7 +62,9 @@ def notifier(notes: list[dict[str, Any]]) -> ResourcePressureNotifier:
 class TestChannel:
     def test_system_resources_is_a_registered_system_channel(self) -> None:
         assert CHANNEL in SYSTEM_CHANNELS
-        assert SYSTEM_CHANNELS[CHANNEL] == "default"
+        # Quiet by default; the producer asks for critical out loud when memory is
+        # critically low.
+        assert SYSTEM_CHANNELS[CHANNEL] == "passive"
 
 
 class TestProbeTimeoutReleasesTheSlot:
@@ -223,12 +225,13 @@ class TestSustainedTight:
         notifier.observe(_status(POSTURE_AMPLE, gb=12.0), now=60.0)
         assert notes == []
 
-    def test_sustained_tight_pushes_one_default_note(self, notifier, notes) -> None:
+    def test_sustained_tight_pushes_one_quiet_note(self, notifier, notes) -> None:
         notifier.observe(_status(POSTURE_TIGHT, gb=3.5), now=0.0)
         notifier.observe(_status(POSTURE_TIGHT, gb=3.5), now=SUSTAINED_TIGHT_SECS)
         assert len(notes) == 1
         note = notes[0]
-        assert note["priority"] == "default"
+        # At the channel's quiet default; only the critical note asks to interrupt.
+        assert note["priority"] == "passive"
         assert "3.5 GB" in note["body"]
         # Continuing tight stays silent.
         notifier.observe(_status(POSTURE_TIGHT), now=SUSTAINED_TIGHT_SECS + 300)
