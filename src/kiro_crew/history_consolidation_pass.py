@@ -273,7 +273,24 @@ async def _consolidate(
             return _CONSOLIDATION_REFUSED
         # Transcript caches may share nested message dictionaries with an
         # editor. Freeze the submitted evidence before awaiting the model.
-        unconsolidated = copy.deepcopy(unconsolidated)
+        # The editor changes those dictionaries on the event loop, so each row
+        # is copied whole on the loop, never in a worker thread it could race.
+        # The rows go in slices of ``freeze_slice_rows`` with a yield between
+        # slices, so a long span never holds the loop for a time that grows
+        # with its size. The same walk notes the last row a prompt carries
+        # (``_prompt_rows``), so the checks below need no second whole-span walk.
+        freeze_slice_rows = 64
+        frozen: list[dict] = []
+        last_prompted = -1
+        for start in range(0, len(unconsolidated), freeze_slice_rows):
+            if start:
+                await asyncio.sleep(0)
+            piece = copy.deepcopy(unconsolidated[start : start + freeze_slice_rows])
+            for index, row in enumerate(piece, start):
+                if _prompt_rows([row]):
+                    last_prompted = index
+            frozen.extend(piece)
+        unconsolidated = frozen
         if not include_history and prefs_window is not None:
             # Covered unless the span below is narrower. Every None return
             # before it has nothing left to prompt.
@@ -292,7 +309,7 @@ async def _consolidate(
         # learn from, so no model call is made; a history pass also marks
         # it consolidated, and a skill-detection pass leaves the offset
         # to that pass as every other early return here does.
-        if not _prompt_rows(unconsolidated):
+        if last_prompted < 0:
             if include_history:
                 await asyncio.to_thread(
                     self._mark_consolidated_fenced, key, total, generation_at_snapshot, lease
@@ -354,7 +371,7 @@ async def _consolidate(
             ):
                 prefs_skip = min(max(0, prefs_window.start - offset), len(unconsolidated))
             prefs_rows = unconsolidated[prefs_skip:]
-            if not _prompt_rows(prefs_rows):
+            if last_prompted < prefs_skip:
                 # The window holds display-only rows at most: nothing to learn,
                 # and the window is covered (``end`` is already ``total``).
                 return None
