@@ -8,16 +8,23 @@
  * the one every widget has: an action pre-fills the composer.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WidgetFrame from '../components/WidgetFrame'
 import { ThemeProvider } from '../hooks/useTheme'
 import { api, ApiError } from '../api/client'
 import { i18nT } from '../i18n/t'
-import { SANDBOX_DOC_MAX_CHARS } from '../lib/widgetFileSource'
+import { SANDBOX_DOC_MAX_BYTES } from '../utils/sandboxDocBound'
 import { HEIGHT_REPORTER_BODY } from '../lib/widgetHeightReporter'
+import { buildSrcdoc } from '../lib/widgetSrcdoc'
 import { parseBlocks } from '../hooks/useBlockAssembler'
+
+// Passed through, and watched: a page refused for size must never reach the build.
+vi.mock('../lib/widgetSrcdoc', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/widgetSrcdoc')>()
+  return { ...real, buildSrcdoc: vi.fn(real.buildSrcdoc) }
+})
 
 const PAGE = '/tmp/pages/votes.html'
 const PAGE_TEXT = '<form><p>row one quillfen</p><button data-action="send_votes">Send votes</button></form>'
@@ -40,7 +47,35 @@ function mintedDoc(): Document {
   return new DOMParser().parseFromString(srcdoc, 'text/html')
 }
 
+/** Answer `GET /api/file-html` with *answer* through the real `api.filePageText`;
+ *  every other request goes out as it would. Returns the file route's URLs asked. */
+function serveFileRoute(answer: () => Response): string[] {
+  vi.mocked(api.filePageText).mockRestore()
+  const asked: string[] = []
+  const real = globalThis.fetch
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = String(input)
+    if (!url.includes('/api/file-html')) return real(input, init)
+    asked.push(url)
+    return Promise.resolve(answer())
+  })
+  return asked
+}
+
+/** A body that is *chunk* in UTF-8, *times* over, with no length declared. */
+function repeatedBody(chunk: string, times: number): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(chunk)
+  let pulled = 0
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (pulled++ >= times) c.close()
+      else c.enqueue(bytes)
+    },
+  })
+}
+
 beforeEach(() => {
+  vi.mocked(buildSrcdoc).mockClear()
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   localStorage.clear()
   vi.spyOn(api, 'sandboxDocUrl').mockResolvedValue({ url: '/sandbox-doc/doc/tok' })
@@ -72,9 +107,10 @@ describe('a reply names its widget page by path', () => {
 
 describe('WidgetFrame with a file page', () => {
   it('reads the page through the viewer route, then mints it through the inline widget’s own build', async () => {
-    const { container } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" />)
+    const { container } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" slotKey="chat-a" />)
     await waitFor(() => expect(api.sandboxDocUrl).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(api.filePageText).mock.calls[0][0]).toBe(PAGE)
+    // The chat it is shown in rides the read, so the route's remote-chat guard applies.
+    expect(vi.mocked(api.filePageText).mock.calls[0].slice(0, 2)).toEqual([PAGE, 'chat-a'])
     const [srcdoc] = vi.mocked(api.sandboxDocUrl).mock.calls[0]
     expect(srcdoc).toContain('row one quillfen')
     // The same frame wrapper as an inline widget: its CSP and its action helper.
@@ -116,6 +152,7 @@ describe('WidgetFrame with a file page', () => {
     [400, 'not_html', 'not_page'],
     [413, 'file_too_large', 'too_large'],
     [415, 'binary', 'not_page'],
+    [409, 'chat_runs_remotely', 'remote_chat'],
   ])('the route’s %i %s is shown as %s, and nothing is minted', async (status, code, words) => {
     vi.mocked(api.filePageText).mockRejectedValue(refusal(status, code))
     const { findByText } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" />)
@@ -153,8 +190,49 @@ describe('WidgetFrame with a file page', () => {
     expect(api.sandboxDocUrl).not.toHaveBeenCalled()
   })
 
-  it('a page too long for one minted document is refused in words before the mint', async () => {
-    vi.mocked(api.filePageText).mockResolvedValue('<p>' + 'a'.repeat(SANDBOX_DOC_MAX_CHARS) + '</p>')
+  it('a page declared over the bound is refused before its body is read, and reaches neither the build nor the mint', async () => {
+    // A 200 whose reads are watched: its text is never asked for, its body is let go.
+    const text = vi.fn(async () => '<p>never read</p>')
+    const cancel = vi.fn(async () => {})
+    const declared = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'Content-Type': 'text/html', 'Content-Length': String(60 * 1024 * 1024) }),
+      body: { cancel },
+      text,
+    } as unknown as Response
+    serveFileRoute(() => declared)
+    const { findByText } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" />)
+    expect(await findByText(i18nT('components.widgetFrame.file_page.too_large', { path: PAGE }))).toBeInTheDocument()
+    expect(text).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(buildSrcdoc).not.toHaveBeenCalled()
+    expect(api.sandboxDocUrl).not.toHaveBeenCalled()
+  })
+
+  it('a page with no length declared is counted in UTF-8 bytes once read: non-ASCII text under the bound in characters is still too large', async () => {
+    // 4.5 Mi characters of "é" is 9 MiB of UTF-8: under the bound in characters, over it in bytes.
+    const chunk = 'é'.repeat(64 * 1024)
+    serveFileRoute(() => new Response(repeatedBody(chunk, 72), { status: 200, headers: { 'Content-Type': 'text/html' } }))
+    const { findByText } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" />)
+    expect(await findByText(i18nT('components.widgetFrame.file_page.too_large', { path: PAGE }))).toBeInTheDocument()
+    expect(chunk.length * 72).toBeLessThan(SANDBOX_DOC_MAX_BYTES)
+    expect(buildSrcdoc).not.toHaveBeenCalled()
+    expect(api.sandboxDocUrl).not.toHaveBeenCalled()
+  })
+
+  it('the read names the chat, and the route\'s answer for a chat that runs remotely is shown in words', async () => {
+    const asked = serveFileRoute(() => new Response(JSON.stringify({ error: 'remote', code: 'chat_runs_remotely' }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
+    const { findByText } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" slotKey="chat-remote" />)
+    expect(await findByText(i18nT('components.widgetFrame.file_page.remote_chat', { path: PAGE }))).toBeInTheDocument()
+    expect(asked).toHaveLength(1)
+    expect(new URL(asked[0], 'http://x').searchParams.get('slot')).toBe('chat-remote')
+    expect(api.sandboxDocUrl).not.toHaveBeenCalled()
+  })
+
+  it('a document over the mint\'s byte bound is refused in words before the mint', async () => {
+    vi.mocked(api.filePageText).mockResolvedValue('<p>' + 'a'.repeat(SANDBOX_DOC_MAX_BYTES) + '</p>')
     const { findByText } = wrap(<WidgetFrame html="" src={PAGE} title="Votes" />)
     expect(await findByText(i18nT('components.widgetFrame.file_page.too_large', { path: PAGE }))).toBeInTheDocument()
     expect(api.sandboxDocUrl).not.toHaveBeenCalled()
@@ -184,8 +262,10 @@ describe('an inline widget', () => {
   it('is not minted again when only the chat it sits in is named anew', async () => {
     const { rerender } = wrap(<WidgetFrame html="<p>hi</p>" title="T" slotKey="chat-a" />)
     await waitFor(() => expect(api.sandboxDocUrl).toHaveBeenCalledTimes(1))
-    rerender(tree(<WidgetFrame html="<p>hi</p>" title="T" slotKey="chat-b" />))
-    await new Promise((r) => setTimeout(r, 30))
+    // A mint would start in the effect that a rerender runs; act flushes it.
+    await act(async () => {
+      rerender(tree(<WidgetFrame html="<p>hi</p>" title="T" slotKey="chat-b" />))
+    })
     expect(api.sandboxDocUrl).toHaveBeenCalledTimes(1)
     expect(api.filePageText).not.toHaveBeenCalled()
   })

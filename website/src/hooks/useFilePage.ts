@@ -18,9 +18,10 @@ export interface FilePage {
 }
 
 /** Read the page of a `<mcwidget src="/abs/page.html">` through the file viewer's
- *  route, once the frame is about to show it (`enabled`). A new path drops the old
- *  page; a failed retry keeps none, so the refusal is never shown beside a stale page. */
-export function useFilePage(path: string | undefined, enabled: boolean): FilePage {
+ *  route, once the frame is about to show it (`enabled`), naming the chat it is
+ *  shown in (`slot`) so the route's remote-chat guard applies. A new path drops the
+ *  old page; a failed retry keeps none, so the refusal is never shown beside a stale page. */
+export function useFilePage(path: string | undefined, slot: string | undefined, enabled: boolean): FilePage {
   const [html, setHtml] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [refusal, setRefusal] = useState<FilePageRefusal | null>(null)
@@ -38,7 +39,7 @@ export function useFilePage(path: string | undefined, enabled: boolean): FilePag
     const abort = new AbortController()
     setPending(true)
     api
-      .filePageText(path, abort.signal)
+      .filePageText(path, slot, abort.signal)
       .then((text) => {
         if (abort.signal.aborted) return
         setPending(false)
@@ -61,7 +62,7 @@ export function useFilePage(path: string | undefined, enabled: boolean): FilePag
         setRefusal(filePageRefusal(e))
       })
     return () => abort.abort()
-  }, [path, enabled, attempt])
+  }, [path, slot, enabled, attempt])
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
   return { html, failed, refusal, pending, retry }

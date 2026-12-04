@@ -10201,7 +10201,8 @@
         "missing": "Nessun file di pagina in {{path}}. Controlla che il file esista, poi premi Riprova.",
         "not_allowed": "Impossibile mostrare questa pagina: {{path}} si trova in un percorso che il visualizzatore di file non apre.",
         "too_large": "Questa pagina è troppo grande per essere mostrata qui: {{path}}. Riducila a 8 MB o meno, poi premi Riprova.",
-        "not_page": "Impossibile mostrarlo come pagina: {{path}} non è un file .html o .htm con testo UTF-8."
+        "not_page": "Impossibile mostrarlo come pagina: {{path}} non è un file .html o .htm con testo UTF-8.",
+        "remote_chat": "Questa pagina non viene mostrata qui: questa chat è in esecuzione in remoto e {{path}} è un file di questo computer."
       }
     },
     "widgetPlaceholder": {

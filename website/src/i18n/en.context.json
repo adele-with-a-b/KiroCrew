@@ -1707,6 +1707,7 @@
     "components.widgetFrame.file_page.missing": "Shown in place of an inline widget whose page is an .html file on the host computer, when no file is at that path; {{path}} is the file's absolute path. 'Retry' is the button beside it (components.widgetFrame.retry).",
     "components.widgetFrame.file_page.not_allowed": "Shown in place of an inline widget whose page is an .html file on the host computer, when the path is one the dashboard's file viewer refuses to open (a protected or private place); {{path}} is the file's absolute path.",
     "components.widgetFrame.file_page.too_large": "Shown in place of an inline widget whose page is an .html file on the host computer, when the file is over the 8 MB the widget can show; {{path}} is the file's absolute path. 'Retry' is the button beside it.",
-    "components.widgetFrame.file_page.not_page": "Shown in place of an inline widget whose page is a file on the host computer, when the file is not an .html or .htm file of UTF-8 text; {{path}} is the file's absolute path. Keep .html, .htm and UTF-8 as written."
+    "components.widgetFrame.file_page.not_page": "Shown in place of an inline widget whose page is a file on the host computer, when the file is not an .html or .htm file of UTF-8 text; {{path}} is the file's absolute path. Keep .html, .htm and UTF-8 as written.",
+    "components.widgetFrame.file_page.remote_chat": "Shown in place of an inline widget whose page is an .html file on the host computer, when the chat runs in a remote environment (another machine or a container), so files on this computer are not shown for it; {{path}} is the file's absolute path."
   }
 }

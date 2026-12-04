@@ -1220,11 +1220,18 @@ shows no star, download or new-tab button, so no path copies the page into the
 store, and no slug or message context reaches `useWidgetArtifact`, so nothing
 is probed. No route is added for it: the frame reads the page as text through
 the file viewer's own `GET /api/file-html` (`api.filePageText`,
-`hooks/useFilePage.ts`), with that route's gates and caps as they are (owner
-only, refused for a chat that runs remotely, `_open_checked`'s validation,
-denylist, sensitive-path check, regular file and no-follow open, an `.html` or
-`.htm` name, no NUL, the credential pass, an 8 MiB text bound and four reads in
-flight). The CSP and sandbox that route answers with bind a document, not a
+`hooks/useFilePage.ts`), with that route's gates as they are (owner only,
+`_open_checked`'s validation, denylist, sensitive-path check, regular file and
+no-follow open, an `.html` or `.htm` name, no NUL, the credential pass, four
+reads in flight). The read names the chat it is shown in (`&slot=`), so the
+route's remote-chat guard refuses it for a chat that runs remotely (409
+`chat_runs_remotely`). What bounds the page is the mint's 8 MiB of encoded bytes
+(`SANDBOX_DOC_MAX_BYTES`, `utils/sandboxDocBound.ts`), not the route: the route
+reads up to 128 MiB and bounds only the text outside inline image payloads at
+8 MiB. So `api.filePageText` refuses a page whose `Content-Length` is over the
+bound before reading its body, and a page whose text is over it in UTF-8 bytes
+once read, before the text reaches the frame's state, the complexity pass or
+`buildSrcdoc`. The CSP and sandbox that route answers with bind a document, not a
 `fetch` body, so the text reaches the frame's script. The frame then hands it
 to `buildSrcdoc` and the one mint, `POST /api/sandbox-doc`, exactly as an inline
 widget's html: the same parse and re-serialize (an unclosed tag cannot swallow
@@ -1233,10 +1240,12 @@ frame URL, token, CSP header and sandbox. The text lives in that frame's React
 state only (no query cache, no storage; the height key is the path) and in the
 mint's stash until its single GET. The route's refusals are shown in words
 (`lib/widgetFileSource.ts`): 404 `missing`; 403 and other 400s `not_allowed`;
-400 `not_html` and 415 `not_page`; 413 `too_large`. A path that is not absolute
-is `not_allowed` with no request, and a document over the mint's bound is
+400 `not_html` and 415 `not_page`; 409 `chat_runs_remotely` `remote_chat`; 413
+and the byte bound above `too_large`. A path that is not absolute is
+`not_allowed` with no request, and a built document over the byte bound is
 `too_large` before the mint. A lapsed session or a busy read shows the frame's
-own notice. Retry reads the file again, and a reload reads it on mount.
+own notice. Retry reads the file again, and a remount of the row (a reload, or
+the chat list bringing it back into view) reads it again.
 
 **Retention.** Unclaimed auto-registered artifacts are pruned oldest-first past
 `MAX_AUTO_WIDGET_ARTIFACTS` (200) by `ArtifactStore.prune_auto_widgets`, which

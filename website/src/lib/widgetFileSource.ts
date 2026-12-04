@@ -3,7 +3,8 @@
  *
  * The reply holds the path only. The frame reads the page as text through the
  * file viewer's own route (`GET /api/file-html`, `api.filePageText`: the viewer's
- * confinement, credential pass and caps), then builds and mints it exactly as an
+ * confinement, credential pass and caps, the remote-chat guard, and a page over
+ * the mint's byte bound refused before its text is used), then builds and mints it exactly as an
  * inline widget's html (`buildSrcdoc`, `POST /api/sandbox-doc`): the same parse
  * and re-serialize, the same sandbox and CSP. The text is held in the frame's
  * own memory only (hooks/useFilePage.ts): nothing here saves, caches or copies it.
@@ -12,18 +13,14 @@ import { apiErrorCode } from '../api/apiError'
 import { i18nT } from '../i18n/t'
 
 /** Why a file page is not shown, in words of its own. */
-export type FilePageRefusal = 'missing' | 'not_allowed' | 'too_large' | 'not_page'
-
-/** The most characters one minted document may hold: `sandbox_doc._MAX_BYTES`
- *  (8 MiB), which the gateway counts in code points. A JS string's length counts
- *  UTF-16 units, never fewer, so a document under this is never refused for size. */
-export const SANDBOX_DOC_MAX_CHARS = 8 * 1024 * 1024
+export type FilePageRefusal = 'missing' | 'not_allowed' | 'too_large' | 'not_page' | 'remote_chat'
 
 const WORDS: Readonly<Record<FilePageRefusal, (path: string) => string>> = {
   missing: (path) => i18nT('components.widgetFrame.file_page.missing', { path }),
   not_allowed: (path) => i18nT('components.widgetFrame.file_page.not_allowed', { path }),
   too_large: (path) => i18nT('components.widgetFrame.file_page.too_large', { path }),
   not_page: (path) => i18nT('components.widgetFrame.file_page.not_page', { path }),
+  remote_chat: (path) => i18nT('components.widgetFrame.file_page.remote_chat', { path }),
 }
 
 /** The refusal a failed `GET /api/file-html` stands for, or `null` when the
@@ -40,6 +37,8 @@ export function filePageRefusal(error: unknown): FilePageRefusal | null {
       return 'not_allowed'
     case 400:
       return apiErrorCode(error) === 'not_html' ? 'not_page' : 'not_allowed'
+    case 409:
+      return apiErrorCode(error) === 'chat_runs_remotely' ? 'remote_chat' : null
     case 413:
       return 'too_large'
     case 415:

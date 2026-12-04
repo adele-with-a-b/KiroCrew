@@ -4004,7 +4004,8 @@
         "missing": "No page file at {{path}}. Check that the file is there, then press Retry.",
         "not_allowed": "This page can’t be shown: {{path}} is in a place the file viewer doesn’t open.",
         "too_large": "This page is too large to show here: {{path}}. Make it 8 MB or smaller, then press Retry.",
-        "not_page": "This can’t be shown as a page: {{path}} isn’t an .html or .htm file written as UTF-8 text."
+        "not_page": "This can’t be shown as a page: {{path}} isn’t an .html or .htm file written as UTF-8 text.",
+        "remote_chat": "This page isn’t shown here: this chat runs remotely, and {{path}} is a file on this computer."
       }
     },
     "workspacePicker": {

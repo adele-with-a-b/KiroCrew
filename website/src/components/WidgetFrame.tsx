@@ -20,7 +20,8 @@ import { blockedLinkFor, type BlockedLink } from './blockedLinkRecords'
 import { useSilentLoadWatch } from '../hooks/useSilentLoadWatch'
 import { useNearViewport } from '../hooks/useNearViewport'
 import { sliceCodePoints } from '../utils/codePoints'
-import { SANDBOX_DOC_MAX_CHARS, filePageHeightSeed, filePageRefusalText } from '../lib/widgetFileSource'
+import { filePageHeightSeed, filePageRefusalText } from '../lib/widgetFileSource'
+import { SANDBOX_DOC_MAX_BYTES, utf8ByteLength } from '../utils/sandboxDocBound'
 import { useFilePage } from '../hooks/useFilePage'
 
 // Upper bound on the text a single widget action may pre-fill into the
@@ -174,7 +175,7 @@ export default function WidgetFrame({ html: inlineHtml, src, title = 'Widget', s
   // A file page is read once the frame is about to show it, then goes through the
   // same build and mint as inline html: the same parse, sandbox and CSP, and its
   // theme is read from its own text (lib/widgetFileSource.ts).
-  const filePage = useFilePage(src, visible)
+  const filePage = useFilePage(src, slotKey, visible)
   const html = src ? filePage.html ?? '' : inlineHtml
   const buildable = visible && (!src || filePage.html !== null)
   // Measured heights live in `utils/widgetHeights` — ONE map, one debounce timer,
@@ -217,9 +218,10 @@ export default function WidgetFrame({ html: inlineHtml, src, title = 'Widget', s
     }) : '',
     [html, themeVars, theme, buildable, complexity.needsProgressIndicator, policy],
   )
-  // A file page too long for one minted document is refused here, in its own
-  // words, rather than sent to be refused by the mint.
-  const tooLarge = !!src && srcdoc.length > SANDBOX_DOC_MAX_CHARS
+  // A file page whose document would be over the mint's byte bound (the page
+  // itself was bounded by the read) is refused here, in its own words, rather
+  // than sent to be refused by the mint.
+  const tooLarge = useMemo(() => !!src && utf8ByteLength(srcdoc) > SANDBOX_DOC_MAX_BYTES, [src, srcdoc])
 
   // Blob URL — only created when visible
   // See hooks/useSandboxDoc.ts: the frame loads a gateway-served document
