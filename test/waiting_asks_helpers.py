@@ -74,12 +74,20 @@ class Store:
         finally:
             conn.close()
 
-    def chat(self, key: str, through_at: float | None, quiet_at: float | None = None) -> None:
+    def chat(
+        self,
+        key: str,
+        through_at: float | None,
+        quiet_at: float | None = None,
+        *,
+        seen_at: float | None = None,
+    ) -> None:
+        """The chat's row; its writer's ``seen_at`` is *through_at* unless one is given."""
         self.run(
             "INSERT OR REPLACE INTO chats (key, through_at, seen_at, quiet_at) VALUES (?, ?, ?, ?)",
             key,
             through_at,
-            through_at,
+            through_at if seen_at is None else seen_at,
             quiet_at,
         )
 

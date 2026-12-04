@@ -460,15 +460,31 @@ counted while later replies say nothing of it, and an answered question is not
 lit again by a later reply that names its label.
 
 **The reader** (`dashboard/waiting_asks_store.py`) never runs on the frame path.
-One thread owns one kept read-only connection. About once a second it takes one
-`stat` of the file (a rebuilt store is a new file, opened again) and one
-`PRAGMA data_version`; only when one of them moved does it read both views
-whole, close every cursor so no read stays open, and swap an immutable snapshot
-in by one assignment. A changed snapshot pushes the slot list, because no timer
-redraws an idle chat. The row build reads the snapshot with a dictionary lookup
-and does no disk work. The list of declaring apps is read again every 60
-seconds. The gateway writes nothing to the store and reads no table but the two
-views.
+One thread owns one kept read-only connection, opened by URI with `mode=ro`
+(never `immutable` or `nolock`) and a busy wait of 2000 ms, as long as the
+store's own writers wait for each other. About once a second it takes one
+`stat` of the file and one `PRAGMA data_version`; only when one of them moved
+does it read both views whole, in ONE read transaction (`BEGIN`, the two
+`SELECT`s with their columns named, `COMMIT`), so the two views come from one
+write of the store, and it swaps an immutable snapshot in by one assignment. A
+changed snapshot pushes the slot list, because no timer redraws an idle chat.
+The row build reads the snapshot with a dictionary lookup and does no disk
+work. The list of declaring apps is read again every 60 seconds. The gateway
+writes nothing to the store and reads no table but the two views.
+
+The kept connection holds to four rules (the store's read contract allows a
+kept connection on exactly these terms):
+
+1. No read transaction and no statement stays open after a read: every cursor
+   is closed, and a failed query rolls its transaction back before the error
+   goes on.
+2. Before every read it takes a `stat` of the resolved path, and on a new device
+   or inode, or a missing file, it closes the connection and opens the file
+   again (or reads "no store") before any query.
+3. The only PRAGMA it runs is `PRAGMA data_version`, read-only, as its change
+   sign; the busy wait is the connect's own `timeout`, set by no PRAGMA.
+4. A check runs about every second (`CHECK_EVERY_SECS`), so a handle on a
+   replaced file lives at most about one second.
 
 **The rule** (`needs_you.store_view`, merged in `SlotProjection.to_dict`):
 
@@ -477,7 +493,9 @@ views.
   unchanged. A row and no waiting record means nothing waits.
 - A waiting record counts whoever started the turn and while a turn runs, with
   no age cap of Crew's own: its status and `expires_at` decide. Records are
-  counted, not labels. The oldest names `first_words` (its asking line, cleaned
+  counted, not labels. A record's label is a question label (`Q1a`) or an `R`
+  label (`R3`): a reference the person marked as a question in the store, which
+  counts like any other record. The oldest names `first_words` (its asking line, cleaned
   as a reply's label line is) and `row_id` (the store's `crew_mid`, `null` when
   the store has none, and then the chat opens without a jump).
 - A record does not count when it is addressed to the chat's dispatching session
@@ -490,17 +508,25 @@ views.
   because a chat restored from metadata without a creation time carries the time
   of that restore. A legacy chat whose held rows are all newer than that false
   time can still drop an older record. A record with no readable time is kept.
+- Whether the store has read a reply (`needs_you.store_has_read`): `through_at`
+  is the transcript's own stamp of the newest reply the store read, while the
+  reply's row in Crew carries the time Crew wrote it, a moment later, and the
+  store's read contract does not promise the two clocks agree. So a reply is
+  read when its stamp is at or before `through_at`, or when the store's own
+  write time for the chat (`seen_at`, the writer's clock on the gateway's
+  machine) is at or after it. A chat with no `through_at`, or an unreadable
+  stamp, has not been read.
 - The store can be one reply behind. For the newest reply the store has not read
-  yet (its stamp is after the chat's `through_at`, or either is unreadable), the
-  newest-reply rule applies to that one reply, less every label the store
-  already holds: a waiting one is counted once, a closed one is not lit again.
-  A label reused after a renumbering can so light up to one read late.
+  yet, the newest-reply rule applies to that one reply, less every label the
+  store already holds: a waiting one is counted once, a closed one is not lit
+  again. A label reused after a renumbering can so light up to one read late.
 - A reply's `[OPTIONS:]` line counts as before, unless one of that reply's
   labels still waits in the store (the choices answer it).
 - A store that stopped reading a chat cannot keep it lit: when no turn runs and
   the chat's newest finished reply has waited more than `STORE_BEHIND_MAX_SECS`
-  (300 s) unread (its stamp is after `through_at`, and that long before now),
-  the chat reads by the newest-reply rule, and one log line says so. The gap
+  (300 s) unread (the store has not read it, as above, and its stamp is that
+  long before now), the chat reads by the newest-reply rule, and one log line
+  says so. The gap
   between two replies is not measured: a reply that landed a moment ago is
   simply the one reply the store has not read yet.
 - "Not now": a counting record asked at or before the app's mark for the chat
@@ -537,7 +563,9 @@ closed channel or cron chat whose row saved no link names no session key, so its
 delete sends no frame.
 
 Tests: `test/test_needs_you_store.py`, `test/test_waiting_asks_store.py`,
-`test/test_history_deleted_frame.py`.
+`test/test_history_deleted_frame.py`, and `test/test_waiting_asks_door_fixture.py`,
+which reads the store's own fixture (`test/data/waiting_asks_door/`, copied from
+the store's repository) through the reader.
 
 ### Not now: setting a reply ask aside
 

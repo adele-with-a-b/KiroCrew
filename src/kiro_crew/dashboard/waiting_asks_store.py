@@ -7,9 +7,11 @@ READS it, and never on the frame path:
 
 * one thread owns one kept read-only connection (:class:`Runner`); nothing else
   opens, reads or closes it;
-* each check costs one ``stat`` of the file and one ``PRAGMA data_version``; both
-  views are read whole only when one of the two moved, every cursor is closed, and
-  no read stays open, so the writer's write-ahead file can always be folded back;
+* each check costs one ``stat`` of the file and one ``PRAGMA data_version``, the
+  only PRAGMA it runs; a new device or inode opens the file again before any query;
+  both views are read whole only when one of the two moved, in ONE read
+  transaction so the two agree, every cursor is closed, and no read stays open, so
+  the writer's write-ahead file can always be folded back;
 * the result is an immutable :class:`Snapshot` swapped by one assignment; a row
   build reads it with :func:`current`, a plain attribute read;
 * a changed snapshot pushes the slot list, since no timer redraws an idle chat.
@@ -52,11 +54,13 @@ MAX_ROWS = 50_000
 LINE_MAX = 2000
 #: The longest ``crew_mid`` kept; a ``meta.mid`` is far shorter.
 ROW_ID_MAX = 200
-BUSY_TIMEOUT_MS = 50
+#: The store's own writers wait this long for each other; the reader waits as long.
+BUSY_TIMEOUT_MS = 2000
 
 STATUS_WAITING = "waiting"
 STATUS_ANSWERED = "answered"
-_LABEL_RE = re.compile(r"Q\d{1,9}[a-z]")
+#: A question's label: ``Q1a``, or ``R3`` for a reference the person marked as a question.
+_LABEL_RE = re.compile(r"Q\d{1,9}[a-z]|R\d{1,9}")
 _APP_KEY = "waiting_asks_runner"
 
 
@@ -91,6 +95,10 @@ class ChatAsks(NamedTuple):
     closed_labels: frozenset[str]
     #: The closed labels whose newest record is answered.
     answered_labels: frozenset[str] = frozenset()
+    #: Epoch seconds, by the store writer's own clock, of its last write for the
+    #: chat; ``None`` when unreadable. ``through_at`` is the transcript's stamp
+    #: instead, a clock that need not agree with Crew's (``needs_you.store_has_read``).
+    seen_at: float | None = None
 
 
 class Snapshot(NamedTuple):
@@ -163,10 +171,10 @@ def build_chats(
     A question row whose key has no chat row is dropped too: the chats view is the
     list of chats the store knows.
     """
-    known: dict[str, tuple[float | None, float | None]] = {}
-    for key, through_at, quiet_at in chat_rows:
+    known: dict[str, tuple[float | None, float | None, float | None]] = {}
+    for key, through_at, seen_at, quiet_at in chat_rows:
         if isinstance(key, str) and key:
-            known[key] = (_number(through_at), _number(quiet_at))
+            known[key] = (_number(through_at), _number(quiet_at), _number(seen_at))
     waiting: dict[str, list[WaitingRow]] = {key: [] for key in known}
     #: key -> label -> ((epoch, asked_at), status) of that label's newest record.
     newest: dict[str, dict[str, tuple[tuple[float, float], str]]] = {key: {} for key in known}
@@ -192,7 +200,7 @@ def build_chats(
             )
         )
     chats: dict[str, ChatAsks] = {}
-    for key, (through_at, quiet_at) in known.items():
+    for key, (through_at, quiet_at, seen_at) in known.items():
         rows = sorted(
             waiting[key], key=lambda row: math.inf if row.asked_at is None else row.asked_at
         )
@@ -207,6 +215,7 @@ def build_chats(
             answered_labels=frozenset(
                 label for label, (_, status) in newest[key].items() if status == STATUS_ANSWERED
             ),
+            seen_at=seen_at,
         )
     return chats
 
@@ -354,16 +363,39 @@ class StoreReader:
         if version == self._version:
             self._busy_before = False
             return False
-        chat_rows = self._query(f'SELECT key, through_at, quiet_at FROM "{decl.chats}"')
-        waiting_rows = self._query(
-            "SELECT key, label, epoch, status, asked_at, expires_at, "
-            f'substr(line, 1, {LINE_MAX}), crew_mid, asks_owner FROM "{decl.waiting}"'
-        )
+        chat_rows, waiting_rows = self._read_views(decl)
         chats = build_chats(chat_rows, waiting_rows)
         self._version = version
         self._busy_before = False
         self._say(f"store read, {len(chats)} chats", logging.INFO)
         return _publish(Snapshot(chats, decl.app, decl.quiet_route, decl))
+
+    def _read_views(self, decl: Declared) -> tuple[list[Any], list[Any]]:
+        """Both views in ONE read transaction: one snapshot, as one write of the store's is.
+
+        A failed query rolls the transaction back before the error goes on, so no
+        read stays open on the kept connection.
+        """
+        self._query("BEGIN")
+        try:
+            chat_rows = self._query(
+                f'SELECT key, through_at, seen_at, quiet_at FROM "{decl.chats}"'
+            )
+            waiting_rows = self._query(
+                "SELECT key, label, epoch, status, asked_at, expires_at, "
+                f'substr(line, 1, {LINE_MAX}), crew_mid, asks_owner FROM "{decl.waiting}"'
+            )
+            self._query("COMMIT")
+        except BaseException:
+            self._roll_back()
+            raise
+        return chat_rows, waiting_rows
+
+    def _roll_back(self) -> None:
+        try:
+            self._conn.execute("ROLLBACK").close()
+        except Exception:  # noqa: BLE001 - no transaction left open, or the close ends it
+            logger.debug("waiting asks: rollback failed", exc_info=True)
 
     def _regular_file(self, declared: str) -> str:
         """*declared* expanded and resolved; refused unless it is a regular file outside the data home."""
@@ -389,6 +421,8 @@ class StoreReader:
         connect = self._connect or sqlite3.connect
         try:
             # ``mode=ro`` and never ``immutable``: that would skip the write-ahead file.
+            # ``timeout`` is the busy wait itself (it sets ``sqlite3_busy_timeout``), so
+            # no PRAGMA sets it: ``PRAGMA data_version`` is the only one the reader runs.
             conn = connect(
                 f"file:{quote(path)}?mode=ro",
                 uri=True,
@@ -399,7 +433,6 @@ class StoreReader:
             raise _NoStore(f"store does not open ({type(exc).__name__})") from None
         self._conn = conn
         self._version = None
-        self._query(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
 
     def _query(self, sql: str) -> list[Any]:
         """Run *sql* and return its rows, leaving no read open."""

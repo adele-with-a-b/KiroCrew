@@ -498,9 +498,7 @@ class StoreView(NamedTuple):
         if reply is None:
             return None
         chat = self.chat
-        asked = ask_epoch(reply.ts)
-        # An unreadable stamp on either side reads as "not read yet".
-        behind = asked is None or chat.through_at is None or asked > chat.through_at
+        behind = not store_has_read(chat, ask_epoch(reply.ts))
         labels = (
             tuple(
                 label
@@ -521,6 +519,24 @@ class StoreView(NamedTuple):
         first_kept = bool(reply.labels) and bool(labels) and labels[0] == reply.labels[0]
         words = reply.words if first_kept or not reply.labels else ""
         return reply._replace(labels=labels, options=options, words=words)
+
+
+def store_has_read(chat: Any, stamp: float | None) -> bool:
+    """Whether the store has read the reply Crew stamped *stamp*, epoch seconds.
+
+    *chat* is the store's record (``waiting_asks_store.ChatAsks``). Its
+    ``through_at`` is the transcript's own stamp of the newest reply the store
+    read, and Crew stamps its row of the same reply when Crew writes it, a moment
+    later: the store's read contract does not promise the two clocks agree. So a
+    reply is read when its stamp is at or before ``through_at``, or when the
+    store wrote the chat (``seen_at``, the writer's clock on the gateway's own
+    machine) at or after it. An unreadable stamp, and a chat the store has read
+    no reply of, read as "not read yet".
+    """
+    through = chat.through_at
+    if stamp is None or through is None:
+        return False
+    return stamp <= through or (chat.seen_at is not None and chat.seen_at >= stamp)
 
 
 def store_line_words(row: Any) -> str:
@@ -599,9 +615,9 @@ def store_view(
 
     *chat* is the store's record under the chat's exact session key (*key*), or
     ``None``. When the chat's newest finished reply has waited more than
-    :data:`STORE_BEHIND_MAX_SECS` unread by the store (its stamp is after the
-    store's last read of the chat, and that long before *now*), the record reads
-    as no record, so a store that stopped being written cannot keep an answered
+    :data:`STORE_BEHIND_MAX_SECS` unread by the store (:func:`store_has_read`
+    says no, and its stamp is that long before *now*), the record reads as no
+    record, so a store that stopped being written cannot keep an answered
     question lit.
 
     A waiting question counts unless it is addressed to the chat's dispatching
@@ -626,7 +642,7 @@ def store_view(
     if (
         not turn_running
         and newest is not None
-        and (chat.through_at is None or newest > chat.through_at)
+        and not store_has_read(chat, newest)
         and now - newest > STORE_BEHIND_MAX_SECS
     ):
         if key not in _behind and len(_behind) < _BEHIND_MAX:

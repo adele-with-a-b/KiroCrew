@@ -3666,12 +3666,19 @@ and writes nothing.
 
 **The chats view** has one row per chat the store has read: `key` (the chat's session
 key, the exact string your processes get as `KIROCREW_SESSION_KEY`), `through_at` (epoch
-seconds of the newest reply read for the chat) and `quiet_at` (epoch seconds of the
-person's last "Not now" for the chat, or null). A chat with no row is counted by the
-newest-reply rule.
+seconds of the newest reply read for the chat, by the transcript's own stamp),
+`seen_at` (epoch seconds, by your writer's own clock, of its last write for the chat, or
+null) and `quiet_at` (epoch seconds of the person's last "Not now" for the chat, or
+null). A chat with no row is counted by the newest-reply rule. The gateway reads a reply
+as read by your store when its stamp is at or before `through_at`, or at or before
+`seen_at`.
+
+The gateway reads both views in one read transaction, on a read-only connection with a
+busy wait of 2000 ms, and runs no PRAGMA but `PRAGMA data_version`.
 
 **The waiting view** has one row per question: `key`, `label` (`Q`, digits, one
-lower-case letter), `epoch` (the numbering stretch), `status` (`waiting` counts; any
+lower-case letter; or `R` and digits, a reference the person marked as a question),
+`epoch` (the numbering stretch), `status` (`waiting` counts; any
 other value does not), `asked_at` and `expires_at` (epoch seconds; `expires_at` null for
 no end), `line` (the asking line from the label on), `crew_mid` (the `meta.mid` of the
 asking reply's row, or null) and `asks_owner` (1 when the question is addressed to the

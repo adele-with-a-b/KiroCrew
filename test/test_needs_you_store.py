@@ -452,6 +452,55 @@ def test_a_long_gap_between_two_replies_does_not_make_the_store_behind(store: St
     assert chat("[Q7a] is settled: shipping tonight.").to_dict()["needs_you"] is None
 
 
+def _idle_after_q7a() -> _ChatSlot:
+    """A chat that asked ``[Q7a]``, went on, and has sat idle for over ten minutes since."""
+    return _slot(
+        _person("Plan the release.", NOW - 1000),
+        _reply("Ready.\n[Q7a] Ship tonight? I would.", NOW - 900, "m-ask"),
+        _person("Later. Fix the flaky test first.", NOW - 800),
+        _reply("The test is fixed.", NOW - 700, "m-last"),
+    )
+
+
+def test_a_reply_crew_stamped_after_the_transcript_did_is_read_by_the_store(store: Store):
+    # The transcript stamped the newest reply 2 s before Crew wrote its own row of it,
+    # and the store wrote the chat 1 s after that: the store has read the reply.
+    slot = _idle_after_q7a()
+    store.chat(KEY, NOW - 702, seen_at=NOW - 699)
+    store.ask(KEY, "Q7a", NOW - 902, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
+    assert store.read()
+    value = slot.to_dict()["needs_you"]
+    assert (value["count"], value["ask_ids"], value["row_id"]) == (1, ["label:Q7a"], "m-ask")
+
+
+def test_a_store_that_wrote_before_crews_stamp_is_still_behind(
+    store: Store, caplog: pytest.LogCaptureFixture
+):
+    # Its last write came before Crew's row of the newest reply: it has not read it.
+    slot = _idle_after_q7a()
+    store.chat(KEY, NOW - 902, seen_at=NOW - 750)
+    store.ask(KEY, "Q7a", NOW - 902, line="[Q7a] Ship tonight? I would.", crew_mid="m-ask")
+    assert store.read()
+    with caplog.at_level(logging.WARNING, logger=needs_you.__name__):
+        assert slot.to_dict()["needs_you"] is None
+    assert any("far behind" in record.getMessage() for record in caplog.records)
+
+
+def test_a_reference_the_person_marked_as_a_question_lights_the_chat(store: Store):
+    slot = _moved_on()
+    store.chat(KEY, NOW - 200)
+    store.ask(KEY, "R3", NOW - 400, line="[R3] The release plan.", crew_mid="m-ask")
+    assert store.read()
+    assert slot.to_dict()["needs_you"] == {
+        "count": 1,
+        "oldest_ts": NOW - 400,
+        "first_words": "R3 The release plan.",
+        "row_id": "m-ask",
+        "kinds": ["labelled"],
+        "ask_ids": ["label:R3"],
+    }
+
+
 # ── the chat's own "Not now" mark beside the store ──
 
 
