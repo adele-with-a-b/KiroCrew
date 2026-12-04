@@ -113,6 +113,26 @@ class TestRegisterWidgets:
         assert widget_artifacts.register_widgets("<mcwidget></mcwidget>", "ts-6", "chat-1") == []
         assert store.list() == []
 
+    def test_file_page_widget_registers_nothing(self, store: ArtifactStore) -> None:
+        """``src=`` names a page on the host: its text is never the reply's, so
+        the record of the widget holds nothing, not even an empty one."""
+        msg = 'Votes:\n<mcwidget title="Votes" src="/tmp/pages/votes.html"></mcwidget>'
+        assert widget_artifacts.register_widgets(msg, "ts-file", "chat-1") == []
+        assert store.list() == []
+
+    def test_file_page_widget_with_a_body_registers_nothing(self, store: ArtifactStore) -> None:
+        """A body written beside ``src=`` is not what the frame shows (the file
+        is), so registering it would file a record of a page no one saw."""
+        msg = '<mcwidget title="Votes" src="/tmp/pages/votes.html">\n<div>stray</div>\n</mcwidget>'
+        assert widget_artifacts.register_widgets(msg, "ts-file-2", "chat-1") == []
+        assert store.list() == []
+
+    def test_parser_reads_src(self) -> None:
+        from kiro_crew.widget_parse import parse_widgets
+
+        (w,) = parse_widgets('<mcwidget title="Votes" src="/tmp/pages/votes.html"></mcwidget>')
+        assert (w.title, w.slug, w.src, w.content) == ("Votes", "", "/tmp/pages/votes.html", "")
+
     def test_no_widgets_is_a_noop(self, store: ArtifactStore) -> None:
         assert widget_artifacts.register_widgets("just prose", "ts-7", "chat-1") == []
         assert store.list() == []
