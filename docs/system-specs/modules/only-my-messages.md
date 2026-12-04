@@ -57,21 +57,24 @@ it was given when nothing folds.
   the next turn starts, never under the reader's eyes.
 - A turn that holds an approval or a form still waiting for an answer, or an
   error no recovery followed, never folds.
-- A run that holds a reply with a label's card block open on it
-  (`linkPreview/linkPreviewGaps.ts`, `openBlockMessages`) stays unfolded while
-  the block is open, and folds as above once it closes: a turn that starts while
+- A turn that holds a reply with a label's card block open on it
+  (`linkPreview/linkPreviewGaps.ts`, `openBlockMessages`) stays drawn while the
+  block is open, and folds as above once it closes: a turn that starts while
   the person reads a block does not take the block away.
 - A question that waits on the person is read from the sessions list's own
   answer for the chat (`needsYouOf`, `lib/needsYou.ts`): no second count and no
   parse. The answer names the row of the oldest waiting ask and how many wait.
-  With one ask waiting, when its row sits inside a run, that run's line says
-  **Needs you** in the list's colour with the list's words. While two or more
-  wait, the whole run that holds the oldest one stays unfolded, the turns before
-  the question inside that run included, and so does every run after it; once
-  one is left, the run that holds it folds again and its line names it. When the
-  list reports a wait but
-  names no row (an approval, a question card), or names a row that is not
-  loaded, no turn folds until the wait is over.
+  The turn that holds that row stays drawn.
+- A turn that stays drawn splits its run: the turns before it and after it
+  fold as lines of their own.
+- The record names the oldest ask's row only, so the other asks, and the
+  oldest too when its row is not loaded or none is named (an approval, a
+  question card), have no row the fold can keep drawn. While any such ask
+  waits, the fold line nearest the composer says **Needs you** in the list's
+  colour, how many asks wait (the list's own "open asks" words), and, when the
+  oldest's row is not drawn, its label and first words. The other lines say
+  nothing of the wait. Naming every waiting ask's row would take a new field on
+  every sessions-list row; it is not done.
 
 A fold line is a display row of kind `turn` carrying `ownFold`. Closed, it holds
 every row of its run. Open, it is a
@@ -96,9 +99,9 @@ the switch stays on. The reading place a chat is restored to on entry or after a
 reload opens the line it lies in from the first rows drawn
 (`foldMemberOf`), so the restore finds its row. A place in a turn that is drawn
 in full (the newest, one still waiting, an error no recovery followed) opens
-nothing, then or once that turn joins a run; a place in a foldable turn whose run
-the wait or a card block holds open still names that run, which then opens once
-it would close. The pinned prompt and the turn
+nothing, then or once that turn joins a run; a place in a turn the named ask or
+a card block keeps drawn still names that turn, whose line then opens once it
+would fold. The pinned prompt and the turn
 keys only ever aim at a drawn prompt, never at a closed line.
 
 ## The turn navigator and the turn keys
@@ -159,11 +162,14 @@ messages of the person's appear as earlier pages load.
   message becomes a row, each kind of row nobody typed as stored and as it
   arrives live, the stretches.
 - `website/src/pages/chat/ownTurnsFold.test.ts`: what folds, what never does,
-  the waiting question (the named row first, in the middle and last in its
-  run), opened lines, the line's identity, a reply with a card block open, the
-  turn a saved reading place names.
+  the waiting question (the named row first and in the middle of its run, one
+  or more waiting, its row not loaded or not named), opened lines, the line's
+  identity, a reply with a card block open, the turn a saved reading place
+  names, and a chat where nearly every turn is one nobody typed while several
+  asks wait.
 - `website/src/pages/chat/page/transcriptRows.ownTurns.test.ts`: off is the same
-  array and the same keys; on, the line's row and key.
+  array and the same keys; on, the line's row and key, the waiting ask's turn
+  and a card block's turn drawn between lines.
 - `website/src/pages/chat/page/useOwnTurnsView.test.tsx`: the per-chat memory,
   the key, opened lines, the wait read from the sessions list, the reading place,
   the line a jump opens, the line a reload's reading place opens, a card block
