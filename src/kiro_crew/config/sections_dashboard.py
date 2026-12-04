@@ -367,6 +367,18 @@ class DashboardConfig:
             "the conversation cached. Backends that report cache counts are unaffected.",
         ),
     )
+    # Off while empty; no default path. Read at the end of each turn, so a change
+    # applies from the next turn (``dashboard/routing_record.py``).
+    routing_record: str = field(
+        default="",
+        metadata=_meta(
+            "Routing Record",
+            "Absolute path of the routing record a program between your chat's backend and the "
+            "model service writes when it passes a request on to another model. When set, a chat "
+            "whose message was passed on shows the model that answered on its model chip for an "
+            "hour, and in that reply's footer. Empty = off.",
+        ),
+    )
     crewmate_threads: bool = field(
         default=False,
         metadata=_meta(

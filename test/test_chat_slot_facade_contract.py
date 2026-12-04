@@ -34,6 +34,7 @@ _TO_DICT_KEYS = (
     "model_withheld",
     "served_model",
     "engine_promoted_model",
+    "model_answered_by",
     "reasoning_effort",
     "mode",
     "surface",

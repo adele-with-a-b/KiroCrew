@@ -18,6 +18,7 @@ from kiro_crew.dashboard.cache_rewrite import (
     note_turn_cache,
 )
 from kiro_crew.dashboard.chat_utils import slot_history_key
+from kiro_crew.dashboard.routing_record import note_turn_answer
 from kiro_crew.dashboard.state import row_mid
 from kiro_crew.dashboard.system_notices import is_system_notice
 from kiro_crew.llm_helpers import (
@@ -870,6 +871,14 @@ async def _on_complete(turn: _ChatTurn, event) -> Literal[_Flow.BREAK] | None:
     # unattributable turn stays "" and the footer omits the field.
     _turn_model = read_turn_model(client) or _session_selected_auto(slot)
     turn._turn_model = _turn_model
+    # The footer names the model that answered when the routing record says a
+    # request of this turn was passed on to another one (`routing_record`, off
+    # unless `dashboard.routing_record` is set), and only where it already names
+    # a model. The row, the metrics and the crew log keep the served id.
+    _turn_answered = note_turn_answer(
+        turn.state, slot, client, turn_started_at=time.time() - (time.monotonic() - _turn_t0)
+    )
+    turn._turn_footer_model = _turn_answered if (_turn_answered and _turn_model) else _turn_model
     _turn_stats_captured = True
     turn._turn_stats_captured = _turn_stats_captured
     # ── Turn outcome for this turn's histogram sample ──

@@ -735,6 +735,9 @@ async def _turn_dispatch_gates(turn: _ChatTurn) -> _Flow | None:
     turn._turn_cost_usd = _turn_cost_usd
     _turn_model = ""
     turn._turn_model = _turn_model
+    # The model the footer names: `_turn_model`, or the model that answered
+    # after the request was passed on (`routing_record`). Set at EVENT_COMPLETE.
+    turn._turn_footer_model = ""
     # Set at EVENT_COMPLETE when the turn rebuilt the prompt cache (``cache_rewrite``).
     turn._turn_cache_rewrite = False
     turn._turn_cache_likely = False

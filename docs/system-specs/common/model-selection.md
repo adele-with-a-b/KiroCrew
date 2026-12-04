@@ -918,6 +918,17 @@ its own once the cache refreshes with a list that carries it.
   accessible name say `Runs on <harness>` with the `acpBackendName` label. A
   session on the install's harness, or one whose read has not loaded, shows no
   mark.
+- For an hour after a message of the chat was passed on to another model (the
+  slot's `model_answered_by`, read from the routing record; see
+  [model fallback](../modules/model-fallback.md#a-request-passed-on-outside-the-engine-the-routing-record)),
+  the model chip turns amber (`text-warn`), draws an arrow (`CornerDownRight`)
+  and reads `<model> answered · just now`, then the age in minutes
+  (`fmtUnit`), in place of the model and level; after the hour it is the plain
+  chip again by itself. Its tooltip and accessible name are the whole sentence:
+  which model answered, the model the chat is set to (the Auto policy's label
+  when routed), that the next message goes to that model again, and that a
+  click picks a model. A click still opens the model picker. It never changes
+  the slot's model or its pick, and nothing else on the screen changes.
 - The composer chip's marker (`modelChipMarker` in `website/src/lib/model.ts`)
   reads `default` only when the model shown is the Settings default and the slot
   takes it from there, and `auto` when the session was served a different model

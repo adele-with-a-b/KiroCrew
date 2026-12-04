@@ -639,6 +639,49 @@ the engine's own hop limit. And a turn-scoped hop is not reflected in
 engine's failed target as its own candidate when that model is also configured
 as `agent.fallback_model`.
 
+## A request passed on outside the engine: the routing record
+
+A program between a chat's backend and the model service may pass a request the
+chat's model could not answer on to another model, which the engine never sees.
+When that program writes a routing record (JSON lines) and
+`dashboard.routing_record` names it (an absolute path; empty, the default, is
+off, and there is no default path), `dashboard/routing_record.py` names the
+model that answered. It reads only these fields of a row:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `reroute` or `sticky`: the request was handed to `to_model`. `route_refused` or `route_error`: `to_model` could not answer either. Any other kind is passed over. |
+| `session` | The first 8 characters of the backend session id (`session_id_of`). |
+| `to_model` | The model's name. Untrusted text: kept only as a printable string of at most 256 characters, rendered as text, never handed to a model. |
+| `ts` | `%Y-%m-%dT%H:%M:%S%z`, with or without a fraction of a second. |
+| `phase` | `after_content`: written after the answer began; passed over. |
+
+At each turn's end `note_turn_answer` reads the bytes written since the last
+read (at most 512 KiB, the newest, whole lines only; a partial last line waits
+for the next read), finishes a record moved aside to `<path>.1` from the kept
+offset before it reads the new one from its start, and reads a record cut short
+again from its start. Per conversation it walks the last hour's rows newest
+first: each ending is counted against its model, a hand-over to a model with an
+ending left uses one up, and the first hand-over with none left is the answer.
+So two models in a row name the last one that answered, and a request no model
+could answer names none. A helper's requests run in the chat's own backend
+session, so they count as the chat's own.
+
+The slot keeps the answer and its time (`_answered_by_model`,
+`_answered_by_at`, cleared with the session's other model facts by
+`forget_session_model_state`) and projects it for an hour as
+`model_answered_by` (`{"model", "at"}`, else `null`, also while a reset is
+armed); the composer chip shows it (model selection). The turn the hand-over
+was made in names it in its footer (turn-stats footer). It is read from the
+live config snapshot at each turn's end, so a change applies from the next
+turn; a relative path is off. It never raises into a turn: a failed read logs a
+warning and names nothing.
+
+Not covered: a model that started its answer and broke off, or one the program
+could not reach at all, writes no ending, so it is named as having answered; a
+chat on another kind of engine than the one that program serves never matches
+a row.
+
 ## Non-goals
 
 - Swapping models after activity has begun in `stream_and_collect` (it replays the
@@ -651,6 +694,12 @@ as `agent.fallback_model`.
 - kiro-cli changes. The engine-side fallback above is read, never driven.
 
 ## Tests
+
+`test/test_routing_record.py` covers the routing record: the rows read, the
+pairing of a hand-over with an ending, the hour, the reads of only new whole
+lines, a rotation, a record cut short, the cap, the off switch, the slot stamp,
+the projection and two real turns. `website/src/test/ChatInput.modelAnsweredBy.test.tsx`
+covers the chip.
 
 `test/test_engine_fallback.py` covers the engine notice decoders, the tracker,
 the end-of-turn wording, and the handle, dispatcher and dashboard seams.

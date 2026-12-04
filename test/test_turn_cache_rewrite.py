@@ -288,6 +288,7 @@ def _cut_turn(slot: _ChatSlot, flagged: str | None) -> SimpleNamespace:
         _turn_cost_usd=0.0,
         _turn_elapsed_ms=13_000,
         _turn_model="served-model",
+        _turn_footer_model="served-model",
         _turn_cache_rewrite=flagged == "rewrite",
         _turn_cache_likely=flagged == "likely",
         _turn_msg_boundary=0,

@@ -364,6 +364,12 @@ export interface ChatSlot extends TurnIdentityFields {
    *  it, a slot with no pick of its own runs on it. DISPLAY only, like
    *  `served_model`. */
   engine_promoted_model?: string
+  /** The model that answered one of this conversation's requests after the
+   *  chat's model could not and the request was passed on to it, read from the
+   *  routing record (`dashboard.routing_record`): `at` is when, in seconds since
+   *  the epoch. Present for an hour after the last one, else `null`/absent.
+   *  DISPLAY only; `model` is untrusted text. */
+  model_answered_by?: { model: string; at: number } | null
   /** Remote-execution binding. `executor` is "local" for an ordinary session and
    *  "remote" for one whose turns run on a connected crew; `instance_id` names
    *  that crew. The backend ships BOTH on every slot so "runs locally" is a

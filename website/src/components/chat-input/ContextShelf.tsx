@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Trans } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
-import { Bot } from 'lucide-react'
+import { Bot, CornerDownRight } from 'lucide-react'
 import { api } from '../../api/client'
 import { crewLogProjectionsKey } from '../../hooks/useWebSocket'
 import { isOwnerOnlyRefusal } from '../sessionEnvironmentHooks'
@@ -17,11 +17,13 @@ import { acpBackendName } from '../../api/acpBackend'
 // assets stay out of the chat bundle.
 const HarnessLogo = lazy(() => import('../HarnessLogo').then(m => ({ default: m.HarnessLogo })))
 const harnessMarkPlaceholder = <span className="inline-block w-[13px] h-[13px]" aria-hidden="true" />
-import { fmtPercent } from '../../i18n/format'
+import { fmtPercent, fmtUnit } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
 import type { ComposerControl } from '../composerControl'
 import { isTrustedClick } from '../trustedClick'
 import { usePressActivation } from '../../hooks/usePressActivation'
+import { useSecondClock } from '../../hooks/useSecondClock'
+import { ROUTING_PREFIX_RE } from '../../providers/modelRegistry'
 import { useActionShortcutHint } from '../../hooks/useActionShortcutHint'
 import { IS_MAC } from '../../hooks/useKeyboardShortcuts'
 import type { ChatInputProps } from './props'
@@ -470,11 +472,25 @@ export function ContextUsageControl({ contextPct, contextUnknown = false, contex
   )
 }
 
+/** How long the model chip names a model that answered after a message was passed on to it. */
+const ANSWERED_SHOWN_SECS = 3600
+
+/** Whole minutes since the message was passed on while the chip still names the
+ *  model that answered, else -1. A primitive, so the 1 Hz clock repaints the chip
+ *  only when the age it shows changes. */
+function answeredMinutes(answeredBy: ChatInputProps['modelAnsweredBy'], nowMs: number): number {
+  if (!answeredBy || typeof answeredBy.model !== 'string' || !answeredBy.model || !Number.isFinite(answeredBy.at)) return -1
+  const age = nowMs / 1000 - answeredBy.at
+  if (age >= ANSWERED_SHOWN_SECS) return -1
+  return Math.max(0, Math.floor(age / 60))
+}
+
 /** The model chip. It names the level in force beside the model; the level is
  *  CHANGED inside the model picker the chip opens (model and effort are one
  *  control, docs/decisions/2026-06-14-chat-composer-model-and-effort-are-one-control.md). */
-export function ModelChip({ modelName, modelIsJevRouted, modelIsInheritedDefault, modelIsAutoChosen, reasoningEffort, effortIsDefault, effortNotOffered = '', hasEffort, harnessBackend, isRunning, shelfTiny, composerControl, modelChipPressedFromComposerRef, onModelClick }: {
+export function ModelChip({ modelName, modelAnsweredBy, modelIsJevRouted, modelIsInheritedDefault, modelIsAutoChosen, reasoningEffort, effortIsDefault, effortNotOffered = '', hasEffort, harnessBackend, isRunning, shelfTiny, composerControl, modelChipPressedFromComposerRef, onModelClick }: {
   modelName: string
+  modelAnsweredBy?: ChatInputProps['modelAnsweredBy']
   harnessBackend?: string
   modelIsJevRouted?: boolean
   modelIsInheritedDefault?: boolean
@@ -528,7 +544,19 @@ export function ModelChip({ modelName, modelIsJevRouted, modelIsInheritedDefault
   // always did. `harnessBackend` is the server's `models_backend`, set only then.
   const markHarness = harnessBackend || undefined
   const harnessLabel = markHarness === undefined ? '' : i18nT('components.chatInput.harness_mark', { harness: acpBackendName({ id: markHarness }) })
-  const modelChipLabel = `${harnessLabel ? `${harnessLabel} · ` : ''}${modelChipName}${effortSuffix}${isRunning
+  // For an hour after a message of this chat was passed on to another model
+  // (the chat's model could not answer), the chip names the model that answered
+  // and how long ago, in amber with an arrow; its hover / accessible name says the
+  // whole of it. The name is data from the routing record: rendered as text only.
+  const answeredMin = useSecondClock(nowMs => answeredMinutes(modelAnsweredBy, nowMs), !!modelAnsweredBy)
+  const answeredName = answeredMin >= 0 && modelAnsweredBy ? modelAnsweredBy.model.replace(ROUTING_PREFIX_RE, '') : ''
+  const chipName = answeredName
+    ? i18nT('components.chatInput.model_answered_by_label', {
+      model: answeredName,
+      chatModel: modelIsJevRouted ? i18nT('components.modelDropdownList.auto_jev') : modelName,
+    })
+    : `${modelChipName}${effortSuffix}`
+  const modelChipLabel = `${harnessLabel ? `${harnessLabel} · ` : ''}${chipName}${isRunning
     ? `\n${i18nT('components.chatInput.model_switch_applies_next_turn')}`
     : ''}`
   // Opens on the mouse press (usePressActivation); keyboard and touch on click.
@@ -540,7 +568,7 @@ export function ModelChip({ modelName, modelIsJevRouted, modelIsInheritedDefault
   })
   return (
   <button
-    className="inline-flex items-center gap-1.5 h-7 min-w-0 text-[12px] text-muted hover:text-text px-2 rounded-md bg-transparent hover:bg-[color-mix(in_srgb,var(--bg-elevated)_84%,var(--text))] transition-colors border-none cursor-pointer disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
+    className={`inline-flex items-center gap-1.5 h-7 min-w-0 text-[12px] ${answeredName ? 'text-warn' : 'text-muted hover:text-text'} px-2 rounded-md bg-transparent hover:bg-[color-mix(in_srgb,var(--bg-elevated)_84%,var(--text))] transition-colors border-none cursor-pointer disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted`}
     onPointerDown={e => {
       // Read before the press moves focus to the chip: the picker hands focus
       // back to the composer on close only when the composer had it. Pointer-
@@ -576,6 +604,21 @@ export function ModelChip({ modelName, modelIsJevRouted, modelIsInheritedDefault
         </ErrorBoundary>
       </span>
     )}
+    {answeredName ? (
+      <>
+        {/* Colour is never the only sign: the arrow and the words say it too. */}
+        <CornerDownRight size={13} className="shrink-0" aria-hidden="true" />
+        <span className="truncate max-w-[180px] [direction:rtl] text-left">
+          <bdi dir="ltr">{i18nT('components.chatInput.model_answered_by', { model: answeredName })}</bdi>
+        </span>
+        <span className="opacity-30 select-none shrink-0" aria-hidden="true">·</span>
+        <span className="shrink-0" data-testid="composer-model-chip-answered-age">
+          {answeredMin === 0
+            ? i18nT('components.chatInput.model_answered_just_now')
+            : fmtUnit(answeredMin, 'minute', { unitDisplay: 'short' })}
+        </span>
+      </>
+    ) : (<>
     {/* Ellipsis at the front: a provider-prefixed id such as
         `<provider>/<model>` names the model only at its end. */}
     <span className="truncate max-w-[180px] [direction:rtl] text-left">
@@ -628,6 +671,7 @@ export function ModelChip({ modelName, modelIsJevRouted, modelIsInheritedDefault
         </span>
       </>
     )}
+    </>)}
   </button>
   )
 }

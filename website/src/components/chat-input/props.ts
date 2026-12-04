@@ -252,6 +252,12 @@ export interface ChatInputProps {
    * one that costs money. */
   modelIsJevRouted?: boolean
   /**
+   * The slot's `model_answered_by`: the model that answered after a message of
+   * this chat was passed on to it, and when (seconds). While it is under an hour
+   * old the model chip turns amber, shows an arrow and names it with its age.
+   * Unset or `null`: the chip is unchanged. */
+  modelAnsweredBy?: { model: string; at: number } | null
+  /**
    * The session's harness when it is not this install's own: selection-
    * capabilities' `models_backend` (config spelling, e.g. `'claude'`), which the
    * server sets only then (`own_models_backend`; Kiro CLI and KAS count as one).

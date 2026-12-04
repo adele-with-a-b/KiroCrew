@@ -84,6 +84,8 @@ class _ChatSlot:
         "_model_withheld_for",
         "served_model",
         "_engine_promoted_model",
+        "_answered_by_model",
+        "_answered_by_at",
         "_session_requested_model",
         "_crew_log_previous_sid",
         "_crew_log_previous_undecided",
@@ -496,6 +498,8 @@ class _ChatSlot:
     _crew_log_pending_channel: bool
     served_model: str
     _engine_promoted_model: str
+    _answered_by_model: str
+    _answered_by_at: float
     _effort_pick_gen: int
     _effort_overlay_clear: bool
     _reasoning_effort: str
