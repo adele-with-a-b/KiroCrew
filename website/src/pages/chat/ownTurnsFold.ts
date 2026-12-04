@@ -12,15 +12,19 @@
  *   under the reader's eyes while it is written;
  * - a turn that holds an approval or a form still waiting for an answer;
  * - a turn that ended in an error no recovery followed;
+ * - a turn that holds the row of the ask the record names, or a reply a
+ *   label's card block is open on;
  * - a row whose owner cannot be told (`turnOwner.ts`).
+ * Such a turn splits its run: the turns before and after it fold as lines of
+ * their own.
  *
- * A question that waits on the person inside a folded run is named on the
- * line. Which question waits, and its words, come from the caller (the same
- * record the sessions list draws its "Needs you" from): this module reads no
- * message text and counts nothing of its own. The record names the row of the
- * oldest ask only, so when more than one ask waits every run from that row on
- * stays open, and when it names no row, or one that is not loaded, every run
- * stays open: a wait is never inside a closed line that does not name it.
+ * Which question waits, and its words, come from the caller (the same record
+ * the sessions list draws its "Needs you" from): this module reads no message
+ * text and counts nothing of its own. The record names the row of the oldest
+ * ask only. So when more than one ask waits, or the named row is not loaded or
+ * there is none, the asks the rows cannot point to could sit in any line: the
+ * line nearest the composer says how many wait, with the oldest's words when
+ * its row is not drawn. A wait is never inside closed lines that say nothing.
  *
  * @module pages/chat/ownTurnsFold
  */
@@ -51,7 +55,7 @@ export interface FoldOptions {
   msgKey: (m: ChatMessage) => string
   /** What waits on the person in this chat, or null. */
   needs: FoldNeeds | null
-  /** Replies that hold a label's open card block: their run stays open. */
+  /** Replies that hold a label's open card block: their turn stays drawn. */
   keep?: readonly KeptReply[]
 }
 
@@ -69,8 +73,10 @@ function waitsForAnAnswer(m: ChatMessage): boolean {
 /**
  * Which messages may sit inside a fold, and which of them is the prompt of a
  * turn nobody typed (one per turn, so their number is the line's count).
+ * `stays` names rows whose whole turn stays drawn as well (the named ask's
+ * row, a reply a card block is open on).
  */
-export function foldableRows(messages: readonly ChatMessage[]): { foldable: boolean[]; turnStarts: boolean[] } {
+export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatMessage) => boolean): { foldable: boolean[]; turnStarts: boolean[] } {
   const foldable: boolean[] = new Array(messages.length).fill(false)
   const turnStarts: boolean[] = new Array(messages.length).fill(false)
   let newestTurn = -1
@@ -86,7 +92,7 @@ export function foldableRows(messages: readonly ChatMessage[]): { foldable: bool
     let unrecoveredError = false
     for (let i = stretch.start; i < stretch.end && !waits; i++) {
       const m = messages[i]
-      if (waitsForAnAnswer(m)) waits = true
+      if (waitsForAnAnswer(m) || stays?.(m)) waits = true
       else if (m.role === 'error') unrecoveredError = true
       else if (isRecoveryInjection(m)) unrecoveredError = false
     }
@@ -117,7 +123,7 @@ function flatten(run: readonly DisplayItem[]): TurnItem[] {
 }
 
 function sameFold(a: OwnTurnsFold, b: OwnTurnsFold): boolean {
-  return a.id === b.id && a.count === b.count && a.open === b.open && a.needs === b.needs &&
+  return a.id === b.id && a.count === b.count && a.open === b.open && a.needs === b.needs && a.asks === b.asks &&
     a.members.length === b.members.length && a.members.every((m, i) => m === b.members[i])
 }
 
@@ -134,9 +140,9 @@ export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
  *  first), when that turn is one `foldableRows` folds; else null. A turn drawn
  *  in full (the newest, one still waiting, an unrecovered error) names nothing,
  *  so it opens no run it joins later.
- *  shortcut: a foldable turn whose run the wait or a card block holds open is
- *  still named, so that run opens once it would close; deciding from the folded
- *  rows would cover it. */
+ *  shortcut: a turn the named ask or a card block keeps drawn is still named,
+ *  so its line opens once it would fold; deciding from the folded rows would
+ *  cover it. */
 export function foldMemberOf(messages: readonly ChatMessage[], anchor: { key: string; alt?: string }, msgKey: (m: ChatMessage) => string): string | null {
   const at = messages.findIndex(m => {
     const id = msgIdentityKey(m, msgKey)
@@ -172,61 +178,58 @@ export function ownFoldTailKey(item: DisplayItem): string | undefined {
 export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonly ChatMessage[], options: FoldOptions) => DisplayItem[] {
   let prev = new Map<string, DisplayItem & { kind: 'turn' }>()
   return (items, messages, { openIds, msgKey, needs, keep: keepReplies = [] }) => {
-    const { foldable, turnStarts } = foldableRows(messages)
-    let runs: { from: number; to: number }[] = []
+    const named = needs?.rowId ?? null
+    // The named ask's turn and a turn with a card block open on its reply stand
+    // in the chat as drawn; the turns around them fold as lines of their own.
+    const stays = (m: ChatMessage) => (!!named && m.meta?.mid === named) || (keepReplies.length > 0 && keeps(m, keepReplies))
+    const { foldable, turnStarts } = foldableRows(messages, stays)
+    const runs: { from: number; to: number }[] = []
     let from = -1
-    let askAt = -1
-    const kept: number[] = []
     for (let i = 0; i < items.length; i++) {
       let draws = false
       let all = true
       eachMessageIndex(items[i], (idx) => {
         draws = true
         if (!foldable[idx]) all = false
-        if (askAt < 0 && needs?.rowId && messages[idx].meta?.mid === needs.rowId) askAt = i
-        if (keepReplies.length && keeps(messages[idx], keepReplies)) kept.push(i)
       })
       const folds = draws && all
       if (folds && from < 0) from = i
       if (!folds && from >= 0) { runs.push({ from, to: i }); from = -1 }
     }
     if (from >= 0) runs.push({ from, to: items.length })
-    // A card block open on a reply stands in the chat: its whole run stays as
-    // it is drawn with the switch off until the block closes.
-    if (kept.length) runs = runs.filter(run => !kept.some(i => i >= run.from && i < run.to))
-    // A line names one ask: the oldest, by its row. Asks after it, or an ask
-    // whose row is unknown or not loaded, could sit in any later run, so those
-    // runs stay open rather than hide them.
-    if (needs && (needs.count > 1 || askAt < 0)) {
-      const keep = askAt < 0 ? 0 : runs.findIndex(run => run.to > askAt)
-      if (keep >= 0) runs.length = keep
-    }
     if (runs.length === 0) { prev = new Map(); return items }
+    // The asks the rows cannot point to: every one when the named row is not
+    // loaded (or there is none), and the others too when more than one waits,
+    // since the record names the oldest's row only. They could sit in any
+    // line, so the line nearest the composer carries how many wait, and the
+    // oldest's words when its row is not drawn.
+    const namedLoaded = !!named && messages.some(m => m.meta?.mid === named)
+    const unplaced = needs && (needs.count > 1 || !namedLoaded) ? needs.count : 0
 
     const next = new Map<string, DisplayItem & { kind: 'turn' }>()
     const out: DisplayItem[] = []
     let at = 0
-    for (const run of runs) {
+    for (let r = 0; r < runs.length; r++) {
+      const run = runs[r]
       for (; at < run.from; at++) out.push(items[at])
       const rows = items.slice(run.from, run.to)
       const members: string[] = []
-      let holdsAsk = false
       for (const row of rows) {
         eachMessageIndex(row, (idx) => {
-          const m = messages[idx]
-          if (turnStarts[idx]) members.push(msgIdentityKey(m, msgKey))
-          if (needs?.rowId && m.meta?.mid === needs.rowId) holdsAsk = true
+          if (turnStarts[idx]) members.push(msgIdentityKey(messages[idx], msgKey))
         })
       }
       // A run always holds the prompt of its first turn; the fallback keeps a
       // line drawable if a row kind this module does not know breaks that.
       const lead = members[0] ?? `${run.from}`
+      const carries = !!needs && unplaced > 0 && r === runs.length - 1
       const fold: OwnTurnsFold = {
         id: FOLD_KEY_PREFIX + lead,
         members,
         count: Math.max(1, members.length),
         open: members.some(id => openIds.has(id)),
-        needs: holdsAsk && needs ? needs.words : null,
+        needs: carries && needs ? (namedLoaded ? '' : needs.words) : null,
+        ...(carries ? { asks: unplaced } : {}),
       }
       const held = fold.open ? [] : flatten(rows)
       const was = prev.get(fold.id)

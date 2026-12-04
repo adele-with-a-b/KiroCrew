@@ -11,10 +11,11 @@ import type { OwnTurnsFold } from './types'
  * would read as one more check-in.
  *
  * One button with `aria-expanded`. Its words are its name: the count, then,
- * when a question inside the run waits on the person, "Needs you" in the
- * sessions list's own colour and the question's label and first words, then
- * Show / Hide. In a narrow column the question takes a line of its own under
- * the rule and wraps.
+ * when the line says a question waits on the person, "Needs you" in the
+ * sessions list's own colour, how many asks wait when the line stands for
+ * asks no drawn row shows (`asks`, the list's own "open asks" words), and the
+ * oldest question's label and first words, then Show / Hide. In a narrow
+ * column the wait takes a line of its own under the rule and wraps.
  *
  * Open, the line stays as the run's header and the run's rows follow it as
  * rows of their own (`ownTurnsFold.ts`), so nothing above the line moves.
@@ -45,6 +46,11 @@ function OwnTurnsFoldLine({ fold, onToggle }: { fold: OwnTurnsFold; onToggle?: (
               <span className="order-last inline-flex min-w-0 basis-full items-start justify-center gap-[5px] px-2 text-needs md:order-none md:basis-auto md:items-center md:justify-start md:px-0" data-testid="own-turns-fold-needs">
                 <Hand size={12} aria-hidden="true" className="mt-1 shrink-0 md:mt-0" />
                 <b className="shrink-0 whitespace-nowrap font-semibold">{i18nT('pages.chatSidebar.needs_you_status')}</b>
+                {!!fold.asks && (
+                  <span className="shrink-0 whitespace-nowrap">
+                    <span aria-hidden="true">· </span>{i18nT('pages.chatSidebar.needs_you_open_count', { count: fold.asks })}
+                  </span>
+                )}
                 {fold.needs && (
                   <span className="min-w-0 whitespace-normal text-left text-text md:truncate">
                     <span aria-hidden="true">· </span>{fold.needs}

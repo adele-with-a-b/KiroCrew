@@ -55,4 +55,19 @@ describe('a fold line', () => {
     render(<OwnTurnsFoldLine fold={fold({ needs: '' })} onToggle={() => {}} />)
     expect(screen.getByTestId('own-turns-fold-needs').textContent).toBe('Needs you')
   })
+
+  it('says how many asks wait when it stands for asks it cannot point to, in the sessions list\'s words', () => {
+    render(<OwnTurnsFoldLine fold={fold({ needs: 'Q1a · Which region?', asks: 5 })} onToggle={() => {}} />)
+    const ask = screen.getByTestId('own-turns-fold-needs')
+    expect(ask.textContent).toContain('Needs you')
+    expect(ask.textContent).toContain('5 open asks')
+    expect(ask.textContent).toContain('Q1a · Which region?')
+  })
+
+  it('carries the count with no words when the oldest ask is drawn elsewhere', () => {
+    render(<OwnTurnsFoldLine fold={fold({ needs: '', asks: 3 })} onToggle={() => {}} />)
+    const ask = screen.getByTestId('own-turns-fold-needs')
+    expect(ask.textContent).toContain('Needs you')
+    expect(ask.textContent?.replace(/[\s·]/g, '')).toBe('Needsyou3openasks')
+  })
 })

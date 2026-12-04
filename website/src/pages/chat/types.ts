@@ -36,9 +36,14 @@ export interface OwnTurnsFold {
   count: number
   /** Open: the line is a header and the run's rows follow it as rows of their own. */
   open: boolean
-  /** The label and first words of a question in the run that waits on the
-   *  person, as the sessions list shows them; null when none does. */
+  /** The label and first words of a question that waits on the person, as the
+   *  sessions list shows them; `''` when the line says it waits with no words;
+   *  null when the line says nothing of a wait. */
   needs: string | null
+  /** How many asks wait, on the line nearest the composer, when some of them
+   *  have no drawn row the reader could find them by (the record names the
+   *  oldest ask's row only). Absent on every other line. */
+  asks?: number
 }
 
 export type DisplayItem =
