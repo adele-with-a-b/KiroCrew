@@ -100,13 +100,21 @@ function holdsWords(text: string, words: string): boolean {
   return text.includes(words)
 }
 
+/** Whether a hand answers Crew's line as it stands: a hand is taken for one line
+ *  number (`lineRev`), and each change of the line moves the number on. Asked by
+ *  `pressSend` and `enterSends`. */
+function answersLine(s: ModeState, h: Handed): boolean {
+  return h.rev === s.lineRev
+}
+
 /**
  * How many answers the person's Enter would send as the mode stands, or 0 when
  * Enter only keeps. More than 0 only while the card says it is at the last open
  * question (`setup.last`), the line holds words to keep (`lineWords`), and what
  * the card last handed agrees: nothing handed yet (these words are the first answer), or
- * `left` 1 (these words answer the one open question) or 0 (none is open, and
- * the handed text already holds these words: `holdsWords`).
+ * `left` 1 (these words answer the one open question) or 0 (none is open; a hand
+ * that answers the line as it stands, `answersLine`, must already hold these
+ * words: `holdsWords`).
  * Crew's words and the arming in `keep` both read this, so Enter sends only
  * where the mode line said it would.
  * shortcut: with `left` 0 the count is the handed one, one short when the words
@@ -118,10 +126,12 @@ export function enterSends(s: ModeState): number {
   const h = s.handed
   if (!h) return 1
   if (h.left === undefined || h.left > 1) return 0
-  // Only with none left: this hand is read before the keep, and a card hands
-  // only kept words, so with `left` 1 or no hand yet the words are not in it
-  // and the hand after the keep decides (`onFrameMessage`).
-  if (h.left === 0 && !holdsWords(h.text, words)) return 0
+  // A hand may or may not hold the line's unkept words; only a hand that answers
+  // the line as it stands is evidence. So the words are asked of it only with
+  // none left, where the card says every answer is in it. With `left` 1, no hand
+  // yet, or a hand for an earlier line number (the person typed since), the
+  // hand after the keep decides (`onFrameMessage`).
+  if (h.left === 0 && answersLine(s, h) && !holdsWords(h.text, words)) return 0
   return Math.min(MAX_ANSWERS, h.count + h.left)
 }
 
@@ -497,7 +507,7 @@ export class AnsweringMode {
     if (!s || s.status === 'sending') return
     const h = s.handed
     if (!h || h.count < 1 || !h.text) { this.patch({ note: 'nothing' }); return }
-    if (h.rev !== s.lineRev) { this.patch({ note: 'updating' }); return }
+    if (!answersLine(s, h)) { this.patch({ note: 'updating' }); return }
     const page = answersPage()
     if (!page || page.slot !== s.slot) { this.end('chat'); return }
     this.pendingEnd = null

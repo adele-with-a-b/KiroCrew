@@ -572,6 +572,9 @@ describe('AnsweringBar at the last open question', () => {
     ['none open, the line’s words not in the message', () => { enterAt(true); type('yes, after lunch'); hand('Q1a after lunch.', 1, 0) }, 0, ['Q1a after lunch.', 1], []],
     ['none open, the line’s words spaced otherwise than in the message', () => { enterAt(true); type('after  lunch'); hand(WHOLE, 2, 0) }, 0, [WHOLE, 2], []],
     ['none open, a line of dots alone', () => { enterAt(true); type('...'); hand(BEFORE, 1, 0) }, 0, [BEFORE, 1], []],
+    // The card's last hand answers the line one character ago: it says nothing yet of the words as they stand.
+    ['none open, a fast Enter after the last character', () => { enterAt(true); type('after lunc'); hand('Q1a yes. Q2a after lunc.', 2, 0); type('after lunch') }, 2, [WHOLE, 2], [SENT]],
+    ['none open, a fast Enter, and the card’s next message without the words', () => { enterAt(true); type('after lunc'); hand('Q1a yes. Q2a after lunc.', 2, 0); type('after lunch') }, 2, [BEFORE, 1], []],
   ])('%s: Enter does what Crew’s words said', async (_name, arrange, says, [text, count], sent) => {
     arrange()
     expect(enterSaysSend()).toBe(says)

@@ -695,6 +695,54 @@ describe('the answering mode: Enter at the last open question sends every kept a
     expect(enterSends(state())).toBe(1)
   })
 
+  // A hand answers one line number, and each change of the line moves it on, so
+  // the last hand Crew took can be for the line one character ago.
+  /** None left, the card's hand taken for the line one character short of the
+   *  words, then the last character typed: that hand lags the line. */
+  function lagging(frame: PreviewFrame) {
+    mode.setLine('after lunc')
+    hand(frame, 'Q1a yes. Q2a after lunc.', 2, { left: 0 })
+    mode.setLine(KEPT)
+    expect(state().handed?.rev).toBe(state().lineRev - 1)
+  }
+
+  it('a fast Enter, the last hand for the line one character ago: Enter arms, and the hand for the kept line sends', async () => {
+    const frame = await modeOn()
+    last(frame)
+    lagging(frame)
+    expect(enterSends(state())).toBe(2)
+    mode.keep(press())
+    hand(frame, WHOLE, 2, { left: 0 })
+    await settle()
+    expect(sends).toEqual([SENT])
+    expect(mode.state).toBeNull()
+  })
+
+  it('a hand for the line as it stands, none left, without its words: Enter only keeps', async () => {
+    const frame = await modeOn()
+    last(frame)
+    mode.setLine(KEPT)
+    hand(frame, BEFORE, 1, { left: 0 })
+    expect(enterSends(state())).toBe(0)
+    mode.keep(press())
+    hand(frame, BEFORE, 1, { left: 0 })
+    await settle()
+    expect(sends).toEqual([])
+    expect(state().note).toBeNull()
+  })
+
+  it('a lagging hand, then a hand for the kept line without the words: armed, not sent, and the line says kept', async () => {
+    const frame = await modeOn()
+    last(frame)
+    lagging(frame)
+    expect(enterSends(state())).toBe(2)
+    mode.keep(press())
+    hand(frame, BEFORE, 1, { left: 0 })
+    await settle()
+    expect(sends).toEqual([])
+    expect(state().note).toBe('kept')
+  })
+
   it('a card that says last and then never hands: nothing is sent, however long', async () => {
     await atLast()
     mode.keep(press())
