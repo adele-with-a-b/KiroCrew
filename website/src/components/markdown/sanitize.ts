@@ -265,6 +265,25 @@ function divertibleTag(tag: string): boolean {
   return !UNSAFE_RECONSTRUCT_TAGS.has(tag)
 }
 
+/**
+ * An HTML block that opens a comment and never closes it. CommonMark runs such a
+ * block to the end of its container (the markdown block, which ends at a code
+ * fence or a widget) and the HTML parser reads all of it as one comment, so
+ * every line after the opener, up to there, renders as nothing. The verbatim
+ * pass below shows it as its source text instead: a text node, inert like every
+ * diverted tag. Copy as rich text reads the same test (`richTextClipboard.ts`).
+ *
+ * A closer is what the HTML parser reads as one (`-->`, or `--!>`), so a comment
+ * it closes still renders as nothing. A lone opener on its own last line hides
+ * no other line and stays a comment: it is the shape of a marker still
+ * streaming in (`<!-- keep-visible -->`), which would otherwise flash as text.
+ */
+export function hidesLinesAfterIt(value: string): boolean {
+  if (!value.startsWith('<!--') || value.includes('-->') || value.includes('--!>')) return false
+  const nl = value.indexOf('\n')
+  return nl >= 0 && value.slice(nl + 1).trim() !== ''
+}
+
 /** Render non-allowlisted single tags VERBATIM instead of reconstructing them.
  *
  * Runs at the remark (mdast) stage, before rehypeRaw reaches the HTML parser. An
@@ -287,7 +306,11 @@ function divertibleTag(tag: string): boolean {
 /** Allowlisted tags whose text content is verbatim, never prose (see remarkLatexDelimiters). */
 export const VERBATIM_CONTENT_TAGS = new Set(['code', 'pre', 'kbd', 'samp', 'var', 'tt', 'textarea', 'svg', 'math'])
 
-export function remarkVerbatimUnknownTags() {
+/** `keepOpenComments`: the block is still live (streaming, or revealing at the
+ *  turn's end), so a comment's closer may still be on its way. Its lines stay
+ *  hidden rather than flash as text and vanish when the closer lands; the
+ *  finished block shows them. */
+export function remarkVerbatimUnknownTags({ keepOpenComments = false }: { keepOpenComments?: boolean } = {}) {
   return (tree: MdastNode) => {
     const walk = (node: MdastNode) => {
       const kids = node.children
@@ -297,7 +320,11 @@ export function remarkVerbatimUnknownTags() {
       let pairs: Map<number, number> | null = null
       for (let i = 0; i < kids.length; i++) {
         const child = kids[i]
-        if (child.type === 'html' && typeof child.value === 'string') {
+        if (!keepOpenComments && child.type === 'html' && typeof child.value === 'string' && hidesLinesAfterIt(child.value)) {
+          // shortcut: the hidden lines show as their source text, not as
+          // formatted markdown; re-parse them if a reply needs that back.
+          child.type = 'text'
+        } else if (child.type === 'html' && typeof child.value === 'string') {
           const tag = singleTagName(child.value)
           if (tag && !ALLOWED_TAGS.has(tag) && divertibleTag(tag)) {
             let paired = -1

@@ -5,6 +5,7 @@ import { isNoteRow } from '../../lib/noteContract'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { injectOpensTurn } from './RecoveryCard'
 import { drawnRow } from './carriedOnReply'
+import { isTurnEnd } from '../../lib/turnEnd'
 
 /** Roles that fold into a collapsible group in the turn view. Thinking is NOT
  *  here: it carries real content and renders as its own standalone block (a
@@ -174,10 +175,8 @@ export const isSynthesisInjection = (msg: ChatMessage): boolean =>
   (msg.meta as Record<string, unknown> | undefined)?.injectKind === 'synthesis'
 
 /**
- * The row a turn that ENDED carries its per-turn stats on: its last
- * assistant-role row for a completed turn (`_attach_turn_stats`), the newest
- * reply the runner recorded for any other end (`_persist_partial_reply`,
- * chat_turn/turn_reply_seams.py).
+ * `isTurnEnd` (lib/turnEnd.ts): the row a turn that ENDED carries its per-turn
+ * stats on.
  *
  * This is how the region walk finds where a synthesis turn ENDED. A synthesis
  * row opens a turn whose answer is real, user-facing content no later synthesis
@@ -195,9 +194,7 @@ export const isSynthesisInjection = (msg: ChatMessage): boolean =>
  * every turn end), so where a `recovery` inject resumes that turn the answer
  * runs on past it: see `answerEndIndex`.
  */
-export const isTurnEnd = (msg: ChatMessage): boolean =>
-  msg.role === 'assistant' &&
-  !!(msg.meta as Record<string, unknown> | undefined)?.turn_stats
+export { isTurnEnd }
 
 /** A `recovery` inject: the runner resuming the SAME turn after it ended
  *  abnormally (`build_recovery_requeue`), not a prompt of its own. */

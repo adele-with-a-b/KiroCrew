@@ -2,6 +2,7 @@ import type { ChatMessage } from '../types'
 import { stripMarkersForDisplay } from '../app-sdk/protocol/optionMarker'
 import { stripKeepVisibleMarker } from '../app-sdk/protocol/keepVisibleMarker'
 import { extractInlineThinking } from '../app-sdk/protocol/inlineThinking'
+import { isTurnEnd } from '../lib/turnEnd'
 import { warmBriefOf, warmBriefVisibleText } from '../components/chat/WarmBriefCard'
 
 // `<mcwidget>...</mcwidget>` bodies render as a sandboxed iframe (WidgetFrame).
@@ -37,8 +38,9 @@ export function searchableText(m: ChatMessage): string {
     // shows (#7948), so a search hit inside it would be a phantom match.
     // An inline `<thinking>` block leaves the bubble for a reasoning row whose
     // body mounts only when opened, so it is split off here exactly as the
-    // bubble splits it; a hit inside it would be a phantom match.
-    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming' }).cleaned
+    // bubble splits it (a turn-end row with nothing outside it draws the block
+    // as its answer); a hit inside a split block would be a phantom match.
+    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming', wholeIsAnswer: isTurnEnd(m) }).cleaned
     return stripKeepVisibleMarker(stripMarkersForDisplay(shown).replace(MCWIDGET_RE, '')).trimEnd()
   }
   return m.content
@@ -50,7 +52,7 @@ export function searchableText(m: ChatMessage): string {
 // sessions. A WeakMap auto-evicts when messages are dropped (no unbounded
 // growth); the stored `content` guards against in-place mutation during
 // streaming, where the same object's content changes.
-const _memo = new WeakMap<ChatMessage, { content: string; text: string }>()
+const _memo = new WeakMap<ChatMessage, { content: string; turnEnd: boolean; text: string }>()
 
 /**
  * Memoized {@link searchableText}. Returns the same value, cached per message
@@ -61,9 +63,12 @@ export function searchableTextMemo(m: ChatMessage): string {
   // Not cached: the card's labels follow the UI language, which `content`
   // does not key, and the brief is a few short fields.
   if (warmBriefOf(m)) return searchableText(m)
+  // The turn's end lands as meta on a row whose content may not change, and it
+  // decides whether a whole-block reply is drawn, so it keys the cache too.
+  const turnEnd = isTurnEnd(m)
   const hit = _memo.get(m)
-  if (hit && hit.content === m.content) return hit.text
+  if (hit && hit.content === m.content && hit.turnEnd === turnEnd) return hit.text
   const text = searchableText(m)
-  _memo.set(m, { content: m.content, text })
+  _memo.set(m, { content: m.content, turnEnd, text })
   return text
 }

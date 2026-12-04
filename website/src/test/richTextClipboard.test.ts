@@ -47,6 +47,15 @@ describe('markdownToCleanHtml', () => {
     expect(html).not.toContain('note')
   })
 
+  it('keeps the lines after a comment with no end, as the chat pane shows them', () => {
+    const html = markdownToCleanHtml('Intro.\n\n<!-- a note with no end\nThe answer is 42.')
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.body.textContent).toContain('Intro.')
+    expect(doc.body.textContent).toContain('The answer is 42.')
+    expect(doc.querySelector('script, img, [onerror]')).toBeNull()
+    expect(markdownToCleanHtml('Answer.\n\n<!-- one\ntwo -->')).not.toContain('two')
+  })
+
   it('unwraps links that are not absolute http(s) or mailto', () => {
     const html = markdownToCleanHtml('[bad](javascript:alert(1)) [rel](./src/a.ts) [mail](mailto:a@b.c)')
     expect(html).not.toContain('javascript:')

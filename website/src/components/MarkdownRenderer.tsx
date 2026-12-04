@@ -24,10 +24,11 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import { rehypeKatexLazy, subscribeKatex, katexGeneration, mayHoldMath } from './markdown/lazyKatex'
-import type { PluggableList } from 'unified'
+import type { Pluggable, PluggableList } from 'unified'
 import type { Element as HastElement } from 'hast'
 import '../utils/hljs'
-import { useBlockAssembler, maskInlineCode } from '../hooks/useBlockAssembler'
+import { useBlockAssembler } from '../hooks/useBlockAssembler'
+import { extractPathHintFromText, fixCodeFences, isMarkdownWidgetBody, stripStrayTags } from './markdown/sourcePasses'
 import SegmentedControl from './SegmentedControl'
 import { urlTransform, ALLOWED_PROTOCOLS } from '../utils/urlTransform'
 import { isDesktopAppPane } from '../lib/hostRelay'
@@ -107,7 +108,7 @@ import { MermaidBlock } from './markdown/MermaidBlock'
 import { PlantUmlBlock } from './markdown/PlantUmlBlock'
 import { APPROVAL_COMMAND_TAG } from '../lib/approvalNotificationBody'
 import { FormattedPayloadCard } from '../pages/chat/ToolDetails'
-import { isGenericLang, looksLikeMarkdown } from './markdown/markdownSniff'
+import { isMarkdownBlock } from './markdown/markdownSniff'
 import { ALLOWED_TAGS, VERBATIM_CONTENT_TAGS, rehypeSanitize, remarkVerbatimUnknownTags } from './markdown/sanitize'
 import { holdsSessionRef, rehypeMarkFencedCode, rehypeSessionRefPunctuation, rehypeSourcepos, rehypeStableRootKeys, rehypeUnwrapBlocks, remarkSoftBreaks, SESSION_REF_TRAILING } from './markdown/treeTransforms'
 import { GLOW_TAIL_CHARS, REVEAL_IDLE_SETTLE_MS, rehypeStreamingCaret, rehypeStreamingGlow, rehypeStreamingReveal } from './markdown/streamingEffects'
@@ -124,6 +125,7 @@ export { COPIED_FLASH_MS, COPY_FAILED_FLASH_MS } from './markdown/copyFeedback'
 export { pendingImageBoxStyle, reservedImageClass, reservedImageStyle } from './markdown/ImgWithFallback'
 export { rehypeSanitize, remarkVerbatimUnknownTags } from './markdown/sanitize'
 export { rehypeStableRootKeys } from './markdown/treeTransforms'
+export { fixCodeFences } from './markdown/sourcePasses'
 export { dispatchLightbox, Lightbox } from './markdown/Lightbox'
 
 /** A leading URL scheme (`https:`, `mailto:`, `vscode:`), RFC 3986 spelling. */
@@ -859,6 +861,9 @@ function withTextPreviews(list: PluggableList): PluggableList {
 }
 const REMARK_PLUGINS_TEXT_PREVIEWS = withTextPreviews(REMARK_PLUGINS)
 const REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS = withTextPreviews(REMARK_PLUGINS_WITH_BREAKS)
+// A live block's variant of each list: an open comment stays hidden until its closer can no longer arrive (`keepOpenComments`).
+const liveList = (list: PluggableList): PluggableList => list.map((p): Pluggable => (p === remarkVerbatimUnknownTags ? [remarkVerbatimUnknownTags, { keepOpenComments: true }] : p))
+const LIVE_REMARK = new Map([REMARK_PLUGINS, REMARK_PLUGINS_WITH_BREAKS, REMARK_PLUGINS_TEXT_PREVIEWS, REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS].map((list): [PluggableList, PluggableList] => [list, liveList(list)]))
 /** Set by `MarkdownRenderer`'s `textPreviews` prop (chat messages only): 0 when off,
  *  otherwise the text-pattern generation + 1, so a pattern change re-renders every
  *  block of the message after the message itself has re-armed its scan budget. */
@@ -890,62 +895,6 @@ export function fixUnencodedLinkDestinations(content: string): string {
   return encodeRefusedLinkDestinations(content, AUTOLINK_PARSER)
 }
 
-export function fixCodeFences(s: string): string {
-  // Escape bare "N." lines so markdown doesn't render them as ordered lists.
-  // CommonMark: 0-3 leading spaces = list item, 4+ = indented code block.
-  // Tracks backtick and tilde fences with length matching per CommonMark spec.
-  let inFence = false
-  let fenceMarker = ''
-  s = s.replace(/^( {0,3}(```+|~~~+)[\w+#-]*.*|( {0,3}\d+)\.([ \t\r]*))$/gm, (match, _, fence, num, trail) => {
-    if (fence) {
-      if (!inFence) { inFence = true; fenceMarker = fence }
-      else if (
-        fence[0] === fenceMarker[0] &&
-        fence.length >= fenceMarker.length &&
-        /^[ \t\r]*$/.test(match.slice(match.indexOf(fence) + fence.length))
-      ) { inFence = false }
-      return match
-    }
-    if (inFence || num === undefined) return match
-    return num + '\\.' + trail
-  })
-  // Ensure blank line before opening fences that are glued to preceding text.
-  // The info string may be a tag (FENCE_OPEN's tag rule in useBlockAssembler,
-  // after optional whitespace) plus an optional `{...}` attribute block, and
-  // nothing more: a ``` run followed by more words is a mid-sentence mention,
-  // and moving it onto its own line would open a fence over the prose after it.
-  // Indentation alone is not glued text: it is how a list item holds its fence,
-  // and moving that fence to column 0 would take it out of the item.
-  s = s.replace(/([^\n])(\n?)(```(?:[ \t]*[^`\s]+)?(?:[ \t]+\{[^`\n]*\})?[ \t\r]*\n)/g, (match, pre, nl, fence, at: number, src: string) =>
-    nl || /^[ \t]*$/.test(src.slice(src.lastIndexOf('\n', at) + 1, at + 1)) ? match : pre + '\n\n' + fence
-  )
-  // Split closing fences glued to trailing text: ```358KB → ```\n358KB
-  // Preserves valid opening fences (```diff, ``` python, ```c++, ```asp.net)
-  // via negative lookahead: optional info-string whitespace may precede a tag
-  // that starts with a letter and continues as a backtick-free info string,
-  // while a size like ```358KB still splits.
-  // An indented fence (inside a list item) splits too, with the split line at
-  // the fence's indentation so both stay in the item. An indented line whose
-  // rest holds another ``` run is inline code (```npm i``` then ...), left alone.
-  s = s.replace(/^([ \t]*)(```)(?!\s*[a-zA-Z][^`]*$)(.+)$/gm, (line, indent: string, fence: string, rest: string) =>
-    indent && rest.includes('```') ? line : indent + fence + '\n' + indent + rest
-  )
-  // Split opening fences glued to uppercase text. The split line keeps the
-  // fence's indentation, so a fence inside a list item stays in that item.
-  s = s.replace(/(^[ \t]*)?```([A-Z])/gm, (_, indent: string | undefined, c: string) =>
-    indent === undefined ? '```\n' + c : indent + '```\n' + indent + c
-  )
-  return s
-}
-
-/** An HTML element tag: `<div`, `<svg`, `</p>`, `<br/>`. Comments and `<` in text do not match. */
-const HTML_ELEMENT_RE = /<\/?[a-zA-Z][\w-]*(?:\s[^<>]*)?\/?>/
-
-/** Whether a widget body is markdown rather than HTML: it has text and no element tag. */
-function isMarkdownWidgetBody(body: string): boolean {
-  return body.trim().length > 0 && !HTML_ELEMENT_RE.test(body)
-}
-
 const MCWIDGET_STRIP_RE = /<mcwidget[\s\S]*?<\/mcwidget>|<mcwidget[\s\S]*$/g
 
 // Anthropic tool-use protocol markup occasionally leaks into the visible
@@ -956,42 +905,6 @@ const MCWIDGET_STRIP_RE = /<mcwidget[\s\S]*?<\/mcwidget>|<mcwidget[\s\S]*$/g
 // Mirror MCWIDGET_STRIP_RE: catch complete tag pairs and unclosed openers
 // (mid-stream).
 const TOOL_USE_STRIP_RE = /<tool_use[\s\S]*?<\/tool_use>|<tool_use[\s\S]*$/g
-
-/**
- * Strip stray protocol tags (`<mcwidget>`, `<tool_use>`) that leak through to
- * a markdown block during streaming transitions, while preserving any tag
- * mentions that appear inside inline-code spans (e.g. when the agent is
- * documenting the syntax).
- *
- * Builds a per-line inline-code mask, runs the strip regex against the masked
- * text to find ranges, then splices those ranges out of the original content.
- * Mask preserves offsets so match indices are valid against the original.
- *
- * `openMarker` is a fast-path substring check to skip work when the tag is
- * not present at all. `stripRe` is the actual matcher; it must be a global
- * regex with sticky-safe semantics (advance lastIndex on zero-length match).
- */
-function stripStrayTags(content: string, openMarker: string, stripRe: RegExp): string {
-  if (!content.includes(openMarker)) return content
-  const masked = content.split('\n').map(l => maskInlineCode(l)).join('\n')
-  if (!masked.includes(openMarker)) return content
-  const ranges: Array<[number, number]> = []
-  stripRe.lastIndex = 0
-  let m: RegExpExecArray | null
-  while ((m = stripRe.exec(masked)) !== null) {
-    ranges.push([m.index, m.index + m[0].length])
-    if (m[0].length === 0) stripRe.lastIndex++
-  }
-  if (ranges.length === 0) return content
-  let out = ''
-  let pos = 0
-  for (const [start, end] of ranges) {
-    out += content.slice(pos, start)
-    pos = end
-  }
-  out += content.slice(pos)
-  return out
-}
 
 const stripStrayWidgetTags = (content: string) => stripStrayTags(content, '<mcwidget', MCWIDGET_STRIP_RE)
 const stripStrayToolUseTags = (content: string) => stripStrayTags(content, '<tool_use', TOOL_USE_STRIP_RE)
@@ -1015,10 +928,11 @@ const STREAMING_LINK_HOLD: RedactionMarkers = Object.freeze({
  * render, and the streaming tail block renders on every animation frame, so
  * this is memoized on what the parse reads: the text, the plugin switches and
  * the redaction records. A frame that leaves all of them alone skips the parse.
- * The gates that change without the text (`live`, `typing`, link unfurl) reach
- * the rendered elements through the contexts MarkdownBlock provides.
+ * `live` is read here too (it picks `LIVE_REMARK`); the other gates that change
+ * without the text (`typing`, link unfurl) reach the rendered elements through
+ * the contexts MarkdownBlock provides.
  */
-const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smooth, softBreaks, markers }: { text: string; sourcePos?: boolean; glow?: boolean; smooth?: boolean; softBreaks?: boolean; markers?: RedactionMarkers }) {
+const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smooth, softBreaks, live, markers }: { text: string; sourcePos?: boolean; glow?: boolean; smooth?: boolean; softBreaks?: boolean; live?: boolean; markers?: RedactionMarkers }) {
   useLanguageGeneration() // memo() bails out of the provider-level repaint; subscribe directly
   // Parse again once KaTeX lands, only where the text may hold math.
   useSyncExternalStore(mayHoldMath(text) ? subscribeKatex : noSubscribe, katexGeneration, katexGeneration)
@@ -1049,8 +963,9 @@ const ParsedMarkdown = memo(function ParsedMarkdown({ text, sourcePos, glow, smo
   // an earlier position would let a later plugin read `div` where it expects the
   // block itself.
   rehypePlugins = [...rehypePlugins, rehypeStableRootKeys]
+  const remarkPlugins = textPreviews ? (softBreaks ? REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS : REMARK_PLUGINS_TEXT_PREVIEWS) : (softBreaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS)
   return (
-    <ReactMarkdown remarkPlugins={textPreviews ? (softBreaks ? REMARK_PLUGINS_WITH_BREAKS_TEXT_PREVIEWS : REMARK_PLUGINS_TEXT_PREVIEWS) : (softBreaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS)} rehypePlugins={rehypePlugins} urlTransform={urlTransform} components={MD_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={live ? (LIVE_REMARK.get(remarkPlugins) ?? remarkPlugins) : remarkPlugins} rehypePlugins={rehypePlugins} urlTransform={urlTransform} components={MD_COMPONENTS}>
       {text}
     </ReactMarkdown>
   )
@@ -1117,7 +1032,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ content, sourcePos, startLin
   const prepared = sourcePos ? fenced : fixCjkAutolinkBoundaries(fixUnencodedLinkDestinations(fenced))
   const md = (
     <MdSourceCtx.Provider value={prepared}>
-      <ParsedMarkdown text={prepared} sourcePos={sourcePos} glow={glow} smooth={smooth} softBreaks={softBreaks} markers={markers} />
+      <ParsedMarkdown text={prepared} sourcePos={sourcePos} glow={glow} smooth={smooth} softBreaks={softBreaks} live={live} markers={markers} />
     </MdSourceCtx.Provider>
   )
   const body = sourcePos
@@ -1138,22 +1053,6 @@ const MarkdownBlock = memo(function MarkdownBlock({ content, sourcePos, startLin
     </PathProbeCtx.Provider>
   )
 })
-
-/** Languages whose fenced content IS markdown, so a rendered view is
- *  meaningful. Kept in sync with `NESTABLE_LANGS` in useBlockAssembler for the
- *  markup/doc subset a reader would want rendered — mdx is included because its
- *  markdown structure still renders, its JSX just passes through as text. */
-const MARKDOWN_LANGS = new Set(['markdown', 'md', 'mdx'])
-function isMarkdownLang(lang?: string): boolean {
-  return lang != null && MARKDOWN_LANGS.has(lang.toLowerCase())
-}
-
-/** A ```markdown fence, or an untagged / generic one whose content is clearly
- *  markdown. Any real language (```python, ```bash) is never sniffed. */
-function isMarkdownBlock(lang: string | undefined, content: string): boolean {
-  if (isMarkdownLang(lang)) return true
-  return isGenericLang(lang) && looksLikeMarkdown(content)
-}
 
 /** A markdown content card in the chat transcript: a ```markdown fence with a
  *  Formatted | Raw view toggle in the upper right, matching the segmented
@@ -1206,35 +1105,6 @@ const MarkdownContentCard = memo(function MarkdownContentCard(
     </div>
   )
 })
-
-/** Try to extract a file path from chat text immediately preceding a diff
- * block. Tools sometimes emit "Created /path/to/file:" or "Modified ..."
- * before a bare diff with no +++/--- headers; this hint lets DiffBlock's
- * Open file button work in those cases.
- */
-function extractPathHintFromText(text: string | undefined): string | undefined {
-  if (!text) return undefined
-  // Last non-empty line before the diff is the most likely carrier of
-  // "Created /path:" or "Edited /path:" — scan a few lines back rather
-  // than the whole block, to keep this cheap and avoid false positives.
-  const lines = text.trimEnd().split('\n').slice(-5)
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim().replace(/[:.,]+$/, '')
-    if (!line) continue
-    // Patterns we accept:
-    //   Created /abs/path
-    //   Modified /abs/path
-    //   Wrote /abs/path
-    //   Updated /abs/path
-    //   /abs/path        (bare absolute path)
-    //   ~/relative/path  (home-relative)
-    //   `/abs/path`      (backtick-wrapped)
-    const stripped = line.replace(/^`|`$/g, '')
-    const m = /(?:Created|Modified|Wrote|Updated|Edited|Saved|File|Path)?\s*[:\s]?\s*`?(\/[^\s`]+|~\/[^\s`]+)`?/i.exec(stripped)
-    if (m && m[1]) return m[1]
-  }
-  return undefined
-}
 
 function BlockRenderer({ block, prevBlock, onFileOpen, sourcePos, messageTs, slotKey, glow, smooth, softBreaks, live, typing, unfurl, collapseDiffs, mdCardToggle, runYourselfCards, readOnlyCode, markers }: { block: ContentBlock; prevBlock?: ContentBlock; onFileOpen?: (path: string) => void; sourcePos?: boolean; messageTs?: string; slotKey?: string; glow?: boolean; smooth?: boolean; softBreaks?: boolean; live?: boolean; typing?: boolean; unfurl?: boolean; collapseDiffs?: boolean; mdCardToggle?: boolean; runYourselfCards?: boolean; readOnlyCode?: boolean; markers?: RedactionMarkers }) {
   const readOnlyCodeCtx = useContext(ReadOnlyCodeCtx)

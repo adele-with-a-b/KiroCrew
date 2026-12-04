@@ -312,4 +312,113 @@ describe('remarkVerbatimUnknownTags as a shared unit', () => {
       expect(tree.children.some(k => k.type === 'html' && k.value === src)).toBe(true)
     }
   })
+
+  it('converts an unclosed comment that hides later lines to a text node', () => {
+    const src = '<!-- no end\n\nThe answer.'
+    const tree = unified().use(remarkParse).use(remarkVerbatimUnknownTags).runSync(
+      unified().use(remarkParse).parse(src)
+    ) as { children: { type: string; value?: string }[] }
+    expect(tree.children).toEqual([expect.objectContaining({ type: 'text', value: src })])
+  })
+
+  it('leaves an unclosed comment on its own last line as an html node', () => {
+    const tree = unified().use(remarkParse).use(remarkVerbatimUnknownTags).runSync(
+      unified().use(remarkParse).parse('<!-- keep-vis')
+    ) as { children: { type: string; value?: string }[] }
+    expect(tree.children).toEqual([expect.objectContaining({ type: 'html', value: '<!-- keep-vis' })])
+  })
+
+  it('keeps an unclosed comment as an html node when told the block is still live', () => {
+    const src = '<!-- no end\n\nThe answer.'
+    const tree = unified().use(remarkParse).use(remarkVerbatimUnknownTags, { keepOpenComments: true }).runSync(
+      unified().use(remarkParse).parse(src)
+    ) as { children: { type: string; value?: string }[] }
+    expect(tree.children).toEqual([expect.objectContaining({ type: 'html', value: src })])
+  })
+})
+
+/**
+ * A line that opens an HTML comment and never closes it is a CommonMark HTML
+ * block that runs to the end of its container, and the HTML parser reads it as
+ * one comment: every line after it rendered as nothing. Its source is shown as
+ * text instead. Only the hidden span changes: a closed comment, and a lone
+ * opener on the last line (a marker still streaming in), render as nothing as
+ * before, and nothing in the shown span becomes an element.
+ */
+describe('an HTML comment with no end hides nothing after it', () => {
+  it('shows the lines after the opener', () => {
+    const { container } = render(<MarkdownRenderer content={'Intro.\n\n<!-- a note with no end\n\nThe answer is 42.'} />)
+    expect(container.textContent).toContain('Intro.')
+    expect(container.textContent).toContain('The answer is 42.')
+  })
+
+  it('shows them inside a blockquote, and in a user message', () => {
+    const quoted = render(<MarkdownRenderer content={'> <!-- open\n> the quoted answer'} />)
+    expect(quoted.container.textContent).toContain('the quoted answer')
+    const mine = render(<MarkdownRenderer content={'<!-- open\nmy own words'} softBreaks />)
+    expect(mine.container.textContent).toContain('my own words')
+  })
+
+  it('still renders a closed comment, one line or several, as nothing', () => {
+    const one = render(<MarkdownRenderer content={'Answer.\n\n<!-- keep-visible -->'} />)
+    expect(one.container.textContent?.trim()).toBe('Answer.')
+    const several = render(<MarkdownRenderer content={'Before.\n\n<!-- one\ntwo -->\n\nAfter.'} />)
+    expect(several.container.textContent).toContain('After.')
+    expect(several.container.textContent).not.toContain('two')
+  })
+
+  it('still reads a comment the HTML parser closes with --!> as closed', () => {
+    const { container } = render(<MarkdownRenderer content={'<!-- a --!>\nrest'} />)
+    expect(container.textContent).toContain('rest')
+    expect(container.textContent).not.toContain('--!>')
+  })
+
+  it('still hides a lone opener on the last line', () => {
+    const { container } = render(<MarkdownRenderer content={'Answer.\n\n<!-- keep-vis'} />)
+    expect(container.textContent?.trim()).toBe('Answer.')
+  })
+
+  it('shows a script tag after the opener as text, never as an element', () => {
+    const { container } = render(<MarkdownRenderer content={'<!--\n<script>alert(1)</script>\nafter'} />)
+    expect(container.textContent).toContain('<script>alert(1)</script>')
+    expectInert(container)
+  })
+
+  it('shows an event attribute after the opener as text, never as an element', () => {
+    const { container } = render(<MarkdownRenderer content={'<!--\n<img src=x onerror="alert(1)">\nafter'} />)
+    expect(container.textContent).toContain('onerror="alert(1)"')
+    expectInert(container)
+  })
+
+  it('shows a javascript link after the opener as text, never as a link', () => {
+    const { container } = render(<MarkdownRenderer content={'<!--\n[x](javascript:alert(1)) <a href="javascript:alert(1)">y</a>'} />)
+    expect(container.textContent).toContain('[x](javascript:alert(1))')
+    expectInert(container)
+  })
+
+  it('still renders a closed comment holding a script as nothing', () => {
+    const { container } = render(<MarkdownRenderer content={'<!-- <script>alert(1)</script> -->\n\nAfter.'} />)
+    expect(container.textContent?.trim()).toBe('After.')
+    expectInert(container)
+  })
+
+  // While a reply streams, a comment's closer may still be on its way. Showing
+  // its lines until then would flash them as text and jump the layout when the
+  // closer lands, so a live block keeps the comment hidden; the finished reply
+  // shows what a comment with no end would otherwise hide.
+  it('shows nothing of a two-line comment while it streams, with or without its closer yet', () => {
+    const open = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line'} streaming />)
+    expect(open.container.textContent).toContain('Answer.')
+    expect(open.container.textContent).not.toContain('a note')
+    expect(open.container.textContent).not.toContain('second line')
+    const closed = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line -->'} streaming />)
+    expect(closed.container.textContent).toContain('Answer.')
+    expect(closed.container.textContent).not.toContain('second line')
+  })
+
+  it('shows the lines as text once the same reply is finished with no closer', () => {
+    const { container } = render(<MarkdownRenderer content={'Answer.\n\n<!-- a note\nsecond line'} />)
+    expect(container.textContent).toContain('second line')
+    expectInert(container)
+  })
 })
