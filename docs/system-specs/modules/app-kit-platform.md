@@ -4908,25 +4908,29 @@ under a folder the build watched `pinned`, which is the owner's records
 browser sites, startup approvals). They decide what an app may do, and the desktop
 shell enforces its desktop capabilities from the row (§35), so a revoke made by
 another process (the command line clears only its own memo) shows on the very next
-read. That part costs one listing of each record folder and a stat per entry in it.
+read. That part costs, for each record folder, a stat of the folder and one listing
+with a stat of each entry in it, and for each record the build opened there, a stat of
+the record and a second listing of its folder (names and kinds, no stat).
 When it holds, the reader is answered from the kept rows at once, and the rest of the
 check (the apps folder, manifests, `ui/` trees, the protected `app-ui` copy, the
 caches) runs behind the answer on the same pool, never the default executor, at most
 one at a time. On a difference that check rebuilds and swaps the rows under the same
 lock and generation rule as a reader's build: a `list_memo.clear()` during the check
-or its build wins, and a reader that built newer rows meanwhile keeps them. A build
-that raises behind an answer drops the rows, so the next reader builds and meets the
-error itself. With no kept rows (the first request, after any clear, or after a build
+or its build wins, and a reader that built newer rows meanwhile keeps them. A check
+or a build that raises behind an answer logs one warning with the exception and drops
+the rows, so the next reader builds and meets the error itself. With no kept rows (the first request, after any clear, or after a build
 that may not be kept) the reader builds them itself, as before. So a change made
-outside the gateway to anything but the owner's records shows on the read after the
-one that started the check. One of those changes is a byte under an admitted `ui/`:
+outside the gateway to anything but the owner's records shows on the first read after
+a check that started after the change has finished: a read that arrives while a check
+runs is answered from the kept rows, and a change made after a running check passed
+its path waits for the next check. One of those changes is a byte under an admitted `ui/`:
 until the check sees it the row still says `admitted`, and the static route refuses the
 byte at its fetch (above). A check or a build that takes `list_memo.SLOW_WARN_MS`
 (1 s) or longer logs one warning line, shaped like the slow hook fire line: `Slow app
 list <build | check before the answer | check behind the answer> took <ms>ms over <n>
 paths: <reason>`, where the reason is the path or noted value that changed, `nothing
 changed`, or why nothing was kept (`cleared`, `nothing built yet`, `the last build was
-not kept`, `the last build behind an answer raised`).
+not kept`, `the last check behind an answer raised`).
 
 The kept rows are display rows, held as JSON text in the gateway process only. Three
 things stay outside them. Who asks: the Session Manager refusal runs before the
@@ -4936,8 +4940,13 @@ other caller. What runs now: backend status, restart exhaustion, hook health and
 unavailable built-ins are read from memory per request. What an app may do: the
 static route above checks every served file against the approval whatever the list
 said, an install resolves its source from a fresh catalog fetch, and an app token is
-checked against the record on disk; the one client that decides from a row, the
-desktop shell, reads records that are pinned. Every other caller of `list_apps` reads fresh.
+checked against the record on disk. The one client that decides from a row is the
+desktop shell: every OWNER decision it reads there (the stored approvals behind
+`desktopCapabilitiesGrant`, the disable mark, the startup approval) is checked before
+every answer, and what comes from the app's own manifest or `installed.json` (the
+declared capabilities, the `desktop` block, `enabled` before the owner's mark) is
+checked behind it and can only lag; an approved capability is always one the owner
+approved. Every other caller of `list_apps` reads fresh.
 Pinned by `test/test_apps_list_memo.py`.
 
 **Each answer carries a validator.** `handle_list_apps` sends the caller's final

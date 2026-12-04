@@ -522,6 +522,41 @@ def test_a_clear_behind_the_answer_wins(tmp_path, monkeypatch, when: str) -> Non
     assert list_memo.rows("key", build) == [{"read": "22"}]
 
 
+def test_a_build_behind_the_answer_that_raises_drops_the_rows_and_warns(tmp_path, caplog) -> None:
+    """The next reader builds the rows itself and meets the error, as a reader always did."""
+    import logging
+
+    watched = tmp_path / "watched.json"
+    watched.write_text("1", encoding="utf-8")
+    builds: list[int] = []
+
+    def build() -> tuple[list[dict[str, Any]], bool]:
+        builds.append(1)
+        read = watched.read_text(encoding="utf-8")
+        if len(builds) > 1:
+            raise OSError("the build broke")
+        return [{"read": read}], True
+
+    caplog.set_level(logging.WARNING, logger=list_memo.logger.name)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        list_memo.rows("key", build, behind=pool.submit)
+        watched.write_text("22", encoding="utf-8")
+        assert list_memo.rows("key", build, behind=pool.submit) == [{"read": "1"}]
+        pending = list_memo.last_check()
+        assert pending is not None
+        pending.result(default_timeout())
+
+    assert list_memo._entry is None, "rows a failed check could not rebuild are still served"
+    warned = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert [record.getMessage() for record in warned] == [
+        "app list check behind an answer failed; its rows are dropped"
+    ]
+    assert warned[0].exc_info is not None and str(warned[0].exc_info[1]) == "the build broke"
+    with pytest.raises(OSError, match="the build broke"):
+        list_memo.rows("key", build)
+    assert len(builds) == 3
+
+
 def test_a_slow_check_or_build_logs_one_warning_line(tmp_path, monkeypatch, caplog) -> None:
     """Shaped like the slow hook fire line: which it was, how long, over how many paths, why."""
     import logging
@@ -578,7 +613,11 @@ async def test_a_hand_edit_of_one_record_gives_a_new_row(app_home, tmp_path, mon
 
 @pytest.mark.asyncio
 async def test_a_record_written_by_another_process_shows(app_home, tmp_path, monkeypatch):
-    """The command line writes the record with no call into the gateway."""
+    """The command line writes the record with no call into the gateway.
+
+    A disable writes the owner's mark before the record, and the mark is checked
+    before every answer: the very next read shows it.
+    """
     _install(tmp_path, "alpha")
     walks = _count_builds(monkeypatch)
     assert (await _rows())["alpha"]["enabled"] is True
@@ -587,7 +626,7 @@ async def test_a_record_written_by_another_process_shows(app_home, tmp_path, mon
 
     assert disable_app("alpha").ok
 
-    assert (await _rows_once_checked())["alpha"]["enabled"] is False
+    assert (await _rows())["alpha"]["enabled"] is False
     assert len(walks) == 2
 
 

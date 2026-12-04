@@ -397,7 +397,11 @@ def _finish() -> None:
 
 
 def _check(entry: _Entry, key: Hashable, build: _Build, generation: int) -> None:
-    """The rest of *entry*'s check, behind an answer: on a difference, a rebuild."""
+    """The rest of *entry*'s check, behind an answer: on a difference, a rebuild.
+
+    Whatever raises in it, the check or its build, is one warning and drops the rows,
+    so the next reader builds them and meets the error itself.
+    """
     global _entry, _empty_because
     try:
         started = _now()
@@ -410,14 +414,15 @@ def _check(entry: _Entry, key: Hashable, build: _Build, generation: int) -> None
             with _lock:
                 if _generation != generation or _entry is not entry:
                     return  # cleared, or a reader built newer rows: theirs stand
-            try:
-                _build(key, build, generation, changed)
-            except Exception:  # noqa: BLE001 - the next reader builds and meets it itself
-                logger.debug("app list rebuild behind an answer raised", exc_info=True)
-                with _lock:
-                    if _generation == generation and _entry is entry:
-                        _entry = None
-                        _empty_because = "the last build behind an answer raised"
+            _build(key, build, generation, changed)
+    except Exception:  # noqa: BLE001 - never silent, and the next reader builds
+        logger.warning(
+            "app list check behind an answer failed; its rows are dropped", exc_info=True
+        )
+        with _lock:
+            if _generation == generation and _entry is entry:
+                _entry = None
+                _empty_because = "the last check behind an answer raised"
     finally:
         _finish()
 
