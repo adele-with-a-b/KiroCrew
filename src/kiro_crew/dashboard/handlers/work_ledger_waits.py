@@ -35,7 +35,7 @@ whole outage: the turns that die after it file nothing until the conductor has
 answered it.
 
 What counts as a question in text agrees with the reference-label finder
-(``ref_labels.DEF`` / ``HEAD`` in agent-definitions, Q labels only) and with the chip
+(``ref_labels.DEF`` / ``HEAD`` in its own repository, Q labels only) and with the chip
 bar's ``[OPTIONS: ...]`` reader (``member_waiting.chip_bar_options``).
 
 Served through :mod:`kiro_crew.dashboard.handlers.work_ledger`, which callers and tests

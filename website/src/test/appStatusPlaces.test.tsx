@@ -49,7 +49,7 @@ const answer = {
   heading: 'Waiting on you · 4',
   rows: [
     { lead: '1h 12m', text: 'Sample Notes Q3a', detail: 'Ship Sample Notes 0.9 tonight?', tone: 'danger', target: oldest },
-    { lead: '38m', text: 'Agent Definitions Q6b', detail: 'Install the fix now?', tone: 'warn', target: { sid: 'chat-7' } },
+    { lead: '38m', text: 'Sample Project Q6b', detail: 'Install the fix now?', tone: 'warn', target: { sid: 'chat-7' } },
     { lead: '4m', text: 'No target', tone: 'muted', target: { sid: '../evil' } },
   ],
   go: { label: 'Go to oldest', target: oldest },
@@ -81,7 +81,7 @@ describe('a status card that lists places', () => {
     const rows = within(card).getAllByTestId('app-status-place')
     expect(rows.map(r => r.textContent)).toEqual([
       '1h 12mSample Notes Q3aShip Sample Notes 0.9 tonight?',
-      '38mAgent Definitions Q6bInstall the fix now?',
+      '38mSample Project Q6bInstall the fix now?',
       '4mNo target',
     ])
     // A place whose target failed the check is drawn, never clickable.
