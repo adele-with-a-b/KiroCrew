@@ -129,6 +129,34 @@ def test_other_kinds_other_conversations_and_bad_rows_are_passed_over(tmp_path) 
     assert _answer(record, sid=_OTHER_SID) == ("model-y", _NOW)
 
 
+def _read_past(record, bad: str) -> None:
+    """*bad* is passed over: the row after it is read, and later rows are read too."""
+    reader = RoutingRecordReader()
+    _write(record, bad, _row("reroute", "model-b", _NOW - 30))
+    assert _answer(record, reader=reader) == ("model-b", _NOW - 30)
+    assert reader._offset == os.path.getsize(record)
+    _write(record, _row("reroute", "model-c", _NOW - 10))
+    assert _answer(record, reader=reader) == ("model-c", _NOW - 10)
+    assert [row.model for row in reader._rows[_SID[:8]]] == ["model-b", "model-c"]
+
+
+def test_a_row_whose_kind_is_not_a_string_is_passed_over(tmp_path) -> None:
+    bad = json.dumps(
+        {"kind": ["reroute"], "session": _SID[:8], "to_model": "model-x", "ts": _ts(_NOW)}
+    )
+    _read_past(tmp_path / "routing.jsonl", bad)
+
+
+def test_a_row_nested_too_deep_to_parse_is_passed_over(tmp_path) -> None:
+    # Deep enough that parsing it raises, short enough that one read holds it whole.
+    depth = 250_000
+    bad = '{"kind": "reroute", "pad": ' + "[" * depth + "]" * depth + "}"
+    assert len(bad) < READ_CAP_BYTES - 1024
+    with pytest.raises(RecursionError):
+        json.loads(bad)
+    _read_past(tmp_path / "routing.jsonl", bad)
+
+
 def test_a_hand_over_an_hour_old_is_no_longer_named(tmp_path) -> None:
     record = tmp_path / "routing.jsonl"
     _write(record, _row("reroute", "model-b", _NOW - ROUTING_RECORD_SHOWN_SECS))

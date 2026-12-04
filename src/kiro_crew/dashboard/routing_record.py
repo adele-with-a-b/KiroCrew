@@ -99,7 +99,7 @@ def _parse(line: bytes) -> tuple[str, _Row] | None:
     if not isinstance(obj, dict):
         return None
     kind = obj.get("kind")
-    if kind not in _HOP_KINDS and kind not in _END_KINDS:
+    if not isinstance(kind, str) or (kind not in _HOP_KINDS and kind not in _END_KINDS):
         return None
     session = obj.get("session")
     if not isinstance(session, str) or len(session) != SESSION_PREFIX_LEN:
@@ -147,7 +147,11 @@ class RoutingRecordReader:
     def _take(
         self, path: str, expect: tuple[int, int] | None, start: int, first: bool = False
     ) -> None:
-        """Read *path* from *start* to its end, at most the cap; keep the rows."""
+        """Read *path* from *start* to its end, at most the cap; keep the rows.
+
+        A line that cannot be read as a row is passed over, and the offset still
+        moves past it, so the rows after it are read and it is never read again.
+        """
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         try:
             fd = os.open(path, flags)
@@ -180,7 +184,10 @@ class RoutingRecordReader:
             cut = data.rfind(b"\n")
             whole, self._carry = (data[: cut + 1], data[cut + 1 :]) if cut >= 0 else (b"", data)
             for line in whole.splitlines():
-                parsed = _parse(line)
+                try:
+                    parsed = _parse(line)
+                except Exception:  # noqa: BLE001 - one bad line is passed over, never re-read
+                    continue
                 if parsed is not None:
                     self._rows.setdefault(parsed[0], []).append(parsed[1])
             self._key, self._offset = key, size
