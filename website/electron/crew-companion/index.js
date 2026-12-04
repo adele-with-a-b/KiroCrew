@@ -355,11 +355,12 @@ async function reconcileOnce() {
       log("crew-companion: enabled — overlays opened");
     }
     // A display overlay or hidden notification owner latched on an error document
-    // is reloaded here and nowhere else: this tick's list read was just answered
-    // (the probe with the credential set above, or the window host's with the same
-    // credential chain; a refusal of the host's falls back to the probe), so the
-    // reload carries a credential the gateway accepts, and a reload per 5s tick is
-    // the whole retry budget. "unknown" returned
+    // is reloaded here and nowhere else: this tick's list read was just answered,
+    // by the probe with the credential set above or by the window host's read. The
+    // host's is not a check of THIS credential: a refusal of it drops this one
+    // (onRefused), and the next tick's credential is then resolved anew, so a reload
+    // after a gateway restart carries a new one. A reload per 5s tick is the whole
+    // retry budget. "unknown" returned
     // before this line on purpose — a gateway that cannot answer the probe cannot
     // serve the page either. Freshly opened windows are still loading and have
     // nothing latched, so this is a no-op right after openPetWindow.
@@ -414,6 +415,9 @@ function initCrewCompanion(deps) {
       return state === "unknown" ? null : state;
     },
     onChange: onListChange,
+    // The host's read was refused: this credential may be dead too (a restart), so
+    // the next use resolves a new one, as this loop's own refused probe would.
+    onRefused: () => { cachedAuth = NO_AUTH; },
   }) : null;
   // Before main.js starts the window host, which reads its display memory once, on
   // first use: the built-in avatar's display carries over to the app's own copy.
@@ -491,6 +495,9 @@ function initCrewCompanion(deps) {
   // that was already in flight and read "enabled" just before the disable landed
   // could reopen the overlay for a single tick; it self-heals on the next tick.)
   ipcMain.on("crew-companion:turn-off", () => {
+    // Every read of the window host's sent before now says "enabled": take none of
+    // them, or the next tick would reopen what this closes (../app-list-feed.js).
+    if (appListLook) appListLook.forget();
     closePanelWindow();
     closeGalleryWindow();
     closePetWindow();

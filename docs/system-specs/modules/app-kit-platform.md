@@ -10778,17 +10778,22 @@ every window and shortcut as it is.
 The host is the shell's one reader of its own gateway's `/api/apps`: each answer its
 probe gets is handed through `app-list-feed.js` to the other main-process loops that
 read the list, Mochi's and Crew Companion's reconciles. Each takes the last answer
-instead of asking the gateway, and asks on its own only when no answer has landed since
-its previous look (the host not started yet, stopped, suspended, or inside a slow
-tick), so while all three run a 5-second tick reads the list once. Each loop also hears
-every answer at once: one whose state for it (Mochi's `enabled`, `disabled` or
-`hosted`; Crew Companion's `enabled`, `disabled` or `released`) differs from the last
-answer that said anything reconciles it then, so a change on the gateway reaches a
-built-in's windows on the host's next read, as soon as its own tick would have read it.
-A refused credential (401 or 403) is never handed on: each loop re-resolves its own
-credential and asks the gateway itself. The shell's main process holds no channel that hears the gateway's
-`app_state` or `app_reload` frames, and `/api/apps` answers no conditional read, so the
-host still reads the whole list every tick.
+instead of asking the gateway, and asks on its own only when there is none it may
+take: none landed since its previous look, the last is older than `MAX_ANSWER_AGE_MS`
+(twice the host's tick), or it was sent before the loop's own `forget()`. The host
+clears the feed when it stops or suspends, so while all three run a 5-second tick reads
+the list once. Each loop also hears every answer at once: one whose state for it
+(Mochi's `enabled`, `disabled` or `hosted`; Crew Companion's `enabled`, `disabled` or
+`released`) differs from the last answer that said anything reconciles it then. So a
+change on the gateway reaches a built-in's windows on the HOST's next read, within its
+5-second tick, not on the loop's own next tick. A loop that itself changes what the list
+says calls `forget()` first, so no read sent before the change is taken: Crew
+Companion's turn-off and Mochi's apply-now. A refused read (401 or 403) is never
+handed on as an answer: the host publishes the refusal before it resolves a new
+credential, and each loop then drops the credential it keeps (`onRefused`), so its next
+request or window resolves a new one, as its own refused probe would have. The shell's
+main process holds no channel that hears the gateway's `app_state` or `app_reload`
+frames, so the host still reads the list every tick.
 An update install suspends the host with Crew Companion and resumes it if the install
 does not proceed. A shortcut is never given to an app when the shell's own owners
 (the summon hotkey, Mochi) are configured for it, held right now or not: each records

@@ -1061,9 +1061,10 @@ async function reconcileMochi() {
   // For a remote instance that is its own query token. For self, keep the
   // credential's delivery mode: a borrowed browser session is a Cookie header,
   // while a newly minted local credential is a query token. Reuse the cached
-  // credential, never mint here: the reconcile probes already clear
-  // cachedGatewayAuth on a genuine 401/403, so gatewayToken() re-resolves only
-  // when the old one was truly rejected. Resolving every tick while a non-auth
+  // credential, never mint here: a genuine 401/403 already cleared
+  // cachedGatewayAuth, the pet's own probe's or the window host's (onRefused in
+  // initMochi), so gatewayToken() re-resolves only when a credential was truly
+  // rejected. Resolving every tick while a non-auth
   // 4xx/5xx keeps an overlay blanked would churn session nonces and evict
   // pending auth links.
   if (hasBlankedOverlay()) {
@@ -1196,7 +1197,9 @@ function startMochiWatcher() {
   ipcMain.handle("mochi-instances:apply-now", async () => {
     try {
       // A run that STARTS now: joining an in-flight tick could re-apply the value
-      // that tick already read, from before the save landed.
+      // that tick already read, from before the save landed. For the same reason it
+      // takes no read of the window host's sent before now (../app-list-feed.js).
+      if (appListLook) appListLook.forget();
       await reconcileMochiAfterCurrent();
       return { ok: true };
     } catch (err) {
@@ -1526,6 +1529,9 @@ function initMochi(deps) {
       return state === "unknown" ? null : state;
     },
     onChange: () => { reconcileMochiAfterCurrent().catch(() => {}); },
+    // The host's read was refused: the pet's credential may be dead too (a
+    // restart), so its next use resolves a new one, as its own refused probe would.
+    onRefused: () => { cachedGatewayAuth = { value: "" }; },
   }) : null;
   startMochiWatcher();
 }

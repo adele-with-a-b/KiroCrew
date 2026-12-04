@@ -110,3 +110,19 @@ test("a cadence reset during a running tick leaves one timer chain, not two", as
   await flush();
   assert.equal(pending.size, 1, "one chain after a reset that landed mid-tick");
 });
+
+test("a refused read of the host's drops the pet's kept credential", () => {
+  // After a gateway restart the host's read is refused before it gets a new
+  // credential; the pet's own, kept from before, is dead too.
+  const init = body("function initMochi(");
+  assert.match(init, /onRefused: \(\) => \{ cachedGatewayAuth = \{ value: "" \}; \}/);
+});
+
+test("apply-now takes no read of the host's sent before it", () => {
+  const start = MAIN.indexOf('ipcMain.handle("mochi-instances:apply-now"');
+  assert.ok(start !== -1, "the apply-now handler must remain in index.js");
+  const handler = MAIN.slice(start, MAIN.indexOf("\n  });", start));
+  const forget = handler.indexOf("appListLook.forget()");
+  assert.ok(forget !== -1, "the handler must forget the host's earlier reads");
+  assert.ok(forget < handler.indexOf("reconcileMochiAfterCurrent()"), "before the run it starts");
+});

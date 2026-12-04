@@ -199,7 +199,7 @@ function pointInRegions(regions, x, y) {
  *   localFiles?: {fs: object, path: object, shell: object, openPathHardened: Function},
  *   gatewayStore?: {get: (key: string) => unknown, set: (key: string, value: unknown) => void},
  *   prefsStore?: {get: (key: string) => unknown, set: (key: string, value: unknown) => void},
- *   appListFeed?: {publish: (status: number|null, body?: unknown) => void},
+ *   appListFeed?: {publish: (status: number|null, body?: unknown, askedAt?: number) => void, clear: () => void},
  * }} deps
  */
 function createAppWindowHost(deps) {
@@ -1296,17 +1296,22 @@ function createAppWindowHost(deps) {
     try {
       let auth = await authFor(false);
       if (!auth.value) return;
+      let askedAt = now();
       let result = await probe(auth);
       if (result.state === "unauthorized") {
+        // Said BEFORE a new credential is resolved: the other loops' credentials of
+        // this gateway's minting may be refused too (a restart), so each drops its own.
+        if (!suspended && started) deps.appListFeed?.publish(result.status, null, askedAt);
         auth = await authFor(true);
         if (!auth.value) return;
+        askedAt = now();
         result = await probe(auth);
         if (result.state === "unauthorized") cachedAuth = { value: "", viaCookie: false };
       }
       // Re-checked after the awaits: a suspend that landed mid-probe wins.
       if (suspended || !started) return;
       // The shell's other loops that need this list take this answer (app-list-feed.js).
-      if (result.status !== undefined) deps.appListFeed?.publish(result.status, result.body);
+      if (result.status !== undefined) deps.appListFeed?.publish(result.status, result.body, askedAt);
       if (result.state !== "ok") return;
       target(auth);
       const listed = desktopDeclarations(result.body, log, { platform, disabledToo: true });
@@ -1590,11 +1595,14 @@ function createAppWindowHost(deps) {
     targets.clear();
     cachedAuth = { value: "", viaCookie: false };
     emptyAuthAt = 0;
+    // No more reads: the other loops ask on their own from now on.
+    deps.appListFeed?.clear();
   }
 
   /** Close everything for an update install, keeping the loop and handlers for a resume. */
   function suspend() {
     suspended = true;
+    deps.appListFeed?.clear();
     respawnDue.clear();
     releaseAllShortcuts();
     closeAll();
@@ -1628,6 +1636,7 @@ module.exports = {
   CHANNELS,
   DESKTOP_WINDOW_PREFIX,
   MAX_MESSAGE_CHARS,
+  TICK_MS,
   createAppWindowHost,
   desktopWindowPath,
   sanitizeHitRegions,
