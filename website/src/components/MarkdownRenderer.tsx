@@ -28,7 +28,7 @@ import type { Pluggable, PluggableList } from 'unified'
 import type { Element as HastElement } from 'hast'
 import '../utils/hljs'
 import { useBlockAssembler } from '../hooks/useBlockAssembler'
-import { fixCodeFences, isMarkdownWidgetBody, stripStrayToolUseTags, stripStrayWidgetTags } from './markdown/sourcePasses'
+import { extractPathHintFromText, fixCodeFences, isMarkdownWidgetBody, stripStrayTags } from './markdown/sourcePasses'
 import SegmentedControl from './SegmentedControl'
 import { urlTransform, ALLOWED_PROTOCOLS } from '../utils/urlTransform'
 import { isDesktopAppPane } from '../lib/hostRelay'
@@ -895,6 +895,20 @@ export function fixUnencodedLinkDestinations(content: string): string {
   return encodeRefusedLinkDestinations(content, AUTOLINK_PARSER)
 }
 
+const MCWIDGET_STRIP_RE = /<mcwidget[\s\S]*?<\/mcwidget>|<mcwidget[\s\S]*$/g
+
+// Anthropic tool-use protocol markup occasionally leaks into the visible
+// text stream (model emits a literal `<tool_use>...</tool_use>` block alongside
+// the real ACP tool call). The wrapper element is unknown to the markdown
+// renderer, so the JSON body — including its escaped `\n` literals — collapses
+// into a single unbroken paragraph, fragmenting the surrounding markdown.
+// Mirror MCWIDGET_STRIP_RE: catch complete tag pairs and unclosed openers
+// (mid-stream).
+const TOOL_USE_STRIP_RE = /<tool_use[\s\S]*?<\/tool_use>|<tool_use[\s\S]*$/g
+
+const stripStrayWidgetTags = (content: string) => stripStrayTags(content, '<mcwidget', MCWIDGET_STRIP_RE)
+const stripStrayToolUseTags = (content: string) => stripStrayTags(content, '<tool_use', TOOL_USE_STRIP_RE)
+
 const noSubscribe = () => () => {}
 
 /** The markers of a streaming reply with no records yet: its web links are drawn as
@@ -1091,35 +1105,6 @@ const MarkdownContentCard = memo(function MarkdownContentCard(
     </div>
   )
 })
-
-/** Try to extract a file path from chat text immediately preceding a diff
- * block. Tools sometimes emit "Created /path/to/file:" or "Modified ..."
- * before a bare diff with no +++/--- headers; this hint lets DiffBlock's
- * Open file button work in those cases.
- */
-function extractPathHintFromText(text: string | undefined): string | undefined {
-  if (!text) return undefined
-  // Last non-empty line before the diff is the most likely carrier of
-  // "Created /path:" or "Edited /path:" — scan a few lines back rather
-  // than the whole block, to keep this cheap and avoid false positives.
-  const lines = text.trimEnd().split('\n').slice(-5)
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim().replace(/[:.,]+$/, '')
-    if (!line) continue
-    // Patterns we accept:
-    //   Created /abs/path
-    //   Modified /abs/path
-    //   Wrote /abs/path
-    //   Updated /abs/path
-    //   /abs/path        (bare absolute path)
-    //   ~/relative/path  (home-relative)
-    //   `/abs/path`      (backtick-wrapped)
-    const stripped = line.replace(/^`|`$/g, '')
-    const m = /(?:Created|Modified|Wrote|Updated|Edited|Saved|File|Path)?\s*[:\s]?\s*`?(\/[^\s`]+|~\/[^\s`]+)`?/i.exec(stripped)
-    if (m && m[1]) return m[1]
-  }
-  return undefined
-}
 
 function BlockRenderer({ block, prevBlock, onFileOpen, sourcePos, messageTs, slotKey, glow, smooth, softBreaks, live, typing, unfurl, collapseDiffs, mdCardToggle, runYourselfCards, readOnlyCode, markers }: { block: ContentBlock; prevBlock?: ContentBlock; onFileOpen?: (path: string) => void; sourcePos?: boolean; messageTs?: string; slotKey?: string; glow?: boolean; smooth?: boolean; softBreaks?: boolean; live?: boolean; typing?: boolean; unfurl?: boolean; collapseDiffs?: boolean; mdCardToggle?: boolean; runYourselfCards?: boolean; readOnlyCode?: boolean; markers?: RedactionMarkers }) {
   const readOnlyCodeCtx = useContext(ReadOnlyCodeCtx)

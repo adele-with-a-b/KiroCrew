@@ -263,7 +263,7 @@ and every other concern has one owner under `components/markdown/`.
 | `markdown/sanitize.ts` | the tag and attribute allowlist (`rehypeSanitize`) and `remarkVerbatimUnknownTags` |
 | `markdown/treeTransforms.ts` | fenced-code marking, block unwrapping, soft breaks, source positions, position-stable root keys |
 | `markdown/streamingEffects.ts` | the streaming tail's glow, reveal and caret |
-| `markdown/sourcePasses.ts` | the source repairs `MarkdownBlock` runs before the parse: fence repair (`fixCodeFences`, re-exported by the facade), the stray `<mcwidget>` / `<tool_use>` tags a stream leaks, and whether a widget body is markdown |
+| `markdown/sourcePasses.ts` | the source repairs `MarkdownBlock` runs before the parse: fence repair (`fixCodeFences`, re-exported by the facade) and the strip of stray protocol tags a stream leaks (`stripStrayTags`; the facade names `<mcwidget>` / `<tool_use>`); whether a widget body is markdown; the file a bare diff's lead-in line names |
 | `markdown/linkBoundaryRepair.ts` | the source-level link repairs gated on remark's own parse: CJK autolink boundaries and refused link destinations |
 | `markdown/elements.tsx` | the restyle-only element overrides and the sanitizer-derived attribute forwarding they share (`sp` / `spa`) |
 | `markdown/typography.ts` | the heading, list, table-cell and inline-run class strings `markdown/elements.tsx` and the Office preview's `OfficeBlockList` (`FileRenderers.tsx`) both render; `markdownTypographyParity.test.tsx` pins the two surfaces to it |
