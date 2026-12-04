@@ -144,6 +144,9 @@ class ParsedWidget:
     #: it. Not part of a widget's identity, so equality ignores it. Backend-only:
     #: ``parseBlocks`` has no such field, and the parity above covers detection only.
     span: tuple[int, int] = field(default=(0, 0), compare=False)
+    #: The ``src=`` attribute: a path to a page on the host the frame shows in
+    #: place of the body, else ``""``. The page is never this text.
+    src: str = ""
 
 
 def mask_inline_code(line: str) -> str:
@@ -186,16 +189,13 @@ def mask_inline_code(line: str) -> str:
     return "".join(out)
 
 
-def _parse_attrs(attr_str: str) -> tuple[str, str]:
-    """Return ``(title, slug)`` from a captured attribute run."""
-    title = ""
-    slug = ""
+def _parse_attrs(attr_str: str) -> tuple[str, str, str]:
+    """Return ``(title, slug, src)`` from a captured attribute run."""
+    found = {"title": "", "slug": "", "src": ""}
     for m in _WIDGET_ATTR_RE.finditer(attr_str or ""):
-        if m.group(1) == "title":
-            title = m.group(2)
-        elif m.group(1) == "slug":
-            slug = m.group(2)
-    return title, slug
+        if m.group(1) in found:
+            found[m.group(1)] = m.group(2)
+    return found["title"], found["slug"], found["src"]
 
 
 def parse_widgets(raw: str) -> List[ParsedWidget]:
@@ -214,6 +214,7 @@ def parse_widgets(raw: str) -> List[ParsedWidget]:
     widget_buf: List[str] = []
     widget_title = ""
     widget_slug = ""
+    widget_src = ""
     widget_fence_tick = ""
     fence_tick = ""
     fence_len = 0
@@ -224,7 +225,7 @@ def parse_widgets(raw: str) -> List[ParsedWidget]:
     widget_at = 0
 
     def flush_widget(end: int, truncated: bool = False) -> None:
-        nonlocal widget_buf, widget_title, widget_slug, widget_fence_tick
+        nonlocal widget_buf, widget_title, widget_slug, widget_src, widget_fence_tick
         widgets.append(
             ParsedWidget(
                 index=len(widgets),
@@ -236,11 +237,13 @@ def parse_widgets(raw: str) -> List[ParsedWidget]:
                 slug=widget_slug,
                 truncated=truncated,
                 span=(widget_at, end),
+                src=widget_src,
             )
         )
         widget_buf = []
         widget_title = ""
         widget_slug = ""
+        widget_src = ""
         widget_fence_tick = ""
 
     for line in lines:
@@ -250,7 +253,7 @@ def parse_widgets(raw: str) -> List[ParsedWidget]:
             masked = mask_inline_code(line)
             w_open = _WIDGET_OPEN_RE.search(masked)
             if w_open:
-                widget_title, widget_slug = _parse_attrs(w_open.group(1) or "")
+                widget_title, widget_slug, widget_src = _parse_attrs(w_open.group(1) or "")
                 widget_at = here + w_open.start()
                 after_tag = line[w_open.end() :]
                 # Close tag on the same line -> single-line widget.

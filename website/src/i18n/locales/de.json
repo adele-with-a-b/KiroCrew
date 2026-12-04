@@ -9958,7 +9958,13 @@
       "save_failed": "Speichern fehlgeschlagen",
       "star_as_artifact": "Als Artefakt markieren",
       "popout_blocked": "Dieses Widget konnte nicht in einem neuen Tab geöffnet werden. Das Fenster wurde blockiert.",
-      "open_artifact_named": "Artefakt „{{slug}}“ öffnen"
+      "open_artifact_named": "Artefakt „{{slug}}“ öffnen",
+      "file_page": {
+        "missing": "Keine Seitendatei unter {{path}}. Prüfe, ob die Datei vorhanden ist, und tippe dann auf „Wiederholen“.",
+        "not_allowed": "Diese Seite kann nicht angezeigt werden: {{path}} liegt an einem Ort, den der Dateibetrachter nicht öffnet.",
+        "too_large": "Diese Seite ist zu groß, um sie hier anzuzeigen: {{path}}. Mach sie 8 MB groß oder kleiner und tippe dann auf „Wiederholen“.",
+        "not_page": "Das kann nicht als Seite angezeigt werden: {{path}} ist keine .html- oder .htm-Datei mit UTF-8-Text."
+      }
     },
     "widgetPlaceholder": {
       "generating": "wird erstellt…"

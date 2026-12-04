@@ -316,6 +316,7 @@ GET /artifact-app/{slug}/{token}/{path} serve_artifact_app_file
 POST /api/sandbox-doc api_stash_sandbox_doc
 HEAD /sandbox-doc/{doc_id}/{token} serve_sandbox_doc
 GET /sandbox-doc/{doc_id}/{token} serve_sandbox_doc
+POST /api/sandbox-doc/file api_sandbox_doc_from_file
 POST /api/artifact-downloads api_stash_artifact_download
 HEAD /api/artifact-downloads/{doc_id} api_artifact_download
 GET /api/artifact-downloads/{doc_id} api_artifact_download

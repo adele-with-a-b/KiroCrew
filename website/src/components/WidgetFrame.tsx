@@ -20,6 +20,7 @@ import { blockedLinkFor, type BlockedLink } from './blockedLinkRecords'
 import { useSilentLoadWatch } from '../hooks/useSilentLoadWatch'
 import { useNearViewport } from '../hooks/useNearViewport'
 import { sliceCodePoints } from '../utils/codePoints'
+import { FILE_PAGE_SLOT, filePageHeightSeed, filePageRefusalText } from '../lib/widgetFileSource'
 
 // Upper bound on the text a single widget action may pre-fill into the
 // composer. A malicious LLM-emitted <script> can postMessage
@@ -93,6 +94,11 @@ let jumpBuildResetAt = 0
 
 interface WidgetFrameProps {
   html: string
+  /** `<mcwidget src="/abs/page.html">`: the page is that .html file on the host,
+   * read into the frame by the gateway (lib/widgetFileSource.ts). `html` is then
+   * ignored, and the frame offers no save, download or new-tab copy: the
+   * dashboard never holds the page's text. */
+  src?: string
   title?: string
   /** Explicit slug attribute on `<mcwidget slug="...">`. When the agent
    * re-emits a previously-saved artifact it MUST include this attribute so
@@ -119,7 +125,9 @@ interface WidgetFrameProps {
 
 const NO_BLOCKED: readonly BlockedLink[] = []
 
-export default function WidgetFrame({ html, title = 'Widget', slug, messageTs, slotKey, blockedLinks = NO_BLOCKED, linksPending = false }: WidgetFrameProps) {
+export default function WidgetFrame({ html: inlineHtml, src, title = 'Widget', slug, messageTs, slotKey, blockedLinks = NO_BLOCKED, linksPending = false }: WidgetFrameProps) {
+  // A file page's shell holds the slot where the gateway puts the page.
+  const html = src ? FILE_PAGE_SLOT : inlineHtml
   // Re-read theme CSS vars whenever the resolved theme, active color theme,
   // or themeVersion counter changes. themeVersion is the trigger for
   // in-place custom-theme edits via the theme editor: the slug stays the
@@ -170,7 +178,7 @@ export default function WidgetFrame({ html, title = 'Widget', slug, messageTs, s
   // entries, whichever flushed last. This frame lays out at its container's
   // width, so it takes the default key space; a caller measuring at a different
   // width takes its own.
-  const key = useMemo(() => widgetHeightKey(html), [html])
+  const key = useMemo(() => widgetHeightKey(src ? filePageHeightSeed(src) : html), [html, src])
   const [height, setHeight] = useState(() => clampFrameHeight(getWidgetHeight(key) ?? estimateWidgetHeight()))
   // Mirror of `height` so the message handler (wired once per `key`) can
   // compare against the live value, plus a timer used to defer shrinks.
@@ -209,9 +217,12 @@ export default function WidgetFrame({ html, title = 'Widget', slug, messageTs, s
   // See hooks/useSandboxDoc.ts: the frame loads a gateway-served document
   // rather than a `blob:` URL, and the previous document survives both an
   // in-flight and a failed re-mint.
-  const { url: blobUrl, failed: mintFailed, pending: mintPending, retry: retryMint } = useSandboxDoc(
+  const { url: blobUrl, failed: mintFailed, error: mintError, pending: mintPending, retry: retryMint } = useSandboxDoc(
     visible ? srcdoc : null,
+    src,
+    slotKey,
   )
+  const refusalWords = src && mintFailed ? filePageRefusalText(mintError, src) : null
   // Later documents replace the first in place (hooks/useFrameSrc.ts).
   const frameSrc = useFrameSrc(iframeRef, blobUrl)
   // The browser can reload this frame by itself onto its spent url: re-mint when
@@ -409,13 +420,13 @@ export default function WidgetFrame({ html, title = 'Widget', slug, messageTs, s
         <WidgetArtifactTitle title={title} artifact={artifact} />
         <IconButtonGroup reveal={!expanded}>
           {/* A welcome widget is not saved: an artifact page would draw it under the chat profile. */}
-          {policy.saveAsArtifact && <WidgetStarButton artifact={artifact} />}
-          <IconButton onClick={downloadAsHtml} aria-label={i18nT('components.widgetFrame.download_as_html')}>
+          {policy.saveAsArtifact && !src && <WidgetStarButton artifact={artifact} />}
+          {!src && <IconButton onClick={downloadAsHtml} aria-label={i18nT('components.widgetFrame.download_as_html')}>
             <Download size={12} />
-          </IconButton>
-          <IconButton onClick={openInNewTab} aria-label={i18nT('components.widgetFrame.open_in_new_tab')}>
+          </IconButton>}
+          {!src && <IconButton onClick={openInNewTab} aria-label={i18nT('components.widgetFrame.open_in_new_tab')}>
             <ExternalLink size={12} />
-          </IconButton>
+          </IconButton>}
           <IconButton onClick={() => setExpanded(!expanded)} aria-label={expanded ? i18nT('components.widgetFrame.minimize') : i18nT('components.widgetFrame.expand')}>
             {expanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
           </IconButton>
@@ -433,7 +444,7 @@ export default function WidgetFrame({ html, title = 'Widget', slug, messageTs, s
       )}
 
       {mintFailed && <div className="px-3 py-2 flex items-center gap-3 text-text">
-        <span>{i18nT('components.widgetFrame.could_not_render')}</span>
+        <span role={refusalWords ? 'alert' : undefined}>{refusalWords ?? i18nT('components.widgetFrame.could_not_render')}</span>
         {/* Btn, not a raw `btn btn-sm` button: that class has no CSS behind it,
             so the recovery control rendered as bare text. */}
         <Btn

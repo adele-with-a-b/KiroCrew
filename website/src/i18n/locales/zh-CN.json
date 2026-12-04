@@ -9720,7 +9720,13 @@
       "save_failed": "保存失败",
       "star_as_artifact": "加星标为产物",
       "popout_blocked": "无法在新标签页中打开此小组件：窗口被拦截。",
-      "open_artifact_named": "打开产物“{{slug}}”"
+      "open_artifact_named": "打开产物“{{slug}}”",
+      "file_page": {
+        "missing": "{{path}} 处没有页面文件。请确认文件存在，然后点按“重试”。",
+        "not_allowed": "无法显示此页面：{{path}} 位于文件查看器不打开的位置。",
+        "too_large": "此页面太大，无法在此显示：{{path}}。请将其缩小到 8 MB 或以下，然后点按“重试”。",
+        "not_page": "无法将其显示为页面：{{path}} 不是 UTF-8 文本的 .html 或 .htm 文件。"
+      }
     },
     "widgetPlaceholder": {
       "generating": "生成中…"

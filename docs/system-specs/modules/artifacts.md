@@ -1210,6 +1210,30 @@ user expected to leave no trace would persist under `artifacts/<slug>/` and appe
 in the library. Both paths key off the same `slot.is_restricted` signal, so they
 cannot drift apart.
 
+**A widget page from a host file registers nothing.** A reply can name its
+widget's page by path instead of carrying it:
+`<mcwidget title="Votes" src="/absolute/path/page.html"></mcwidget>`, body empty.
+The reply text, and so the history, summaries, memory and search kept from it,
+holds the tag and the path only. `register_widgets` skips any widget that names
+`src=` (`ParsedWidget.src`), with or without a body beside it, and the frame
+shows no star, download or new-tab button, so no path copies the page into the
+store. The frame builds its shell as for any
+widget (`buildSrcdoc`, with `FILE_PAGE_SLOT` from `lib/widgetFileSource.ts` where
+the html goes) and posts it with the path to the session-authed
+`POST /api/sandbox-doc/file` (`dashboard/handlers/sandbox_doc_file.py`, owner
+only, refused for a chat that runs remotely). That route reads the file through
+the file viewer's own envelope, `_open_checked` (path validation and its
+denylist, the sensitive-path check, a regular file, no-follow open, bounded
+read), and is stricter on top: an absolute path, `.html` or `.htm` on the name
+asked for and on the file opened, UTF-8 text with no NUL, page and shell together
+within the stash's `_MAX_BYTES`, and the credential pass `/api/file-html` runs. It
+puts the page's text in the slot and stashes the document through the one mint
+(`sandbox_doc.stash_document`), so the frame URL, its token, the CSP header and
+the sandbox are the inline widget's. The answer is the URL only: the page's
+bytes reach the stash and nowhere else. A refusal answers a `code` the frame
+shows in words: `missing` (404), `not_allowed` (403), `too_large` (413) or
+`not_page` (415). The frame re-mints on mount, so a reload reads the file again.
+
 **Retention.** Unclaimed auto-registered artifacts are pruned oldest-first past
 `MAX_AUTO_WIDGET_ARTIFACTS` (200) by `ArtifactStore.prune_auto_widgets`, which
 runs after each registration. Without it, a chat-heavy user accumulates one

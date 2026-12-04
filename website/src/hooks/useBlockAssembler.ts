@@ -70,21 +70,23 @@ const NESTABLE_LANGS = new Set(['', 'markdown', 'md', 'mdx', 'rst', 'txt', 'text
 // Per-line widget tag regexes. Matched against a line AFTER masking inline
 // code spans, so tags appearing inside backtick-quoted prose are ignored.
 // Match the open tag flexibly: capture the full attribute string so we can
-// extract title= and slug= regardless of order.
+// extract title=, slug= and src= regardless of order.
 const WIDGET_OPEN_LINE_RE = /<mcwidget((?:\s+\w+="[^"]*")*)\s*>/
 const WIDGET_ATTR_RE = /(\w+)="([^"]*)"/g
 const WIDGET_CLOSE_LINE_RE = /<\/mcwidget>/
 
-/** Extract title/slug attributes from the attribute string captured by
- * WIDGET_OPEN_LINE_RE. Returns plain object, never throws. */
-function parseWidgetAttrs(attrStr: string): { title?: string; slug?: string } {
-  const out: { title?: string; slug?: string } = {}
+/** Extract title/slug/src attributes from the attribute string captured by
+ * WIDGET_OPEN_LINE_RE. Returns plain object, never throws. `src` names a page
+ * file on the host (lib/widgetFileSource.ts). */
+function parseWidgetAttrs(attrStr: string): { title?: string; slug?: string; src?: string } {
+  const out: { title?: string; slug?: string; src?: string } = {}
   if (!attrStr) return out
   WIDGET_ATTR_RE.lastIndex = 0
   let m: RegExpExecArray | null
   while ((m = WIDGET_ATTR_RE.exec(attrStr)) !== null) {
     if (m[1] === 'title') out.title = m[2]
     else if (m[1] === 'slug') out.slug = m[2]
+    else if (m[1] === 'src') out.src = m[2]
   }
   return out
 }
@@ -196,6 +198,7 @@ export function parseBlocks(raw: string, streaming: boolean): ContentBlock[] {
   let fenceNestable = false  // true when outer lang is markup/doc (nested fences expected)
   let widgetTitle = ''
   let widgetSlug = ''
+  let widgetSrc = ''
   let widgetFenceTick = ''
   let widgetFenceLen = 0  // raw backtick count of the widget's inner fence
   let mdStart = 1
@@ -242,10 +245,12 @@ export function parseBlocks(raw: string, streaming: boolean): ContentBlock[] {
       complete,
       startLine: widgetStart,
       slug: widgetSlug || undefined,
+      src: widgetSrc || undefined,
     })
     widgetBuf = []
     widgetTitle = ''
     widgetSlug = ''
+    widgetSrc = ''
     widgetFenceTick = ''
     widgetFenceLen = 0
   }
@@ -275,6 +280,7 @@ export function parseBlocks(raw: string, streaming: boolean): ContentBlock[] {
           const attrs = parseWidgetAttrs(wOpen[1] || '')
           widgetTitle = attrs.title || ''
           widgetSlug = attrs.slug || ''
+          widgetSrc = attrs.src || ''
           widgetStart = i + 1
           const afterTag = line.slice(wOpen.index + wOpen[0].length)
           // Close tag on the same line as the open tag: single-line widget.

@@ -279,4 +279,8 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # (file_api/html_view.py); one .html file through the file viewer's checks and the
     # credential pass, writes nothing.
     ("GET", "/api/file-html"): RouteAccess("files.html.read", UNSTABLE),
+    # Owner dashboard only, refused for a chat that runs remotely
+    # (handlers/sandbox_doc_file.py); one .html file through the file viewer's checks
+    # and the credential pass into the widget frame's stash, writes nothing.
+    ("POST", "/api/sandbox-doc/file"): RouteAccess("widgets.file_page.mint", UNSTABLE),
 }
