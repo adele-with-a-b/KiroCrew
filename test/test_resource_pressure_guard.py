@@ -201,12 +201,18 @@ class TestTrigger:
             ],
             clock,
         )
-        published: list[float] = []
-        notifier._on_posture_change = lambda: published.append(clock[0])
+        observed: list[float] = []
+        observe_posture = notifier.observe_posture
+
+        def _observe(status: Any) -> None:
+            observed.append(clock[0])
+            observe_posture(status)
+
+        notifier.observe_posture = _observe  # type: ignore[method-assign]
         _sample_at(notifier, clock, [0.0, FAST_SAMPLE_INTERVAL_SECS, FAST_SAMPLE_INTERVAL_SECS * 7])
-        # The ample sample, its view unread, is still published and stops nothing.
+        # The ample sample, its view unread, is still observed and stops nothing.
         assert probed == [0.0, FAST_SAMPLE_INTERVAL_SECS, FAST_SAMPLE_INTERVAL_SECS * 7]
-        assert published == probed
+        assert observed == probed
         assert calls == [("psi", 40.0)]
 
     @pytest.mark.parametrize("missing", [None, RuntimeError("view unreadable")])
