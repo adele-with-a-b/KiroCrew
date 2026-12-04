@@ -568,7 +568,10 @@ describe('ChatPage ?sid= URL parameter', () => {
         code: 'slot_detail_failed',
         endpoint: '/api/chat/slots/chat-9-900',
       })
-      vi.mocked(api.chatSlotDetail).mockRejectedValueOnce(new Error(report.message))
+      // Two reads fail: the page asked at mount beside the chat list, and the open's own read.
+      vi.mocked(api.chatSlotDetail)
+        .mockRejectedValueOnce(new Error(report.message))
+        .mockRejectedValueOnce(new Error(report.message))
       const { store } = renderChatPage({ route: '/chat?sid=chat-9-900', slots: [], slotsLoaded: false })
       await act(async () => { store.dispatch(sseSlots(slots)) })
       await act(async () => { await vi.advanceTimersByTimeAsync(5100) })
