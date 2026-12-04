@@ -13,6 +13,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -93,10 +94,12 @@ def test_an_unchanged_data_version_reads_nothing(store: Store):
     assert store.read() is False
     assert queries == ["PRAGMA data_version"]
     assert current() is before
-    # A commit by another connection moves the sign, and both views are read again.
+    # A commit by another connection moves the sign, and both views are read again,
+    # inside one read transaction.
     store.ask(KEY, "Q1b", 91.0)
     assert store.read()
-    assert len(queries) == 4
+    assert queries[1] == "PRAGMA data_version"
+    assert [sql.split()[0] for sql in queries[2:]] == ["BEGIN", "SELECT", "SELECT", "COMMIT"]
     assert len(current().chats[KEY].waiting) == 2
 
 
@@ -146,6 +149,236 @@ def test_a_missing_file_is_no_store_and_says_so_once(
     store.chat(KEY, 100.0)
     assert store.read()
     assert KEY in current().chats
+
+
+class _Recorded:
+    """A real connection whose every statement is written down, in order."""
+
+    def __init__(self, conn: sqlite3.Connection, seen: list[str]) -> None:
+        self._conn = conn
+        self._seen = seen
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        self._seen.append(sql)
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+class _Rows:
+    """The rows of a query already run to its end, as a cursor hands them over."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def fetchmany(self, size: int) -> list[Any]:
+        return self._rows[:size]
+
+    def close(self) -> None:
+        pass
+
+
+class _WriteAfterFirstView(_Recorded):
+    """Runs *write* once, as another process would, right after the first view's rows are in."""
+
+    def __init__(self, conn: sqlite3.Connection, write: Any) -> None:
+        super().__init__(conn, [])
+        self._write = write
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        cursor = super().execute(sql, *args)
+        if self._write is None or not sql.startswith("SELECT"):
+            return cursor
+        rows = cursor.fetchall()
+        cursor.close()
+        write, self._write = self._write, None
+        write()
+        return _Rows(rows)
+
+
+def test_the_reader_waits_as_long_as_the_writers_and_runs_no_pragma_but_data_version(
+    store: Store,
+):
+    opened: list[dict[str, Any]] = []
+    statements: list[str] = []
+    connections: list[sqlite3.Connection] = []
+
+    def connect(*args: Any, **kwargs: Any) -> _Recorded:
+        opened.append(kwargs)
+        connections.append(sqlite3.connect(*args, **kwargs))
+        return _Recorded(connections[-1], statements)
+
+    store.reader._connect = connect
+    _one_question(store)
+    store.ask(KEY, "Q1b", 91.0)
+    assert store.read()
+    assert store.read() is False
+    # The store's writers wait 2000 ms for each other; the reader waits as long.
+    assert [kwargs["timeout"] for kwargs in opened] == [2.0]
+    # Read back by the test, not by the reader: the connect's timeout is the busy wait.
+    assert connections[0].execute("PRAGMA busy_timeout").fetchone() == (2000,)
+    pragmas = {sql for sql in statements if sql.lstrip().upper().startswith("PRAGMA")}
+    assert pragmas == {"PRAGMA data_version"}
+
+
+def test_both_views_are_read_in_one_snapshot(store: Store):
+    store.run_script("PRAGMA journal_mode=WAL;")  # the store's own journal
+    store.chat(KEY, 100.0)
+    store.ask(KEY, "Q1a", 90.0)
+
+    def answer_and_read_on() -> None:
+        store.set_status(KEY, "Q1a", "answered")
+        store.chat(KEY, 200.0)
+
+    def connect(*args: Any, **kwargs: Any) -> _WriteAfterFirstView:
+        return _WriteAfterFirstView(sqlite3.connect(*args, **kwargs), answer_and_read_on)
+
+    store.reader._connect = connect
+    assert store.read()
+    chat = current().chats[KEY]
+    # Both views as they stood before the write, never the old chat row beside the new
+    # question rows.
+    assert (chat.through_at, [row.label for row in chat.waiting]) == (100.0, ["Q1a"])
+    # The write moved the sign: the next check reads both views as they stand now.
+    assert store.read()
+    chat = current().chats[KEY]
+    assert (chat.through_at, chat.waiting, chat.closed_labels) == (200.0, (), {"Q1a"})
+
+
+@pytest.mark.parametrize("fails", ["BEGIN", "SELECT key, through_at", "SELECT key, label"])
+def test_a_failed_view_read_leaves_no_transaction_open(store: Store, fails: str):
+    _one_question(store)
+    store.ask(KEY, "Q1b", 91.0)  # the sign moves, so the next check reads the views
+    real = store.reader._conn
+
+    class LockedAt:
+        def execute(self, sql: str) -> Any:
+            if sql.startswith(fails):
+                raise sqlite3.OperationalError("database is locked")
+            return real.execute(sql)
+
+        def close(self) -> None:
+            real.close()
+
+    store.reader._conn = LockedAt()
+    assert store.read() is False  # busy once: the last good copy stays
+    assert real.in_transaction is False
+
+
+def test_every_check_stats_the_path_before_any_query(store: Store):
+    calls: list[str] = []
+    real_stat, real_open, real_query = store.reader._stat, store.reader._open, store.reader._query
+
+    def stat(path: str) -> tuple[int, int]:
+        calls.append("stat")
+        return real_stat(path)
+
+    def open_(path: str) -> None:
+        calls.append("open")
+        real_open(path)
+
+    def query(sql: str) -> list[Any]:
+        calls.append("query")
+        return real_query(sql)
+
+    store.reader._stat = stat  # type: ignore[method-assign]
+    store.reader._open = open_  # type: ignore[method-assign]
+    store.reader._query = query  # type: ignore[method-assign]
+    checks: list[list[str]] = []
+
+    def check() -> None:
+        calls.clear()
+        store.read()
+        checks.append(list(calls))
+
+    store.chat(KEY, 100.0)
+    check()  # the first open
+    check()  # nothing moved
+    old = store.path
+    store.path = old.with_name("rebuilt.db")
+    store.create()
+    os.replace(store.path, old)
+    store.path = old
+    check()  # a new inode: opened again before any query
+    for calls_of_one in checks:
+        assert calls_of_one[0] == "stat" and calls_of_one.count("stat") == 1
+    assert checks[0][1] == "open" and checks[2][1] == "open"
+    assert "open" not in checks[1]
+
+
+def test_the_owner_thread_checks_again_about_every_second(store: Store):
+    later: list[float] = []
+
+    class Loop:
+        def call_later(self, delay: float, callback: Any) -> Any:
+            later.append(delay)
+            return SimpleNamespace(cancel=lambda: None)
+
+    runner = Runner(Loop(), lambda: None, store.reader)
+    pokes: list[int] = []
+    runner.poke = lambda: pokes.append(1)  # type: ignore[method-assign]
+    try:
+        runner.start()
+        runner._tick()
+    finally:
+        runner._pool.shutdown(wait=True)
+    # So a handle on a replaced file lives at most about one second.
+    assert waiting_asks_store.CHECK_EVERY_SECS <= 1.0
+    assert later == [waiting_asks_store.CHECK_EVERY_SECS] * 2 and pokes == [1, 1]
+
+
+class _RefusedAtQuery:
+    """A connection that opened, whose first query is refused as the open of a resting store."""
+
+    def execute(self, sql: str) -> Any:
+        raise sqlite3.OperationalError("unable to open database file")
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("where", ["connect", "first query"])
+def test_a_refused_open_is_no_store_never_no_questions(
+    store: Store, caplog: pytest.LogCaptureFixture, where: str
+):
+    store.chat(KEY, 100.0)
+    store.ask(KEY, "Q1a", 90.0)
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        if where == "connect":
+            raise sqlite3.OperationalError("unable to open database file")
+        return _RefusedAtQuery()
+
+    store.reader._connect = refuse
+    with caplog.at_level(logging.INFO, logger=waiting_asks_store.__name__):
+        assert store.read() is False
+        assert store.read() is False
+    # No answer: every chat keeps the newest-reply rule, and no chat reads as asking nothing.
+    assert current() is EMPTY
+    assert _warnings(caplog) == [
+        "waiting asks: store does not open (OperationalError), newest-reply rule in force"
+    ]
+    store.reader._connect = None
+    assert store.read()
+    assert [row.label for row in current().chats[KEY].waiting] == ["Q1a"]
+
+
+def test_a_reference_marked_as_a_question_is_read(store: Store):
+    store.chat(KEY, 100.0)
+    store.ask(KEY, "R3", 90.0, line="[R3] The release plan.")
+    store.ask(KEY, "R4", 80.0, status="answered")
+    assert store.read()
+    chat = current().chats[KEY]
+    assert [(row.label, row.line) for row in chat.waiting] == [("R3", "[R3] The release plan.")]
+    assert chat.closed_labels == {"R4"}
+
+
+def test_the_writers_own_time_is_read_beside_the_transcripts(store: Store):
+    store.chat(KEY, 100.0, seen_at=103.0)
+    assert store.read()
+    chat = current().chats[KEY]
+    assert (chat.through_at, chat.seen_at) == (100.0, 103.0)
 
 
 def test_a_busy_store_keeps_the_last_copy_for_one_check_then_is_no_store(
