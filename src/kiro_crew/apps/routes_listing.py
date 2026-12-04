@@ -165,7 +165,14 @@ def _memo_app_rows() -> list[dict[str, Any]]:
 
 
 async def handle_list_apps(request: web.Request) -> web.Response:
-    """GET /api/apps — list all installed apps."""
+    """GET /api/apps — list all installed apps.
+
+    Every answer is this caller's final bytes, sent through
+    ``conditional_json_response``: its tag is a digest of exactly those bytes,
+    so two callers who see different lists never share one, and a 304 is sent
+    only for the bytes this request would get.
+    """
+    from kiro_crew.dashboard.conditional_get import conditional_json_response
     from kiro_crew.dashboard.origin import is_ssm_request
     from kiro_crew.shared_crew.teammate_access import is_ssm_guest_request
 
@@ -175,7 +182,7 @@ async def handle_list_apps(request: web.Request) -> web.Response:
     # (create, install, update, enable), so they get the list; any other SSM
     # request gets the empty list that hides every app action.
     if is_ssm_request(request) and not is_ssm_guest_request(request):
-        return web.json_response([])
+        return await conditional_json_response(request, b"[]")
     # Every file the list reads (each app's record and manifest, the owner's
     # records, the store's caches, an approved startup module's ui/) is read in
     # ONE hop on the list's own pool, and only when something it read last time
@@ -289,7 +296,10 @@ async def handle_list_apps(request: web.Request) -> web.Response:
             if health.get("issues"):
                 health["issues"] = [_redact_warning(i) for i in health["issues"]]
             app["hooks"] = {"health_status": health}
-    return web.json_response(apps)
+    # The gzip is the list's second hop, so it runs on the list's pool too.
+    return await conditional_json_response(
+        request, json.dumps(apps).encode("utf-8"), executor=apps_list_executor()
+    )
 
 
 def _provider_is_configured(app_name: str, pp: dict[str, Any]) -> bool:

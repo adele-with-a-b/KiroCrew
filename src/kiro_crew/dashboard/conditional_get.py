@@ -27,6 +27,7 @@ import asyncio
 import hashlib
 import zlib
 from collections.abc import Mapping
+from concurrent.futures import Executor
 
 from aiohttp import web
 
@@ -180,7 +181,9 @@ def gzip_bytes(body: bytes) -> bytes:
     return comp.compress(body) + comp.flush()
 
 
-async def conditional_json_response(request: web.Request, body: bytes) -> web.Response:
+async def conditional_json_response(
+    request: web.Request, body: bytes, *, executor: Executor | None = None
+) -> web.Response:
     """A JSON answer with a content ``ETag``, a 304 when unchanged, gzip when large.
 
     The tag is a digest of the uncompressed body, so any change to any field the
@@ -189,6 +192,9 @@ async def conditional_json_response(request: web.Request, body: bytes) -> web.Re
     lets only the one browser keep it, and only after revalidating. Every answer,
     304 included, carries ``Vary: Accept-Encoding``. The caller checks access
     BEFORE calling this, so a 304 is never an access shortcut.
+
+    The gzip runs on *executor*, a route's own pool, or on the loop's default one
+    when none is given.
     """
     headers = {
         "ETag": weak_content_etag(body),
@@ -198,6 +204,9 @@ async def conditional_json_response(request: web.Request, body: bytes) -> web.Re
     if is_not_modified(request, headers["ETag"]):
         return web.Response(status=304, headers=headers)
     if len(body) >= GZIP_MIN_BYTES and _accepts_gzip(request):
-        body = await asyncio.to_thread(gzip_bytes, body)
+        if executor is None:
+            body = await asyncio.to_thread(gzip_bytes, body)
+        else:
+            body = await asyncio.get_running_loop().run_in_executor(executor, gzip_bytes, body)
         headers["Content-Encoding"] = "gzip"
     return web.Response(body=body, content_type="application/json", headers=headers)
