@@ -536,9 +536,11 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
     // tree position into the flat lane (and back). Safe: the two views are
     // ternary branches — never mounted simultaneously — so IDs can't collide.
     // The "Needs you" list on top shares it too, so a row that starts or stops
-    // waiting moves between its place and the list as one element. Safe for the
-    // same reason: the rule draws a waiting row exactly once (./needsGroup), and
-    // its place leaves it out while the list draws it.
+    // waiting moves between its place and the list as one element. Its place
+    // leaves it out while the list draws it (./needsGroup). The one second copy is
+    // the Conductor lane's waiting conductor that a worker still hangs from: the
+    // lane draws that copy under its own scope (`conductor-anchor`), never mapped
+    // here, so no two mounted rows share an id.
     // Behavior stays keyed on the real scope.
     const layoutScope = scope === 'flat' || scope === 'conductor' || scope === 'needs' ? 'list' : scope
     // The "Needs you" list is ordered oldest wait first, so it takes no manual

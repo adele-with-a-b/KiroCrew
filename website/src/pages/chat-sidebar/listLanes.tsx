@@ -349,8 +349,12 @@ export function createListLanes(shell: SidebarScope & LaneRows & FolderBlocks) {
                      *  Wrapping the card in a flex column with the chevron and counts
                      *  beside it narrowed the card: its title truncated early, its own
                      *  divider stopped short of the row, and the counts took the column
-                     *  the top line keeps for the time. */}
-                    {renderSessionRow(row.slot, row.depth, dividerNext, 'conductor', 'conductor', 'conductor', {
+                     *  the top line keeps for the time.
+                     *  A row the "Needs you" list on top draws too (a waiting conductor
+                     *  the nesting hangs a worker from) is drawn here under a scope of
+                     *  its own, so its layout id is not the list's: two mounted rows with
+                     *  one layout id collide (`laneRows.tsx`). */}
+                    {renderSessionRow(row.slot, row.depth, dividerNext, drawnElsewhere.has(row.id) ? 'conductor-anchor' : 'conductor', 'conductor', 'conductor', {
                       depth: row.depth,
                       childCount: row.childCount,
                       expanded: row.expanded,

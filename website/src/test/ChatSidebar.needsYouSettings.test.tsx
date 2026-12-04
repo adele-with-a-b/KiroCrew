@@ -351,6 +351,45 @@ describe('the Needs you group in the Conductor lane', () => {
   })
 })
 
+describe('no two rows on screen share a layout id, in any lane', () => {
+  // A waiting conductor with a worker that does not wait: the Conductor lane hangs
+  // the worker from a copy of the conductor while the group draws the conductor.
+  // Beside it, a folder with a wait and a chat that does not wait, and loose chats.
+  const folders = [{ id: 'f-harbor', name: 'Harbor', collapsed: false, order: 0 }]
+  const mixed = [
+    { ...asks('k-lead', 'Waiting conductor', 40, 'Q6a Take the plan?'), modified: 4000 },
+    { ...quiet('k-busy', 'Busy worker', 30), running: true, modified: 3000, parent: { slot: 'k-lead', key: 'k-lead' } },
+    asks('h-docs', 'Harbor docs', 10, 'Q5a Keep the old page?', 'f-harbor'),
+    quiet('h-idle', 'Harbor idle', 20, 'f-harbor'),
+    asks('loose', 'Loose ask', 15, 'Q7a Rename it?'),
+    quiet('loose-quiet', 'Loose quiet', 45),
+  ] as unknown as ChatSlot[]
+  const layoutIds = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-layout-id]')].map(n => n.dataset.layoutId!)
+
+  it('holds in the folder tree, the flat list and the Conductor lane', async () => {
+    for (const lane of ['tree', 'flat', 'conductor']) {
+      localStorage.setItem('mc-sidebar-lane', lane)
+      localStorage.setItem('mc-sidebar-conductor-expanded', JSON.stringify(['k-lead']))
+      const { container, unmount } = renderSidebar(mixed, { folders, unread: [] })
+      await waitFor(() => expect(groupKeys(container)).toEqual(['k-lead', 'loose', 'h-docs']))
+      await waitFor(() => expect(container.querySelector('[data-slot-key="k-busy"]')).toBeTruthy())
+      if (lane === 'conductor') {
+        // The lane does draw the conductor a second time, for its worker to hang
+        // from; the group's copy keeps the list's id, so it still moves as one.
+        expect(container.querySelectorAll('[data-slot-key="k-lead"]')).toHaveLength(2)
+        const inGroup = container.querySelector<HTMLElement>('[data-testid="needs-you-group"] [data-slot-key="k-lead"]')!
+        const loose = container.querySelector<HTMLElement>('[data-testid="needs-you-group"] [data-slot-key="loose"]')!
+        expect(inGroup.dataset.layoutId).toBe(loose.dataset.layoutId!.replace(/loose$/, 'k-lead'))
+      }
+      const ids = layoutIds(container)
+      expect(ids.length, lane).toBeGreaterThanOrEqual(mixed.length)
+      expect(ids.filter((id, i) => ids.indexOf(id) !== i), lane).toEqual([])
+      unmount()
+      localStorage.clear()
+    }
+  })
+})
+
 describe('the unread dot follows the owner\'s look', () => {
   const dotOf = (c: HTMLElement, key: string) => rowOf(c, key)[0]?.querySelector<HTMLElement>('[data-testid="session-unread-dot"]') ?? null
 
