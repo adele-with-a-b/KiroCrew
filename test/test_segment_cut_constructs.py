@@ -153,6 +153,22 @@ class TestCompactionBoundary:
         persisted = [str(row.get("content")) for row in record.rows("assistant")]
         assert any("x = 1" in text and "y = 2" in text for text in persisted), persisted
 
+    @pytest.mark.asyncio
+    async def test_a_segment_after_a_later_cut_paid_the_deferral_is_persisted(self):
+        """The deferred segment closes its fence and a later tool call cuts it as
+        usual, so the next segment opens with other text. That segment, still
+        open at the compaction, is saved too."""
+        later = "Second part, written before the compaction."
+        record = await self._turn(
+            AcpEvent(kind=EVENT_TEXT_CHUNK, text="```\ndone."),
+            AcpEvent(kind=EVENT_TOOL_CALL, tool_call_id="t2", title="read_file", tool_kind="read"),
+            AcpEvent(kind=EVENT_TEXT_CHUNK, text=later),
+        )
+        assert record.stop_reason == STOP_REASON_END_TURN
+        persisted = [str(row.get("content")) for row in record.rows("assistant")]
+        assert any("x = 1" in text and "done." in text for text in persisted), persisted
+        assert any(later in text for text in persisted), persisted
+
 
 class TestPermissionRequestCut:
     """Through the real ``_run_chat``: an approval prompt that lands inside an

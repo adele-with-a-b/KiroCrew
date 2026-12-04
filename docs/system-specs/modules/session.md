@@ -2435,7 +2435,13 @@ against sweep completeness, and are torn down at `close_all`.
   (non-synthesized) mid-turn compaction terminal is a segment boundary, so the
   runner clears `assistant_text` there — text streamed before the
   summarization belongs to the window that was just summarized and must not
-  carry into the segment flushed afterwards. Both gates above read that
+  carry into the segment flushed afterwards. Any text still open there is
+  first finalized as a segment of its own (`_on_compaction_status`), whether
+  a cut deferred over an open construct is still pending, has been paid by a
+  later cut, or was never needed, so the clear drops no text unsaved. The flush
+  does not read the deferral: one a later cut paid stays on the turn
+  (`turn._deferred_cut_text`) and names text that is no longer open. Both gates
+  above read that
   accumulator AT TURN END, so a leak that streamed BEFORE the boundary was
   invisible to them and both declined on an empty segment, while the raw
   invoke block had already reached the user (chunks stream to the wire as they
