@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react'
 import AssistantMessage from '../pages/chat/AssistantMessage'
 import { extractInlineThinking } from '../app-sdk/protocol/inlineThinking'
 import { deriveFollowUpOptions, type ChatMessage } from '../app-sdk/protocol'
+import { assistantSpokenSource } from '../hooks/useTranscriptAnnouncement'
 import { createTestStore, renderWithProviders } from './helpers'
 
 vi.mock('../components/MarkdownRenderer', () => ({
@@ -66,6 +67,39 @@ describe('AssistantMessage inline <thinking>', () => {
     render(<AssistantMessage content="Plain answer." isStreaming={false} slotRunning={false} />)
     expect(screen.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
     expect(screen.getByTestId('md').textContent).toBe('Plain answer.')
+  })
+})
+
+// A model that writes its WHOLE answer inside the block leaves nothing outside
+// it. Split as reasoning, the bubble is empty and the answer sits in a row that
+// starts closed, so a finished reply draws the block as the reply instead.
+describe('AssistantMessage, an answer written wholly inside <thinking>', () => {
+  const WHOLE = '<thinking>\nThe whole answer.\n</thinking>'
+
+  it('draws the block as the reply, with no reasoning row', () => {
+    render(<AssistantMessage content={WHOLE} isStreaming={false} slotRunning={false} />)
+    expect(screen.getByTestId('md').textContent).toBe('The whole answer.')
+    expect(screen.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
+  })
+
+  it('draws it as the reply when only a marker sits outside the block', () => {
+    render(<AssistantMessage content={`${WHOLE}\n[OPTIONS: Yes | No]`} isStreaming={false} slotRunning={false} />)
+    expect(screen.getByTestId('md').textContent).toBe('The whole answer.')
+    expect(screen.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
+  })
+
+  it('keeps the row while the reply is still streaming', () => {
+    render(<AssistantMessage content={WHOLE} isStreaming slotRunning />)
+    expect(screen.getByTestId('md').textContent).toBe('')
+    expect(screen.getByRole('button', { name: 'Expand model reasoning' })).toBeInTheDocument()
+  })
+
+  it('offers the chips of a marker the answer ends on', () => {
+    const msgs = [
+      { role: 'user', content: 'go', ts: 1 },
+      { role: 'assistant', content: '<thinking>\nPick one.\n[OPTIONS: A | B]\n</thinking>', ts: 2 },
+    ] as ChatMessage[]
+    expect(deriveFollowUpOptions(msgs, false).followUpOptions).toEqual(['A', 'B'])
   })
 })
 
@@ -136,5 +170,24 @@ describe('extractInlineThinking', () => {
     const t = 'Answer first.\n<thinking>never closed'
     expect(extractInlineThinking(t)).toEqual({ cleaned: t, thinking: '' })
     expect(extractInlineThinking(t, { hidePartial: true })).toEqual({ cleaned: 'Answer first.\n', thinking: 'never closed' })
+  })
+
+  it('gives a finished reply with nothing outside its blocks the blocks as the answer', () => {
+    expect(extractInlineThinking('<thinking>\nThe answer.\n</thinking>\n\n')).toEqual({ cleaned: 'The answer.', thinking: '' })
+    expect(extractInlineThinking('<thinking>a</thinking>\n<thinking>b</thinking>')).toEqual({ cleaned: 'a\n\nb', thinking: '' })
+  })
+
+  it('counts a lone marker outside the blocks as nothing, and keeps it after the answer', () => {
+    expect(extractInlineThinking('<thinking>ans</thinking>\n[OPTIONS: A | B]')).toEqual({ cleaned: 'ans\n\n[OPTIONS: A | B]', thinking: '' })
+    expect(extractInlineThinking('<thinking>ans</thinking>\n<!-- keep-visible -->')).toEqual({ cleaned: 'ans\n\n<!-- keep-visible -->', thinking: '' })
+  })
+
+  it('keeps the split while streaming, and for an empty block', () => {
+    expect(extractInlineThinking('<thinking>plan</thinking>', { hidePartial: true })).toEqual({ cleaned: '', thinking: 'plan' })
+    expect(extractInlineThinking('<thinking></thinking>')).toEqual({ cleaned: '', thinking: '' })
+  })
+
+  it('speaks the answer of a reply written wholly inside the block', () => {
+    expect(assistantSpokenSource('<thinking>\nThe answer.\n</thinking>')).toBe('The answer.')
   })
 })
