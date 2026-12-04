@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from kiro_crew.apps.app_hosts import HOST_RE as _HOST_RE
 from kiro_crew.apps.app_hosts import host_list_errors, normalize_host
@@ -665,9 +665,11 @@ class LinkPreviewConfig:
     #: ``answering`` present but not a boolean. Not serialized.
     bad_answering: bool = False
     # Optional: a clicked card stands as a block in the chat, under its label's
-    # text and as wide as Crew says. Needs ``sessionKey``; no grant of its own.
-    block: bool = False
-    #: ``block`` present but not a boolean. Not serialized.
+    # text and as wide as Crew says: ``True`` on every screen, ``"desk"`` on a desk
+    # screen only (level 41; elsewhere the card floats). Needs ``sessionKey``; no
+    # grant of its own.
+    block: bool | Literal["desk"] = False
+    #: ``block`` present but neither a boolean nor ``"desk"``. Not serialized.
     bad_block: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -689,12 +691,13 @@ class LinkPreviewConfig:
         if self.answering:
             d["answering"] = True
         if self.block:
-            d["block"] = True
+            d["block"] = self.block
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LinkPreviewConfig:
         raw_hosts = data.get("hosts", [])
+        raw_block = data.get("block")
         raw_patterns = data.get("textPatterns", [])
         patterns: list[dict[str, Any]] = []
         bad_patterns = "textPatterns" in data and not isinstance(raw_patterns, list)
@@ -729,8 +732,8 @@ class LinkPreviewConfig:
             bad_session_key="sessionKey" in data and not isinstance(data.get("sessionKey"), bool),
             answering=data.get("answering") is True,
             bad_answering="answering" in data and not isinstance(data.get("answering"), bool),
-            block=data.get("block") is True,
-            bad_block="block" in data and not isinstance(data.get("block"), bool),
+            block=raw_block if raw_block is True or raw_block == "desk" else False,
+            bad_block="block" in data and not isinstance(raw_block, bool) and raw_block != "desk",
         )
 
     def validate(self) -> list[str]:
@@ -763,7 +766,7 @@ class LinkPreviewConfig:
             # The mode acts in the card's chat, which only a sessionKey card knows.
             errors.append(f"{where}: answering needs sessionKey: true")
         if self.bad_block:
-            errors.append(f"{where}: block must be true or false")
+            errors.append(f"{where}: block must be true, false or 'desk'")
         elif self.block and not self.sessionKey:
             # A block is found by its chat and message, which only a sessionKey card is told.
             errors.append(f"{where}: block needs sessionKey: true")

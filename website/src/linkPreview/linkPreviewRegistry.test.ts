@@ -112,6 +112,18 @@ describe('the owner\u2019s grant', () => {
     expect(resolved({ block: true, sessionKey: true }, {})).toBe(false)
   })
 
+  it('a card that stands as a block on desk screens only keeps that form, under the same conditions', () => {
+    const grant = (over: Record<string, unknown> = {}) => ({ hosts: ['phone.example.com'], textPatterns: [], ...over })
+    const resolved = (preview: Record<string, unknown>, g: Record<string, unknown>) =>
+      resolveLinkPreviews([{ ...app({}, preview), linkPreviewGrant: grant(g) }])[0].block
+    expect(resolved({ block: 'desk', sessionKey: true }, { sessionKey: true })).toBe('desk')
+    // Without the chat declared, or without its approval: no block.
+    expect(resolved({ block: 'desk' }, { sessionKey: true })).toBe(false)
+    expect(resolved({ block: 'desk', sessionKey: true }, {})).toBe(false)
+    // Another string is no form of block.
+    expect(resolved({ block: 'Desk', sessionKey: true }, { sessionKey: true })).toBe(false)
+  })
+
   it('the grant entry of a pattern is its id, its sorted flags without g, and its source', () => {
     expect(patternGrant({ id: 'x', pattern: 'P-\\d+', flags: 'uig' }, 3)).toBe('x:iu:P-\\d+')
     expect(patternGrant({ pattern: 'P' }, 3)).toBe('3::P')

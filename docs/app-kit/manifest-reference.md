@@ -1522,7 +1522,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
-| `block` | boolean | Optional, needs `sessionKey: true` (level 38). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. No grant of its own: it holds only with an approved `sessionKey` |
+| `block` | boolean or `"desk"` | Optional, needs `sessionKey: true` (level 38; `"desk"` level 41). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. `true` does so on every screen; `"desk"` only on a desk screen (a window at least 768 px wide, Crew's desktop layout, whose primary pointer is fine: a mouse or a trackpad), and elsewhere the card floats as with no `block`. Any other value refuses the install. A Kiro Crew below level 41 refuses a `block` that is not a boolean, so an app that declares `"desk"` does not install or update there; set `minKiroCrewVersion` so the refusal names the floor. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1938,7 +1938,7 @@ again. When the app is disabled the host sends `hide('disabled')`
 and `dispose`, then removes the frame.
 
 **A card as a block in the chat** (level 38, `block: true` with an approved
-`sessionKey`). A floating card covers the text it is about. With `block: true` the
+`sessionKey`; `block: "desk"`, level 41, on a desk screen only). A floating card covers the text it is about. With `block: true` the
 card a person asks for with a click or a tap on one of your labels, and the card a
 session control shows there, stands in the chat instead: under the paragraph, list
 item, quote, heading or table its label is in, as wide as the message, and the text
@@ -1973,9 +1973,18 @@ or an unpin ends it. A hover card still floats. What your card does differently:
 - Where the card cannot stand in the chat (a transcript embedded in another page, a
   popped-out one, a label the chat has not laid out) the show has no
   `placement: 'block'` and your card floats: keep the floating layout.
+- With `block: "desk"` (level 41) all of this holds on a desk screen only: a window
+  at least 768 px wide (Crew's desktop layout) whose primary pointer is fine
+  (`(pointer: fine)`: a mouse or a trackpad). On a phone, a touch tablet or a
+  narrower window your card floats, as a provider with no `block` does, and a hover
+  makes no block frame. Crew decides at each show from the screen as it is then; a
+  block already standing stays when the window changes.
 
 `block` needs `APP_SDK_LEVEL >= 38`; an older dashboard ignores it and your card
-floats. `keepOpen` on the unpin, and a click's open with no card on screen, need
+floats. `block: "desk"` needs `APP_SDK_LEVEL >= 41`: a Kiro Crew below level 41
+refuses a manifest whose `block` is not a boolean ("block must be true or false"),
+so an app that declares `"desk"` does not install or update there. Set
+`minKiroCrewVersion` so the refusal names the floor. `keepOpen` on the unpin, and a click's open with no card on screen, need
 `APP_SDK_LEVEL >= 39`.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame

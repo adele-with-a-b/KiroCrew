@@ -22,6 +22,7 @@ import ErrorNotice from '../components/ErrorNotice'
 import { Btn } from '../components/ui'
 import { activeElementIsEditable, isEditableTarget } from '../utils/editableTarget'
 import { useFrameLinkBridge } from '../hooks/useFrameLinkBridge'
+import { useIsMobile } from '../hooks/useIsMobile'
 import { i18nT } from '../i18n/t'
 import { resolveLinkPreviews, providerFor, setServedLinkPreviews, type ResolvedLinkPreview } from './linkPreviewRegistry'
 import { withoutQuery } from '../appFrame/hosts'
@@ -31,7 +32,7 @@ import { resolveTextPreview, setLinkPreviewTextPatterns, setTextPatternsOff, whe
 import { readMessageRef, type PreviewLink, type ShowTrigger } from './linkPreviewProtocol'
 import { sendAppNav, sendLinkPreviewNav, setClickOpenProbe, setShowCardHandler, type ShowCardAsk, type ShowCardOutcome } from './linkPreviewNav'
 import { findStepLabel, runStep, wholeInView } from './linkPreviewStep'
-import { blockSpot } from './linkPreviewBlock'
+import { blockSpot, deskScreen } from './linkPreviewBlock'
 import { isTrustedEvent } from '../components/trustedClick'
 import { answersPage } from './answering/answersPage'
 import { currentAnsweringMode } from './answering/answeringLayer'
@@ -110,6 +111,10 @@ export default function LinkPreviewLayer() {
   const providers = data ?? NONE
   const providersRef = useRef(providers)
   providersRef.current = providers
+  // The phone form, read at each show by a `block: 'desk'` provider's choice (`deskScreen`).
+  const phoneForm = useIsMobile()
+  const phoneFormRef = useRef(phoneForm)
+  phoneFormRef.current = phoneForm
   // In an effect, not render: a change notifies every rendered message, and
   // notifying other components during this one's render is a React error.
   useEffect(() => { setLinkPreviewTextPatterns(providers) }, [providers])
@@ -361,7 +366,10 @@ export default function LinkPreviewLayer() {
       // A `block` provider's card, in the chat on screen: a click, a tap or an
       // asked show stands it in the chat under its label (`linkPreviewBlock.ts`);
       // a hover only makes that frame, so the click that follows does not wait.
-      const spot = hit.p.block && approved && hit.slot && hit.message && hit.url === undefined && answersPage()?.slot === hit.slot
+      // `block: 'desk'` asks for that on a desk screen only, decided here at each
+      // show; elsewhere the card floats as one with no block does.
+      const blocks = hit.p.block === true || (hit.p.block === 'desk' && deskScreen(phoneFormRef.current))
+      const spot = blocks && approved && hit.slot && hit.message && hit.url === undefined && answersPage()?.slot === hit.slot
         ? blockSpot(hit.a, hit.slot, hit.message) : null
       if (spot && trigger === 'hover') host.warmBlock(key, hit.p.appName, spot.holder)
       const inChat = spot && trigger !== 'hover' ? host.blockFrame(key, hit.p.appName, spot.holder) : null
