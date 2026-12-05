@@ -276,9 +276,10 @@ class TestConnectSnapshot:
         )
 
         assert [row["key"] for row in frames[0]["data"]] == ["chat-1-1"]
-        assert "slotsHeldKeys" not in frames[0]
+        # The held key names no chat the app's scope admits, so it is withheld; the
+        # field itself is always on an app's frame (``ws_app_slot_hold``).
+        assert frames[0].get("slotsHeldKeys") == []
         assert "slotsHoldChannels" not in frames[0]
-        state.slot_list_held_keys.assert_not_called()
         state.slot_list_hold_channels.assert_not_called()
 
 
