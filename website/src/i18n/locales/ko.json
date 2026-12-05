@@ -15201,7 +15201,8 @@
         "show_count_other": "열린 요청 {{count}}개 보기",
         "more_other": "채팅에서 {{count}}개가 더 기다리고 있습니다",
         "open_in_chat": "채팅에서 열기",
-        "answer_hint": "답은 채팅의 메시지 입력란에 들어갑니다. 보내는 것은 직접 하세요."
+        "answer_hint": "답은 채팅의 메시지 입력란에 들어갑니다. 보내는 것은 직접 하세요.",
+        "loading": "기다리는 내용을 읽는 중…"
       }
     },
     "connectionsPage": {

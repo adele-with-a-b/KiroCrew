@@ -16081,7 +16081,8 @@
         "more_many": "{{count}} más esperan en el chat",
         "more_other": "{{count}} más esperan en el chat",
         "open_in_chat": "Abrir en el chat",
-        "answer_hint": "Una respuesta va al cuadro de mensaje del chat. Tú la envías."
+        "answer_hint": "Una respuesta va al cuadro de mensaje del chat. Tú la envías.",
+        "loading": "Leyendo lo que espera…"
       }
     },
     "connectionsPage": {

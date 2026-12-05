@@ -6,26 +6,40 @@
  *  (`NeedsYouMarks`'s `crewAsks`). The card draws one entry per thing that
  *  number counts and says how many more it could not draw, so its entries and
  *  that line always add up to the number. */
+import { useCallback, useSyncExternalStore } from 'react'
 import type { NeedsMeAsk } from './needsMeCard'
+
+/** What a row's number says: how many it counts, and whether that is a Crew Mode
+ *  root's crew (whose records the card reads from the Board). */
+export interface DrawnCount { count: number; crew: boolean }
 
 /** The event the row's Needs-you number sends up to the card's layer: it bubbles
  *  from the number to the sidebar root the layer listens on, so the row carries
  *  nothing for the card (the hover's own rule). `detail.keyboard` is a press made
- *  with Enter or Space. */
+ *  with Enter or Space; `detail.count` the number as drawn at the press. */
 export const NEEDS_LIST_OPEN_EVENT = 'needs-list-open'
-export interface NeedsListOpenDetail { keyboard: boolean }
+export interface NeedsListOpenDetail { keyboard: boolean; count: DrawnCount }
 
-/** The attributes the number carries, which the card reads off its row: the
- *  number drawn, and whether it counts a Crew Mode root's crew. */
-export const NEEDS_COUNT_ATTR = 'data-needs-count'
-export const NEEDS_CREW_ATTR = 'data-needs-crew'
+// The one owner of the number each row draws, by the row's identity
+// (`data-session-row`). The number writes it as it is drawn (`setDrawnCount`);
+// the card subscribes (`useDrawnCount`), so an open card follows its number and
+// never reads it off the page while rendering. A number that is gone is `null`.
+const drawnCounts = new Map<string, DrawnCount | null>()
+const listeners = new Set<() => void>()
 
-/** What `row`'s number says, read off the row: null when it draws none. */
-export function drawnCount(row: Element | null | undefined): { count: number; crew: boolean } | null {
-  const el = row?.querySelector?.(`[${NEEDS_COUNT_ATTR}]`)
-  const count = Number(el?.getAttribute(NEEDS_COUNT_ATTR))
-  if (!el || !Number.isFinite(count) || count < 1) return null
-  return { count: Math.floor(count), crew: el.getAttribute(NEEDS_CREW_ATTR) === 'true' }
+/** The number `identity`'s row now draws (null: none). */
+export function setDrawnCount(identity: string, value: DrawnCount | null): void {
+  const was = drawnCounts.get(identity)
+  if (was === value || (was && value && was.count === value.count && was.crew === value.crew)) return
+  drawnCounts.set(identity, value)
+  for (const l of [...listeners]) l()
+}
+
+/** The number `identity`'s row draws, kept current: `null` when it draws none,
+ *  `undefined` when no number of that row has been drawn yet. */
+export function useDrawnCount(identity: string): DrawnCount | null | undefined {
+  const subscribe = useCallback((l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }, [])
+  return useSyncExternalStore(subscribe, () => drawnCounts.get(identity))
 }
 
 /** One labelled question of a reply: its label (`Q7a`) and the line it opens. */

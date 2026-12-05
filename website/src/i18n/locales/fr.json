@@ -16081,7 +16081,8 @@
         "more_many": "{{count}} autres attendent dans le chat",
         "more_other": "{{count}} autres attendent dans le chat",
         "open_in_chat": "Ouvrir dans le chat",
-        "answer_hint": "Une réponse va dans la zone de message du chat. C’est toi qui l’envoies."
+        "answer_hint": "Une réponse va dans la zone de message du chat. C’est toi qui l’envoies.",
+        "loading": "Lecture de ce qui attend…"
       }
     },
     "connectionsPage": {

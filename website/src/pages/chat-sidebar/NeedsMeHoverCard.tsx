@@ -41,11 +41,12 @@ import { crewApprovalDecidableHere } from '../../lib/crewMode'
 import { offeredReplyOptions } from '../chat/command-center/model'
 import { parseOptions } from '../../app-sdk/protocol'
 import { approvalKey, collectAsks, lastAssistantText, pickRecap, slotNeedsMe, type CardQuestion, type NeedsMeAsk } from './needsMeCard'
-import { countedLabels, drawnCount, NEEDS_LIST_OPEN_EVENT, questionLabels, rowEntries, type NeedsListOpenDetail } from './needsList'
+import { countedLabels, NEEDS_LIST_OPEN_EVENT, questionLabels, rowEntries, useDrawnCount, type DrawnCount, type NeedsListOpenDetail } from './needsList'
 import { CrewAskEntry, ENTRY_BOX_CLS, LabelledEntry, MoreInChat, OpenInChat } from './NeedsListEntries'
 import { needsYouOf } from '../../lib/needsYou'
 import { askReplyDraft, standingAsks } from '../../lib/askRecord'
-import { crewBoardQueryKey, CREW_BOARD_GC_MS, type WorkBoardItem } from '../../api/crewBoard'
+import { crewBoardQueryKey, CREW_BOARD_GC_MS, CREW_BOARD_POLL_MS, type WorkBoardItem } from '../../api/crewBoard'
+import { usePollRule } from '../../lib/pollRule'
 
 /** The pointer must rest this long on a row before the card opens. */
 export const OPEN_DELAY_MS = 350
@@ -72,10 +73,11 @@ type ReplyState = { kind: 'idle' | 'sending' | 'sent' | 'queued' | 'unconfirmed'
 type Outcome = 'pending' | 'approved' | 'denied' | 'expired' | 'refused' | 'elsewhere_approved' | 'elsewhere_denied' | 'error'
 
 /** The open card: the row it is beside, where focus goes in, and, when the row's
- *  Needs-you number opened it (`pinned`), the number to give focus back to. A
- *  pinned card stays until a press outside it or Escape, not until the pointer
- *  leaves. */
-type CardTarget = { key: string; row: HTMLElement; focusReply: boolean; focusFirst?: boolean; pinned?: boolean; from?: HTMLElement }
+ *  Needs-you number opened it (`pinned`), the number to give focus back to and the
+ *  count it showed at the press. A pinned card stays until a press outside it or
+ *  Escape, not until the pointer leaves. `focusCard`: opened from the keyboard on
+ *  the number, focus goes to the card itself, never to a control that decides. */
+type CardTarget = { key: string; row: HTMLElement; focusReply: boolean; focusCard?: boolean; pinned?: boolean; from?: HTMLElement; count?: DrawnCount }
 
 /** `hover`: whether hovering a row and → open its card (the Quick Reply Card on
  *  Hover setting); the row's Needs-you number opens it either way.
@@ -167,8 +169,8 @@ export default function NeedsMeHoverLayer({ rootRef, hover = true, onOpenChat }:
       const hit = rowAt(e.target)
       if (!hit) return
       clearTimers()
-      const keyboard = !!(e as CustomEvent<NeedsListOpenDetail>).detail?.keyboard
-      setTarget({ ...hit, focusReply: false, focusFirst: keyboard, pinned: true, from: e.target as HTMLElement })
+      const detail = (e as CustomEvent<NeedsListOpenDetail>).detail
+      setTarget({ ...hit, focusReply: false, focusCard: !!detail?.keyboard, pinned: true, from: e.target as HTMLElement, count: detail?.count })
     }
     const onScroll = () => { if (targetRef.current && !cardRef.current?.contains(document.activeElement)) close() }
     root.addEventListener('pointerover', onOver)
@@ -219,7 +221,9 @@ export default function NeedsMeHoverLayer({ rootRef, hover = true, onOpenChat }:
             inFlight={inFlight.current}
             row={target.row}
             focusReply={target.focusReply}
-            focusFirst={!!target.focusFirst}
+            focusCard={!!target.focusCard}
+            pinned={!!target.pinned}
+            pressedCount={target.count}
             onOpenChat={openChat}
             cardRef={cardRef}
             draftRef={draftRef}
@@ -235,14 +239,19 @@ export default function NeedsMeHoverLayer({ rootRef, hover = true, onOpenChat }:
   )
 }
 
-function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, onOpenChat, cardRef, draftRef, onPointerEnter, onPointerLeave, onPointerDownCapture, onClose }: {
+function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusCard, pinned, pressedCount, onOpenChat, cardRef, draftRef, onPointerEnter, onPointerLeave, onPointerDownCapture, onClose }: {
   identity: string
   drafts: Map<string, string>
   inFlight: Map<string, Promise<ReplyState>>
   row: HTMLElement
   focusReply: boolean
-  /** Opened from the keyboard on the row's number: focus the first entry's control. */
-  focusFirst: boolean
+  /** Opened from the keyboard on the row's number: focus the card itself. */
+  focusCard: boolean
+  /** Opened by the row's number: the card's frame shows at once, with a line
+   *  saying its asks are being read until they are. */
+  pinned: boolean
+  /** The number as drawn at the press, until the row's own count is known. */
+  pressedCount?: DrawnCount
   onOpenChat?: (key: string) => void
   cardRef: MutableRefObject<HTMLDivElement | null>
   draftRef: { current: string }
@@ -265,7 +274,10 @@ function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, 
   const needs = needsYouOf(slot)
   const rawIds = slot?.needs_you?.ask_ids
   const askIds = useMemo(() => (Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === 'string') : undefined), [rawIds])
-  const drawn = drawnCount(row)
+  // The row's number, kept current while the card is open (`useDrawnCount`, which
+  // the number itself writes): never read off the page while rendering.
+  const live = useDrawnCount(identity)
+  const drawn = live !== undefined ? live : pressedCount ?? null
   const crew = !!drawn?.crew
   const waits = needsMe || !!needs || !!drawn
   const labelIds = crew ? [] : countedLabels(askIds)
@@ -282,11 +294,14 @@ function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, 
     enabled: waits && (!!slot?.pending_approval || options.length > 0 || labelIds.length > 0), staleTime: 0, retry: false,
   })
   // A crew root's number counts its crew's asks: their records are the Board's
-  // read, through its own key, read when the card opens (no poll of its own).
+  // read, through its own key, read when the card opens and again at the Board's
+  // own pace while it stays open, so an ask answered meanwhile leaves the card.
+  // A closed card reads nothing.
+  const boardInterval = usePollRule(`crew-board:${slotKey}`, CREW_BOARD_POLL_MS, crew && !!slotKey, crewBoardQueryKey(slotKey))
   const board = useQuery({
     queryKey: crewBoardQueryKey(slotKey),
     queryFn: () => api.crewBoard(slotKey),
-    enabled: crew && !!slotKey, gcTime: CREW_BOARD_GC_MS, retry: false,
+    enabled: crew && !!slotKey, gcTime: CREW_BOARD_GC_MS, retry: false, refetchInterval: boardInterval,
   })
 
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({})
@@ -303,15 +318,18 @@ function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, 
   // On a crew root the number is its crew's: the root's own reply (which relays
   // those asks) is not in it, and is not listed.
   const { asks, labelled: labelledShown, counted } = useMemo(() => rowEntries(ownAsks, labelled, askIds, !crew), [ownAsks, labelled, askIds, crew])
-  const records = useMemo(() => (crew ? standingAsks(board.data?.items ?? []).slice(0, drawn?.count ?? 0) : []), [crew, board.data, drawn?.count])
   // Only a number the row draws is accounted for: a row hovered without one says nothing more.
   const total = drawn?.count ?? 0
-  // Until the reads that hold the entries answer, nothing is said to be missing.
-  const read = crew ? !board.isLoading : !detail.isLoading
   // A crew root's number holds its crew's asks plus ONE for whatever the root
   // itself holds (`rootOwes` in SessionRow); the rest (a crew member's tool
   // approval, decided in the root's chat) is the line that says how many more.
-  const drawnHere = crew ? records.length + Math.min(1, counted) : counted
+  // So the records get the number less the root's own share: never more entries
+  // than the number.
+  const ownShare = crew ? Math.min(1, counted) : 0
+  const records = useMemo(() => (crew ? standingAsks(board.data?.items ?? []).slice(0, Math.max(0, total - ownShare)) : []), [crew, board.data, total, ownShare])
+  // Until the reads that hold the entries answer, nothing is said to be missing.
+  const read = crew ? !board.isLoading : !detail.isLoading
+  const drawnHere = crew ? records.length + ownShare : counted
   const more = read ? Math.max(0, total - drawnHere) : 0
   const recap = pickRecap(summary.data, reply ? undefined : slot?.last_message)
   const openHere = onOpenChat && slotKey ? () => onOpenChat(slotKey) : undefined
@@ -366,32 +384,34 @@ function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, 
   }, [row, cardRef, asks.length, records.length, labelledShown.length, more, recap?.text, outcomes, detail.isError, summary.isError, board.isError])
 
   const replyRef = useRef<HTMLTextAreaElement | null>(null)
-  const listRef = useRef<HTMLUListElement | null>(null)
   const entries = asks.length + records.length + labelledShown.length + (more > 0 ? 1 : 0)
   const hasAsks = entries > 0
   useEffect(() => {
     if (focusReply && hasAsks) replyRef.current?.focus()
   }, [focusReply, hasAsks])
-  // Opened from the keyboard on the number: into the list, at its first control.
+  // Opened from the keyboard on the number: onto the card itself, once, as it
+  // opens. Never onto a control: a second Enter or a held key must decide nothing.
+  const frameShown = !!slot && pinned
   useEffect(() => {
-    if (!focusFirst || !hasAsks) return
-    const first = listRef.current?.querySelector<HTMLElement>('button:not([disabled])') ?? replyRef.current
-    first?.focus()
-  }, [focusFirst, hasAsks])
+    if (focusCard && frameShown) cardRef.current?.focus({ preventScroll: true })
+  }, [focusCard, frameShown, cardRef])
 
   // A draft keeps the card up after its last ask settles, so the text is not lost.
   const holdsDraft = !!drafts.get(identity)?.trim()
-  if (!slot || (!waits && !holdsDraft) || (!hasAsks && !detail.isError && !board.isError && !holdsDraft)) return null
+  if (!slot || (!waits && !holdsDraft) || (!hasAsks && !pinned && !detail.isError && !board.isError && !holdsDraft)) return null
   const title = sessionDisplayTitle(slot)
+  // The number's press shows the frame at once; until the reads answer it says so.
+  const loading = !read && !hasAsks
 
   return (
     <motion.div
       ref={cardRef}
       role="dialog"
+      tabIndex={-1}
       aria-modal="false"
       aria-label={t('pages.chatSidebar.needsMeCard.card_label', { title })}
       data-testid="needs-me-card"
-      className="fixed z-50 flex flex-col rounded-[10px] border border-border bg-card text-card-fg shadow-[var(--shadow-float,var(--shadow-lg))] max-h-[min(560px,calc(100vh-16px))]"
+      className="fixed z-50 flex flex-col outline-none rounded-[10px] border border-border bg-card text-card-fg shadow-[var(--shadow-float,var(--shadow-lg))] max-h-[min(560px,calc(100vh-16px))]"
       style={{ width: CARD_WIDTH, left: pos?.left ?? -9999, top: pos?.top ?? 0 }}
       initial={{ opacity: 0, x: -4 }}
       animate={{ opacity: 1, x: 0 }}
@@ -424,7 +444,8 @@ function NeedsMeCard({ identity, drafts, inFlight, row, focusReply, focusFirst, 
         {openApproval && <p className={`m-0 mb-1.5 ${ROW_STATUS_CLS} text-muted shrink-0`} data-testid="needs-me-decision-hint">{t('pages.chatSidebar.needsMeCard.decision_hint')}</p>}
         {/* No hand-off: the card's quick-reply draft sits below this notice. */}
         {(detail.isError || board.isError) && <ErrorNotice variant="inline" message={t('pages.chatSidebar.needsMeCard.asks_failed')} className="mb-1.5" />}
-        <ul ref={listRef} className="list-none m-0 p-0 flex flex-col gap-1.5 overflow-y-auto min-h-0" data-testid="needs-me-asks">
+        <ul className="list-none m-0 p-0 flex flex-col gap-1.5 overflow-y-auto min-h-0" data-testid="needs-me-asks" aria-busy={loading || undefined}>
+          {loading && <li className={`${ROW_STATUS_CLS} text-muted`} data-testid="needs-list-loading">{t('pages.chatSidebar.needsList.loading')}</li>}
           {records.map(item => (
             <CrewAskEntry key={item.item_id} item={item} onAnswer={onOpenChat ? label => answer(item, label) : undefined} onOpen={openHere} />
           ))}

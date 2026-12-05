@@ -16081,7 +16081,8 @@
         "more_many": "Altre {{count}} aspettano nella chat",
         "more_other": "Altre {{count}} aspettano nella chat",
         "open_in_chat": "Apri nella chat",
-        "answer_hint": "Una risposta va nella casella del messaggio della chat. La invii tu."
+        "answer_hint": "Una risposta va nella casella del messaggio della chat. La invii tu.",
+        "loading": "Lettura di ciò che attende…"
       }
     },
     "connectionsPage": {

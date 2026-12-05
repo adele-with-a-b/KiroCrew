@@ -15201,7 +15201,8 @@
         "show_count_other": "未対応 {{count}} 件を表示",
         "more_other": "ほか {{count}} 件がチャットで待っています",
         "open_in_chat": "チャットで開く",
-        "answer_hint": "回答はチャットのメッセージ欄に入ります。送信はあなたが行います。"
+        "answer_hint": "回答はチャットのメッセージ欄に入ります。送信はあなたが行います。",
+        "loading": "待っている内容を読み込んでいます…"
       }
     },
     "connectionsPage": {

@@ -16081,7 +16081,8 @@
         "more_many": "Mais {{count}} esperam no chat",
         "more_other": "Mais {{count}} esperam no chat",
         "open_in_chat": "Abrir no chat",
-        "answer_hint": "Uma resposta vai para a caixa de mensagem do chat. Quem envia é você."
+        "answer_hint": "Uma resposta vai para a caixa de mensagem do chat. Quem envia é você.",
+        "loading": "Lendo o que espera…"
       }
     },
     "connectionsPage": {

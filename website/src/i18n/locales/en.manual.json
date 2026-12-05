@@ -7727,7 +7727,8 @@
         "more_one": "{{count}} more waits in the chat",
         "more_other": "{{count}} more wait in the chat",
         "open_in_chat": "Open in chat",
-        "answer_hint": "An answer goes into the chat’s message box. You send it."
+        "answer_hint": "An answer goes into the chat’s message box. You send it.",
+        "loading": "Reading what waits…"
       }
     },
     "connectionsPage": {

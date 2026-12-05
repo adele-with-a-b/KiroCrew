@@ -1716,6 +1716,7 @@
     "pages.chatSidebar.needsList.more_other": "Last line of the card that lists a sidebar chat's open asks: {{count}} more asks are counted on the row's badge but cannot be shown in the card, and wait in the chat itself. An 'Open in chat' button follows it. Plural form.",
     "pages.chatSidebar.needsList.open_in_chat": "Small button under each ask in the card beside a sidebar chat row: opens that chat, scrolled to the message that asked.",
     "pages.chatSidebar.needsList.answer_hint": "Muted note under the answer buttons of an ask in the card beside a sidebar chat row: pressing an answer opens the chat and puts a reply into its message box, but does not send it; the user sends it.",
+    "pages.chatSidebar.needsList.loading": "Muted line in the card beside a sidebar chat row, shown for a moment after the user presses the row's count badge: the card is reading the open asks it will list. Keep it short.",
     "components.askRecord.why": "Under a question the AI coordinator (the conductor) asks the user, on the Board and in the sidebar's card: why only the user can decide it. {{why}} is the coordinator's own sentence.",
     "components.askRecord.leads_to": "Under one possible answer to a coordinator's question: what happens if the user picks it. {{outcome}} is the coordinator's own words.",
     "components.askRecord.recommended": "Small badge beside the answer the AI coordinator recommends, among the possible answers to its question.",

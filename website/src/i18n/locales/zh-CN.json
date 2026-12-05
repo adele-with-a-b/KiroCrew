@@ -15201,7 +15201,8 @@
         "show_count_other": "{{count}} 个待处理请求，查看",
         "more_other": "另有 {{count}} 个在聊天中等待",
         "open_in_chat": "在聊天中打开",
-        "answer_hint": "回答会填入聊天的消息框，由你来发送。"
+        "answer_hint": "回答会填入聊天的消息框，由你来发送。",
+        "loading": "正在读取等待处理的内容…"
       }
     },
     "connectionsPage": {

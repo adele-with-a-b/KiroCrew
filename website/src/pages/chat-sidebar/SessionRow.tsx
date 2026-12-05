@@ -1938,7 +1938,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
             {/* No tag chips here: every tag renders in the meta line above as
              *  tinted `· name` text. A chip row would print each tag twice. */}
           </div>
-          {needs && <NeedsYouMarks needs={needs} crewAsks={crewRoot ? crewAsks : 0} />}
+          {needs && <NeedsYouMarks needs={needs} crewAsks={crewRoot ? crewAsks : 0} peer={!!peerId} overActions={!renamingHere && !foreignRow && !isMobile} />}
           {/* Under Manual an unpinned row wears a drag handle in its LEFT PAD,
            *  out of flow, so the agent name, title and status line stay on the
            *  content column and keep the folder name's left edge

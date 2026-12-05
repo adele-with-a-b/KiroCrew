@@ -15641,7 +15641,8 @@
         "more_one": "{{count}} weitere wartet im Chat",
         "more_other": "{{count}} weitere warten im Chat",
         "open_in_chat": "Im Chat öffnen",
-        "answer_hint": "Eine Antwort kommt ins Nachrichtenfeld des Chats. Senden tust du sie."
+        "answer_hint": "Eine Antwort kommt ins Nachrichtenfeld des Chats. Senden tust du sie.",
+        "loading": "Lese, was wartet…"
       }
     },
     "connectionsPage": {
