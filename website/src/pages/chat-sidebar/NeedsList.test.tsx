@@ -4,8 +4,6 @@
  *  questions), a line for what it cannot draw, and from each entry the way to
  *  act: an answer fills the chat's message box (never sends), "Open in chat"
  *  opens the chat. */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { useRef } from 'react'
 import { Provider } from 'react-redux'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -137,7 +135,7 @@ function Sidebar({ hover = false }: { hover?: boolean }) {
         <div data-session-row={PEER.key} role="button" tabIndex={0} data-testid="row-peer" onClick={() => openPeer('peer-1', 'gate')}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') openPeer('peer-1', 'gate') }}>
           Remote gate
-          <NeedsYouMarks needs={PEER.needs} peer overActions={false} />
+          <NeedsYouMarks needs={PEER.needs} peer />
         </div>
       </div>
       <NeedsMeHoverLayer rootRef={ref} hover={hover} onOpenChat={onOpenChat} />
@@ -207,27 +205,18 @@ describe('the Needs-you number opens what it counts', () => {
     expect(onOpenChat).not.toHaveBeenCalled()
   })
 
-  // The row's actions (More options, Fork chat, Close session) sit at its top right, over
-  // the number, and show on hover, on touch screens and on focus: in a browser a press
-  // aimed at the number then lands on Close session. In each state that shows them, the
-  // number moves down, clear of them, and the age under it steps aside, letting presses through.
-  it('moves clear of the row actions in every state that shows them', () => {
-    const row = readFileSync(join(__dirname, 'SessionRow.tsx'), 'utf-8')
-    const actions = row.split('\n').find(l => l.includes('<IconButtonGroup className={`absolute top-1.5 right-1.5'))
-    expect(actions).toBeTruthy()
-    // `has-[[data-state=open]]` is the actions' own menu, open under the pointer; the
-    // guide's `!opacity-100` points at the actions.
-    const shows = [...actions!.matchAll(/(\S+):opacity-100/g)].map(m => m[1]).filter(v => !v.startsWith('has-['))
-    expect(shows).toEqual(['group-hover', '[@media(hover:none)]', 'group-focus-visible', 'group-has-[:focus-visible]'])
+  // Hover is a hover (hoverNoScale.guard): nothing changes size or place under the pointer
+  // or on focus. The row lays its actions out clear of the number instead (SessionRow).
+  it('carries no hover or focus position class in any state, and the age never fades', () => {
     mount()
-    const number = numberOf('choice')
-    const age = within(screen.getByTestId('row-choice')).getByTestId('session-needs-you-age')
-    for (const v of shows) {
-      expect(number.className.split(' ')).toContain(`${v}:translate-y-4`)
-      expect(age.className.split(' ')).toContain(`${v}:opacity-0`)
-      // Faded, the age still lies over the moved number: it lets the press through to it.
-      expect(age.className.split(' ')).toContain(`${v}:pointer-events-none`)
+    const moves = /(?:^|:)-?(?:translate|scale|top|bottom|left|right|inset|m[trblxy]?|p[trblxy]?|order)-/
+    for (const row of ['row-choice', 'row-peer']) {
+      const number = within(screen.getByTestId(row)).getByTestId('session-needs-you-count')
+      const states = number.className.split(' ').filter(c => /hover|focus/.test(c) && c.includes(':'))
+      expect(states.filter(c => moves.test(c.slice(c.lastIndexOf(':') + 1)) || c.includes('translate')), row).toEqual([])
     }
+    const age = within(screen.getByTestId('row-choice')).getByTestId('session-needs-you-age')
+    expect(age.className.split(' ').filter(c => /opacity-0|pointer-events-none|translate/.test(c))).toEqual([])
   })
 })
 

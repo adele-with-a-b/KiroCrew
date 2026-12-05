@@ -148,10 +148,42 @@ describe('the Needs-you number where no actions are drawn over it', () => {
     expect(age.filter(c => c.includes('opacity-0') || c.includes('pointer-events-none'))).toEqual([])
   })
 
-  it('on a pointer device, under the actions, the number still moves clear and the age steps aside', () => {
+  it('on a pointer device the number does not move and the age is drawn on hover and on focus', () => {
     SLOTS = WAITING
     const { number, age } = marks(rowControls().row)
-    expect(number).toContain('group-hover:translate-y-4')
-    expect(age).toContain('group-hover:opacity-0')
+    expect(number.filter(c => c.includes('translate'))).toEqual([])
+    expect(age.filter(c => c.includes('opacity-0') || c.includes('pointer-events-none'))).toEqual([])
+  })
+})
+
+// Hover is a hover (hoverNoScale.guard): instead of the number moving out of the way, the
+// row lays its hover actions out clear of the number from the start.
+describe("the row's hover actions and the Needs-you number", () => {
+  const groupOf = (row: HTMLElement) => within(row).getByRole('button', { name: 'Close session' }).closest('[class*="group-hover:opacity-100"]') as HTMLElement
+  const rowBox = (row: HTMLElement) => (row.classList.contains('session-row') ? row : row.querySelector('.session-row'))
+
+  it('with a number drawn, on a pointer device, the actions sit left of the number, outside its box', () => {
+    SLOTS = WAITING
+    const { row } = rowControls()
+    const side = within(row).getByTestId('session-needs-you-side')
+    const group = groupOf(row)
+    // Placed against the number's column, ending where it starts: `right-full` of a
+    // positioned column whose left padding keeps 8px between the two.
+    expect(group.parentElement).toBe(side)
+    expect(side.className.split(' ')).toEqual(expect.arrayContaining(['relative', 'pl-2']))
+    expect(group.className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'right-full']))
+    expect(group.className.split(' ')).not.toContain('right-1.5')
+    expect(side.contains(within(row).getByTestId('session-needs-you-count'))).toBe(true)
+  })
+
+  it("with no number drawn, the actions keep the base's place and classes", () => {
+    const { row } = rowControls()
+    const group = groupOf(row)
+    expect(within(row).queryByTestId('session-needs-you-side')).toBeNull()
+    expect(group.parentElement).toBe(rowBox(row))
+    expect(group.className.split(' ')).toEqual(expect.arrayContaining([
+      'absolute', 'top-1.5', 'right-1.5', 'opacity-0', 'group-hover:opacity-100', '[@media(hover:none)]:opacity-100',
+      'group-focus-visible:opacity-100', 'group-has-[:focus-visible]:opacity-100', 'has-[[data-state=open]]:opacity-100',
+    ]))
   })
 })

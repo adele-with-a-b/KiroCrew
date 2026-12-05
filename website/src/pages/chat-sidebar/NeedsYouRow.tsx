@@ -3,7 +3,7 @@
  *  count of open asks with how long the oldest has waited, and a one-time ring
  *  when the wait has just begun. The row's own `session-needs-you` class paints
  *  the fill and the edge bar (sidebar-and-side-panel.css). */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { useMinuteClock } from '../chat/command-center/ConductorModeCrewPanel'
 import { ChevronRight, Hand, ListChecks, MessageCircleQuestionMark, Moon, ShieldCheck, Tag } from 'lucide-react'
@@ -88,18 +88,6 @@ export function SetAsideLine({ ask, lineCls, iconPx }: { ask: ReplyAsk; lineCls:
   )
 }
 
-/** The states in which SessionRow shows the row's actions over the count, written
- *  out whole so the class scanner keeps them: the count moves 16px down, clear of
- *  the actions above, and the age fades rather than fall below the row. Faded, the
- *  age still lies over the moved count, so it lets presses through to it. The
- *  `hover: none` state mirrors the actions' own class; SessionRow draws no actions
- *  over the count on a touch screen (its row menu is in flow), and passes
- *  `overActions` false there. Each media part is its own string: the i18n check
- *  reads a class string either as plain utilities or as `[@media(…)]` tokens only. */
-const MOVE_CLEAR_CLS = 'transition-transform motion-reduce:transition-none group-hover:translate-y-4 group-focus-visible:translate-y-4 group-has-[:focus-visible]:translate-y-4 '
-  + '[@media(hover:none)]:translate-y-4'
-const STEP_ASIDE_CLS = 'transition-opacity motion-reduce:transition-none group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0 group-hover:pointer-events-none group-focus-visible:pointer-events-none group-has-[:focus-visible]:pointer-events-none '
-  + '[@media(hover:none)]:opacity-0 [@media(hover:none)]:pointer-events-none'
 /** Under a finger the count's press area grows to 24px by an invisible ring outside
  *  its box, so nothing moves. */
 const TOUCH_HIT_CLS = '[@media(pointer:coarse)]:relative [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[3px]'
@@ -113,10 +101,12 @@ const COUNT_CLS = 'min-w-[18px] h-[18px] px-[5px] rounded-full bg-needs text-nee
  *  count is a Crew Mode root's crew asks, which the card reads from the Board.
  *  `peer`: a connected crew's row, which has no card here; its count stays the
  *  plain mark it was, so a press on it opens the peer chat as the row's does.
- *  `overActions`: the row draws its actions over this spot (not on a phone, whose
- *  row menu is in flow, nor on a row with no actions): only then does the count
- *  move and the age step aside. */
-export function NeedsYouSide({ needs, crew = false, peer = false, overActions = true }: { needs: NeedsYou; crew?: boolean; peer?: boolean; overActions?: boolean }) {
+ *  Nothing here moves or fades on hover or focus (hoverNoScale.guard). `actions`:
+ *  the row's hover actions (SessionRow's IconButtonGroup, pointer devices only).
+ *  Drawn in this column, which is positioned, at `right-full`, they end where the
+ *  column starts, so its `pl-2` keeps them 8px clear of the count whatever its or
+ *  the age's width. */
+export function NeedsYouSide({ needs, crew = false, peer = false, actions }: { needs: NeedsYou; crew?: boolean; peer?: boolean; actions?: ReactNode }) {
   const now = useMinuteClock()
   const age = needsYouAge(needs.oldest_ts, now)
   const open = i18nT('pages.chatSidebar.needs_you_open_count', { count: needs.count })
@@ -131,7 +121,7 @@ export function NeedsYouSide({ needs, crew = false, peer = false, overActions = 
     return () => setDrawnCount(identity, null)
   }, [needs.count, crew, peer])
   return (
-    <div ref={sideRef} className="shrink-0 self-start pt-3 pl-2 flex flex-col items-end gap-[3px]" data-testid="session-needs-you-side">
+    <div ref={sideRef} className="relative shrink-0 self-start pt-3 pl-2 flex flex-col items-end gap-[3px]" data-testid="session-needs-you-side">
       {peer ? (
         <span role="img" aria-label={open} title={open} data-testid="session-needs-you-count" className={COUNT_CLS}>{fmtNumber(needs.count)}</span>
       ) : (
@@ -149,17 +139,15 @@ export function NeedsYouSide({ needs, crew = false, peer = false, overActions = 
             e.stopPropagation()
             if (e.repeat) e.preventDefault()
           }}
-          // The row's actions show at its top right, over this spot, on hover and on focus
-          // (SessionRow's IconButtonGroup): then the count moves down, clear of them, so a
-          // press on it is never Close session's; the age under it steps aside.
-          className={`inline-block py-0 border-0 hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${COUNT_CLS} ${TOUCH_HIT_CLS} ${overActions ? MOVE_CLEAR_CLS : ''}`}>
+          className={`inline-block py-0 border-0 hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${COUNT_CLS} ${TOUCH_HIT_CLS}`}>
           {fmtNumber(needs.count)}
         </Btn>
       )}
       {age && (
         <span role="img" aria-label={waited} title={waited} data-testid="session-needs-you-age"
-          className={`${ROW_META_CLS} font-mono text-needs ${overActions && !peer ? STEP_ASIDE_CLS : ''}`}>{age}</span>
+          className={`${ROW_META_CLS} font-mono text-needs`}>{age}</span>
       )}
+      {actions}
     </div>
   )
 }
@@ -182,11 +170,11 @@ export function needsYouStatusLine(needs: NeedsYou | null, ask: ReplyAsk | null 
 
 /** A waiting row's right edge and its one-time ring. A Crew Mode root's count is
  *  its open asks (`crewAsks`) once its crew summary line has counted them.
- *  `peer` and `overActions` as `NeedsYouSide` takes them. */
-export function NeedsYouMarks({ needs, crewAsks = 0, peer = false, overActions = true }: { needs: NeedsYou; crewAsks?: number; peer?: boolean; overActions?: boolean }) {
+ *  `peer` and `actions` as `NeedsYouSide` takes them. */
+export function NeedsYouMarks({ needs, crewAsks = 0, peer = false, actions }: { needs: NeedsYou; crewAsks?: number; peer?: boolean; actions?: ReactNode }) {
   return (
     <>
-      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} crew={crewAsks > 0} peer={peer} overActions={overActions} />
+      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} crew={crewAsks > 0} peer={peer} actions={actions} />
       <NeedsYouPulse needs={needs} />
     </>
   )
