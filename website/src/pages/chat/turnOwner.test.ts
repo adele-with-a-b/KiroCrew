@@ -215,4 +215,18 @@ describe('a run again of a turn nobody typed', () => {
     const behind = [row('nudge', 'wake'), reply(), parked, reply('partial'), rerun('recovery', 'cron'), reply('answer')]
     expect(turnOwners(behind)).toEqual(['other', 'other', 'person', 'person', 'person', 'person'])
   })
+
+  it('is nobody\'s when the newest run turn before it is the person\'s, also when their stretch began on a second message typed into that turn: the cut wake comes back', () => {
+    const second = typed('and this too', { steer: true, steerState: 'consumed' })
+    const cut = [row('nudge', 'wake'), reply('half'), typed('do this first'), reply('on it'), second, reply('done'), rerun('recovery', 'autonudge'), reply('wake again'), typed('next'), reply()]
+    expect(turnOwners(cut)).toEqual(['other', 'other', 'person', 'person', 'person', 'person', 'other', 'other', 'person', 'person'])
+    // The newest run turn is nobody's: two messages typed into it, then its recovery, stay the person's.
+    const steerTwice = [row('nudge', 'wake'), reply(), typed('one', { steer: true }), reply('a'), typed('two', { steer: true }), reply('b'), rerun('recovery', 'autonudge'), reply('answer')]
+    expect(turnOwners(steerTwice)).toEqual(['other', 'other', 'person', 'person', 'person', 'person', 'person', 'person'])
+    // A recovery of a turn the person typed (actor `user`) stays theirs.
+    expect(turnOwners([row('nudge', 'wake'), reply(), typed('mine'), reply('half'), rerun('recovery', 'user'), reply('rest')]))
+      .toEqual(['other', 'other', 'person', 'person', 'person', 'person'])
+    // No run turn loaded before it: nothing proves it nobody's.
+    expect(turnOwners([typed('x', { steer: true }), reply(), rerun('recovery', 'cron'), reply()])).toEqual(['person', 'person', 'person', 'person'])
+  })
 })

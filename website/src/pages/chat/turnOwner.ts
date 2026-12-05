@@ -112,8 +112,8 @@ const RERUN_BY_NOBODY_ACTORS: ReadonlySet<string> = new Set([...AUTOMATION_TURN_
  * actor is one of {@link RERUN_BY_NOBODY_ACTORS}. The actor is the turn's, and
  * a message the person typed into that turn while it ran (a steer) does not
  * change it, so this alone does not say the person's words are not in the turn
- * it repeats; `turnStretches` decides that from where the person's stretch
- * began. Marks only.
+ * it repeats; `turnStretches` decides that from who opened the newest run turn
+ * before it. Marks only.
  */
 export function isRerunOfTurnNobodyTyped(msg: ChatMessage): boolean {
   if (msg.role !== 'inject') return false
@@ -175,9 +175,9 @@ export interface TurnStretch {
 /**
  * `messages` cut into stretches, in order and without gaps. A stretch begins
  * at every message of the person's, at every prompt of a turn nobody typed and
- * at a run again of such a turn inside a stretch the person's own run turn
- * opened (so a stretch owned by `other` holds exactly one such row, its first),
- * and where the owner stops being known.
+ * at a run again of such a turn inside the person's stretch while the newest
+ * run turn is theirs (so a stretch owned by `other` holds exactly one such
+ * row, its first), and where the owner stops being known.
  */
 export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
   const out: TurnStretch[] = []
@@ -185,6 +185,8 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
   // completions: from a message of theirs until the next synthesis. The loaded
   // part can begin after such a message, so it starts true.
   let personFanOutMayBeOpen = true
+  // Whether the newest row so far that opens a run turn is the person's.
+  let inPersonRunTurn = false
   const begin = (start: number, owner: TurnOwner | null) => {
     const last = out[out.length - 1]
     if (last) last.end = start
@@ -199,11 +201,12 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
       personFanOutMayBeOpen = true
     } else if (opener === 'other') {
       begin(i, 'other')
-    } else if (open?.owner === 'person' && isRerunOfTurnNobodyTyped(msg) && opensRunTurn(messages[open.start])) {
-      // A turn nobody typed, cut by the person's message and queued again behind
-      // it (`_requeue_owner_cut`): their message ran as a turn of its own. A
-      // stretch that began on their steer or a parked send sits inside that
-      // turn, so its recovery is the turn they answered and stays theirs.
+    } else if (open?.owner === 'person' && isRerunOfTurnNobodyTyped(msg) && inPersonRunTurn) {
+      // The newest run turn is the person's, so an automation's actor cannot be
+      // its own: a turn nobody typed, cut by their message and queued again
+      // behind it (`_requeue_owner_cut`), also when they typed a second message
+      // into their running turn. When the newest run turn is nobody's, they
+      // steered or parked into it, and its recovery answers them: theirs.
       begin(i, 'other')
     } else if (!open) {
       begin(i, null)
@@ -211,6 +214,7 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
       begin(i, null)
     }
     if (isSynthesisInjection(msg)) personFanOutMayBeOpen = false
+    if (opensRunTurn(msg)) inPersonRunTurn = opener === 'person'
   }
   return out
 }

@@ -633,6 +633,16 @@ describe('a turn nobody typed that the person\'s message cut, run again behind i
     expect(lines.map(l => l.count)).toEqual([1])
   })
 
+  it('F1: the person cut a wake, then typed a second message into their own running turn: the cut wake\'s run again folds, their two messages and answers stay drawn', () => {
+    const second = row('user', 'and this too', { human: true, steer: true, steerState: 'consumed' })
+    const rerun = row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'autonudge' })
+    const mine = [typed('do this first'), reply('on it'), second, reply('done')]
+    const messages = [checkIn(), reply('half'), ...mine, rerun, reply('looking again'), row('tool', 'ran'), reply('nothing new'), typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toEqual([...mine, messages[10], messages[11]])
+    expect(lines.map(l => l.count)).toEqual([1, 1])
+  })
+
   it('S1: the person\'s own recovery and replay, and an actor this build does not know, stay in their answer', () => {
     const messages = [typed(), reply(), row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'user' }), row('inject', 'again', { injectKind: 'user_replay', turnActor: 'gateway' }), reply('done')]
     const { out, lines } = fold(messages)

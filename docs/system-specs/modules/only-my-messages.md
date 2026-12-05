@@ -60,14 +60,19 @@ turn's actor (`meta.turnActor`). Such a row whose actor is in the closed list
 `cron`, `crew`, `autonudge`, `resource` (`isRerunOfTurnNobodyTyped`; the
 actors `_queue_recovery` can write for a turn no person started, and no
 recovery is queued for a turn an agent started) opens a stretch nobody typed
-when the person's stretch it lands in began on a row that opens its own run
-turn: it and the rows after it, up to the person's next message, fold as one
-turn. The actor is the turn's, set once at its entry (`turn_entry.py`), so a
-message the person typed into a running turn nobody typed (a steer) or parked
-behind it leaves the actor as it was: a recovery of that turn is the turn the
-person answered, and in a stretch that began on such a row it stays the
-person's, drawn with the reply to their words. Any other actor, or none, reads
-as the person's. The gateway drains a recovery alone and never merges entries
+when the person's stretch it lands in is in a run turn of theirs: the newest
+row before it that opens a run turn is a message of the person's. Then the
+automation's actor cannot be that turn's, and it is an earlier, cut turn coming
+back: it and the rows after it, up to the person's next message, fold as one
+turn. This holds also when their stretch began on a second message typed into
+their own running turn. The actor is the turn's, set once at its entry
+(`turn_entry.py`), so a message the person typed into a running turn nobody
+typed (a steer) or parked behind it leaves the actor as it was: when the newest
+row that opens a run turn is nobody's, a recovery of that turn is the turn the
+person answered, and it stays the person's, drawn with the reply to their
+words. With no row that opens a run turn loaded before it, nothing proves it
+nobody's, and it stays the person's. Any other actor, or none, reads as the
+person's. The gateway drains a recovery alone and never merges entries
 of two actors (`_dequeue_next_message`), so no row holds the person's words
 under an automation's actor. A cut note from another chat whose run again
 carries no such actor stays drawn: the run again copies the cut turn's actor
@@ -138,7 +143,9 @@ it was given when nothing folds.
   and a switch turned off and on noted nothing, so there an ended turn folds
   like any other turn nobody typed: a turn whose last row that is not a status
   row carries its end (`endsItsTurn`) is not held again by a running flag that
-  comes before the next prompt.
+  comes before the next prompt. Known limit: a held turn folds when the next
+  turn's prompt arrives, and no reading place is held for that change: a reader
+  still inside that turn sees it close into its fold line.
 - A turn that holds an approval or a form still waiting for an answer never
   folds.
 - A reply with a label's card block open on it
