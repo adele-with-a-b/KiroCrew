@@ -12058,6 +12058,13 @@
       "sign_in_save_failed": "Não foi possível concluir a configuração. Toque em “{{button}}” para tentar de novo.",
       "continue_with_kiro": "Continuar com o Kiro",
       "continue_with_kiro_cli": "Continuar com o Kiro CLI"
+    },
+    "askRecord": {
+      "why": "Por que precisa de você: {{why}}",
+      "leads_to": "Leva a: {{outcome}}",
+      "recommended": "Recomendada",
+      "pick_why": "Por que esta: {{why}}",
+      "answer_aria": "Responder “{{answer}}”: vai para a caixa de mensagem do chat"
     }
   },
   "hooks": {
@@ -16065,7 +16072,17 @@
       "hide_linked_items": "Ocultar itens vinculados",
       "show_linked_items_failed_one": "Mostrar {{count}} item vinculado, uma verificação falhou",
       "show_linked_items_failed_many": "Mostrar {{count}} itens vinculados, uma verificação falhou",
-      "show_linked_items_failed_other": "Mostrar {{count}} itens vinculados, uma verificação falhou"
+      "show_linked_items_failed_other": "Mostrar {{count}} itens vinculados, uma verificação falhou",
+      "needsList": {
+        "show_count_one": "{{count}} pedido em aberto, mostrar",
+        "show_count_many": "{{count}} pedidos em aberto, mostrar",
+        "show_count_other": "{{count}} pedidos em aberto, mostrar",
+        "more_one": "Mais {{count}} espera no chat",
+        "more_many": "Mais {{count}} esperam no chat",
+        "more_other": "Mais {{count}} esperam no chat",
+        "open_in_chat": "Abrir no chat",
+        "answer_hint": "Uma resposta vai para a caixa de mensagem do chat. Quem envia é você."
+      }
     },
     "connectionsPage": {
       "action_failed": "Falha na ação: {{error}}",

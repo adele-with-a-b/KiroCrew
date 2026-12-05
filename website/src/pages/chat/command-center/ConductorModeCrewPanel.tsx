@@ -52,6 +52,8 @@ import { PART_SEP, joinParts, type BoardStory } from '../../../components/board/
 import StoryFacts, { storyHasFacts } from '../../../components/board/StoryFacts'
 import BoardStoryView from '../../../components/board/BoardStoryView'
 import WorkerDoorAction from '../../../components/board/WorkerDoor'
+import AskRecord from '../../../components/crew/AskRecord'
+import { askAnswers, askReplyDraft, askStands, clipText, DRAFT_TITLE_MAX, hasAskRecord } from '../../../lib/askRecord'
 import { useOpenStory } from '../../../components/board/storyView'
 import MergedRing from '../../../components/board/MergedRing'
 import BoardMovesView from './BoardMovesView'
@@ -300,7 +302,7 @@ export function milestoneState(item: WorkBoardItem, waiting: boolean, manager = 
   // worker question the conductor has not relayed stays the conductor's), while its
   // `alive` also counts background work, which never answers the person. An older
   // board has no `awaits_person`, and its `alive` running was the model turn.
-  const asksPerson = item.awaits_person ?? ((item.status === 'blocked' || item.status === 'question') && PERSON_REASONS.has(item.reason || '') && hasAsk(item) && !reportAnswered(item) && item.alive !== 'running')
+  const asksPerson = item.awaits_person ?? ((item.status === 'blocked' || item.status === 'question') && PERSON_REASONS.has(item.reason || '') && hasAskRecord(item) && !reportAnswered(item) && item.alive !== 'running')
   if (waiting || asksPerson) return 'needs_you'
   // A discussion its worker hosts, while that worker is still there and not
   // quiet (the goal-board template's rule); a stalled host falls through below.
@@ -631,16 +633,7 @@ function MemberRow({ node, open, gutter, onToggle, onOpen, current, pausedIn }: 
  *  card (`covered`). An item with no `ask` (an older gateway) is not listed: there
  *  is no question to show. Exported for tests. */
 export function personAsks(items: readonly WorkBoardItem[], covered: ReadonlySet<string> = new Set()): WorkBoardItem[] {
-  return items.filter(item => !!item.awaits_person && hasAsk(item) && !covered.has(item.item_id))
-}
-
-/** The conductor recorded a current ask for the person (the board sends `ask` only then). */
-function hasAsk(item: WorkBoardItem): boolean {
-  return !!item.ask?.what
-}
-
-function clip(text: string, n: number): string {
-  return text.length > n ? `${text.slice(0, n - 1)}…` : text
+  return items.filter(item => askStands(item) && !covered.has(item.item_id))
 }
 
 /** What a story that waits on the person offers under its row: one small Reply
@@ -655,7 +648,7 @@ function clip(text: string, n: number): string {
  *  Back row, then Skip question. The answers are the conductor's current ask
  *  record's (`item.ask`), else goal-board's `asks` labels. */
 function PersonAskActions({ root, item, options, onAct, back }: { root: string; item: WorkBoardItem; options: readonly string[]; onAct?: (text: string) => void; back: CrewBack }) {
-  const draft = (answer: string) => i18nT('components.crewMode.conductor_mode_reply_draft', { t: clip(item.title, 70), id: item.item_id, answer })
+  const draft = (answer: string) => askReplyDraft(item, answer)
   const small = 'inline-flex items-center gap-1 h-7 px-2 rounded-md text-[12px] font-medium border border-border hover:bg-bg-hover max-w-full'
   // Reply unfolds the rest and writes nothing; pressed again, it folds it.
   const [unfolded, setUnfolded] = useState(false)
@@ -670,12 +663,14 @@ function PersonAskActions({ root, item, options, onAct, back }: { root: string; 
     mutationFn: () => api.crewBoardAction(root, item.item_id, 'dismiss', reportId),
     onSettled: () => { void queryClient.invalidateQueries({ queryKey: crewBoardQueryKey(root) }) },
   })
-  const dismissHint = i18nT('components.crewMode.conductor_mode_dismiss_hint', { t: clip(item.title, 70) })
+  const dismissHint = i18nT('components.crewMode.conductor_mode_dismiss_hint', { t: clipText(item.title, DRAFT_TITLE_MAX) })
   const ask = item.ask
   if (!ask?.what) return null
-  const answers = ask.options.length ? ask.options.map(o => o.label) : options
+  const answers = askAnswers(item, options)
   return (
     <>
+      {/* The record itself, as the sidebar's Needs-you card draws it: why, each answer's outcome, the recommendation. */}
+      <AskRecord ask={ask} hideWhat className="mb-1.5" />
       {onAct ? (
         <div className="space-y-1">
           <button type="button" className={`${small} text-text`} aria-expanded={unfolded} data-testid="conductor-mode-person-ask-unfold"
@@ -690,8 +685,8 @@ function PersonAskActions({ root, item, options, onAct, back }: { root: string; 
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="max-w-[280px]">
                   {answers.map(o => (
-                    <DropdownMenuItem key={o} onSelect={() => onAct(draft(clip(o, 200)))} data-testid="conductor-mode-person-ask-option">
-                      <span className="break-words">{clip(o, 80)}</span>
+                    <DropdownMenuItem key={o} onSelect={() => onAct(draft(o))} data-testid="conductor-mode-person-ask-option">
+                      <span className="break-words">{clipText(o, 80)}</span>
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -704,7 +699,7 @@ function PersonAskActions({ root, item, options, onAct, back }: { root: string; 
       ) : (
         <div className="space-y-1">
           {/* Read-only: with a crew member on screen there is no chat box to fill. */}
-          {answers.map(o => <div key={o} className="px-2 py-1 text-[12px] break-words" data-testid="conductor-mode-person-ask-option">{clip(o, 80)}</div>)}
+          {answers.map(o => <div key={o} className="px-2 py-1 text-[12px] break-words" data-testid="conductor-mode-person-ask-option">{clipText(o, 80)}</div>)}
           <button type="button" onClick={back.back} data-testid="conductor-mode-person-ask-open-main"
             className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[12px] font-medium conductor-mode-accent hover:bg-bg-hover">
             <ChevronLeft size={12} aria-hidden="true" />{back.label}

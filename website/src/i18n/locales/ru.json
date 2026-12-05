@@ -12337,6 +12337,13 @@
       "sign_in_save_failed": "Не удалось завершить настройку. Нажми «{{button}}», чтобы попробовать снова.",
       "continue_with_kiro": "Продолжить с Kiro",
       "continue_with_kiro_cli": "Продолжить с Kiro CLI"
+    },
+    "askRecord": {
+      "why": "Почему нужен ты: {{why}}",
+      "leads_to": "Приведёт к: {{outcome}}",
+      "recommended": "Рекомендуется",
+      "pick_why": "Почему этот: {{why}}",
+      "answer_aria": "Ответ «{{answer}}»: попадает в поле сообщения чата"
     }
   },
   "hooks": {
@@ -16503,7 +16510,19 @@
       "show_linked_items_failed_one": "Показать {{count}} связанный элемент, проверка не пройдена",
       "show_linked_items_failed_few": "Показать {{count}} связанных элемента, проверка не пройдена",
       "show_linked_items_failed_many": "Показать {{count}} связанных элементов, проверка не пройдена",
-      "show_linked_items_failed_other": "Показать {{count}} связанного элемента, проверка не пройдена"
+      "show_linked_items_failed_other": "Показать {{count}} связанного элемента, проверка не пройдена",
+      "needsList": {
+        "show_count_one": "{{count}} открытый запрос, показать",
+        "show_count_few": "{{count}} открытых запроса, показать",
+        "show_count_many": "{{count}} открытых запросов, показать",
+        "show_count_other": "{{count}} открытого запроса, показать",
+        "more_one": "Ещё {{count}} ждёт в чате",
+        "more_few": "Ещё {{count}} ждут в чате",
+        "more_many": "Ещё {{count}} ждут в чате",
+        "more_other": "Ещё {{count}} ждут в чате",
+        "open_in_chat": "Открыть в чате",
+        "answer_hint": "Ответ попадает в поле сообщения чата. Отправляешь его ты."
+      }
     },
     "connectionsPage": {
       "action_failed": "Не удалось выполнить действие: {{error}}",

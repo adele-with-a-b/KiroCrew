@@ -11779,6 +11779,13 @@
       "sign_in_save_failed": "सेटअप पूरा नहीं हो सका। फिर से कोशिश करने के लिए \"{{button}}\" दबाओ।",
       "continue_with_kiro": "Kiro के साथ जारी रखो",
       "continue_with_kiro_cli": "Kiro CLI के साथ जारी रखो"
+    },
+    "askRecord": {
+      "why": "तुम्हारी ज़रूरत क्यों है: {{why}}",
+      "leads_to": "नतीजा: {{outcome}}",
+      "recommended": "सुझाया गया",
+      "pick_why": "यही क्यों: {{why}}",
+      "answer_aria": "“{{answer}}” जवाब दो: चैट के मैसेज बॉक्स में जाता है"
     }
   },
   "hooks": {
@@ -15627,7 +15634,15 @@
       "show_linked_items_other": "{{count}} जुड़े हुए आइटम दिखाएँ",
       "hide_linked_items": "जुड़े हुए आइटम छिपाएँ",
       "show_linked_items_failed_one": "{{count}} जुड़ा हुआ आइटम दिखाएँ, एक जाँच विफल हुई",
-      "show_linked_items_failed_other": "{{count}} जुड़े हुए आइटम दिखाएँ, एक जाँच विफल हुई"
+      "show_linked_items_failed_other": "{{count}} जुड़े हुए आइटम दिखाएँ, एक जाँच विफल हुई",
+      "needsList": {
+        "show_count_one": "{{count}} खुला अनुरोध, दिखाओ",
+        "show_count_other": "{{count}} खुले अनुरोध, दिखाओ",
+        "more_one": "{{count}} और चैट में इंतज़ार कर रहा है",
+        "more_other": "{{count}} और चैट में इंतज़ार कर रहे हैं",
+        "open_in_chat": "चैट में खोलो",
+        "answer_hint": "जवाब चैट के मैसेज बॉक्स में जाता है। भेजते तुम हो।"
+      }
     },
     "connectionsPage": {
       "action_failed": "कार्रवाई विफल: {{error}}",

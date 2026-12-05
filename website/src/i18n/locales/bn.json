@@ -11779,6 +11779,13 @@
       "sign_in_save_failed": "সেটআপ শেষ করা যায়নি। আবার চেষ্টা করতে \"{{button}}\" চাপো।",
       "continue_with_kiro": "Kiro দিয়ে চালিয়ে যাও",
       "continue_with_kiro_cli": "Kiro CLI দিয়ে চালিয়ে যাও"
+    },
+    "askRecord": {
+      "why": "কেন তোমাকে দরকার: {{why}}",
+      "leads_to": "ফল: {{outcome}}",
+      "recommended": "প্রস্তাবিত",
+      "pick_why": "কেন এটি: {{why}}",
+      "answer_aria": "“{{answer}}” উত্তর দাও: চ্যাটের মেসেজ বক্সে বসে"
     }
   },
   "hooks": {
@@ -15627,7 +15634,15 @@
       "show_linked_items_other": "{{count}}টি সংযুক্ত আইটেম দেখাও",
       "hide_linked_items": "সংযুক্ত আইটেম লুকাও",
       "show_linked_items_failed_one": "{{count}}টি সংযুক্ত আইটেম দেখাও, একটি যাচাই ব্যর্থ হয়েছে",
-      "show_linked_items_failed_other": "{{count}}টি সংযুক্ত আইটেম দেখাও, একটি যাচাই ব্যর্থ হয়েছে"
+      "show_linked_items_failed_other": "{{count}}টি সংযুক্ত আইটেম দেখাও, একটি যাচাই ব্যর্থ হয়েছে",
+      "needsList": {
+        "show_count_one": "{{count}}টি খোলা অনুরোধ, দেখাও",
+        "show_count_other": "{{count}}টি খোলা অনুরোধ, দেখাও",
+        "more_one": "আরও {{count}}টি চ্যাটে অপেক্ষা করছে",
+        "more_other": "আরও {{count}}টি চ্যাটে অপেক্ষা করছে",
+        "open_in_chat": "চ্যাটে খোলো",
+        "answer_hint": "উত্তরটি চ্যাটের মেসেজ বক্সে বসে। পাঠাবে তুমি নিজে।"
+      }
     },
     "connectionsPage": {
       "action_failed": "অ্যাকশন ব্যর্থ: {{error}}",

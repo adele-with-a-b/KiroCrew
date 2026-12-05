@@ -15,6 +15,8 @@ import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { ROW_META_CLS } from '../../components/listShell'
 import { fmtNumber } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
+import { Btn } from '../../components/ui'
+import { NEEDS_COUNT_ATTR, NEEDS_CREW_ATTR, NEEDS_LIST_OPEN_EVENT, type NeedsListOpenDetail } from './needsList'
 
 /** What the line says when the gateway sent no first words: the words the row
  *  already uses for that state, so the list keeps one vocabulary. A labelled
@@ -87,18 +89,30 @@ export function SetAsideLine({ ask, lineCls, iconPx }: { ask: ReplyAsk; lineCls:
 }
 
 /** The row's right edge while it waits: the open asks as a count, and how long
- *  the oldest one has waited. Both are read out by name. */
-export function NeedsYouSide({ needs }: { needs: NeedsYou }) {
+ *  the oldest one has waited. Both are read out by name. The count is a button:
+ *  it opens the Needs-you card on the asks it counts (`NEEDS_LIST_OPEN_EVENT`,
+ *  which the sidebar's card layer takes), and never opens the chat. `crew`: the
+ *  count is a Crew Mode root's crew asks, which the card reads from the Board. */
+export function NeedsYouSide({ needs, crew = false }: { needs: NeedsYou; crew?: boolean }) {
   const now = useMinuteClock()
   const age = needsYouAge(needs.oldest_ts, now)
   const open = i18nT('pages.chatSidebar.needs_you_open_count', { count: needs.count })
+  const show = i18nT('pages.chatSidebar.needsList.show_count', { count: needs.count })
   const waited = age ? i18nT('pages.chatSidebar.needs_you_waited', { age }) : ''
   return (
     <div className="shrink-0 self-start pt-3 pl-2 flex flex-col items-end gap-[3px]" data-testid="session-needs-you-side">
-      <span role="img" aria-label={open} title={open} data-testid="session-needs-you-count"
-        className="min-w-[18px] h-[18px] px-[5px] rounded-full bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums">
+      <Btn type="button" aria-label={show} title={open} data-testid="session-needs-you-count" aria-haspopup="dialog"
+        {...{ [NEEDS_COUNT_ATTR]: needs.count, [NEEDS_CREW_ATTR]: crew ? 'true' : undefined }}
+        // The row opens its chat on a click and on Enter or Space: this press is the card's alone.
+        onClick={e => {
+          e.stopPropagation()
+          const detail: NeedsListOpenDetail = { keyboard: e.detail === 0 }
+          e.currentTarget.dispatchEvent(new CustomEvent(NEEDS_LIST_OPEN_EVENT, { bubbles: true, detail }))
+        }}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
+        className="inline-block min-w-[18px] h-[18px] px-[5px] py-0 rounded-full border-0 bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {fmtNumber(needs.count)}
-      </span>
+      </Btn>
       {age && (
         <span role="img" aria-label={waited} title={waited} data-testid="session-needs-you-age"
           className={`${ROW_META_CLS} font-mono text-needs`}>{age}</span>
@@ -128,7 +142,7 @@ export function needsYouStatusLine(needs: NeedsYou | null, ask: ReplyAsk | null 
 export function NeedsYouMarks({ needs, crewAsks = 0 }: { needs: NeedsYou; crewAsks?: number }) {
   return (
     <>
-      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} />
+      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} crew={crewAsks > 0} />
       <NeedsYouPulse needs={needs} />
     </>
   )

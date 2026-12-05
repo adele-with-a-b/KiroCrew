@@ -11779,6 +11779,13 @@
       "sign_in_save_failed": "Die Einrichtung konnte nicht abgeschlossen werden. Tippe auf „{{button}}“, um es erneut zu versuchen.",
       "continue_with_kiro": "Weiter mit Kiro",
       "continue_with_kiro_cli": "Weiter mit Kiro CLI"
+    },
+    "askRecord": {
+      "why": "Warum es dich braucht: {{why}}",
+      "leads_to": "Führt zu: {{outcome}}",
+      "recommended": "Empfohlen",
+      "pick_why": "Warum diese: {{why}}",
+      "answer_aria": "Antwort „{{answer}}“: kommt ins Nachrichtenfeld des Chats"
     }
   },
   "hooks": {
@@ -15627,7 +15634,15 @@
       "show_linked_items_other": "{{count}} verknüpfte Elemente anzeigen",
       "hide_linked_items": "Verknüpfte Elemente ausblenden",
       "show_linked_items_failed_one": "{{count}} verknüpftes Element anzeigen, eine Prüfung ist fehlgeschlagen",
-      "show_linked_items_failed_other": "{{count}} verknüpfte Elemente anzeigen, eine Prüfung ist fehlgeschlagen"
+      "show_linked_items_failed_other": "{{count}} verknüpfte Elemente anzeigen, eine Prüfung ist fehlgeschlagen",
+      "needsList": {
+        "show_count_one": "{{count}} offene Anfrage, anzeigen",
+        "show_count_other": "{{count}} offene Anfragen, anzeigen",
+        "more_one": "{{count}} weitere wartet im Chat",
+        "more_other": "{{count}} weitere warten im Chat",
+        "open_in_chat": "Im Chat öffnen",
+        "answer_hint": "Eine Antwort kommt ins Nachrichtenfeld des Chats. Senden tust du sie."
+      }
     },
     "connectionsPage": {
       "action_failed": "Aktion fehlgeschlagen: {{error}}",

@@ -11500,6 +11500,13 @@
       "sign_in_save_failed": "セットアップを完了できませんでした。「{{button}}」を押してもう一度お試しください。",
       "continue_with_kiro": "Kiro で続ける",
       "continue_with_kiro_cli": "Kiro CLI で続ける"
+    },
+    "askRecord": {
+      "why": "あなたが必要な理由：{{why}}",
+      "leads_to": "結果：{{outcome}}",
+      "recommended": "おすすめ",
+      "pick_why": "これを選ぶ理由：{{why}}",
+      "answer_aria": "「{{answer}}」と回答：チャットのメッセージ欄に入ります"
     }
   },
   "hooks": {
@@ -15189,7 +15196,13 @@
       "reclick_toggles_side_panel_shortcut": "もう一度クリックするとサイドパネルの表示を切り替えます（{{shortcut}}）",
       "show_linked_items_other": "関連項目を {{count}} 件表示",
       "hide_linked_items": "関連項目を隠す",
-      "show_linked_items_failed_other": "関連項目を {{count}} 件表示（失敗したチェックあり）"
+      "show_linked_items_failed_other": "関連項目を {{count}} 件表示（失敗したチェックあり）",
+      "needsList": {
+        "show_count_other": "未対応 {{count}} 件を表示",
+        "more_other": "ほか {{count}} 件がチャットで待っています",
+        "open_in_chat": "チャットで開く",
+        "answer_hint": "回答はチャットのメッセージ欄に入ります。送信はあなたが行います。"
+      }
     },
     "connectionsPage": {
       "action_failed": "操作に失敗しました: {{error}}",

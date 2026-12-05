@@ -963,6 +963,12 @@ function ChatSidebarBody({
     const row = landingRowsRef.current.find(s => !isPeerRow(s) && s.key === key)
     landOnAsk(key, row ? landingNeedsOfRef.current(row) : null)
   }, [onSelectSlot])
+  // The Needs-you card's "Open in chat" and its answers: open the chat as its
+  // row's click does, at its ask.
+  const openChatAtAsk = useCallback((key: string) => {
+    dispatch(switchSlot({ key, announceOnMissing: true, gesture: true }))
+    selectSlotAtAsk(key)
+  }, [dispatch, selectSlotAtAsk])
   // What every session row can do, built once: the row's memo compares this one
   // reference, so none of these may take a new identity per render.
   const rowActions = useMemo(() => ({
@@ -1165,8 +1171,9 @@ function ChatSidebarBody({
       {/* Scroll peek: full titles in a floating, click-through layer. The
           card itself keeps `sidebarWidth`. */}
       <ScrollPeekLayer titles={peekTitles} />
-      {/* Hovering a needs-me row opens its recap, asks and quick reply beside it (desktop pointer only). */}
-      {needsMeHoverCard && <NeedsMeHoverLayer rootRef={sidebarRootRef} />}
+      {/* A row's Needs-you number opens the asks it counts beside the row; with the
+          setting on, hovering a needs-me row (desktop pointer only) and → do too. */}
+      <NeedsMeHoverLayer rootRef={sidebarRootRef} hover={needsMeHoverCard} onOpenChat={openChatAtAsk} />
       {/* Outside the row list on purpose: a notice under a row adds a line every session
           pays for in above-fold density (AUTOSDE session-row-fixed-height). */}
       {duplicateError ? (

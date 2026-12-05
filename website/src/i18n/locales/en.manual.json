@@ -5509,6 +5509,13 @@
         "shortcuts_help_body": "Press **⌘/** (**Ctrl+/**) for the full shortcut list, searchable by name or by chord. **⌥K** (**Alt+K**) opens it too, and keeps working when shortcuts are switched off — so there is always a keyboard route back. Rebind anything in **Settings › Shortcuts**.",
         "shortcuts_help_action": "Open Shortcuts settings"
       }
+    },
+    "askRecord": {
+      "why": "Why it needs you: {{why}}",
+      "leads_to": "Leads to: {{outcome}}",
+      "recommended": "Recommended",
+      "pick_why": "Why this one: {{why}}",
+      "answer_aria": "Answer “{{answer}}”: goes into the chat’s message box"
     }
   },
   "hooks": {
@@ -7713,7 +7720,15 @@
       "show_linked_items_other": "Show {{count}} linked items",
       "hide_linked_items": "Hide linked items",
       "show_linked_items_failed_one": "Show {{count}} linked item, a check failed",
-      "show_linked_items_failed_other": "Show {{count}} linked items, a check failed"
+      "show_linked_items_failed_other": "Show {{count}} linked items, a check failed",
+      "needsList": {
+        "show_count_one": "{{count}} open ask, show it",
+        "show_count_other": "{{count}} open asks, show them",
+        "more_one": "{{count}} more waits in the chat",
+        "more_other": "{{count}} more wait in the chat",
+        "open_in_chat": "Open in chat",
+        "answer_hint": "An answer goes into the chat’s message box. You send it."
+      }
     },
     "connectionsPage": {
       "action_failed": "Action failed: {{error}}",
