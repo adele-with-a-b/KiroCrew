@@ -5,7 +5,8 @@ import { extractChatLinks, type ExtractedLink } from '../utils/extractChatLinks'
 import { api } from '../api/client'
 import { isSystemNoticeKind } from '../lib/systemNotice'
 import { TURN_OPENER_ROLES } from '../pages/chat/groupDisplayItems'
-import { isPersonRow } from '../pages/chat/turnOwner'
+import { carriesFindableAsk } from '../pages/chat/replyAsks'
+import { isPersonRow, turnOwners } from '../pages/chat/turnOwner'
 
 export interface ChatSection {
   /** Stable identity for the turn: the message's `meta.clientTs` / `meta.mid` / `ts`, falling back to its index. */
@@ -133,15 +134,29 @@ export function useChatNavigation(
     // Legacy rows may share a `ts`; suffix repeats so ids stay unique (they are
     // React keys and the minimap's selection identity).
     const seen = new Map<string, number>()
+    // "Only my messages" on: a reply with a label or choices in a turn the
+    // person did not type stays drawn (`replyAsks.ts`), so it is marked too.
+    const owners = personOnly ? turnOwners(messages) : null
     for (let i = 0; i < messages.length; i++) {
-      if (messages[i].role !== 'user') continue
-      if (personOnly && !isPersonRow(messages[i])) continue
+      const keptReply = !!owners && owners[i] !== 'person' && carriesFindableAsk(messages[i])
+      if (messages[i].role !== 'user' && !keptReply) continue
+      if (personOnly && !keptReply && !isPersonRow(messages[i])) continue
       const content = messages[i].content || ''
       if (!content.trim()) continue
       const displayIdx = messageToDisplayIdx.get(i) ?? -1
       if (displayIdx < 0) continue
       const prompt = compactText(content)
       const label = prompt.slice(0, 60) + (prompt.length > 60 ? '…' : '')
+      if (keptReply) {
+        // `ts` first: the reply's `mid` can arrive with the refresh after its
+        // turn, and preferring it would re-identify the mark then.
+        const replyId = messages[i].ts || messages[i].meta?.mid
+        const base = typeof replyId === 'string' && replyId ? replyId : `reply-${i}`
+        const n = seen.get(base) ?? 0
+        seen.set(base, n + 1)
+        result.push({ id: n === 0 ? base : `${base}#${n}`, label, prompt, response: '', ts: messages[i].ts || undefined, msgIdx: i, displayIdx })
+        continue
+      }
       // The turn's reply is the last non-empty assistant message before the
       // next turn opener (user / nudge / subagent, or an injected prompt),
       // skipping compaction / reload notices that
