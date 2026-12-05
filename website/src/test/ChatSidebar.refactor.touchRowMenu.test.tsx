@@ -105,10 +105,12 @@ function rowControls() {
 }
 
 const PLAIN = [{ key: 'k1', title: 'Only session', running: false, messages: 2 }] as unknown as ChatSlot[]
-// A chat that has waited ten minutes on one ask: its row draws the Needs-you number and the age.
+// A chat that has waited on one ask since a fixed time in the past (2025-11-24, set, not
+// read from the clock): its row draws the Needs-you number and the age.
+const WAITED_SINCE_S = 1_764_000_000
 const WAITING = [{
   key: 'k1', title: 'Only session', running: false, messages: 2, pending_approval: true,
-  needs_you: { count: 1, oldest_ts: Date.now() / 1000 - 600, first_words: 'Push?', row_id: 'm-1', kinds: ['approval'], ask_ids: ['approval:req-1'] },
+  needs_you: { count: 1, oldest_ts: WAITED_SINCE_S, first_words: 'Push?', row_id: 'm-1', kinds: ['approval'], ask_ids: ['approval:req-1'] },
 }] as unknown as ChatSlot[]
 
 beforeEach(() => { localStorage.clear(); device.phoneWidth = false; device.touch = false; SLOTS = PLAIN })
