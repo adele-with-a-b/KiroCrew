@@ -531,6 +531,15 @@ export function createAgentsEndpoints({ post, put, del, j, jfetch: fetch, jMembe
     // Ends every one of them, only while they are still `limits` (else 409).
     memberHeldLimitsRelease: (slug: string, member: string, limits: MemberHeldLimit[]) =>
       post('/api/members/' + encodeURIComponent(slug) + '/held-limits/release', { member, limits }).then(j) as Promise<{ released: MemberHeldLimit[] }>,
+    // A Bot's permanent rules (owner only): `''` when none are set, and the
+    // gateway's character cap. `member` is the exact crew name (slugs are lossy).
+    memberRules: (slug: string, member: string) =>
+      fetch(
+        '/api/members/' + encodeURIComponent(slug) + '/rules?member=' + encodeURIComponent(member),
+      ).then(j) as Promise<{ slug: string; rules: string; max_chars: number }>,
+    // Replaces them; `''` clears them. Over the cap is refused, never cut.
+    saveMemberRules: (slug: string, member: string, rules: string) =>
+      put('/api/members/' + encodeURIComponent(slug) + '/rules', { member, rules }).then(j) as Promise<{ slug: string; ok: boolean }>,
     // A member's recent activity pointers (real recorded signal only: session
     // participations and routing decisions). `member` is the exact crew name —
     // slugs are lossy, so the backend filters the shared log by exact name.

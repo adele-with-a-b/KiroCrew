@@ -622,6 +622,9 @@ describe('crew editor — save', () => {
     await waitFor(() => expect(mockApi.updateKirocrewAgent).toHaveBeenCalled())
     expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', {
       display_name: 'Pager',
+      // The editor shows a Description field, so the snapshot carries it; this
+      // crew has none stored, so it goes back empty.
+      description: '',
       kiro_agent: 'oncall-agent',
       workspace: 'oncall',
       memory_store: 'oncall-mem',
@@ -631,6 +634,26 @@ describe('crew editor — save', () => {
       session_color: '',
       avatar: {},
     })
+  })
+
+  it('sends back the stored description when only another field changed', async () => {
+    // The save sends the whole snapshot, so a description the person never
+    // touched must go back as the stored text, never as an empty string.
+    mockApi.kirocrewAgents.mockResolvedValue({
+      ...AGENTS_RESPONSE,
+      agents: [DEFAULT_CREW, { ...OTHER_CREW, description: 'Answers the night pages' }],
+    })
+    await renderRoster()
+    const sheet = await openEditor('oncall')
+
+    renameTo(sheet, 'Pager')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(mockApi.updateKirocrewAgent).toHaveBeenCalled())
+    expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith(
+      'oncall',
+      expect.objectContaining({ display_name: 'Pager', description: 'Answers the night pages' }),
+    )
   })
 
   it('offers no Save until something is actually pending', async () => {

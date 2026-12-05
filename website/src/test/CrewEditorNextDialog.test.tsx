@@ -148,6 +148,16 @@ vi.mock('../pages/overview/MemoryRecordsEditor', () => ({ default: () => <div da
 vi.mock('../pages/overview/MemoryBackupsCard', () => ({ default: () => <div data-testid="stub-memory-backups" /> }))
 vi.mock('../pages/overview/MemoryRetiredCard', () => ({ default: () => <div data-testid="stub-memory-retired" /> }))
 vi.mock('../pages/overview/MemoryCarveCard', () => ({ default: () => <div data-testid="stub-memory-carve" /> }))
+// The Rules pane has its own suite (CrewRulesPane.test.tsx); here it holds a
+// local draft and reports it dirty like the real pane, and shows the names it got.
+vi.mock('../components/crew/CrewRulesPane', async () => {
+  const { useState } = await import('react')
+  function StubRulesPane({ member, name, onDirtyChange }: { member: string; name: string; onDirtyChange?: (dirty: boolean) => void }) {
+    const [draft, setDraft] = useState('')
+    return <textarea data-testid="stub-rules-pane" data-member={member} aria-label={`Rules for ${name}`} value={draft} onChange={e => { setDraft(e.target.value); onDirtyChange?.(e.target.value !== '') }} />
+  }
+  return { default: StubRulesPane }
+})
 vi.mock('../components/CrewAvatarBuilder', () => ({
   default: ({ open }: { open?: boolean }) => (open ? <div data-testid="stub-avatar-builder" /> : null),
 }))
@@ -326,6 +336,7 @@ describe('CrewEditorNextDialog — section rail', () => {
 
     for (const [key, pane] of [
       ['general', null],
+      ['rules', 'next-pane-rules'],
       ['builtFrom', 'next-pane-builtFrom'],
       ['approvals', 'next-pane-approvals'],
       ['schedules', 'next-pane-schedules'],
@@ -337,6 +348,37 @@ describe('CrewEditorNextDialog — section rail', () => {
       await waitFor(() => expect(within(dialog).getByTestId(`next-rail-${key}`)).toHaveAttribute('aria-selected', 'true'))
       if (pane) expect(await within(dialog).findByTestId(pane)).toBeInTheDocument()
     }
+  })
+
+  it('lists Rules right under General', async () => {
+    const dialog = await openNew()
+    const tabs = within(within(dialog).getByRole('tablist', { name: 'Bot settings sections' })).getAllByRole('tab')
+    expect(tabs.slice(0, 2).map(t => t.textContent)).toEqual(['General', 'Rules'])
+  })
+
+  it('opens the Rules pane for the exact crew under its shown name', async () => {
+    mockApi.kirocrewAgents.mockResolvedValue({ ...AGENTS_RESPONSE, agents: [DEFAULT_CREW, { ...OTHER_CREW, display_name: 'On-Call' }] })
+    const dialog = await openNew()
+    await waitFor(() => expect(within(dialog).getByRole('heading', { name: 'On-Call' })).toBeInTheDocument())
+    fireEvent.click(within(dialog).getByTestId('next-rail-rules'))
+    const pane = await within(dialog).findByTestId('next-pane-rules')
+    expect(within(dialog).getByTestId('next-panel-title')).toHaveTextContent('Rules')
+    const stub = within(pane).getByTestId('stub-rules-pane')
+    expect(stub).toHaveAttribute('data-member', 'oncall')
+    expect(stub).toHaveAccessibleName('Rules for On-Call')
+  })
+
+  it('treats an unsaved rules draft as a pane that saves on its own', async () => {
+    const dialog = await openNew()
+    fireEvent.click(within(dialog).getByTestId('next-rail-rules'))
+    fireEvent.change(await within(dialog).findByTestId('stub-rules-pane'), { target: { value: 'Be brief.' } })
+    // The footer points at the pane's own button, and cannot save the draft.
+    expect(await within(dialog).findByTestId('next-unsaved-note')).toHaveTextContent('Not saved — use Save in this section')
+    expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    // Leaving the pane would unmount and lose the draft, so the rail holds.
+    fireEvent.click(within(dialog).getByTestId('next-rail-general'))
+    expect(within(dialog).getByTestId('next-rail-rules')).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('next-rail-locked-hint')).toBeInTheDocument()
   })
 
   it('offers no Add-abilities pane to a crewmate that does not own its config', async () => {
@@ -1297,6 +1339,53 @@ describe('CrewEditorNextDialog — General edits, footer, danger', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
       expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', expect.objectContaining({ session_color: '' })),
+    )
+  })
+
+  it('shows the description right under the display name, with its hint', async () => {
+    mockApi.kirocrewAgents.mockResolvedValue({ ...AGENTS_RESPONSE, agents: [DEFAULT_CREW, { ...OTHER_CREW, description: 'Pages the on-call engineer' }] })
+    const dialog = await openNew()
+    const field = within(dialog).getByRole('textbox', { name: 'Description' })
+    await waitFor(() => expect(field).toHaveValue('Pages the on-call engineer'))
+    expect(field).toHaveAttribute('placeholder', 'e.g. Reads articles for me and sums them up')
+    expect(within(dialog).getByText('One or two lines on what this bot is for. It shows under “About” on its profile. Leave empty for none.')).toBeInTheDocument()
+    // Display name, then Description, in the one General column.
+    const name = within(dialog).getByTestId('display-name-input')
+    expect(name.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(dialog).getByRole('textbox', { name: 'Triggers' }).compareDocumentPosition(field) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('saves a changed description with the footer Save changes', async () => {
+    const dialog = await openNew()
+    const field = within(dialog).getByRole('textbox', { name: 'Description' })
+    fireEvent.change(field, { target: { value: 'Reads articles for me' } })
+    expect(await within(dialog).findByTestId('next-unsaved-note')).toHaveTextContent('Unsaved changes')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', expect.objectContaining({ description: 'Reads articles for me' })),
+    )
+  })
+
+  it('keeps a stored description it did not touch when another field saves', async () => {
+    mockApi.kirocrewAgents.mockResolvedValue({ ...AGENTS_RESPONSE, agents: [DEFAULT_CREW, { ...OTHER_CREW, description: 'Pages the on-call engineer' }] })
+    const dialog = await openNew()
+    await waitFor(() => expect(within(dialog).getByRole('textbox', { name: 'Description' })).toHaveValue('Pages the on-call engineer'))
+    fireEvent.change(within(dialog).getByTestId('display-name-input'), { target: { value: 'On-Call' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', expect.objectContaining({ description: 'Pages the on-call engineer' })),
+    )
+  })
+
+  it('saves an emptied description as empty', async () => {
+    mockApi.kirocrewAgents.mockResolvedValue({ ...AGENTS_RESPONSE, agents: [DEFAULT_CREW, { ...OTHER_CREW, description: 'Pages the on-call engineer' }] })
+    const dialog = await openNew()
+    const field = within(dialog).getByRole('textbox', { name: 'Description' })
+    await waitFor(() => expect(field).toHaveValue('Pages the on-call engineer'))
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(mockApi.updateKirocrewAgent).toHaveBeenCalledWith('oncall', expect.objectContaining({ description: '' })),
     )
   })
 

@@ -82,6 +82,7 @@ interface AgentUpdatePayload {
   memory_store: string
   triggers: string
   display_name: string
+  description: string
   model: string
   reasoning_effort: string
   session_color: string
@@ -162,6 +163,9 @@ export interface CrewEditorController {
   setTriggers: (v: string) => void
   displayName: string
   setDisplayName: (v: string) => void
+  /** What the profile shows under "About". */
+  description: string
+  setDescription: (v: string) => void
   sessionColor: string
   setSessionColor: (v: string) => void
   editModel: string
@@ -424,6 +428,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
   const [memoryStore, setMemoryStore] = useState('default')
   const [triggers, setTriggers] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [description, setDescription] = useState('')
   const [sessionColor, setSessionColor] = useState('')
   const [editModel, setEditModel] = useState(INHERIT_MODEL)
   const [editEffort, setEditEffort] = useState('')
@@ -486,6 +491,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
     setKiroAgent(a.kiro_agent); setWorkspace(a.workspace); setMemoryStore(a.memory_store)
     setTriggers(a.triggers || '')
     setDisplayName(a.display_name || '')
+    setDescription(a.description || '')
     setSessionColor(a.session_color || '')
     setEditModel(a.model || INHERIT_MODEL)
     setEditEffort(a.reasoning_effort || '')
@@ -551,8 +557,9 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
   // draft in LOCAL state and clear their dirty key on unmount, so unlike the
   // lifted approvals draft they are LOST if navigation unmounts them. Expose a
   // `memory-*`-scoped dirty flag so the dialog can block navigation while such
-  // a draft is live (approvals, being lifted, stays navigable).
-  const memoryDirty = [...childDirty].some(k => k.startsWith('memory-'))
+  // a draft is live (approvals, being lifted, stays navigable). The Rules box
+  // keeps its draft the same way, so it holds navigation too.
+  const memoryDirty = [...childDirty].some(k => k.startsWith('memory-') || k === 'rules')
   const setChildDirty = useCallback((key: string, dirty: boolean) => {
     setChildDirtySet(prev => {
       if (dirty === prev.has(key)) return prev
@@ -575,6 +582,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
       'memory-preferences': make('memory-preferences'),
       'memory-projects': make('memory-projects'),
       'memory-records': make('memory-records'),
+      rules: make('rules'),
     } as Record<string, (dirty: boolean) => void>
   }, [setChildDirty])
   const [capabilityBusy, setCapabilityBusy] = useState(false)
@@ -721,6 +729,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
         memory_store: memoryStore,
         triggers,
         display_name: displayName,
+        description,
         model: editModel,
         reasoning_effort: editEffort,
         session_color: sessionColor,
@@ -853,6 +862,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
     if (editEffort !== (editingAgent.reasoning_effort || '')) out.add('model')
     if (triggers !== (editingAgent.triggers || '')) out.add('routing')
     if (displayName.trim() !== (editingAgent.display_name || '').trim()) out.add('routing')
+    if (description !== (editingAgent.description || '')) out.add('routing')
     if (sessionColor !== (editingAgent.session_color || '')) out.add('routing')
     const savedNorm =
       ghostTraitsFrom(editingAgent.avatar) ??
@@ -879,7 +889,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
     if (schedDraft) out.add('schedules')
     if (capabilityDirty) out.add('capabilities')
     return out
-  }, [editingAgent, kiroAgent, workspace, memoryStore, editModel, editEffort, triggers, displayName, sessionColor, schedDraft, editAvatar, capabilityDirty])
+  }, [editingAgent, kiroAgent, workspace, memoryStore, editModel, editEffort, triggers, displayName, description, sessionColor, schedDraft, editAvatar, capabilityDirty])
 
   const requestPane = useCallback((key: CrewPaneKey) => {
     if (schedDraft && key !== pane) { setDiscardAsk(key); return }
@@ -1084,6 +1094,7 @@ export function useCrewEditor(args: UseCrewEditorArgs): CrewEditorController {
     memoryStore,
     triggers, setTriggers,
     displayName, setDisplayName,
+    description, setDescription,
     sessionColor, setSessionColor,
     editModel, setEditModel,
     editEffort, setEditEffort,
