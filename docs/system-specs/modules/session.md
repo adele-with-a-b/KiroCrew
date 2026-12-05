@@ -1088,14 +1088,22 @@ releases only the captured identity, preserving any replacement session carrier.
 session on a conductor template, in the `template` namespace. Every conductor is Crew
 Mode: `crew_mode.conductor_agents` is the one set, every
 shipped conductor (the conductor of conductor mode, team lead, pipeline, security and ledger
-conductors) plus the configured `agent.crew_mode_agent` and `CONDUCTOR_ALIASES`. A
+conductors) plus the configured `agent.crew_mode_agent`, `CONDUCTOR_ALIASES` and each
+usable `agent.crew_mode_extra_agents` name (`crew_mode.extra_crew_mode_agents`; the rule
+and what such a root does and does not get are in
+[crew-mode](crew-mode.md#conductor-mode)). A
 chat on the agent its own stamp names is conductor mode too (`crew_mode.runs_crew_mode`):
 the stamp (`crew_mode_agent`, on the metadata line and the slot row) only marks the
 chat as conductor mode until the migration moves it. `agent.crew_mode_agent` is the one
 place that names the conductor; when it changes, or an update ships a new default,
 `dashboard/crew_mode_migration.py` moves every conductor mode root onto it through
 `switch_slot_agent` (busy roots at their next idle point), keeps the work ledger keyed
-on the session, and writes one `crew_mode.migrate` audit line per move. The config
+on the session, and writes one `crew_mode.migrate` audit line per move. A root on a
+usable `agent.crew_mode_extra_agents` agent is the one root no pass moves and the one
+that does not hold the recorded name back (`_roots`): that setting says the chat runs
+conductor mode on its own agent. Each pass resolves the extras first
+(`_check_extra_agents`), because the exemption reads a verdict the readers of
+`conductor_agents` cannot compute. The config
 watcher starts the migration as a background task (`schedule_on_config_change`), off
 the applier's 10 s bound, so a cancel never lands inside a switch; a cancel inside
 the switch's reset still rolls the commit back. One migration runs at a time (a

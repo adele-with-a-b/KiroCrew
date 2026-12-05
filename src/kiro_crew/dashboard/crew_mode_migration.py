@@ -15,6 +15,13 @@ current name is recorded and nothing moves: the existing roots stay on the condu
 they run, and are Crew Mode there. A file that exists but cannot be read records
 nothing and moves nothing; the pass logs one warning and reads it again on every retry.
 
+A root on an agent ``agent.crew_mode_extra_agents`` names is the one root no pass
+moves: that setting says the chat runs Crew Mode on its own agent, so it is left where
+it is and does not hold the recorded name back. Each pass first checks which of those
+names can run Crew Mode at all, with the check a configured name meets
+(:func:`_check_extra_agents`, :func:`_usable`), and records the answer in memory for
+``crew_mode.conductor_agents``.
+
 The same start pass converts existing conductor sessions on load: a live root that
 runs a conductor but carries no Crew Mode stamp gets one (and its metadata line), and
 every closed root found in saved session metadata is recorded as a known root
@@ -127,9 +134,21 @@ def write_applied(agent: str) -> None:
 
 
 def _roots(state: Any) -> list[Any]:
+    """Every live Crew Mode root this migration may move onto the configured conductor.
+
+    A root on an agent ``agent.crew_mode_extra_agents`` names, and a check found usable
+    (``crew_mode.extra_crew_mode_agents``), is left out: that setting says the chat runs
+    Crew Mode on its own agent, so the migration never moves it and it never holds the
+    recorded name back.
+    """
     from kiro_crew import crew_mode
 
-    return [s for s in list(state._slots.values()) if crew_mode.slot_is_crew_mode_root(s)]
+    extras = crew_mode.extra_crew_mode_agents()
+    return [
+        s
+        for s in list(state._slots.values())
+        if crew_mode.slot_is_crew_mode_root(s) and str(getattr(s, "agent", "") or "") not in extras
+    ]
 
 
 def _busy(slot: Any) -> bool:
@@ -196,6 +215,39 @@ def _usable(target: str) -> str:
     return "" if bindings.requested_resolved else "agent_not_found"
 
 
+async def _check_extra_agents() -> None:
+    """Record which ``agent.crew_mode_extra_agents`` names can run Crew Mode.
+
+    The check a configured name meets (:func:`_usable`), run off the loop for each
+    configured extra no check has resolved yet, and recorded in memory
+    (``crew_mode.note_extra_agents``) because the readers of
+    ``crew_mode.conductor_agents`` can load no config. A name already found usable is
+    not read again; one that is no agent template is asked on every pass, so a template
+    installed later is picked up without a config edit, as a configured name is. A name
+    that stays unusable is left out of Crew Mode and said only to the debug log: it
+    names no chat, so there is nothing for a person to do about it beyond the setting
+    they typed. Never raises.
+    """
+    from kiro_crew import crew_mode
+
+    verdicts: dict[str, bool] = {}
+    for name in crew_mode.extra_agents_to_check():
+        try:
+            why = await asyncio.to_thread(_usable, name)
+        except Exception:
+            logger.debug("crew mode: extra agent %r not checked", name, exc_info=True)
+            continue
+        if why:
+            logger.debug(
+                "crew mode: agent.crew_mode_extra_agents names %r, which cannot run "
+                "Crew Mode (%s); chats on it are ordinary chats",
+                name,
+                why,
+            )
+        verdicts[name] = not why
+    crew_mode.note_extra_agents(verdicts)
+
+
 async def _move(state: Any, slot: Any, target: str) -> str:
     """Switch one idle root onto *target*.
 
@@ -236,6 +288,9 @@ async def migrate(
     state: Any, target: str | None = None, *, retry_failed: bool = True
 ) -> dict[str, list[str]]:
     """Move every live Crew Mode root onto *target* (default: the configured one).
+
+    Every root but one on a usable ``agent.crew_mode_extra_agents`` agent, which stays
+    on its own agent (:func:`_roots`).
 
     Idle roots move now; busy ones, and ones a refusal that clears on its own sent
     back, stay in :func:`pending` for the retry loop. A permanent refusal is
@@ -343,7 +398,9 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
     """Migrate when the configured conductor differs from the one last applied.
 
     Deferred (``None``, nothing read or written) until :func:`_slots_restored`; the
-    retry loop asks again.
+    retry loop asks again. Past that gate every pass checks the configured extras
+    first (:func:`_check_extra_agents`), whatever this one then decides about the
+    configured name.
 
     ``None`` when there was nothing to do. A first start (nothing recorded) records
     the current name and moves nothing. A configured name that is not a usable
@@ -357,6 +414,9 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
 
     global _unreadable_logged
 
+    # Before anything reads a root's agent: a root on a usable extra is exempt from
+    # every move below (:func:`_roots`), so its verdict must be current first.
+    await _check_extra_agents()
     configured = crew_mode.configured_crew_mode_agent()
     try:
         applied = await asyncio.to_thread(read_applied)
