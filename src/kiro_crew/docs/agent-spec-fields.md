@@ -138,6 +138,13 @@ Four cases, and the difference between them is the whole answer:
   workspace, an agent whose own shell or file rules the workspace cannot enforce
   (`acp/kas_subagent_targets.py`). A Kiro Crew server both agents load, and a
   pooled server both set up alike, reach the sub-agent as the chat's own copy.
+  With no `availableAgents`, Kiro Crew registers no agent and KAS uses the agents
+  it loads itself. The notice then names only an agent your `tools` name as
+  `subagent/<name>`, kiro-cli's own way to list a sub-agent, when that agent's
+  file is one KAS does not load (`allowedTools` or `toolsSettings` and no
+  `permissions` block), or when it is one of KAS's two bundled agents that Kiro
+  Crew denies to an agent that leaves out built-in tools. An agent that names no
+  sub-agent either way gets no such notice.
   Kiro Crew's own agents (the ones it writes a file for, such as `kirocrew-worker`)
   can never be run as a KAS sub-agent, listed or not. An agent whose
   `excludedTools` name the sub-agent tool (`use_subagent`, `subagent`,
@@ -739,13 +746,15 @@ stub text as a custom persona. A retired spelling therefore joins
 `_SUPERSEDED_NATIVE_PROMPT_STUBS`: the readers still treat it as the managed
 contract and the fork heal rewrites it to the current stub. An agent that sets its
 OWN persona (inline, or a `file://` naming its own file) receives it once at session
-start on KAS through kiro-cli 2.33.1 or later: the runtime records the prompt it put
-on the wire definition (`template://<agent>#prompt`), and the session-start block is
-left out when it is that text word for word. Any other text keeps the block: a
-persona with Crew's placeholders, a remote-workspace session (whose wire prompt
-carries an added notice), an older or unreadable kiro-cli, and Crew's bundled
-engine, where no capture shows the prompt applied. The default agent's managed
-stub is the one prompt Crew replaces on the wire: on that same KAS a dashboard chat
+start on KAS through kiro-cli 2.33.1 or later, and on Crew's bundled engine from KAS
+0.66.58 (the engine release that kiro-cli ships): the runtime records the prompt it
+put on the wire definition (`template://<agent>#prompt`), and the session-start block
+is left out when it is that text word for word. A Bot's essentials then keep only the
+header of the `#prompt` document that would repeat it. Any other text keeps the
+block: a persona with Crew's placeholders, a remote-workspace session (whose wire
+prompt carries an added notice), and an older or unreadable kiro-cli or engine. The
+default agent's managed stub is the one prompt Crew replaces on the wire: through
+kiro-cli 2.33.1 or later (not on Crew's bundled engine) a dashboard chat
 sends its session head there instead (`[AGENT SYSTEM PROMPT]`, the dashboard
 `[CRITICAL RULES]` and `[TOOL NAMES]`), so the engine's prompt cache serves them on
 later chats (`session_head.py`); a remote-workspace notice after the head does not
@@ -1139,7 +1148,7 @@ every other mirrored harness.
 | `tools` | honoured | wire field; absent means NO tools | roster only |
 | `allowedTools` | honoured | translated to `permissions` | not read |
 | `excludedTools` | honoured | wire field | read by Tool Search only |
-| `permissions` | ignored (kiro-cli field set); refused below 2.23.0, so not written there | Crew-derived, plus the author's own block intersected with the ceiling; a block refused whole (a malformed or oversized block) is named in the session-start notice; a `policies` bundle is left out with the `allow` rules beside it while its `deny` and `ask` rules travel, and the notice names it as `permissions.policies` with: "Allow rules beside a policies bundle aren't used, so those tools ask first. To skip the ask, write the rules out without the bundle, or list the tools in allowedTools."; and so is an `allow` left out for an `exclude` too long to send | not read |
+| `permissions` | ignored (kiro-cli field set); refused below 2.23.0, so not written there | Crew-derived, plus the author's own block intersected with the ceiling; a block refused whole (a malformed or oversized block) is named in the session-start notice; a `policies` bundle is left out with the `allow` rules beside it while its `deny` and `ask` rules travel, and the notice names it as `permissions.policies` with: "Allow rules beside a policies bundle aren't used, so those tools ask first. To skip the ask, write the rules out without the bundle, or list the tools in allowedTools."; and so is an `allow` left out for an `exclude` too long to send; a shell `deny` in the author's block that no command escapes (a `*` in `match`, or no `match`, and no `exclude`) travels as written, and the session-start notice says the agent refuses every shell command and names the agent's file, adding what to change when the file carries kiro-cli's `kiroUpgrade` stamp; the notice's `deniedCommands` sentences then say neither that a command runs without a refusal nor that it is not refused | not read |
 | `mcpServers` | honoured | projected, minus `env` / `headers` | session array instead |
 | `includeMcpJson` | honoured; absent: kiro-cli reads `false`, but Crew's rewriter still pools the global `mcp.json` servers the agent's `tools` names, and refuses with a stub each other one holding a `secret://` reference, unless the spec states `false` under either spelling (`useLegacyMcpJson` included) | wire field only when the spec states `false`; undeclared mcp.json servers excluded unless the spec states `true`, or the file predates the rule and states no key | not read |
 | `includePowers` | not read | wire field when the spec states a bool | not read |

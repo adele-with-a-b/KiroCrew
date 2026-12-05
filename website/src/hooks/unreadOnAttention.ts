@@ -26,15 +26,23 @@ const SESSION_RECYCLED_NOTICE = 'session_recycled'
  *  quietly (`TEXT_AFTER_QUIET_END_NOTICE` in `dashboard/chat_turn/stream_chunks.py`). */
 export const TEXT_AFTER_QUIET_END_NOTICE = 'text_after_quiet_end'
 
+/** `meta.kind` of the two `system` rows a boot leaves about a chat's Trust or
+ *  Reads (`dashboard/chat_trust_restart.py`): turned off, or kept. Twin of
+ *  `system_notices.RESTART_NOTICE_KINDS`, which keeps the slot row's
+ *  `unread_ts` and `last_activity_ts` off them too. */
+const RESTART_NOTICE_KINDS: ReadonlySet<string> = new Set(['trust_reset_notice', 'trust_kept_notice'])
+
 /** Whether a `chat_message` row badges its session. With the opt-in on, only
  *  a `permission` row does: the turn is parked on the user's approval. The
  *  finished turn (`chat_done`) and a question card badge on their own paths.
  *  A recycle notice never does: it lands in a session that is not running
  *  and has nothing new to read, so the badge would point at nothing. Nor does
  *  the text a turn wrote after its quiet end: the turn said it had nothing to
- *  report, and that row keeps the text without making it news. */
-export function chatMessageMarksUnread(role: string | undefined, notice?: unknown): boolean {
+ *  report, and that row keeps the text without making it news. Nor does a
+ *  boot's Trust row (`kind`): it reports on the chat while nobody wrote in it. */
+export function chatMessageMarksUnread(role: string | undefined, notice?: unknown, kind?: unknown): boolean {
   if (notice === SESSION_RECYCLED_NOTICE || notice === TEXT_AFTER_QUIET_END_NOTICE) return false
+  if (role === 'system' && typeof kind === 'string' && RESTART_NOTICE_KINDS.has(kind)) return false
   // An MCP server's elicitation is the same kind of wait: the tool is parked
   // on the person until the card is answered.
   return !loadUnreadOnAttention() || role === 'permission' || role === 'elicitation'
