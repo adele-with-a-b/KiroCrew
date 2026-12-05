@@ -1208,6 +1208,12 @@ function BlockRenderer({ block, prevBlock, onFileOpen, sourcePos, messageTs, slo
     case 'widget':
       if (quoted) return null
       if (!block.complete) return <WidgetPlaceholder title={block.language} />
+      // A widget that names its page by path (`src=`) has no body of its own: the
+      // frame asks the gateway for the page (lib/widgetFileSource.ts).
+      if (block.src) {
+        return <WidgetFrame html="" src={block.src} title={block.language} slug={block.slug} messageTs={messageTs} slotKey={slotKey}
+          blockedLinks={markers?.links} linksPending={markers?.pending} />
+      }
       // A widget whose body holds no HTML element is markdown an agent wrapped in
       // the widget tag (a "Task board" table, say). Drawn in the frame it reads as
       // raw `**` and `|` text, so it is rendered as the markdown it is, under its title.

@@ -10196,7 +10196,14 @@
       "save_failed": "falha ao salvar",
       "star_as_artifact": "Marcar como artefato",
       "popout_blocked": "Não foi possível abrir este widget em uma nova aba. A janela foi bloqueada.",
-      "open_artifact_named": "Abrir o artefato “{{slug}}”"
+      "open_artifact_named": "Abrir o artefato “{{slug}}”",
+      "file_page": {
+        "missing": "Nenhum arquivo de página em {{path}}. Verifique se o arquivo existe e toque em Tentar novamente.",
+        "not_allowed": "Não é possível mostrar esta página: {{path}} está num local que o visualizador de arquivos não abre.",
+        "too_large": "Esta página é grande demais para ser mostrada aqui: {{path}}. Deixe-a com 8 MB ou menos e toque em Tentar novamente.",
+        "not_page": "Não é possível mostrar isto como página: {{path}} não é um arquivo .html ou .htm com texto UTF-8.",
+        "remote_chat": "Esta página não é mostrada aqui: este chat é executado remotamente e {{path}} é um arquivo deste computador."
+      }
     },
     "widgetPlaceholder": {
       "generating": "gerando…"
