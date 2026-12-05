@@ -1102,8 +1102,13 @@ on the session, and writes one `crew_mode.migrate` audit line per move. A root o
 usable `agent.crew_mode_extra_agents` agent is the one root no pass moves and the one
 that does not hold the recorded name back (`_roots`): that setting says the chat runs
 conductor mode on its own agent. Each pass resolves the extras first
-(`_check_extra_agents`), because the exemption reads a verdict the readers of
-`conductor_agents` cannot compute. The config
+(`check_extra_agents`), because the exemption reads a verdict the readers of
+`conductor_agents` cannot compute. That resolve sits AHEAD of the `_slots_restored`
+gate below and the gateway awaits one more before it accepts a request (one `if` on
+the setting in `dashboard/server.py`, so an install that names no extra pays nothing):
+the verdict is about a name, not about the slot table, and the conductor mode stamp a
+chat is born with is written once, so a chat created in the window the gate covers
+would otherwise carry none. The config
 watcher starts the migration as a background task (`schedule_on_config_change`), off
 the applier's 10 s bound, so a cancel never lands inside a switch; a cancel inside
 the switch's reset still rolls the commit back. One migration runs at a time (a

@@ -19,7 +19,7 @@ A root on an agent ``agent.crew_mode_extra_agents`` names is the one root no pas
 moves: that setting says the chat runs Crew Mode on its own agent, so it is left where
 it is and does not hold the recorded name back. Each pass first checks which of those
 names can run Crew Mode at all, with the check a configured name meets
-(:func:`_check_extra_agents`, :func:`_usable`), and records the answer in memory for
+(:func:`check_extra_agents`, :func:`_usable`), and records the answer in memory for
 ``crew_mode.conductor_agents``.
 
 The same start pass converts existing conductor sessions on load: a live root that
@@ -215,7 +215,7 @@ def _usable(target: str) -> str:
     return "" if bindings.requested_resolved else "agent_not_found"
 
 
-async def _check_extra_agents() -> None:
+async def check_extra_agents(cfg: Any = None) -> None:
     """Record which ``agent.crew_mode_extra_agents`` names can run Crew Mode.
 
     The check a configured name meets (:func:`_usable`), run off the loop for each
@@ -227,11 +227,18 @@ async def _check_extra_agents() -> None:
     that stays unusable is left out of Crew Mode and said only to the debug log: it
     names no chat, so there is nothing for a person to do about it beyond the setting
     they typed. Never raises.
+
+    *cfg* is the config to read the setting from, for a caller that holds one before
+    the live config watcher is armed: the gateway awaits this once before it accepts a
+    request (``dashboard/server.py``), and at that point the watcher's snapshot is
+    still empty, so a pass that read only the snapshot would find no name to check and
+    leave the first chats of the boot unstamped. Every later pass passes nothing and
+    reads the snapshot, which is current by then.
     """
     from kiro_crew import crew_mode
 
     verdicts: dict[str, bool] = {}
-    for name in crew_mode.extra_agents_to_check():
+    for name in crew_mode.extra_agents_to_check(cfg):
         try:
             why = await asyncio.to_thread(_usable, name)
         except Exception:
@@ -245,7 +252,7 @@ async def _check_extra_agents() -> None:
                 why,
             )
         verdicts[name] = not why
-    crew_mode.note_extra_agents(verdicts)
+    crew_mode.note_extra_agents(verdicts, cfg)
 
 
 async def _move(state: Any, slot: Any, target: str) -> str:
@@ -398,9 +405,9 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
     """Migrate when the configured conductor differs from the one last applied.
 
     Deferred (``None``, nothing read or written) until :func:`_slots_restored`; the
-    retry loop asks again. Past that gate every pass checks the configured extras
-    first (:func:`_check_extra_agents`), whatever this one then decides about the
-    configured name.
+    retry loop asks again. Every pass checks the configured extras first
+    (:func:`check_extra_agents`), on either side of that gate, whatever this one then
+    decides about the configured name.
 
     ``None`` when there was nothing to do. A first start (nothing recorded) records
     the current name and moves nothing. A configured name that is not a usable
@@ -408,15 +415,21 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
     notice, and every reader keeps the conductor last applied
     (:func:`kiro_crew.crew_mode.set_unusable`).
     """
-    if not _slots_restored(state):
-        return None
     from kiro_crew import crew_mode
 
     global _unreadable_logged
 
-    # Before anything reads a root's agent: a root on a usable extra is exempt from
-    # every move below (:func:`_roots`), so its verdict must be current first.
-    await _check_extra_agents()
+    # Ahead of the restore gate on purpose. A root on a usable extra is exempt from
+    # every move below (:func:`_roots`), so its verdict must be current before
+    # anything reads a root's agent -- but the verdict is about a NAME, not about the
+    # slot table, and a chat created while the restore still runs is stamped from it
+    # (``crew_mode.stamp_for_switch``). The gate is there so a pass never records the
+    # applied conductor against a half-built slot set; a name check behind it leaves
+    # every chat born in that window unstamped, a root only while the setting still
+    # names its agent.
+    await check_extra_agents()
+    if not _slots_restored(state):
+        return None
     configured = crew_mode.configured_crew_mode_agent()
     try:
         applied = await asyncio.to_thread(read_applied)

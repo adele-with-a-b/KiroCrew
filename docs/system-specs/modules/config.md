@@ -2636,7 +2636,7 @@ agent switch inside a turn (`session_agent_selection.record_provider_agent_switc
 and the Crew Mode migration's target check (`dashboard/crew_mode_migration.py`
 `_usable`) call `refresh_materialized_agents` inline, as both already run off the
 loop. That same check answers for each `agent.crew_mode_extra_agents` name
-(`_check_extra_agents`, on a thread), so an extra agent installed after the
+(`check_extra_agents`, on a thread), so an extra agent installed after the
 snapshot warmed counts as a conductor without a config edit.
 
 The eager-spawn pre-warm path mirrors the **self-heal** step (rescan →

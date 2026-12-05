@@ -9,6 +9,9 @@ The setting names agent templates that run conductor mode as well as
 * an extra counts only while the migration's usability check stands at usable, so a
   typo and a name that is only a crewmate's are ignored, and a template installed
   later is picked up on a later pass without a config edit;
+* the verdict a stamp needs does not wait for the dashboard's slot restore, and the
+  pass the gateway runs before it accepts a request reads the config it is handed, so
+  a chat born in either window is stamped and a name that is no template still is not;
 * the migration never moves a root on a usable extra, and such a root does not hold
   the applied name back;
 * the agent the conductor mode switch moves a chat to is the configured one;
@@ -310,6 +313,68 @@ async def test_a_pass_resolves_the_extras_before_it_reads_a_roots_agent(switch, 
 
 
 @pytest.mark.asyncio
+async def test_a_chat_born_before_the_slot_restore_is_stamped_on_an_extra(monkeypatch):
+    """The window a live run found: a chat created the instant the gateway accepts a
+    request, before the dashboard's restore, is stamped on a usable extra.
+
+    The verdict a stamp needs is about a NAME, not about the slot table, so the
+    restore barrier -- there so a pass never records the applied conductor against a
+    half-built slot set -- must not hold it back. Without this a chat born in that
+    window carries no stamp and is a root only while the setting still names its
+    agent, where every other Crew Mode chat has a stamp that holds it.
+    """
+    _mig.write_applied(CONFIGURED)
+    _extras(monkeypatch, LEAD)
+    asked: list[str] = []
+    monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
+    state = _State()
+    state._slot_list_rebuild_began = 0.0  # the restore has not begun
+
+    deferred = await _mig.reconcile(state)
+
+    assert deferred is None  # the migration itself still waits for the restore
+    assert asked == [LEAD]  # the verdict does not
+    assert crew_mode.stamp_for_switch(LEAD, "template") == LEAD
+    assert crew_mode.runs_crew_mode(LEAD, "template")
+
+
+@pytest.mark.asyncio
+async def test_the_boot_check_reads_the_config_it_is_handed(monkeypatch):
+    """The gateway's pre-accept pass takes the config it booted with.
+
+    The live config watcher is armed later in the same boot, so a pass that read only
+    the watcher's snapshot would find no name to check and leave the window open. The
+    name is checked, and the stamp lands, from the handed config alone -- this test's
+    floor leaves ``crew_mode._live_cfg`` answering ``None``.
+    """
+    asked: list[str] = []
+    monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
+    cfg = SimpleNamespace(agent=SimpleNamespace(crew_mode_extra_agents=[LEAD]))
+
+    await _mig.check_extra_agents(cfg)
+
+    assert asked == [LEAD]
+    assert crew_mode.stamp_for_switch(LEAD, "template") == LEAD
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_is_no_template_is_never_stamped_in_that_window(monkeypatch):
+    """Verification, not change detection: the window closing must not make a typo or
+    a crewmate's name stamp. The check answers unusable, so nothing counts."""
+    _mig.write_applied(CONFIGURED)
+    _extras(monkeypatch, "not-an-agent")
+    monkeypatch.setattr(_mig, "_usable", lambda name: "agent_not_found")
+    state = _State()
+    state._slot_list_rebuild_began = 0.0
+
+    assert await _mig.reconcile(state) is None
+
+    assert crew_mode.stamp_for_switch("not-an-agent", "template") == ""
+    assert not crew_mode.runs_crew_mode("not-an-agent", "template")
+    assert crew_mode.conductor_agents() == _shipped_set()
+
+
+@pytest.mark.asyncio
 async def test_an_extra_that_is_no_agent_template_is_ignored(monkeypatch):
     """The usability rule a configured name meets, applied to each extra: a name that
     resolves in no template namespace, and an invalid one, name no conductor."""
@@ -325,7 +390,7 @@ async def test_an_extra_that_is_no_agent_template_is_ignored(monkeypatch):
     )
     _extras(monkeypatch, LEAD, "buddy", "../x")
 
-    await _mig._check_extra_agents()
+    await _mig.check_extra_agents()
 
     assert crew_mode.extra_crew_mode_agents() == frozenset({LEAD})
     assert crew_mode.conductor_agents() == _shipped_set() | {LEAD}
@@ -340,11 +405,11 @@ async def test_an_extra_installed_later_is_picked_up_without_a_config_edit(monke
     verdict = {"why": "agent_not_found"}
     monkeypatch.setattr(_mig, "_usable", lambda name: verdict["why"])
 
-    await _mig._check_extra_agents()
+    await _mig.check_extra_agents()
     assert LEAD not in crew_mode.conductor_agents()
 
     verdict["why"] = ""
-    await _mig._check_extra_agents()
+    await _mig.check_extra_agents()
     assert LEAD in crew_mode.conductor_agents()
 
 
