@@ -159,11 +159,16 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: rest of its owners. Each is one file whose own imports were already loaded: these
 #: seven are the whole difference from upstream v0.14.0's listings, measured server by
 #: server (the same seven names on each).
+#: Raised by 1 for each server (core 515 to 516, cron 380 to 381, guide 374 to 375, mate
+#: 377 to 378): the git/tar floor asks the new owner
+#: ``security.argv_floor_git_tar_local_forms`` whether a typed line is made wholly of a few
+#: fixed local forms, and the facade imports it with the rest of its owners; the module
+#: count rose by that one file, which imports only ``re``.
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 515,
-    "mcp-cron": 380,
-    "mcp-guide": 374,
-    "mcp-mate": 377,
+    "mcp-core": 516,
+    "mcp-cron": 381,
+    "mcp-guide": 375,
+    "mcp-mate": 378,
 }
 
 #: The modules that read the two live values in the spawn tools' descriptions. They are

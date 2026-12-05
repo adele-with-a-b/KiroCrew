@@ -142,6 +142,7 @@ DECLARED_SITES = frozenset(
         ("apps/registry_pipeline/store_art.py", "_open_pinned_asset_stat"),
         ("aws_vend/helper.py", "ensure_helper"),
         ("browser_harness/decide.py", "_read_png"),
+        ("browser_harness/recording.py", "RecordingStore._remove_turn_dir"),
         (
             "builtin_skills/kirocrew-dev/kirocrew-prepare-pr/scripts/push_guard_commit.py",
             "_commit_by_name",
@@ -199,6 +200,7 @@ DECLARED_SITES = frozenset(
         ("frontend.py", "_sweep_staged_locked"),
         ("frontend.py", "ensure_dev_dist_symlink"),
         ("github_runner.py", "windows_link_hop_dirs"),
+        ("history.py", "ConversationLog.delete_memory_consolidation_session"),
         ("history_projection.py", "SessionMetadataProjection.delete_session"),
         ("history_search_listing.py", "listing_row"),
         ("history_threads.py", "_write_thread_sidecar"),
