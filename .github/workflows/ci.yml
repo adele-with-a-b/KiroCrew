@@ -1085,7 +1085,7 @@ jobs:
     # over the whole tree alone takes 7-8 min, flake8 ~2 min, mypy cold ~3 min),
     # so 15 cancelled mypy mid-run on green PRs. 25 is the budget frontend-test
     # and bundle-size already run on, and leaves headroom for runner variance.
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       max-parallel: 4
       matrix:
