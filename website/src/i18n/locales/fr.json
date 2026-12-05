@@ -12060,11 +12060,11 @@
       "continue_with_kiro_cli": "Continuer avec Kiro CLI"
     },
     "askRecord": {
-      "why": "Pourquoi il a besoin de toi : {{why}}",
-      "leads_to": "Mène à : {{outcome}}",
+      "why": "Pourquoi il a besoin de toi : {{why}}",
+      "leads_to": "Mène à : {{outcome}}",
       "recommended": "Recommandée",
-      "pick_why": "Pourquoi celle-ci : {{why}}",
-      "answer_aria": "Répondre « {{answer}} » : va dans la zone de message du chat"
+      "pick_why": "Pourquoi celle-ci : {{why}}",
+      "answer_aria": "Répondre « {{answer}} » : va dans la zone de message du chat"
     }
   },
   "hooks": {
