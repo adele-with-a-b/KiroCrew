@@ -24,8 +24,11 @@ Instance fields read: ``_acp_backend``, ``_agent``, ``_channel_id``,
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import logging
 import time
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew import model_registry, model_scope
@@ -70,6 +73,32 @@ logger = logging.getLogger("kiro_crew.acp.client")
 #: adapter refused the value it was handed — the frame a stale codex model pin
 #: draws, carrying no ``data`` to match on.
 _JSONRPC_INVALID_PARAMS = -32602
+
+#: How long :func:`set_config_option` waits for its answer: a live write (the
+#: picker, an effort switch) that a person is waiting on.
+_CONFIG_WRITE_TIMEOUT = 10.0
+
+#: The bound a write sent inside :func:`start_config_writes` waits instead.
+_START_WRITE_TIMEOUT: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "acp_client_start_write_timeout", default=None
+)
+
+
+@contextlib.contextmanager
+def start_config_writes() -> Iterator[None]:
+    """Config writes a start sends wait the start's own bound, ``_INIT_TIMEOUT``.
+
+    Every other step of a start (``initialize``, the restore, the mode pin) waits
+    that long. A restored session's harness can still be starting when the model
+    write goes out, and the short live bound ended the start, its one retry and
+    the turn with the person's message never sent. A harness that does not answer
+    within the start's bound still ends the start, as a silent restore does.
+    """
+    token = _START_WRITE_TIMEOUT.set(_INIT_TIMEOUT)
+    try:
+        yield
+    finally:
+        _START_WRITE_TIMEOUT.reset(token)
 
 
 def _is_config_value_rejection(exc: AcpError, config_id: str, backend: str = "") -> bool:
@@ -1008,6 +1037,9 @@ async def set_config_option(self: AcpClient, config_id: str, value: str) -> None
     arrives first is only buffered by ``_wait_for_response``, which nothing
     drains after init. Without this, ``supports_effort`` after a live model
     switch reads the previous model's option.
+
+    The answer is waited :data:`_CONFIG_WRITE_TIMEOUT`, or the start's own bound
+    for a write a start sends (:func:`start_config_writes`).
     """
     if not self._session_id:
         raise AcpError("Cannot set config option before session is initialized")
@@ -1015,7 +1047,8 @@ async def set_config_option(self: AcpClient, config_id: str, value: str) -> None
         "session/set_config_option",
         {"sessionId": self._session_id, "configId": config_id, "value": value},
     )
-    result = await self._wait_for_response(req_id, timeout=10.0)
+    timeout = _START_WRITE_TIMEOUT.get() or _CONFIG_WRITE_TIMEOUT
+    result = await self._wait_for_response(req_id, timeout=timeout)
     config_options = result.get("configOptions") if isinstance(result, dict) else None
     if isinstance(config_options, list):
         self._acp_config_options = config_options

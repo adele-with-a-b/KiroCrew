@@ -2458,6 +2458,17 @@ with a fresh spawn — this handles slow kiro-cli first launches where MCP serve
 still initializing. A scope admission timeout is not retried.  `_wait_for_response()` checks `shutdown_event` each iteration
 so init aborts promptly on Ctrl+C instead of blocking for the full timeout.
 
+`AcpClient.set_config_option` waits 10 s for its answer (`_CONFIG_WRITE_TIMEOUT`), the
+bound of a live write a person waits on (the picker, an effort switch). The writes a
+start sends, the model write and the permission-routing write of steps 5 and 6 and the
+model write of a fresh conversation on the live process, run inside
+`start_config_writes()` and wait the start's own 240 s instead, as the steps before
+them do. A chat that lived before a gateway restart starts its harness again on its
+first message and restores its conversation; on a slow machine the harness answered
+that model write after 10 s, so the start and its retry both timed out (`ACP request 6
+timed out after 10s`) and the message never reached the model. A write still
+unanswered after 240 s ends the start like a silent restore.
+
 **Activity-based deadline.** `_wait_for_response()`'s deadline is *not* a fixed
 wall-clock. Every received frame (notification, deferred server request, or
 foreign response) resets the deadline to `now + timeout`, bounded by an absolute

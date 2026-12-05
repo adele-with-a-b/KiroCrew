@@ -44,6 +44,7 @@ from kiro_crew.acp import batch_guard, client_keeper
 from kiro_crew.acp import managed_agent_shadow as managed_shadow_mod
 from kiro_crew.acp import runtime_process_tree, scope_admission
 from kiro_crew.acp._dispatch import agent_version_from_init
+from kiro_crew.acp.client_model_selection import start_config_writes
 from kiro_crew.acp.client_native_children import client_capabilities_for
 from kiro_crew.acp.client_spawn_env import (
     KIRO_CLI_BIN,
@@ -1304,19 +1305,22 @@ async def _initialize_session(self: AcpClient) -> None:
                 self._reset_state()
             raise
 
-    # 5. Set model — override if Kiro Crew config specifies non-default.
-    await self._apply_startup_model()
+    # Steps 5 and 6 write config options, and each write waits the start's own
+    # bound like the steps above: a restored harness can still be starting.
+    with start_config_writes():
+        # 5. Set model — override if Kiro Crew config specifies non-default.
+        await self._apply_startup_model()
 
-    # 6. Arm permission routing for harnesses whose asking is a session
-    #    config option. AFTER the model apply (both write config options, and
-    #    the permission one must land last) and before any prompt can run:
-    #    _initialize_session is entirely pre-prompt, which is what makes this
-    #    placement the guarantee rather than a best effort.
-    #    Gated HERE rather than inside the method, so the first-class Kiro path
-    #    gains no call, no await and no failure point in service of an adapter
-    #    (harness-parity H13). A positive membership test, never "not claude".
-    if acp_tool_gate.routing_for(self.backend) is acp_tool_gate.Routing.SESSION_CONFIG:
-        await self._apply_session_permission_routing()
+        # 6. Arm permission routing for harnesses whose asking is a session
+        #    config option. AFTER the model apply (both write config options, and
+        #    the permission one must land last) and before any prompt can run:
+        #    _initialize_session is entirely pre-prompt, which is what makes this
+        #    placement the guarantee rather than a best effort.
+        #    Gated HERE rather than inside the method, so the first-class Kiro path
+        #    gains no call, no await and no failure point in service of an adapter
+        #    (harness-parity H13). A positive membership test, never "not claude".
+        if acp_tool_gate.routing_for(self.backend) is acp_tool_gate.Routing.SESSION_CONFIG:
+            await self._apply_session_permission_routing()
 
     # (settings.local.json is re-seeded up in step 2/3, beside the model-cache
     #  persist, rather than as a step of its own down here: see
