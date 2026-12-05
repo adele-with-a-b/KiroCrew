@@ -1,7 +1,9 @@
 """A conductor's ``session_send`` / ``session_close`` into a session it created needs no
 per-call approval (rfc-conductor-own-child-verbs.md, section 5.2).
 
-Only ``kirocrew-conductor``, ``kirocrew-team-lead`` and a Bot's conducting worker
+Only ``kirocrew-conductor``, ``kirocrew-team-lead``, an agent a usability check found
+usable in ``agent.crew_mode_extra_agents`` (the verdict ``crew_mode.conductor_agents``
+reads) and a Bot's conducting worker
 (``members.conducting_worker_session``; rfc-bot-workers-conduct.md, section 5.3)
 qualify, only for those two verbs, only with a verified ``kirocrew-dashboard``
 identity and arguments, and only when the ``target`` is the exact key of a live
@@ -28,6 +30,12 @@ from kiro_crew.dashboard.chat_turn.tool_approval import (
 from kiro_crew.hook_runtime.hook_types import HooksConfig
 
 _RULE_NS = _conductor_own_child_call.__globals__
+
+#: An agent the operator runs conductor mode on beside the configured conductor
+#: (``agent.crew_mode_extra_agents``), which a usability check found usable.
+EXTRA = "my-lead"
+#: Configured beside it, with no usability check standing at usable for it.
+UNRESOLVED_EXTRA = "my-draft-lead"
 
 
 #: The live provider of each running session, by session key: what its handle took
@@ -101,8 +109,34 @@ def _state(**hooks: object) -> SimpleNamespace:
             "gc-plainbot": _slot(
                 "gc-plainbot", agent="kirocrew-mate-worker", created_by="w-plainbot"
             ),
+            # A chat on an agent ``agent.crew_mode_extra_agents`` names, one worker it
+            # created, and the same pair on a configured name no check found usable.
+            "extra": _slot("extra", agent=EXTRA),
+            "w-extra": _slot("w-extra", agent="kirocrew-worker", created_by="extra"),
+            # Its worker as a restore reads it back: the birth stamp names the extra,
+            # with no witness that this process minted it.
+            "r-extra": _slot("r-extra", agent="kirocrew-worker", created_by="extra", minted=False),
+            "draft": _slot("draft", agent=UNRESOLVED_EXTRA),
+            "w-draft": _slot("w-draft", agent="kirocrew-worker", created_by="draft"),
         },
     )
+
+
+@pytest.fixture
+def usable_extra(_floor_monkeypatch):
+    """``agent.crew_mode_extra_agents`` names :data:`EXTRA` and :data:`UNRESOLVED_EXTRA`,
+    and the usability check stands at usable for the first only, so ``crew_mode``
+    reports exactly one of them a conductor (the verdict ``conductor_agents`` reads).
+
+    No live config snapshot, so the names come from what a config read remembered,
+    the way ``test_crew_mode_extra_agents.py`` sets them.
+    """
+    _floor_monkeypatch.setattr(crew_mode, "_live_cfg", lambda: None)
+    _floor_monkeypatch.setattr(crew_mode, "_configured_extras", (EXTRA, UNRESOLVED_EXTRA))
+    crew_mode.note_extra_agents({EXTRA: True})
+    assert crew_mode.extra_crew_mode_agents() == frozenset({EXTRA})
+    assert EXTRA in crew_mode.conductor_agents()
+    assert UNRESOLVED_EXTRA not in crew_mode.conductor_agents()
 
 
 @pytest.fixture
@@ -205,6 +239,124 @@ def test_a_codex_envelope_reads_the_target_from_its_arguments() -> None:
 def test_anything_else_still_asks(caller: str, event: SimpleNamespace) -> None:
     state = _state()
     assert _conductor_own_child_call(state, state._slots[caller], event) is False
+
+
+# --- An agent the operator added to conductor mode (agent.crew_mode_extra_agents) ----
+
+
+@pytest.mark.parametrize("tool", ["session_send", "session_close"])
+def test_a_usable_extra_sends_and_closes_its_own_child_unprompted(usable_extra, tool) -> None:
+    """A lead the operator runs conductor mode on steers and closes the workers it
+    created without a card, as the shipped conductors do: a click per worker message
+    is what makes such a lead unusable. Another conductor's worker still prompts."""
+    state = _state()
+    extra = state._slots["extra"]
+    assert _conductor_own_child_call(state, extra, _event(tool, "w-extra")) is True
+    assert _conductor_own_child_call(state, extra, _event(tool, "w-cond")) is False
+
+
+@pytest.mark.parametrize("tool", ["session_send", "session_close"])
+def test_an_agent_the_setting_does_not_name_still_asks(usable_extra, tool) -> None:
+    """Keyed on the setting's own verdict, not on an agent that looks like a
+    conductor: a shipped ledger conductor and a plain chat the setting leaves out
+    keep asking for their own children while the named extra does not."""
+    state = _state()
+    assert _conductor_own_child_call(state, state._slots["extra"], _event(tool, "w-extra")) is True
+    for caller, child in (("ledger", "w-ledger"), ("plain", "w-plain")):
+        assert _conductor_own_child_call(state, state._slots[caller], _event(tool, child)) is False
+
+
+def test_a_configured_extra_no_check_found_usable_still_asks(usable_extra) -> None:
+    """The memoized usability verdict decides, never the setting's text: a configured
+    name no check has resolved asks for its own child (a typo or a crewmate's name
+    never reaches one), and the same call is granted once a check finds it usable."""
+    state = _state()
+    draft = state._slots["draft"]
+    assert _conductor_own_child_call(state, state._slots["extra"], _event(target="w-extra")) is True
+    assert _conductor_own_child_call(state, draft, _event(target="w-draft")) is False
+    crew_mode.note_extra_agents({UNRESOLVED_EXTRA: True})
+    assert _conductor_own_child_call(state, draft, _event(target="w-draft")) is True
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _event(target="w-cond"),  # the shipped conductor's worker
+        _event(target="w-draft"),  # a sibling extra's worker
+        _event(target="tab"),  # a person's tab
+        _event(target="extra"),  # itself
+        _event(target="r-extra"),  # its own child, creator not vouched this process
+        _event(target="Worker title"),  # by title, not key
+        _event(tool="session_stop", target="w-extra"),  # a gated verb
+        _event(tool="session_broadcast", target="w-extra"),
+        _event(tool="work_dispatch", target="w-extra"),  # a first dispatch still asks
+        _event(target="w-extra", sub_session_id="sub-1"),  # its subagent's call
+        _event(target="w-extra", native_child_call=True),
+        _event(target="w-extra", mcp_identity_trusted=False),
+        _event(target="w-extra", raw_params_trusted=False),
+        _event(target="w-extra", mcp_server_name="kirocrew-core"),
+    ],
+)
+def test_an_extras_call_outside_its_own_children_still_asks(usable_extra, event) -> None:
+    """The verified-identity, exact-key target and vouched-creator fence is untouched:
+    the admission widens WHO may be exempt, never WHAT is exempt."""
+    state = _state()
+    extra = state._slots["extra"]
+    assert _conductor_own_child_call(state, extra, _event(target="w-extra")) is True
+    assert _conductor_own_child_call(state, extra, event) is False
+
+
+@pytest.mark.parametrize("tool", ["session_send", "session_close"])
+def test_the_operator_switch_off_asks_the_extra_too(usable_extra, _floor_monkeypatch, tool) -> None:
+    state = _state()
+    extra = state._slots["extra"]
+    assert _conductor_own_child_call(state, extra, _event(tool, "w-extra")) is True
+    _floor_monkeypatch.setitem(_RULE_NS, "_conductor_own_child_verbs_enabled", lambda: False)
+    assert _conductor_own_child_call(state, extra, _event(tool, "w-extra")) is False
+
+
+@pytest.mark.parametrize(
+    "pattern", ["@kirocrew-dashboard/session_*", "session_send", "*session_send*"]
+)
+def test_an_operator_confirm_pattern_still_asks_the_extra(usable_extra, pattern: str) -> None:
+    """An operator's own confirm list is the last word for the extra as for the shipped
+    conductors; an unrelated pattern leaves the exemption standing."""
+    unrelated = _state(confirm_tools=["@kirocrew-core/*"])
+    event = _event(target="w-extra")
+    assert _conductor_own_child_call(unrelated, unrelated._slots["extra"], event) is True
+    named = _state(confirm_tools=[pattern])
+    assert _conductor_own_child_call(named, named._slots["extra"], event) is False
+
+
+def test_the_extras_exemption_fails_closed_on_the_config(usable_extra, monkeypatch) -> None:
+    """Through the REAL switch reader: the extra's own-child call is exempt while the
+    config reads, and asks when the file cannot be read or the ``agent`` section was
+    discarded -- the same closed default the shipped conductors fall back to."""
+    monkeypatch.setitem(
+        _RULE_NS, "_conductor_own_child_verbs_enabled", _conductor_own_child_verbs_enabled
+    )
+    state = _state()
+    extra = state._slots["extra"]
+    event = _event(target="w-extra")
+
+    def _load(value: bool, degraded: frozenset = frozenset()):
+        cfg = SimpleNamespace(
+            agent=SimpleNamespace(conductor_own_child_verbs=value), degraded_sections=degraded
+        )
+        return classmethod(lambda cls: cfg)
+
+    monkeypatch.setattr(KiroCrewConfig, "load", _load(True))
+    assert _conductor_own_child_call(state, extra, event) is True
+    monkeypatch.setattr(KiroCrewConfig, "load", _load(True, frozenset({"agent"})))
+    assert _conductor_own_child_call(state, extra, event) is False
+    monkeypatch.setattr(KiroCrewConfig, "load", _load(True, frozenset({DEGRADED_WHOLE_CONFIG})))
+    assert _conductor_own_child_call(state, extra, event) is False
+
+    def _boom(cls):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(KiroCrewConfig, "load", classmethod(_boom))
+    assert _conductor_own_child_call(state, extra, event) is False
 
 
 # --- A Bot's conducting worker (rfc-bot-workers-conduct.md, section 5.3) -------------
@@ -476,6 +628,16 @@ def test_a_native_sub_agent_call_still_asks() -> None:
 def test_the_claude_backend_still_asks() -> None:
     # Its permission requests do not say which session sent them.
     assert _decide(backend="claude") == (False, [])
+
+
+def test_the_decider_approves_a_usable_extras_own_child(usable_extra) -> None:
+    """Through the whole rung order, the way the gateway runs it: the extra's send
+    into its own worker is auto-approved with the same audit reason, and the
+    configured name no check resolved still raises the request."""
+    lead = dict(caller="extra", agent=EXTRA, target="w-extra")
+    assert _decide(**lead) == (True, [("auto_approved", "conductor_own_child")])
+    draft = dict(caller="draft", agent=UNRESOLVED_EXTRA, target="w-draft")
+    assert _decide(**draft) == (False, [])
 
 
 def test_the_decider_approves_a_conducting_workers_own_child(conducting_bot_worker) -> None:

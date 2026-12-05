@@ -1197,8 +1197,14 @@ also approved without a card (`tool_approval._conductor_own_child_call`,
 rfc-conductor-own-child-verbs.md): the same verified-identity, exact-key target and
 vouched-creator fence (`_targets_own_child`), keyed on the caller's agent rather than
 on Crew Mode, behind `agent.conductor_own_child_verbs` (default on; a malformed
-value, an unreadable config or a discarded `agent` section reads as off). Its audit
-row carries `reason=conductor_own_child`. An operator `hooks.confirm_tools` pattern that
+value, an unreadable config or a discarded `agent` section reads as off). An agent
+`agent.crew_mode_extra_agents` names is admitted beside those two, by the one
+usability verdict `crew_mode.conductor_agents` reads
+(`crew_mode.extra_crew_mode_agents`) and never by a second list, so a lead the
+operator runs conductor mode on steers and closes its own workers as the shipped
+conductors do; it fails closed exactly as the switch does, and a configured name no
+check has found usable (a typo, a crewmate's name) is not admitted, so its own-child
+call keeps asking. Its audit row carries `reason=conductor_own_child`. An operator `hooks.confirm_tools` pattern that
 names the call, or a confirm list that could not be read, keeps it asking. A send runs as the target's user turn under
 the target's own grants and approval mode. `session_stop`, a send or close to any
 other session, and any other call, a subagent's (a `sub_session_id` or a native KAS
