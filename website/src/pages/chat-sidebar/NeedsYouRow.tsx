@@ -88,6 +88,12 @@ export function SetAsideLine({ ask, lineCls, iconPx }: { ask: ReplyAsk; lineCls:
   )
 }
 
+/** The states in which SessionRow shows the row's actions, written out whole so the
+ *  class scanner keeps them: the count moves 12px down (the actions end 11px above
+ *  its top), and the age fades rather than fall below the row. */
+const MOVE_CLEAR_CLS = 'transition-transform motion-reduce:transition-none group-hover:translate-y-3 [@media(hover:none)]:translate-y-3 group-focus-visible:translate-y-3 group-has-[:focus-visible]:translate-y-3'
+const STEP_ASIDE_CLS = 'transition-opacity motion-reduce:transition-none group-hover:opacity-0 [@media(hover:none)]:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0'
+
 /** The row's right edge while it waits: the open asks as a count, and how long
  *  the oldest one has waited. Both are read out by name. The count is a button:
  *  it opens the Needs-you card on the asks it counts (`NEEDS_LIST_OPEN_EVENT`,
@@ -110,12 +116,15 @@ export function NeedsYouSide({ needs, crew = false }: { needs: NeedsYou; crew?: 
           e.currentTarget.dispatchEvent(new CustomEvent(NEEDS_LIST_OPEN_EVENT, { bubbles: true, detail }))
         }}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
-        className="inline-block min-w-[18px] h-[18px] px-[5px] py-0 rounded-full border-0 bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        // The row's actions show at its top right, over this spot, on hover, on touch screens and
+        // on focus (SessionRow's IconButtonGroup): in those states the count moves down, clear of
+        // them, so a press on it is never Close session's; the age under it steps aside.
+        className={`inline-block min-w-[18px] h-[18px] px-[5px] py-0 rounded-full border-0 bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${MOVE_CLEAR_CLS}`}>
         {fmtNumber(needs.count)}
       </Btn>
       {age && (
         <span role="img" aria-label={waited} title={waited} data-testid="session-needs-you-age"
-          className={`${ROW_META_CLS} font-mono text-needs`}>{age}</span>
+          className={`${ROW_META_CLS} font-mono text-needs ${STEP_ASIDE_CLS}`}>{age}</span>
       )}
     </div>
   )
