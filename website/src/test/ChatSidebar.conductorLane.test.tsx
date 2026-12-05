@@ -133,6 +133,7 @@ import { OPEN_DELAY_MS } from '../components/InstantTip'
 import chatReducer from '../store/chatSlice'
 import type { RootState } from '../store'
 import { turnOffCrewModeAsLts } from './crewModeOff'
+import { laneRows, needsGroupRows, treeRow } from './ChatSidebar.conductorLane.rows'
 
 type TestSlot = Record<string, unknown>
 
@@ -198,33 +199,6 @@ function renderSidebar(
    *  need, since the lane tells a move from a creation by comparing two frames. */
   const pushFrame = (rows: TestSlot[]) => utils.rerender(tree(rows))
   return { ...utils, store, pushFrame, qc }
-}
-
-/** The "Needs you" list drawn on top of the lane while its filter narrows (../pages/chat-sidebar/needsGroup). */
-const NEEDS_GROUP = '[data-testid="needs-you-group"]'
-
-/** The lane's tree rows (every row outside the "Needs you" list), optionally of one key. */
-function treeRowEls(lane: HTMLElement, key?: string): Element[] {
-  return Array.from(lane.querySelectorAll(key ? `[data-slot-key="${key}"]` : '[data-slot-key]'))
-    .filter(el => !el.closest(NEEDS_GROUP))
-}
-
-/** Row keys in the conductor lane's tree, in render order. While the Needs you
- *  filter narrows, a waiting chat is drawn in the list on top instead; `needsGroupRows`
- *  reads that list, which is empty with the filter off. */
-function laneRows(lane: HTMLElement): string[] {
-  return treeRowEls(lane).map(el => el.getAttribute('data-slot-key') ?? '')
-}
-
-/** The row of `key` where the tree draws it. */
-function treeRow(lane: HTMLElement, key: string): Element | null {
-  return treeRowEls(lane, key)[0] ?? null
-}
-
-/** Row keys in the "Needs you" list on top of the lane, oldest wait first. */
-function needsGroupRows(lane: HTMLElement): string[] {
-  const group = lane.querySelector(NEEDS_GROUP)
-  return group ? Array.from(group.querySelectorAll('[data-slot-key]')).map(el => el.getAttribute('data-slot-key') ?? '') : []
 }
 
 /** Every row a fixture in this file cites as a creator. The lane is COLLAPSED by

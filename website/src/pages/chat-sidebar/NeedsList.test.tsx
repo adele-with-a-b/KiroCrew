@@ -132,9 +132,10 @@ function Sidebar({ hover = false }: { hover?: boolean }) {
           </div>
         </div>
       ))}
-      {/* The peer row opens its chat in a window on a click, as SessionRow's does. */}
+      {/* The peer row opens its chat in a window on a click and on Enter, as SessionRow's does. */}
       <div data-slot-key="gate">
-        <div data-session-row={PEER.key} role="button" tabIndex={0} data-testid="row-peer" onClick={() => openPeer('peer-1', 'gate')}>
+        <div data-session-row={PEER.key} role="button" tabIndex={0} data-testid="row-peer" onClick={() => openPeer('peer-1', 'gate')}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') openPeer('peer-1', 'gate') }}>
           Remote gate
           <NeedsYouMarks needs={PEER.needs} peer overActions={false} />
         </div>
