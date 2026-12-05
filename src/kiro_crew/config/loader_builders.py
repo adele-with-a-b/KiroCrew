@@ -728,6 +728,25 @@ def _crew_mode_agent_or_default(value: object) -> str:
     return DEFAULT_CREW_MODE_AGENT
 
 
+def _crew_mode_extra_agents(value: object) -> list[str]:
+    """``agent.crew_mode_extra_agents`` as trimmed names, in order, once each.
+
+    Anything that is not a list of names reads as no extra. The one conductor
+    ``agent.crew_mode_agent`` names does not come from this key, so a malformed value
+    leaves Crew Mode on the shipped set rather than widening it. Whether a name here
+    can run Crew Mode is decided where a configured name is
+    (``dashboard/crew_mode_migration._usable``).
+    """
+    if not isinstance(value, list):
+        return []
+    names: list[str] = []
+    for entry in value:
+        name = entry.strip() if isinstance(entry, str) else ""
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def _strands_str_or_empty(value: object) -> str:
     """A Strands string setting trimmed, or ``""``: ``agent.strands_project`` (empty is
     the bundled project), ``agent.strands_project_sha256`` (empty is no confirmed
@@ -844,6 +863,7 @@ def _agent_section_fields(agent_data: dict) -> AgentConfig:
         native_skill_projection=section.read("native_skill_projection", _safe_bool),
         default_agent=section.get("default_agent"),
         crew_mode_agent=_crew_mode_agent_or_default(section.get("crew_mode_agent")),
+        crew_mode_extra_agents=_crew_mode_extra_agents(section.get("crew_mode_extra_agents")),
         # Through the module alias rather than a new top-level import: the loader's
         # ``from ... import`` list is a FROZEN pre-split compatibility snapshot
         # (``test_config_module_boundaries.test_loader_reexports_historical_snapshot_by_identity``),

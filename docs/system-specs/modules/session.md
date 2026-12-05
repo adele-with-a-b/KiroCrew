@@ -1088,14 +1088,27 @@ releases only the captured identity, preserving any replacement session carrier.
 session on a conductor template, in the `template` namespace. Every conductor is Crew
 Mode: `crew_mode.conductor_agents` is the one set, every
 shipped conductor (the conductor of conductor mode, team lead, pipeline, security and ledger
-conductors) plus the configured `agent.crew_mode_agent` and `CONDUCTOR_ALIASES`. A
+conductors) plus the configured `agent.crew_mode_agent`, `CONDUCTOR_ALIASES` and each
+usable `agent.crew_mode_extra_agents` name (`crew_mode.extra_crew_mode_agents`; the rule
+and what such a root does and does not get are in
+[crew-mode](crew-mode.md#conductor-mode)). A
 chat on the agent its own stamp names is conductor mode too (`crew_mode.runs_crew_mode`):
 the stamp (`crew_mode_agent`, on the metadata line and the slot row) only marks the
 chat as conductor mode until the migration moves it. `agent.crew_mode_agent` is the one
 place that names the conductor; when it changes, or an update ships a new default,
 `dashboard/crew_mode_migration.py` moves every conductor mode root onto it through
 `switch_slot_agent` (busy roots at their next idle point), keeps the work ledger keyed
-on the session, and writes one `crew_mode.migrate` audit line per move. The config
+on the session, and writes one `crew_mode.migrate` audit line per move. A root on a
+usable `agent.crew_mode_extra_agents` agent is the one root no pass moves and the one
+that does not hold the recorded name back (`_roots`): that setting says the chat runs
+conductor mode on its own agent. Each pass resolves the extras first
+(`check_extra_agents`), because the exemption reads a verdict the readers of
+`conductor_agents` cannot compute. That resolve sits AHEAD of the `_slots_restored`
+gate below and the gateway awaits one more before it accepts a request (one `if` on
+the setting in `dashboard/server.py`, so an install that names no extra pays nothing):
+the verdict is about a name, not about the slot table, and the conductor mode stamp a
+chat is born with is written once, so a chat created in the window the gate covers
+would otherwise carry none. The config
 watcher starts the migration as a background task (`schedule_on_config_change`), off
 the applier's 10 s bound, so a cancel never lands inside a switch; a cancel inside
 the switch's reset still rolls the commit back. One migration runs at a time (a
@@ -1184,8 +1197,14 @@ also approved without a card (`tool_approval._conductor_own_child_call`,
 rfc-conductor-own-child-verbs.md): the same verified-identity, exact-key target and
 vouched-creator fence (`_targets_own_child`), keyed on the caller's agent rather than
 on Crew Mode, behind `agent.conductor_own_child_verbs` (default on; a malformed
-value, an unreadable config or a discarded `agent` section reads as off). Its audit
-row carries `reason=conductor_own_child`. An operator `hooks.confirm_tools` pattern that
+value, an unreadable config or a discarded `agent` section reads as off). An agent
+`agent.crew_mode_extra_agents` names is admitted beside those two, by the one
+usability verdict `crew_mode.conductor_agents` reads
+(`crew_mode.extra_crew_mode_agents`) and never by a second list, so a lead the
+operator runs conductor mode on steers and closes its own workers as the shipped
+conductors do; it fails closed exactly as the switch does, and a configured name no
+check has found usable (a typo, a crewmate's name) is not admitted, so its own-child
+call keeps asking. Its audit row carries `reason=conductor_own_child`. An operator `hooks.confirm_tools` pattern that
 names the call, or a confirm list that could not be read, keeps it asking. A send runs as the target's user turn under
 the target's own grants and approval mode. `session_stop`, a send or close to any
 other session, and any other call, a subagent's (a `sub_session_id` or a native KAS

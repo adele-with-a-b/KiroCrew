@@ -3,7 +3,8 @@ which sessions a root dispatched.
 
 Every conductor is Crew Mode. :func:`conductor_agents` is the one set: every shipped conductor template (the Crew Mode conductor, the team
 lead, the pipeline, security and ledger conductors), the configured
-``agent.crew_mode_agent`` and the deprecated names that resolve to it. The dashboard
+``agent.crew_mode_agent``, the deprecated names that resolve to it, and each usable
+``agent.crew_mode_extra_agents`` name (:func:`extra_crew_mode_agents`). The dashboard
 keeps all of them out of a normal chat's agent picker, and a ROOT session on any of
 them is a Crew Mode root, so an existing conductor session (a team lead, a scheduled
 pipeline conductor) is a Crew Mode root as soon as it is loaded and its workers move
@@ -14,6 +15,14 @@ switches to when Crew Mode is turned on. Until the chat's first user message the
 person can turn it off again (a switch back to a non-conductor template); after that
 the server refuses to move a Crew Mode root onto another agent
 (``crew_mode_locked``).
+
+``agent.crew_mode_extra_agents`` names other agent templates that may RUN Crew Mode
+beside that one. A chat started on such an agent, or moved onto it before its first
+message, is a Crew Mode root; the composer's switch still goes to
+``agent.crew_mode_agent``, and the migration leaves such a root on its own agent. A
+name there counts only once the migration's usability check has resolved it as an
+agent template (:func:`note_extra_agents`), so a typo, or a name that is only a
+crewmate's, is ignored.
 
 The chat keeps a stamp (``crew_mode_agent`` on the slot, persisted with it) only to
 mark it as Crew Mode: a root on a custom conductor absent from the config
@@ -127,6 +136,11 @@ APPROVAL_ROUTING_LIVE: bool = False
 #: ``agent.crew_mode_agent`` is in force from gateway start without any browser read.
 _configured: str = DEFAULT_CREW_MODE_AGENT
 
+#: The last ``agent.crew_mode_extra_agents`` an explicit config read saw
+#: (:func:`remember`), read the way :data:`_configured` is: the live config watcher's
+#: snapshot first, this as the fallback.
+_configured_extras: tuple[str, ...] = ()
+
 
 def _live_cfg() -> Any:
     """The live config watcher's snapshot, or ``None`` when it is not armed. No I/O."""
@@ -157,6 +171,23 @@ def mate_lists_sessions(agent: Any) -> bool:
 def _agent_of(cfg: Any) -> str:
     value = getattr(getattr(cfg, "agent", None), "crew_mode_agent", "")
     return value.strip() if isinstance(value, str) and value.strip() else DEFAULT_CREW_MODE_AGENT
+
+
+def _extras_of(cfg: Any) -> tuple[str, ...]:
+    """*cfg*'s ``agent.crew_mode_extra_agents`` as trimmed names, in order, once each.
+
+    The loader reads the key to that shape already; a config object that carries no
+    such attribute (a reader's own stand-in) names no extra.
+    """
+    value = getattr(getattr(cfg, "agent", None), "crew_mode_extra_agents", None)
+    if not isinstance(value, (list, tuple)):
+        return ()
+    names: list[str] = []
+    for entry in value:
+        name = entry.strip() if isinstance(entry, str) else ""
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
 
 
 #: ``{configured name: conductor in force}`` for a configured ``agent.crew_mode_agent``
@@ -202,19 +233,78 @@ def crew_mode_agent(cfg: Any = None) -> str:
 
 
 def remember(cfg: Any) -> None:
-    """Record *cfg*'s ``agent.crew_mode_agent`` for readers that cannot load config."""
-    global _configured
+    """Record *cfg*'s Crew Mode agent names for readers that cannot load config."""
+    global _configured, _configured_extras
     _configured = _agent_of(cfg)
+    _configured_extras = _extras_of(cfg)
+
+
+def configured_extra_agents(cfg: Any = None) -> tuple[str, ...]:
+    """The names ``agent.crew_mode_extra_agents`` spells, usable or not. No I/O.
+
+    From *cfg* when given (and remembered); otherwise from the live config snapshot,
+    else the last value remembered, as :func:`configured_crew_mode_agent` reads the
+    one conductor.
+    """
+    if cfg is not None:
+        remember(cfg)
+        return _configured_extras
+    live_cfg = _live_cfg()
+    if live_cfg is not None:
+        return _extras_of(live_cfg)
+    return _configured_extras
+
+
+#: ``{configured extra: whether it can run Crew Mode}``, as the migration's usability
+#: check answered it (:func:`note_extra_agents`). The check needs a config read and an
+#: agent resolve, which no reader here may do, so the answer is memoized: an extra
+#: counts as a conductor only while it stands at ``True``.
+_extra_usable: dict[str, bool] = {}
+
+
+def note_extra_agents(verdicts: Mapping[str, bool], cfg: Any = None) -> None:
+    """Record whether each checked extra can run Crew Mode; forget unconfigured names.
+
+    *verdicts* names the extras one pass checked, which need not be all of them
+    (:func:`extra_agents_to_check`). A memoized name the config does not list is
+    dropped, so the memo stays the size of the setting.
+    """
+    _extra_usable.update({name: bool(ok) for name, ok in verdicts.items() if name})
+    configured = set(configured_extra_agents(cfg))
+    for name in [name for name in _extra_usable if name not in configured]:
+        del _extra_usable[name]
+
+
+def extra_agents_to_check(cfg: Any = None) -> tuple[str, ...]:
+    """The configured extras no check has found usable yet. No I/O.
+
+    What the migration's pass reads each tick: a name already resolved stays usable
+    without another resolve, and a name that is not an agent template yet is asked
+    again, so one installed later is picked up without a config edit.
+    """
+    return tuple(name for name in configured_extra_agents(cfg) if not _extra_usable.get(name))
+
+
+def extra_crew_mode_agents(cfg: Any = None) -> frozenset[str]:
+    """Every configured extra a check found usable: a conductor beside :func:`crew_mode_agent`.
+
+    Empty while ``agent.crew_mode_extra_agents`` is empty, and empty for a name no
+    check has resolved as an agent template. No I/O.
+    """
+    return frozenset(name for name in configured_extra_agents(cfg) if _extra_usable.get(name))
 
 
 def conductor_agents(cfg: Any = None) -> frozenset[str]:
-    """Every conductor: the shipped templates, the configured agent and its aliases.
+    """Every conductor: the shipped templates, the configured agent, its aliases, the extras.
 
     The list a normal chat's agent picker leaves out: every conductor is Crew Mode.
+    The extras are the usable ``agent.crew_mode_extra_agents`` names
+    (:func:`extra_crew_mode_agents`); with that setting empty this is the shipped
+    templates, the configured agent and its aliases, as before.
     """
     agent = crew_mode_agent(cfg)
     aliases = {alias for alias, to in CONDUCTOR_ALIASES.items() if to == agent}
-    return frozenset(CONDUCTOR_TEMPLATES | {agent} | aliases)
+    return frozenset(CONDUCTOR_TEMPLATES | {agent} | aliases | extra_crew_mode_agents(cfg))
 
 
 def stamp_for_switch(agent: object, agent_kind: object) -> str:
