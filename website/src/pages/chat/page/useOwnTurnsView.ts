@@ -127,7 +127,7 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot, revealRef }
   )
 
   const on = available && current.on
-  // The replies a label's card block is open on: their runs stay open. Read
+  // The replies a label's card block is open on: their turns stay drawn. Read
   // only while the switch is on, so with it off a block redraws nothing here.
   const blocks = useSyncExternalStore(on ? onGapsChange : NO_SUBSCRIPTION, () => (on ? openBlockMessages(activeSlot) : ''))
   const keep = useMemo<KeptReply[]>(() => {

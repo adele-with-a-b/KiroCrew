@@ -66,7 +66,7 @@ describe('app shell composition', () => {
       'useWebSocket()',
       'useDashboardHealthProbe(forceReconnect)',
       'useUpdateFlow()',
-      'useNativeNotification(botName, avatar)',
+      'useNativeNotification(botName, avatar, openNoteLink)',
       'useRequestFeature(colorTheme)',
       'useRouteActiveModel(',
     ]

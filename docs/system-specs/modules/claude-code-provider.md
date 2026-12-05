@@ -1756,8 +1756,11 @@ envelope merges what was read (`claude_agent_options.apply_spec_block`,
 each file's sensitive-path check on the loop is a blocking round trip to a resolver
 child, so built at `session/new` that scan held the gateway's loop for its whole
 length. The call site stays a synchronous in-memory build shared with kiro-cli
-(harness-parity H13). An envelope built with no such step before it (a direct call)
-reads both blocks itself, as before.
+(harness-parity H13). The blocks are kept with the agent and session key they were
+read for. An envelope built with no such step before it (a direct call), or for an
+agent or key the step did not read for (a re-key with no new start), reads both
+blocks itself, so it never merges another session's Bot block. On a running event
+loop that read logs a WARNING, because the scan then holds the loop.
 
 ### One chat's built-in tools
 

@@ -3,7 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
-const { createDeepLinkHandler, installDeepLinks, installNavigateReady } = require("../deep-link-handler");
+const {
+  createDeepLinkHandler,
+  installDeepLinks,
+  installNavigateReady,
+  installNotificationShow,
+} = require("../deep-link-handler");
 
 function fakeDeliver(accepts = { value: true }) {
   const calls = [];
@@ -223,6 +228,51 @@ describe("installNavigateReady", () => {
   });
 });
 
+// A click on an OS banner the dashboard raised runs in the page, which cannot
+// raise a hidden window itself: it asks the shell over `notification:show-window`.
+describe("installNotificationShow", () => {
+  function harness() {
+    const ipcMain = new EventEmitter();
+    const dashboard = { mainFrame: { name: "dashboard main frame" } };
+    const other = { mainFrame: { name: "other main frame" } };
+    const shows = [];
+    installNotificationShow({
+      ipcMain,
+      isDashboardContents: (c) => c === dashboard,
+      showMainWindow: (opts) => {
+        shows.push(opts);
+        return true;
+      },
+    });
+    return { ipcMain, dashboard, other, shows };
+  }
+
+  it("brings the main window forward, focused, for the dashboard's own document", () => {
+    const { ipcMain, dashboard, shows } = harness();
+    ipcMain.emit("notification:show-window", { sender: dashboard, senderFrame: dashboard.mainFrame });
+    assert.deepEqual(shows, [{ focus: true }]);
+  });
+
+  it("ignores another renderer, a frame inside the dashboard, and a bare event", () => {
+    const { ipcMain, dashboard, other, shows } = harness();
+    ipcMain.emit("notification:show-window", { sender: other, senderFrame: other.mainFrame });
+    ipcMain.emit("notification:show-window", { sender: dashboard, senderFrame: { name: "pane" } });
+    ipcMain.emit("notification:show-window", undefined);
+    assert.deepEqual(shows, []);
+  });
+
+  it("takes nothing from the page beyond the ask", () => {
+    const { ipcMain, dashboard, shows } = harness();
+    ipcMain.emit("notification:show-window", { sender: dashboard, senderFrame: dashboard.mainFrame }, { focus: false }, "/x");
+    assert.deepEqual(shows, [{ focus: true }]);
+  });
+
+  it("the preload's dashboard bridge sends the ask with no argument", () => {
+    const preload = fs.readFileSync(path.join(__dirname, "..", "preload.js"), "utf8");
+    assert.match(preload, /showWindow: \(\) => ipcRenderer\.send\("notification:show-window"\)/);
+  });
+});
+
 describe("installDeepLinks", () => {
   function fakeApp({ registerResult = true, throws = false } = {}) {
     const app = new EventEmitter();
@@ -321,6 +371,13 @@ describe("main.js wiring", () => {
     assert.ok(argv > ack, "the cold-start argv is read after both");
     assert.ok(secondInstance > argv, "and before second-instance is registered");
     assert.equal(main.split("deepLinks.handleArgv(process.argv)").length - 1, 1, "read exactly once");
+  });
+
+  it("wires the banner click's show to the main window's own view and show path", () => {
+    assert.match(
+      main,
+      /installNotificationShow\(\{\s*ipcMain,\s*isDashboardContents: \(contents\) => Boolean\(contents\) && contents === mainDashboardContents\(\),\s*showMainWindow: \(opts\) => Boolean\(windows\?\.showMainWindow\(opts\)\),\s*\}\);/,
+    );
   });
 
   it("delivers through the Crew Companion's origin check, with no predicate of its own", () => {

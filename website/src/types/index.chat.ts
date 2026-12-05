@@ -906,6 +906,9 @@ export interface ContentBlock {
    * this to render the bookmark filled, link the title to /artifacts/<slug>,
    * and treat clicks as un-save rather than save. */
   slug?: string
+  /** Page file on the host (widget blocks only): `<mcwidget src="/abs/page.html">`.
+   * The frame asks the gateway for the page; the block's body is empty. */
+  src?: string
   /** This markdown block is one paragraph-bounded piece of the trailing
    * markdown block. `from` is that block's startLine and `part` this piece's
    * index, so a piece keeps its React key while lines above it are
@@ -953,6 +956,10 @@ export interface Notification {
    *  notification announce it, and the bell, its unread count and the sound
    *  treat it as any other note. */
   no_banner?: boolean
+  /** On a `needs-you` note: the chat's ask was answered or dropped, and this
+   *  is its settled replacement (`dashboard/needs_you_notes.py`), so the OS
+   *  banner its raise showed under the same tag is closed. */
+  needs_you_settled?: boolean
   /** Server-stamped on a keyed note that replaced an earlier note under the
    *  same source and key; the feed marks the row as edited. */
   replaced?: boolean

@@ -134,6 +134,24 @@ function askConnected(client) {
   })
 }
 
+// Close the banners of chats whose ask was answered since they were shown. The
+// gateway sends no push for an answer (a settled needs-you note is passive), so
+// every later push names those banners' tags in `data.settled_tags`
+// (`_web_push_payload`). Never the tag this push is about to show, and never a
+// failure: a browser that cannot list its banners still shows the new one.
+function closeSettled(n) {
+  const named = n.data && n.data.settled_tags
+  if (!Array.isArray(named)) return Promise.resolve()
+  const settled = new Set(named.filter(tag => typeof tag === 'string' && tag && tag !== n.tag))
+  if (!settled.size || typeof self.registration.getNotifications !== 'function') return Promise.resolve()
+  return Promise.resolve()
+    .then(() => self.registration.getNotifications())
+    .then(shown => {
+      for (const banner of shown || []) if (settled.has(banner.tag)) banner.close()
+    })
+    .catch(() => {})
+}
+
 self.addEventListener('push', e => {
   if (!e.data) return
   let payload
@@ -153,7 +171,7 @@ self.addEventListener('push', e => {
   // without the listener) shows the banner. Only dashboard documents are asked:
   // a standalone app window does not render general notes.
   e.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+    closeSettled(n).then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true })).then(clients => {
       // A keyed note asks to alert again (`renotify`), because its banner reuses
       // the tag of the earlier notes under its key and a platform otherwise swaps
       // a banner still on screen without a sound. Keep that re-alert whenever this

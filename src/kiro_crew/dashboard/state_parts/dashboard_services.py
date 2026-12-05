@@ -128,7 +128,65 @@ def _truncate_bytes(text: str, byte_limit: int) -> str:
     return text[:end] + "…"
 
 
-def _web_push_payload(note: dict[str, Any]) -> dict[str, Any]:
+#: At most this many answered chats are named in one push; the payload budget
+#: may name fewer (``_with_settled_tags``).
+_PUSH_SETTLED_TAGS_MAX = 8
+
+
+def _settled_needs_you_tags(state: DashboardState) -> list[str]:
+    """The tags of chats whose needs-you note is settled, newest first.
+
+    A settled note is the passive replacement under the raise's source and key
+    (``dashboard/needs_you_notes.py``), so it carries the tag of the banner its
+    raise showed. No push is sent for it, so a device that showed that banner
+    is told on its next push instead (``sw.js`` closes them).
+    """
+    from kiro_crew.dashboard.needs_you_notes import SETTLED_FIELD, SOURCE
+
+    tags: list[str] = []
+    for note in reversed(state._notification_log):
+        if note.get("source") != SOURCE or note.get(SETTLED_FIELD) is not True:
+            continue
+        tag = note.get("tag")
+        if isinstance(tag, str) and tag and tag not in tags:
+            tags.append(tag)
+            if len(tags) >= _PUSH_SETTLED_TAGS_MAX:
+                break
+    return tags
+
+
+def _with_settled_tags(payload: dict[str, Any], settled_tags: Any) -> dict[str, Any]:
+    """Name answered chats' banner tags in ``data.settled_tags``, in order.
+
+    Never the tag this push shows, and only while the whole payload, as the
+    sender serializes it, stays inside ``_PUSH_PAYLOAD_BYTES``: a push past the
+    ceiling never arrives, and naming a banner is worth less than the note.
+    No tag named, no key added.
+    """
+    notification = payload["notification"]
+    own = notification.get("tag")
+    named: list[str] = []
+    notification["data"]["settled_tags"] = named
+    for tag in settled_tags or ():
+        if not isinstance(tag, str) or not tag or tag == own or tag in named:
+            continue
+        if _serialized_bytes(tag) > NATIVE_TAG_MAX_BYTES:
+            continue
+        named.append(tag)
+        size = len(
+            json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode(
+                "utf-8", "replace"
+            )
+        )
+        if size > _PUSH_PAYLOAD_BYTES:
+            named.pop()
+            break
+    if not named:
+        del notification["data"]["settled_tags"]
+    return payload
+
+
+def _web_push_payload(note: dict[str, Any], settled_tags: Any = ()) -> dict[str, Any]:
     """Build the declarative Web Push JSON for one delivered note.
 
     Shape follows WebKit's Declarative Web Push (``web_push: 8030`` +
@@ -192,7 +250,7 @@ def _web_push_payload(note: dict[str, Any]) -> dict[str, Any]:
         # platform would swap a banner still on screen without alerting. Only a
         # keyed note meant to announce reaches Web Push, so each one asks to.
         notification["renotify"] = True
-    return {"web_push": 8030, "notification": notification}
+    return _with_settled_tags({"web_push": 8030, "notification": notification}, settled_tags)
 
 
 def _new_notification_coordinator(
@@ -962,7 +1020,7 @@ async def _push_note(
 
     try:
         subscriptions = await asyncio.to_thread(state.push_subscription_store.all)
-        payload = _web_push_payload(note)
+        payload = _web_push_payload(note, settled_tags=_settled_needs_you_tags(state))
         results = await asyncio.gather(
             *(send_web_push(session, sub, payload, vapid) for sub in subscriptions),
             return_exceptions=True,

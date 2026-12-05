@@ -347,11 +347,21 @@ and tells you what it finds, rather than calling the worker stalled.
 **A change of the host's posture wakes it too.** The host posture is the worse
 of memory (`ample`, `tight`, `critical`, as `resource_status` reads it) and disk
 (a temp root low on space or inodes is `tight`, under 3% space or 200 inodes
-`critical`). When it changes, every conductor with an active `work-ledger`
-patrol is woken once, with the reading:
+`critical`); its causes are memory and each low temp root's space or inodes.
+When it gets worse (a higher level, or a cause the last posture wake did not
+name), every conductor with an active `work-ledger` patrol is woken once, at
+once, with the reading:
 `[work-ledger wake] host posture is tight (memory 3.1 GB free; /tmp LOW on space, 6% space free, 40% inodes free (90000 inodes))`.
+When it gets better (a lower level, or fewer causes), that wake comes only once
+the better posture has held for 10 minutes without a break. A reading that falls
+back inside those 10 minutes wakes nobody and starts them again, so a disk that
+sits right at the low-space line wakes each conductor on its first crossing, not
+on every flip. The price is that a recovery reaches the conductor up to 10
+minutes late; `resource_status` and the `[RESOURCES]` line show the live reading
+all the while.
 A patrol held because every open item waits on a person is released by a
-posture change too, so the wake still reaches the conductor.
+posture wake too, so the wake still reaches the conductor; a flip that wakes
+nobody releases nothing.
 The same posture again wakes nobody, and `ample` wakes nobody until a worse
 posture was seen. While it stays `tight`, one more wake comes each time free
 memory falls another 1 GB, or the worst temp root another 2 points of free space,
@@ -363,7 +373,7 @@ every fall:
 These share the posture's hourly wake budget of 12, one per 300-second patrol
 tick. A worker bound to an open item also wakes it when its process tree
 first holds a quarter of host memory (again only after it drops below a fifth),
-or, while the host is `tight` or `critical`, grows 2 GB since the last wake about it:
+or, while the posture last announced is `tight` or `critical`, grows 2 GB since the last wake about it:
 `[work-ledger wake] worker it_1a2b3c4d grew to 16.2 GB (27% of RAM; +3.1 GB since the last wake)`.
 That wake is charged to the item's own budget. It reads the sizes the session
 watchdog already measures, so it is off when `session.watchdog_rss_max_mb` is 0,

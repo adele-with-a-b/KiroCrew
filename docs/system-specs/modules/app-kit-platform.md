@@ -1165,9 +1165,10 @@ file is what the listing's `version`, `update_status` and the owner-tier
 prewarm's warm check read as what the branch publishes; stored there, an
 installed app read as current for the cache's life and the prewarm never renewed
 it. The listing reads the source file first and the installed copy second, the
-prewarm clones rows that have an installed copy ahead of every other row, and the
-registry-refresh sweep expires the installed copy with the others, so a Sync
-shows after the next refresh.
+prewarm clones rows that have an installed copy ahead of every other row (unless
+the batch budget cancelled the row's clone on an earlier batch; such a row waits
+with the other marked rows, below), and the registry-refresh sweep expires the
+installed copy with the others, so a Sync shows after the next refresh.
 
 An index-tier registry has no prewarm, so its fresh index reads those tips
 itself, on both paths that fetch one: `refresh_registries`, after the expiry
@@ -3707,10 +3708,11 @@ app-owned slot. `/api/chat/mode` answers an app the same 404 for an unknown slot
 as for one it may not control.
 
 The cron and workflow binders never adopt an app-owned slot found under the key
-they mint (`app_holds_gateway_key`). Linking it would hand the app the job's or
-run's transcript, so the binder stands down and records the refusal under the
-actor that asked for the bind (the gateway, or the to-chat caller) with the
-holder app in its resources, since the holder made no request, and
+they mint (`app_holds_gateway_key`), nor one a script cron opened there (a
+`_created_by` of `cron:<job id>`, `gateway_key_holder`). Linking it would hand
+the holder the job's or run's transcript, so the binder stands down and records
+the refusal under the actor that asked for the bind (the gateway, or the to-chat
+caller) with the holder in its resources, since the holder made no request, and
 `POST /api/crons/{id}/to-chat` answers `409 cron_slot_unavailable`. The run-start
 pre-create (`ensure_cron_slot`) and the transcript prefetches skip such a slot
 before any read, so the one refusal per run is the result injection's. Request
@@ -3731,6 +3733,26 @@ safety-posture booleans that no slot scope narrows — `yolo` rides the same
 declaration that gates `yolo_expired`, and `channelTrusted` is withheld from app
 tokens outright. A withheld field is OMITTED, never sent as `false`, because a
 falsy default still answers a question the app must not ask.
+
+The slot-list hold after a restart is narrowed rather than withheld. An app's
+`slots` frame, the connect snapshot and every broadcast, always carries
+`slotsPartial` and `slotsHeldKeys` (`ws_app_slot_hold`), `false` and `[]` included,
+so a frame without them means an older Crew. The label is the value every reader
+gets: `true` inside the restart window while chats are still being restored. The
+held keys pass `filter_slots_for_app` with the scope set the rows pass, so an app is
+told only keys of chats it may see; a held key with no slot to judge is never sent
+to an app, nor is `slotsHoldChannels`.
+
+Known limit: most held keys have no slot (a tab the restore dropped, which may never
+come back, a deferred crewmate thread, an unread channel session; a key under
+construction is only marked), so an app's `slotsHeldKeys` is `[]` in practice, and
+after the window its `slotsPartial` is `false` while such a key stays held with no
+expiry. Neither `false` nor `[]` tells an app its list is whole, and the App Kit
+reference tells authors to mark a chat that left the list closed rather than
+destroy what they keep for it. Closing the limit needs the owner app and origin kept
+beside a dropped key. The rule and its reasons are in
+[learn-cron-dashboard](learn-cron-dashboard.md) under `ws.py`, **Partial slot lists**;
+`test/test_ws_app_slot_list_hold.py` pins it, the limit included.
 
 `GET /api/stream` gets the same raw note on every SSE queue, so for an app-token
 reader (`request["app"]` set, not a dashboard user) `api_stream` passes each note
@@ -4229,15 +4251,21 @@ them reads the tier off a cached row:
   CONSIDERS at `_PREWARM_MAX_ROWS` (200), checked at the TOP of the per-row loop
   BEFORE any per-row I/O (the provenance/manifest-cache/backoff reads), so an
   oversized index bounds not just task creation but preprocessing: the cap counts
-  rows EXAMINED, whether a row turns out warm, skipped or kept, so every row past
-  the 200th is counted as overflow and skipped without a read. It drives the candidates through a FIXED pool of
+  rows EXAMINED, whether a row turns out warm, skipped or kept. A longer index is
+  examined as a moving window: each batch starts at the row after the last one the
+  previous batch of that registry examined (`_PREWARM_NEXT_ROW`, in memory, one
+  int per registry longer than the cap) and wraps at the end, so every row of an
+  unchanged index is examined within `ceil(rows / 200)` fresh index fetches and no
+  tail is left out. A 300-row index is fully examined by its second fresh fetch
+  (the index cache lapses after an hour, or Refresh the store fetches it at once).
+  An examined cold row still lands only if the batch budget reaches it; the budget
+  marks below keep slow rows from taking those slots again. A restart only starts
+  the window at the top again. It drives the candidates through a FIXED pool of
   `_PREWARM_CONCURRENCY` workers pulling from a queue — never a task per row — so
   an owner-tier index with thousands of rows cannot exhaust memory by retaining a
   row and a coroutine for each; the cap sits at or above what the budget can
-  finish anyway; rows past it stay cold, and because every batch walks the index
-  in order from the top a stable tail past the cap stays cold on later fetches
-  too, so the overflow is logged once per batch with the index size and the cap.
-  Inside the cap the workers take the kept rows cold-first: a row whose
+  finish anyway.
+  Inside the window the workers take the kept rows cold-first: a row whose
   declared art is all in the blob cache (or recorded unobtainable) and that is not
   warm only because its manifest cache aged out goes after every row whose art is
   missing, index order kept inside each group (`_stale_row_art_present`, which
@@ -4248,10 +4276,12 @@ them reads the tier off a cached row:
   re-warm when the budget allows. When the batch budget cancels a row's in-flight
   clone, the worker writes a `.budget-cancelled.json` marker beside the row's
   manifest cache (no payload; its age is its mtime); an outer cancellation marks
-  nothing. A marked row that is not installed goes after the unmarked rows of its
-  own group, oldest mark first, and is never skipped, so the order is installed,
-  unmarked cold, marked cold, unmarked stale, marked stale: slow rows stop taking
-  every slot from rows not yet tried, and cold rows still go before stale ones
+  nothing. An installed row goes first only while it carries no marker. A marked
+  row, installed or not, goes after the unmarked rows of its own group (cold or
+  stale), oldest mark first, and is never skipped, so the order is unmarked
+  installed, unmarked cold, marked cold, unmarked stale, marked stale: slow rows
+  stop taking every slot from rows not yet tried, and cold rows still go before
+  stale ones
   (#36688). A row that lands clears its marker,
   and a marker no batch has renewed for `_PREWARM_BUDGET_MARK_TTL` (24 h) reads as
   absent.

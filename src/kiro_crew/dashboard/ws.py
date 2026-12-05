@@ -45,6 +45,7 @@ from kiro_crew.dashboard.subagent_replay_scope import (
 )
 from kiro_crew.dashboard.warm_task_brief import handle_focus_frame, note_view_closed
 from kiro_crew.dashboard.websocket_hub import SLOT_PATCH_CAPABILITY, SLOT_PATCH_WS_FLAG
+from kiro_crew.dashboard.ws_app_slot_hold import app_slot_hold_fields
 from kiro_crew.dashboard.ws_close_log import log_close, log_open, note_exception
 from kiro_crew.dashboard.ws_event_scope import (
     DASHBOARD_USER_AUDITEE,
@@ -826,6 +827,18 @@ async def _serve_ws(
                 snapshot_frame["slotsHeldKeys"] = list(slot_pass.held_keys)
             if slot_pass.hold_channels:
                 snapshot_frame["slotsHoldChannels"] = True
+        elif ws_app:
+            # Both fields always, the held keys limited to the scope the rows were
+            # filtered with: see ws_app_slot_hold.
+            snapshot_frame.update(
+                app_slot_hold_fields(
+                    slot_pass.held_keys,
+                    partial=slot_pass.partial,
+                    app=ws_app,
+                    allowed_events=snapshot_events,
+                    state=state,
+                )
+            )
         # Same offender diagnostic as the slots broadcast.
         # ``send_json`` is ``send_str(dumps(data))``, so dumping here is
         # byte-identical on the healthy path. This whole connect block sits

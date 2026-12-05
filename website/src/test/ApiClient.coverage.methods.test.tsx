@@ -672,6 +672,9 @@ describe('every api method issues one well-formed /api request', () => {
     sharedCrewSessions: [{ creator: 'mine', q: 'sw-1', cursor: 'sw-2', limit: 50 }],
     sharedCrewCancelWork: ['sw-1', 3],
     sessionArchiveRead: ['sw-1', CALLER_SIGNAL],
+    // `filePageText(path, slot, signal)`: a path that is not absolute has no URL
+    // and issues no request by design, so the probe names an absolute one.
+    filePageText: ['/tmp/sw-1.html', 'sw-2', CALLER_SIGNAL],
     // `removeMcpBodyField(row)`: the query string is the row's three fields.
     removeMcpBodyField: [{ server: 'sw-1', tool: 'sw-2', field: 'sw-3' }],
   }

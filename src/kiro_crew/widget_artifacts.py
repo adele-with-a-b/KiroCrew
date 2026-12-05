@@ -83,6 +83,11 @@ def register_widgets(text: str, message_ts: str, session_key: str) -> list[str]:
         if w.slug:
             # Re-emission of an existing artifact — not a new one.
             continue
+        if w.src:
+            # The frame shows a page from a file on the host, never this body:
+            # a record of it would hold a page no one saw, and the file's own
+            # text must stay out of the store.
+            continue
         if not w.content.strip():
             # An empty widget body has nothing to persist and would fail
             # content validation; skip rather than log a failure per turn.

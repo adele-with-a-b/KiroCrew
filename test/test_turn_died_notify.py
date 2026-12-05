@@ -22,7 +22,10 @@ choice of note is driven through a real turn (``turn_harness.run_turn``).
 from __future__ import annotations
 
 import json
+import logging
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, get_args
 
 import pytest
@@ -58,6 +61,8 @@ class BusState:
 
     def __init__(self, *, fail: bool = False) -> None:
         self.delivered: list[dict[str, Any]] = []
+        #: No session manager: the gateway is not stopping.
+        self.sessions: Any = None
 
         def _sink(note: dict[str, Any]) -> None:
             if fail:
@@ -80,6 +85,70 @@ class TestTheChannelExists:
         assert "system.turn" in SYSTEM_CHANNELS
         # Default priority: a dead turn is a bell entry, not a blocking prompt.
         assert SYSTEM_CHANNELS["system.turn"] == "default"
+
+
+#: What the person should get for each cause, written out here so a change to the
+#: producer's table shows up as a failing test: "default" interrupts, since the
+#: chat is stopped for good; "passive" lands in the bell only.
+_EXPECTED_PRIORITY = {
+    "chat_stopped_signed_out": "default",
+    "chat_stopped_error": "default",
+    "chat_stopped_refused": "default",
+    "chat_stopped_connection_dropped": "default",
+    "chat_stopped_agent_restarting": "passive",
+    "chat_stopped_unrecovered": "default",
+    "chat_stopped_busy": "default",
+    "chat_stopped_stalled": "default",
+}
+
+
+class TestItsPriorityComesFromItsCause:
+    def test_one_table_names_every_cause(self) -> None:
+        assert set(cr._TURN_DIED_PRIORITY) == set(get_args(cr._TurnDiedNote))
+        assert set(_EXPECTED_PRIORITY) == set(get_args(cr._TurnDiedNote))
+
+    @pytest.mark.parametrize("note_id", get_args(cr._TurnDiedNote))
+    def test_each_cause_lands_at_its_priority(self, note_id: str) -> None:
+        state = BusState()
+        cr._notify_turn_died(FakeTurn(FakeSlot(), state), note_id)
+        assert state.delivered[0]["priority"] == _EXPECTED_PRIORITY[note_id]
+
+    @pytest.mark.parametrize("note_id", get_args(cr._TurnDiedNote))
+    def test_a_turn_the_gateways_own_restart_ends_is_quiet(self, note_id: str) -> None:
+        # The in-app restart drains every session before it re-execs; a signal
+        # shutdown sets the shutdown event. Either way the process is going away.
+        state = BusState()
+        state.sessions = SimpleNamespace(final_drain_started=True)
+        cr._notify_turn_died(FakeTurn(FakeSlot(), state), note_id)
+        assert state.delivered[0]["priority"] == "passive"
+
+    def test_the_same_error_interrupts_while_the_gateway_runs_and_not_while_it_stops(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A signal stop (SIGTERM from a service manager, as an install sends) sets
+        # the process shutdown event before the turns it ends die.
+        running = BusState()
+        cr._notify_turn_died(FakeTurn(FakeSlot(), running), "chat_stopped_error")
+        stopping_event = threading.Event()
+        stopping_event.set()
+        # Through the session facade, which mirrors the name to every owner holding it.
+        monkeypatch.setattr("kiro_crew.session.shutdown_event", stopping_event)
+        stopping = BusState()
+        cr._notify_turn_died(FakeTurn(FakeSlot(), stopping), "chat_stopped_error")
+        assert running.delivered[0]["priority"] == "default"
+        assert stopping.delivered[0]["priority"] == "passive"
+
+    def test_a_cause_with_no_row_still_reaches_the_person_at_default(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        state = BusState()
+        with caplog.at_level(logging.WARNING, logger=cr.logger.name):
+            cr._notify_turn_died(FakeTurn(FakeSlot(), state), "chat_stopped_new_cause")  # type: ignore[arg-type]
+        [note] = state.delivered
+        assert note["priority"] == "default"
+        assert note["i18n"] == {"id": "chat_stopped_new_cause"}
+        assert note["body"] == cr._TURN_DIED_BODIES["chat_stopped_unrecovered"]
+        assert "chat_stopped_new_cause" in caplog.text
 
 
 class TestItNotifiesAHumanSession:

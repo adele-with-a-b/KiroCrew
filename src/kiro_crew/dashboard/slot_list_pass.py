@@ -63,8 +63,8 @@ class SlotPass(NamedTuple):
     rows: list[dict]
     #: ``slot_list_rebuilding is True`` when the rows were taken.
     partial: bool
-    #: ``slot_list_held_keys()`` when the rows were taken; empty for any audience but
-    #: the dashboard's.
+    #: ``slot_list_held_keys()`` when the rows were taken, unfiltered: a caller that
+    #: sends them to an app token filters them to its scope first.
     held_keys: tuple[str, ...]
     #: ``slot_list_hold_channels() is True`` when the rows were taken; False for any
     #: audience but the dashboard's.
@@ -169,9 +169,9 @@ async def shared_slot_pass(
 def _serialize(state: DashboardState, audience: _Audience) -> SlotPass:
     """The rows and, with no await between, the hold flags they were taken under.
 
-    Only a dashboard audience reads the held keys and the channel hold: they name
-    sessions an app token's filtered rows may not hold, so no other audience is
-    sent them, and none reads them.
+    Every audience reads the held keys; an app token's caller is sent only those its
+    scope admits (``ws_app_slot_hold``), since they name sessions its filtered rows
+    may not hold. Only a dashboard audience reads the channel hold.
 
     A pass for an audience whose redaction does not stand down runs every credential
     pass in full: a trailing pass runs in its first caller's context, and the owner
@@ -185,7 +185,10 @@ def _serialize(state: DashboardState, audience: _Audience) -> SlotPass:
         )
     partial = getattr(state, "slot_list_rebuilding", False) is True
     if not dashboard_user:
-        return SlotPass(rows=rows, partial=partial, held_keys=(), hold_channels=False)
+        # Read with the label's tolerance: a list reader's state with no hold holds none.
+        held = getattr(state, "slot_list_held_keys", None)
+        held_keys = tuple(held()) if callable(held) else ()
+        return SlotPass(rows=rows, partial=partial, held_keys=held_keys, hold_channels=False)
     return SlotPass(
         rows=rows,
         partial=partial,

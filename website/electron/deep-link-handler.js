@@ -198,4 +198,28 @@ function installNavigateReady({ app, ipcMain, handler, isDashboardContents }) {
   });
 }
 
-module.exports = { createDeepLinkHandler, installDeepLinks, installNavigateReady };
+/**
+ * Raise the main window for a click on an OS banner the dashboard raised.
+ *
+ * The dashboard constructs its banners in the page, so their click runs there,
+ * and a page cannot bring forward a window that is hidden to the tray or
+ * minimized. The preload's `showWindow` sends `notification:show-window`; the
+ * page then opens the note's own link itself, as any in-app link. Honoured only
+ * from the main window's dashboard document (not a frame inside it, not another
+ * window), and nothing the sender passes is read: the one answer is the shell's
+ * own show path, focused.
+ *
+ * @param {object} deps
+ * @param {import('electron').IpcMain} deps.ipcMain
+ * @param {(contents: object) => boolean} deps.isDashboardContents
+ * @param {(opts: { focus: boolean }) => boolean} deps.showMainWindow
+ */
+function installNotificationShow({ ipcMain, isDashboardContents, showMainWindow }) {
+  ipcMain.on("notification:show-window", (event) => {
+    if (!event || !isDashboardContents(event.sender)) return;
+    if (!event.sender || event.senderFrame !== event.sender.mainFrame) return;
+    showMainWindow({ focus: true });
+  });
+}
+
+module.exports = { createDeepLinkHandler, installDeepLinks, installNavigateReady, installNotificationShow };

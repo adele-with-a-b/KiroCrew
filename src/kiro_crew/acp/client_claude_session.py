@@ -738,10 +738,11 @@ async def _prepare_claude_held_asks(self: ClaudeAcpClient) -> None:
 
     # The spec's and the Bot's ``claudeCode`` blocks the envelope merges. The spec
     # lookup scans every spec in the agents folder through the sensitive-path gate,
-    # which on the loop waits on a resolver child for each file.
-    self._claude_spec_blocks = await asyncio.to_thread(
-        _read_claude_spec_blocks, self._agent, getattr(self, "_session_key", None)
-    )
+    # which on the loop waits on a resolver child for each file. Kept with the agent
+    # and key they were read for, so an envelope for another never merges them.
+    agent, session_key = self._agent, getattr(self, "_session_key", None)
+    spec_block, bot_block = await asyncio.to_thread(_read_claude_spec_blocks, agent, session_key)
+    self._claude_spec_blocks = (agent, session_key, spec_block, bot_block)
     hold = await asyncio.to_thread(project_hold, self.backend, self._agent, self._work_dir)
     self._claude_held_project_servers = tuple(sorted({s.name for s in hold.pending}))
     self._claude_project_mcp_unreadable = bool(hold.unreadable)
@@ -766,6 +767,24 @@ def _read_claude_spec_blocks(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The agent spec's ``claudeCode`` block and its Bot's (``None`` for no Bot). Blocking."""
     return spec_claude_options(agent), crewmate_block_for_session(session_key)
+
+
+def _note_spec_blocks_read_here(stale: bool) -> None:
+    """Warn when an envelope on the event loop reads the spec blocks itself.
+
+    Every start path reads them off the loop first (``_prepare_claude_held_asks``), so
+    a read here on a running loop means a path skipped that step and the spec scan
+    holds the loop. A build off any loop (a worker thread, a direct call) is quiet.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    logger.warning(
+        "claude session envelope: the spec blocks were %s, so they are read on the "
+        "event loop; the spec scan holds the loop while it runs",
+        "read for another agent or session" if stale else "not read before the envelope",
+    )
 
 
 def _bridged_server_asks(client: ClaudeAcpClient) -> list[str]:
@@ -1007,15 +1026,15 @@ def _claude_session_meta(self: ClaudeAcpClient) -> dict[str, Any]:
     # a Bot's own block (its file under mates/agents), for its DM thread and its
     # workers; a Bot whose file names no memory folder has auto-memory off (fork only).
     # Both were read off the loop before the envelope (_prepare_claude_held_asks); a
-    # build no start prepared reads them here.
+    # build no start prepared, or one for another agent or key, reads them here.
+    agent, session_key = getattr(self, "_agent", None), getattr(self, "_session_key", None)
     blocks = getattr(self, "_claude_spec_blocks", None)
-    if blocks is None:
-        apply_spec_claude_options(options, getattr(self, "_agent", None))
-        bot_without_memory = apply_crewmate_claude_options(
-            options, getattr(self, "_session_key", None)
-        )
+    if blocks is None or blocks[:2] != (agent, session_key):
+        _note_spec_blocks_read_here(blocks is not None)
+        apply_spec_claude_options(options, agent)
+        bot_without_memory = apply_crewmate_claude_options(options, session_key)
     else:
-        spec_block, bot_block = blocks
+        _agent, _key, spec_block, bot_block = blocks
         apply_spec_block(options, spec_block)
         bot_without_memory = apply_crewmate_block(options, bot_block)
     # The owner's per-chat list (``agent.claude_chat_tools``), last of the narrowings.

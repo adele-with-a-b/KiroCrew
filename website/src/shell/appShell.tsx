@@ -43,6 +43,8 @@ import { useAppRailOrder } from './nav/appRail'
 import { setRailWidth, railWidthFor } from '../hooks/useRailWidth'
 import { useFocusChrome } from './focus/focusChrome'
 import { useNativeNotification } from '../hooks/useNativeNotification'
+import { safeInternalUrl } from '../components/notifications/notifMeta'
+import { landOnAskLink } from '../pages/ChatSidebar'
 import { useAgentInstallLatch } from '../hooks/useAgentInstallLatch'
 import { useNotificationSound } from '../hooks/useNotificationSound'
 import { recordSessionStart } from '../rum'
@@ -1046,7 +1048,13 @@ export function useAppShell() {
 
 
   // Browser push notification on new notification — see src/hooks/useNativeNotification.ts
-  useNativeNotification(botName, avatar)
+  // A click on a needs-you banner this page raised opens its chat at the ask,
+  // through the same in-app link opener a native menu path takes.
+  const openNoteLink = useCallback((url: string) => {
+    const to = safeInternalUrl(url)
+    if (to) landOnAskLink(to, openInAppPath)
+  }, [openInAppPath])
+  useNativeNotification(botName, avatar, openNoteLink)
 
   // Nav-rail "Report issue" → the shared diagnostics flow. Held at shell level
   // (not in the rail) so the modal is not unmounted when the rail collapses.

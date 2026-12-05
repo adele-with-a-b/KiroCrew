@@ -97,6 +97,15 @@ describe('chatMessageMarksUnread', () => {
   it('still badges the other assistant notices, such as a stuck turn', () => {
     expect(chatMessageMarksUnread('assistant', 'stuck_turn')).toBe(true)
   })
+
+  it.each(['trust_reset_notice', 'trust_kept_notice'])("never badges a boot's Trust row (%s)", (kind) => {
+    expect(chatMessageMarksUnread('system', undefined, kind)).toBe(false)
+  })
+
+  it('still badges any other system row, kind or not', () => {
+    expect(chatMessageMarksUnread('system')).toBe(true)
+    expect(chatMessageMarksUnread('system', undefined, 'skill_load')).toBe(true)
+  })
 })
 
 describe('memberThreadRowMarksUnread', () => {
@@ -228,6 +237,16 @@ describe('unread badge over the dashboard socket', () => {
     // Any other notice badges by the ordinary rule.
     send(ws, { ...lateText(BACKGROUND), data: { ...lateText(BACKGROUND).data, meta: { mid: 'm-other' } } })
     expect(unread().includes(BACKGROUND)).toBe(!optIn)
+  })
+
+  it.each(['trust_kept_notice', 'trust_reset_notice'])("off: a boot's Trust row (%s) leaves a background session unbadged", (kind) => {
+    const ws = mount()
+    send(ws, { type: 'chat_message', data: {
+      slot: BACKGROUND, role: 'system', ts: '2026-09-28T00:00:00Z',
+      content: 'Trust mode is still on: Kiro Crew restarted without being stopped.',
+      meta: { kind, approval_mode: 'trust', mid: 'm-trust' },
+    } })
+    expect(unread()).not.toContain(BACKGROUND)
   })
 
   it('off: a question card and an approval add no badge of their own', () => {

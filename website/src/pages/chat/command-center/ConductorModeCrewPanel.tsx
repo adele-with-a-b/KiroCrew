@@ -15,8 +15,8 @@
 import { cloneElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowDown, Check, ChevronDown, ChevronLeft, ChevronRight, Loader, Loader2, MessageCircleQuestionMark, Pause, CircleStop, X } from 'lucide-react'
-import { safeGetItem, safeSetItem } from '../../../utils/safeStorage'
-import { CREW_PANEL_VIEW_EVENT, takeCrewPanelView } from './crewPanelView'
+import { safeGetItem, safeGetSessionItem, safeSetItem, safeSetSessionItem } from '../../../utils/safeStorage'
+import { CREW_PANEL_VIEW_EVENT, crewPanelViewKey, takeCrewPanelView } from './crewPanelView'
 import { useCrewBack, type CrewBack } from '../../../components/crew/useCrewBack'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu'
 import { api } from '../../../api/client'
@@ -47,7 +47,7 @@ import { CrewMemberContinue, CrewPauseRow } from './CrewPauseControl'
 import { conductorModeRunState, type ConductorModeRunState } from '../../../lib/conductorModeRun'
 import { boardPlan, childProgress, estimateMinutes, isMerged, isOpen as itemOpen, levelOf, planOf } from '../../../lib/crewPlan'
 import { approvalCarded, boardMove, boardSteps, CONDUCTOR_WAIT_LOUD_MINUTES, movesStories, needsYouCount, reportAnswered, standingManager, type MilestoneState } from '../../../lib/boardMoves'
-import BoardViewSwitch, { type BoardView } from '../../../components/board/BoardViewSwitch'
+import BoardViewSwitch, { BOARD_VIEWS, type BoardView } from '../../../components/board/BoardViewSwitch'
 import { PART_SEP, joinParts, type BoardStory } from '../../../components/board/BoardRow'
 import StoryFacts, { storyHasFacts } from '../../../components/board/StoryFacts'
 import BoardStoryView from '../../../components/board/BoardStoryView'
@@ -739,6 +739,27 @@ export function useMinuteClock(): number {
   return now
 }
 
+/** The Board view *root*'s panel shows, Moves until the person picks another, kept
+ *  for this browser tab under `crewPanelViewKey`: opening a worker switches the chat
+ *  and remounts the Board, and the person keeps their view. `useCrewPanelView`'s
+ *  rule over the Board's four views (`BoardView`). */
+function useBoardView(root: string): [BoardView, (view: BoardView) => void] {
+  const [chosen, setChosen] = useState(() => ({ root, view: storedBoardView(root) }))
+  // A panel handed another root shows that root's view, not the last one's.
+  const view = chosen.root === root ? chosen.view : storedBoardView(root)
+  const set = useCallback((next: BoardView) => {
+    setChosen({ root, view: next })
+    // Storage off: the view lives as long as the panel.
+    safeSetSessionItem(crewPanelViewKey(root), next)
+  }, [root])
+  return [view, set]
+}
+
+function storedBoardView(root: string): BoardView {
+  const stored = safeGetSessionItem(crewPanelViewKey(root))
+  return BOARD_VIEWS.find((v) => v === stored) ?? 'moves'
+}
+
 export default function ConductorModeCrewPanel({ root, viewing, active, onAct }: {
   root: string
   viewing: string | null
@@ -818,8 +839,9 @@ export default function ConductorModeCrewPanel({ root, viewing, active, onAct }:
       onToggle={searching ? undefined : () => toggleRow(n, pathToViewing.has(n.w.key))} onOpen={canOpenCrewWorker(n.w) ? () => open(n.w) : undefined}
       pausedIn={pause?.stopped.includes(n.w.key) ? root : undefined} />
   )
-  // Moves opens first; the per-tab choice is not kept, as before.
-  const [view, setView] = useState<BoardView>('moves')
+  // Moves opens first; the choice is kept per root for this browser tab, since
+  // opening a worker remounts the Board.
+  const [view, setView] = useBoardView(root)
   // A request to show the Workers list (`requestCrewPanelList`): one left before
   // this panel mounted, taken in the effect (a state initializer runs twice under
   // StrictMode and would drop it), and one sent while the panel is on screen.
@@ -837,7 +859,7 @@ export default function ConductorModeCrewPanel({ root, viewing, active, onAct }:
     }
     window.addEventListener(CREW_PANEL_VIEW_EVENT, onRequest)
     return () => window.removeEventListener(CREW_PANEL_VIEW_EVENT, onRequest)
-  }, [root, viewing])
+  }, [root, viewing, setView])
   // A story's title opens its story view; the view keeps its chat one press away.
   const openStory = useOpenStory()
   // The work ledger through the Crew page's own read (GET /api/crew-board), same key and cadence.

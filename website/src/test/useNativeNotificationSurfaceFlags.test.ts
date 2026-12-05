@@ -16,13 +16,14 @@ import type { Notification as AppNotification } from '../types'
 class FakeNotification {
   static permission = 'granted'
   static requestPermission = vi.fn()
-  static instances: Array<{ title: string; body?: string }> = []
+  static instances: Array<{ title: string; body?: string; close: ReturnType<typeof vi.fn> }> = []
   title: string
   body?: string
+  close = vi.fn()
   constructor(title: string, options?: { body?: string }) {
     this.title = title
     this.body = options?.body
-    FakeNotification.instances.push({ title, body: options?.body })
+    FakeNotification.instances.push(this)
   }
 }
 
@@ -74,5 +75,25 @@ describe('useNativeNotification and a no_banner note', () => {
     const store = mount()
     act(() => { store.dispatch(addNotification(note('1.0', 'Release train needs you', { no_banner: false }))) })
     expect(FakeNotification.instances.map(i => i.title)).toEqual(['Release train needs you'])
+  })
+
+  it('a settled needs-you note raises nothing and closes the banner its raise showed', () => {
+    const keyed = { source: 'needs-you', key: 'needs-you:chat-1', tag: 'key:needs-you:needs-you:chat-1' }
+    const store = mount()
+    act(() => { store.dispatch(addNotification(note('1.0', 'Release train needs you', keyed))) })
+    expect(FakeNotification.instances).toHaveLength(1)
+    const settled = { ...keyed, quiet: true, no_banner: true, priority: 'passive', needs_you_settled: true }
+    act(() => { store.dispatch(addNotification(note('2.0', 'Release train needs you', settled as Partial<AppNotification>))) })
+    expect(FakeNotification.instances).toHaveLength(1)
+    expect(FakeNotification.instances[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('a no_banner note that is not settled closes nothing', () => {
+    const keyed = { source: 'needs-you', key: 'needs-you:chat-1', tag: 'key:needs-you:needs-you:chat-1' }
+    const store = mount()
+    act(() => { store.dispatch(addNotification(note('1.0', 'Release train needs you', keyed))) })
+    // An update in place: quiet, no banner, still waiting.
+    act(() => { store.dispatch(addNotification(note('2.0', 'Release train needs you', { ...keyed, quiet: true, no_banner: true }))) })
+    expect(FakeNotification.instances[0].close).not.toHaveBeenCalled()
   })
 })

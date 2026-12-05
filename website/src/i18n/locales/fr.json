@@ -10210,7 +10210,14 @@
       "save_failed": "échec de l'enregistrement",
       "star_as_artifact": "Ajouter aux favoris comme artefact",
       "popout_blocked": "Impossible d'ouvrir ce widget dans un nouvel onglet. La fenêtre a été bloquée.",
-      "open_artifact_named": "Ouvrir l’artefact « {{slug}} »"
+      "open_artifact_named": "Ouvrir l’artefact « {{slug}} »",
+      "file_page": {
+        "missing": "Aucun fichier de page à {{path}}. Vérifie que le fichier existe, puis appuie sur Réessayer.",
+        "not_allowed": "Impossible d’afficher cette page : {{path}} se trouve dans un emplacement que la visionneuse de fichiers n’ouvre pas.",
+        "too_large": "Cette page est trop volumineuse pour être affichée ici : {{path}}. Réduis-la à 8 Mo ou moins, puis appuie sur Réessayer.",
+        "not_page": "Impossible d’afficher ceci comme une page : {{path}} n’est pas un fichier .html ou .htm en texte UTF-8.",
+        "remote_chat": "Cette page n’est pas affichée ici : ce chat s’exécute à distance, et {{path}} est un fichier de cet ordinateur."
+      }
     },
     "widgetPlaceholder": {
       "generating": "génération…"
@@ -11142,8 +11149,9 @@
       "error_generic": "Le guide n’a pas pu faire cela. Réessaie.",
       "other_tab": "Ce guide est ouvert dans un autre onglet, ou l’était avant le rechargement de cette page. Reprends-le ici pour le poursuivre ; tout autre onglet s’arrête.",
       "looking_for_control": "Recherche de la commande…",
-      "target_missing": "La commande visée par cette étape n’est pas à l’écran, le guide s’est donc arrêté ici.",
+      "target_missing": "La commande n’est pas à l’écran.",
       "go_back_to_step": "Revenir à cette étape",
+      "open_page": "Ouvrir {{page}}",
       "left_step": "Tu as quitté la page de cette étape. Reviens-y pour reprendre là où tu en étais.",
       "waiting_for_confirmation": "Envoyé. Le guide se termine dès que {{productName}} confirme l’enregistrement.",
       "waiting_for_your_answer": "Réponds à la confirmation qui s’est ouverte. Le guide se termine dès que tu confirmes.",
@@ -18462,7 +18470,7 @@
         "scope_switch_on": "{{label}} : activé (clique pour désactiver, puis Appliquer)",
         "scope_switch_off": "{{label}} : désactivé (clique pour activer, puis Appliquer)",
         "builtin": "Intégré à {{productName}}",
-        "builtin_help": "{{productName}} fait tourner ses propres fonctions (mémoire, planification, sessions, guide) sur ce serveur, il ne peut donc pas être désactivé ni désinstallé ici.",
+        "builtin_help": "{{productName}} ajoute ce serveur à ses agents, il ne peut donc pas être désactivé ni désinstallé ici.",
         "scope_builtin": "{{label}} : activé (intégré à {{productName}} ; ne peut pas être désactivé)",
         "app_owned": "De l’app {{app}}",
         "app_owned_help": "L’app {{app}} fournit ce serveur, tu ne peux donc pas le désinstaller ici : {{productName}} le rajouterait depuis l’app. Désactive-le ici, ou désactive ou désinstalle l’app dans Apps.",
@@ -19355,6 +19363,7 @@
         "unattributed": "Non attribué",
         "unattributed_hint": "Non attribué : tours qui n'ont pas enregistré cette information.",
         "channel_unrecognized": "Sessions non reconnues",
+        "channel_bot": "Bots",
         "cohort_week": "Semaine du {{date}}",
         "cohort_started_by": "Commencées au plus tard le {{date}}",
         "cohort_caption": "Les couches regroupent les dépenses par semaine de première apparition de chaque session dans cette fenêtre ; une session commencée plus tôt compte à partir de son premier tour ici, donc la couche la plus ancienne, « Commencées au plus tard le » une date, contient aussi des sessions plus anciennes.",
@@ -20391,7 +20400,7 @@
         "credentials_error": "Impossible de connecter le Chromium de Kiro.",
         "credentials_error_reason": "Impossible de connecter le Chromium de Kiro ({{reason}}).",
         "cred_domains_label": "Sites de connexion",
-        "cred_domains_hint": "Où la connexion de {{provider}} peut servir. example.com couvre ses sous-domaines. Seuls les sites que {{provider}} dessert aussi sont utilisés.",
+        "cred_domains_hint": "Limite la connexion que {{provider}} définit au démarrage du navigateur. example.com couvre ses sous-domaines. Un site vers lequel une page du navigateur se déplace, ou qu’elle appelle, peut tout de même être connecté pour lui-même.",
         "cred_domains_empty": "Suit les réglages par défaut de {{provider}}",
         "cred_domain_invalid": "Utilise un domaine comme example.com, sans port, joker ni adresse IP.",
         "cred_domains_full": "{{count}} sites au maximum. Retires-en un pour en ajouter un autre.",
@@ -25968,7 +25977,7 @@
     "adv_title": "Avancé",
     "adv_admission": "Admission équitable",
     "adv_principal": "Tâches simultanées par personne",
-    "adv_crew": "Tâches simultanées de toute la Crew (0 = auto)",
+    "adv_crew": "Tâches simultanées de toute la Crew (0 = sans limite)",
     "adv_typing": "Verrou de saisie inactif (secondes)",
     "adv_direct": "Lien direct tailnet",
     "setup_ssm": "AWS SSM",

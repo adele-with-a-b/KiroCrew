@@ -133,14 +133,21 @@ renders in the same themed iframe:
 </mcwidget>
 ```
 
-The opening tag takes two attributes: `title=` and `slug=`. A `slug=` binds the
+The opening tag takes three attributes: `title=`, `slug=` and `src=`. A `slug=` binds the
 impression to an artifact that already exists and suppresses registration; omit
 it for new content.
+
+A page you wrote to an `.html` file on this machine can be the widget, by path,
+with an empty body: `<mcwidget title="Votes" src="/absolute/path/page.html"></mcwidget>`.
+The dashboard reads the file into the same sandboxed frame (same theme variables,
+CSP and `data-action` road back), so its text is never chat text and no artifact
+is saved. The path must be absolute and one the file viewer opens; the file is
+UTF-8, 8 MB at most. Use it for a long or private page.
 Put `<mcwidget>` on its own line after a blank line, never glued to a closing ``` fence.
 
 ## Every widget is already an artifact
 
-Each finalized `<mcwidget>` without `slug=` is auto-registered on the backend,
+Each finalized `<mcwidget>` without `slug=` or `src=` is auto-registered on the backend,
 keyed idempotently by message timestamp and a fingerprint of the widget body
 (two identical bodies in one message are one artifact), even if never viewed.
 Incognito and temporary sessions never register widgets. Unpinned auto-registered

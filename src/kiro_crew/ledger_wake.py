@@ -614,6 +614,13 @@ def already_woke(conductor_key: str, item_id: str, token: str, *, watcher: str =
     return token in _seen_tokens(_read_rate(conductor_key).get(item_id), watcher)
 
 
+def woke_with_prefix(conductor_key: str, item_id: str, prefix: str, *, watcher: str = "") -> bool:
+    """Whether any token starting with *prefix* already woke the conductor for
+    *item_id*, through *watcher*. Read-only, like :func:`already_woke`."""
+    seen = _seen_tokens(_read_rate(conductor_key).get(item_id), watcher)
+    return any(token.startswith(prefix) for token in seen)
+
+
 def forget_items(conductor_key: str, item_ids: list[str]) -> bool:
     """Drop *item_ids*' budgets and seen sets; whether the file is as asked.
 

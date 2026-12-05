@@ -792,6 +792,23 @@ _TURN_DIED_BODIES: dict[_TurnDiedNote, str] = {
         "The chat stalled and could not recover. Open the chat to start a new one."
     ),
 }
+#: Each cause's note priority: the one place a later choice changes how loud a
+#: dead turn is. "default" interrupts (banner, sound, OS toast, phone push): the
+#: chat is stopped for good and the person must act before it can go on.
+#: "passive" lands in the bell only: an agent process that kept restarting, the
+#: case a restart leaves behind. A cause missing here goes out at "default".
+#: A level the person stores for the ``system.turn`` channel wins over this
+#: table (notifications/settings.py).
+_TURN_DIED_PRIORITY: dict[_TurnDiedNote, str] = {
+    "chat_stopped_signed_out": "default",
+    "chat_stopped_error": "default",
+    "chat_stopped_refused": "default",
+    "chat_stopped_connection_dropped": "default",
+    "chat_stopped_agent_restarting": "passive",
+    "chat_stopped_unrecovered": "default",
+    "chat_stopped_busy": "default",
+    "chat_stopped_stalled": "default",
+}
 
 
 def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
@@ -808,11 +825,13 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
 
     Called ONLY from the TERMINAL arms (never a ``will_retry`` recovery, which
     needs nothing from the user): the turn is over and the next move is the
-    operator's. Minimal by design -- a default-priority bell entry on
-    ``system.turn`` with a deep link to the session. "When/how loud" the issue
-    left open, so there is no new sound category or settings beyond the channel
-    itself; a user who wants it louder (or muted) raises (or mutes) the channel
-    in Settings -> Notifications.
+    operator's. Minimal by design -- a bell entry on ``system.turn`` with a
+    deep link to the session, at the priority :data:`_TURN_DIED_PRIORITY` gives
+    its cause, and ``passive`` whatever the cause while the gateway itself stops
+    or restarts (``_gateway_shutdown_requested``): that death is the process
+    ending, not a fault in the chat. There is no new sound category or settings
+    beyond the channel itself; a user who wants it louder (or muted) raises (or
+    mutes) the channel in Settings -> Notifications.
 
     Two scopings keep it from firing where it is not wanted:
 
@@ -842,6 +861,15 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
         # shape the SPA reads (chat_backfill.session_deep_link); quoted because
         # a channel/cron session key is not guaranteed URL-safe.
         url = f"/chat?sid={quote(slot.key, safe='')}" if slot.key else None
+        priority = _TURN_DIED_PRIORITY.get(note)
+        if priority is None:
+            # A cause added without its row still reaches the person, at default.
+            logger.warning("Dead-turn cause %r has no priority; sending it at default", note)
+            priority = "default"
+        if _gateway_shutdown_requested(state):
+            # The gateway is stopping or restarting: every turn it ends is the
+            # process going away, not a fault in the chat.
+            priority = "passive"
         # Build the payload and set group_key on it, the way every other legacy
         # producer stacks a note (member_message_notes._publish,
         # terminal_lifecycle, member_goals): group_key is a schema field the bus
@@ -850,7 +878,7 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
         payload = payload_from_legacy(
             _TURN_DIED_KIND,
             "⚠️ A chat stopped",
-            _TURN_DIED_BODIES[note],
+            _TURN_DIED_BODIES.get(note, _TURN_DIED_BODIES["chat_stopped_unrecovered"]),
             # Name the dying slot so the banner gate scopes to it: a banner is
             # suppressed only while the operator is viewing THAT slot
             # (targetsCurrentView's n.slot === activeSlot branch), not whenever
@@ -868,6 +896,7 @@ def _notify_turn_died(turn, note: _TurnDiedNote) -> None:
             publisher_session=slot.key or None,
             i18n={"id": note},
         )
+        payload.priority = priority
         # One stacked bell row per session, not one per death.
         if session_key:
             payload.group_key = f"turn-died:{session_key}"

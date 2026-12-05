@@ -3208,6 +3208,41 @@ report records nothing. A row does not spell a server out when it leaves it out
 or prints it changed: a name screened as an instruction, one that held a context
 marker, one past the row's cap.
 
+**The block is read again when the prompt is written
+(`acp/mcp_block_refresh.py`).** A turn's context is built first and its prompt
+is written later: the turn's gates, its hooks and its picture encoding run in
+between (150 to 210 ms measured on an empty test home, more on a real one). A
+server that connects in that time was still named as starting, so the model told
+the person its tool was still starting and waited for a server it could already
+use. So each block also hands the session its own text and the call that builds
+it again (`TurnMcpStatesReader.block_built`, kept as `McpSessionReport.turn_block`).
+Both transports call `mcp_block_refresh.refresh` as the last awaited step of
+building the request (`AcpSessionHandle.prompt`, `AcpClient._send_prompt`), so
+the servers are read as close to the write as the build allows: when a text
+block carries the block the report holds, the call reads the session's states
+again and the block built from them takes the old one's place, or nothing does
+when every server it named has connected. Each call is one whole build and
+keeps nothing of an earlier one, so however often a message is written (a
+retry after a transient error), its block, the record of what the window was
+told and the mark the turn is told under come from the same read. The block is built against what the window was told before the turn,
+never against what the turn's first build recorded, so a server the window was
+never told of is dropped without a word and one an earlier turn named is called
+connected. Every block is handed over, the one that only says a server has
+connected too, and the session keeps the text the message carries, not the text
+it last sent, so a message written a second time is brought up to date again. A
+prompt that does not carry the block goes out as built, and so does one whose
+block cannot be built again; the refresh never fails a turn. When the states
+cannot be read at the write, the block is built from the states the message's
+own text was built from, so the text, the record and the mark still agree. It runs after the told-or-hold decision above and changes neither
+that decision nor the hold. Pinned by `test_mcp_block_refresh.py` (the swap and
+both transports) and
+`test_mcp_servers_block.py::TestTheBlockIsBuiltAgainWhenThePromptIsWritten`.
+
+Not covered: a server that connects after the prompt is written, while the
+model is producing its reply. It is named as starting, which was true when the
+prompt left; the model then waits and the wait answers at once. Changing what
+the model says before it waits is a change to the block's instruction.
+
 One bound holds here too. The still-starting row spells out as many names as the
 report keeps a status for (`STATUS_CAP`, 256; a settled row spells out twelve and
 counts the rest), and `left_to_turn` holds as many, so a person with 100 servers
@@ -3480,6 +3515,23 @@ spec the same way kiro-cli v2 does where the wire allows it:
   unreadable or empty (`KasPromptFileUnreadable`) is sent as `"prompt": ""` by
   `build_kas_custom_agents`, as kiro-cli runs it with no prompt, and the
   session-start notice names it; every other reader of the prompt still refuses.
+- An authored `permissions` shell `deny` that no command escapes (a `*` in
+  `match`, or no `match`, and no `exclude`) travels as written, like every
+  authored deny. kiro-cli's agent upgrade writes one when it cannot convert a
+  `deniedCommands` entry, and the engine names the rule to the model but not the
+  file. So the session-start notice says the agent refuses every shell command
+  and names the file the session's own agent was read from
+  (`acp/kas_shell_refused.py` `shell_refused_notice`, called where
+  `KasHarness.session_extras` resolves that file), with what to change when the
+  file carries the upgrade's `kiroUpgrade` stamp. The file is found by name
+  after the spec was read, so it is read again and named only when its
+  document is the one the session's reader returns for that agent and its own
+  block holds the rule; a spec that is a link gets no line. A block the projection refuses
+  whole sends no rule and gets no line. The `deniedCommands` sentences of
+  `spec_hooks.spec_keys_notice` then leave off "a command only they name is not
+  refused" and "such a command runs without a refusal" (`shell_refused_mark` on
+  the deny records, read by `kas_tool_view.deny_sentences` too). Not covered: a Bot's
+  worker, whose rules are layered from its Bot's files, and an app's own agent.
 - `toolsSettings.subagent` becomes `subagent` rules
   (`kas_permissions.tools_settings_to_permissions`), the capability whose
   resource is the sub-agent's name (a KAS consent names it as such, and KAS writes
@@ -3647,10 +3699,22 @@ spec the same way kiro-cli v2 does where the wire allows it:
   read as the engine's tool filter reads it: `tools` is `"*"` or holds an entry
   equal to the tool's id or one of its tags (`@builtin`, `@subagent`), or a `*` or
   `?` pattern matching one, and no `excludedTools` entry does the same. An
-  omitted list leaves the engine's own roster, and the session-start notice names
-  each agent file that roster skips for the kiro-cli shape above
-  (`_skipped_by_engine`), with the fix: name it in
-  `toolsSettings.subagent.availableAgents`. A literal name is resolved like the
+  omitted list registers nothing and leaves the engine's own roster. The
+  session-start notice then names only an agent the spec's `tools` name as
+  `subagent/<name>` (`_agents_named_in_tools`: the tag the engine gives that
+  agent's own `subagent_<id>` tool, so the entry is kiro-cli's own way to list a
+  sub-agent). It reads the spec's own list, whether or not that list also mounts
+  `invoke_sub_agent` or holds `*`. A `*` or `?` pattern names no agent, and
+  neither does an entry the projected `excludedTools` take away, by that tool's
+  id or by one of its tags (`subagent`, `@subagent`, `subagent/<name>`). Of the
+  named agents the notice names one whose file that roster skips for the
+  kiro-cli shape above (`_skipped_by_engine`). When the entry mounts
+  `invoke_sub_agent` the line gives the fix, to name the agent in
+  `toolsSettings.subagent.availableAgents`; an entry that mounts only per-agent
+  tools, or that carries the unconditional `subagent` deny (`_SPAWNS_NOTHING`),
+  registers no target, so its line stops at the reason. A name with no such file is not
+  reported, since the engine's registry also holds agents Kiro Crew cannot see,
+  and a spec that names no agent gets no notice. A literal name is resolved like the
   session's agent (fork governance, nearest-first with a checkout's spec trusted
   for nothing) and projected by the same
   `build_kas_custom_agents`, with its own switched-off tools, its own `mcp.json`
@@ -3772,9 +3836,10 @@ spec the same way kiro-cli v2 does where the wire allows it:
   (`_narrows_tools`: its `tools` is neither `"*"` nor a list holding `@builtin`,
   or an `excludedTools` entry names a built-in), the engine's bundled agents
   whose own tool list reaches further (`ENGINE_WIDE_AGENTS`:
-  `general-task-execution`, `custom-agent-creator`) are denied the same way and
-  named in the notice: KAS runs a sub-agent inside its parent's permission rules
-  but with its own tool list. A parent that sets `availableAgents`, or mounts
+  `general-task-execution`, `custom-agent-creator`) are denied the same way.
+  The notice names one of them only when the spec's `tools` name it as
+  `subagent/<name>`: KAS runs a sub-agent inside
+  its parent's permission rules but with its own tool list. A parent that sets `availableAgents`, or mounts
   every built-in, keeps them.
   A native KAS sub-agent's request carries the session's own agent's gate limits
   (`_build_permission_event`: the shell and write allowlists, the deny record with
@@ -4184,7 +4249,7 @@ kiro-cli starts a chat on its `cli.json` `chat.defaultModel` when nothing pins a
 
 ### KAS MCP turn-start re-attempt
 
-A stdio server whose signer resolves credentials lazily fails its first `initialize` when the session starts before a credential exists, and the engine never initializes it again on its own. The session handle tracks, from the same status snapshots, servers whose entry is `failed` without `failedAuthorization` and whose `errorMessage` reads as a missing or rejected credential (`acp/mcp_reattempt.is_recoverable_auth_failure`). The word "credential" counts only next to wording that says it is absent or bad ("No AWS credentials available", "Unable to locate credentials", "credentials have expired"); a refused or expired login is read with the shared auth vocabulary (`acp/transport_errors.is_auth_failure_output`), not a second one. A start failure that merely mentions a credential or a number is not re-attempted. A server whose start ran out of time qualifies too, with the same reading the managed start re-attempt below uses (`acp/mcp_reattempt.is_start_timeout_failure`: the gateway's first-`initialize` deadline or a host connect timeout, `MCP server 'x' connection timed out after 20000ms`): a server that warms a credential or a cache on its first start can miss its `timeout` once and start in time later, and KAS does not start a failed server again on its own. At turn start, after the sign-in offer, each such server is re-attempted with `_kiro/mcp/resetServer` and `{startOAuth: false}` (`AcpRuntime.begin_mcp_reattempt`), at most `MAX_ATTEMPTS` (3) times per server per session and for at most `BUCKET_CAP` distinct servers. A refused start spends no attempt.
+A stdio server whose signer resolves credentials lazily fails its first `initialize` when the session starts before a credential exists, and the engine never initializes it again on its own. The session handle tracks, from the same status snapshots, servers whose entry is `failed` without `failedAuthorization` and whose `errorMessage` reads as a missing or rejected credential (`acp/mcp_reattempt.is_recoverable_auth_failure`). The word "credential" counts only next to wording that says it is absent or bad ("No AWS credentials available", "Unable to locate credentials", "credentials have expired"); a refused or expired login is read with the shared auth vocabulary (`acp/transport_errors.is_auth_failure_output`), not a second one. A start failure that merely mentions a credential or a number is not re-attempted. A server whose start ran out of time qualifies too, with the same reading the managed start re-attempt below uses (`acp/mcp_reattempt.is_start_timeout_failure`: the gateway's first-`initialize` deadline or a host connect timeout, `MCP server 'x' connection timed out after 20000ms`): a server that warms a credential or a cache on its first start can miss its `timeout` once and start in time later, and KAS does not start a failed server again on its own. So does a failure the session never saw start: a server whose first status entry in this session is already `failed`, before any `connecting` or `connected` one (`session_handle_mcp._mcp_seen_starting`, at most `BUCKET_CAP` names; once full, no further name qualifies this way, and each one skipped is counted in the sign-in tracking warning), whatever its error. KAS keeps one binding per identical declaration on a process and never starts a failed one again, and a launcher entry is the same declaration in every chat of its agent (`kas_env_launch.SHARED_SESSION`), so one failed start on a shared engine reaches every later chat of that agent already `failed`: no process, no new `mcp.log` line, while the launch snapshot that chat references starts fine by hand (measured on the bundled 0.66.117 engine). A server the engine starts for this session is listed `connecting` first, so a bad command of this session's own start still does not qualify. An SSE fallback failure keeps its sign-in probe instead. At turn start, after the sign-in offer, each such server is re-attempted with `_kiro/mcp/resetServer` and `{startOAuth: false}` (`AcpRuntime.begin_mcp_reattempt`), at most `MAX_ATTEMPTS` (3) times per server per session and for at most `BUCKET_CAP` distinct servers. A refused start spends no attempt.
 
 A re-attempt opens no consent URL, but the engine might still send one, so a re-attempt and a sign-in never overlap: `begin_mcp_sign_in` refuses while any re-attempt is unanswered, and `begin_mcp_reattempt` refuses while the sign-in slot is held. Re-attempts of different servers may run together. A re-attempt holds off sign-ins for at most `_MCP_REATTEMPT_TIMEOUT` (75 s, past the engine's default 60 s connect timeout); a URL that still arrives later is refused because no sign-in is in flight, or reaches a sign-in started since. A re-attempted server that connects is yielded as `EVENT_MCP_SERVER_INITIALIZED`, like a completed sign-in.
 
@@ -5768,6 +5833,26 @@ that began after this session opened or evicted this session's entry since, or m
 `MOUNT_SERVERS_CAP`. A session closed inside the window gets nothing. Only broker
 stubs are checked: an element the harness execs directly never reaches the
 broker. `test_acp_mcp_mount_check.py` pins it.
+
+**Which elements of an array are shared.** A caller that composes an array of its
+own beside the client's, such as an edition's override of
+`_claude_session_mcp_servers`, has to tell the elements that attach the session to a
+shared backend from the rest. `acp/session_shared_stubs.py` answers from what the
+client did, never from how an element looks: a reader that judges a shape accepts or
+refuses one spelling more than the gateway's writers produce. When
+`_resolve_session_mcp_servers` takes the session's broker stubs to build the array
+with, `record_placed_stubs` keeps them, and none in a session marked per chat. It
+sorts nothing, so a session that never asks pays nothing.
+`session_shared_stubs(client)` then lists the elements of the client's cached array
+that still launch one of those stubs, by `name`, `command` and `args`, and whose
+stub's own parser (`stub.read_stub_flags`) reads `--poolable` and no `--refuse`. A
+stub with a backend of its own, a refusing stub, a translated spec entry, a member
+mount and any element the client did not place are not listed. The read never
+resolves the array, so it is empty before the client has built one and for an array
+a shared runtime composed. It is also empty on a backend with no mirror (kiro-cli,
+pi), whose broker stubs are appended beside the cached array
+(`_pooled_mcp_servers`) and are not elements of it. It says what the session is
+handed, not what a started stub ends up doing. `test_shared_stub_read.py` pins it.
 
 **What the progress suffix counts, and says it counts.** The roster
 `_mcp_init_progress` (and the dedicated client's `_mcp_timeout_progress`) reports

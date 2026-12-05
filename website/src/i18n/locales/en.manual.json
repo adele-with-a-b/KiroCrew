@@ -4010,7 +4010,14 @@
       "popout_blocked": "Couldn't open this widget in a new tab. The window was blocked.",
       "remove_artifact_from_library": "Remove artifact {{name}} from library",
       "rendering": "Rendering…",
-      "star_as_artifact": "Star as artifact"
+      "star_as_artifact": "Star as artifact",
+      "file_page": {
+        "missing": "No page file at {{path}}. Check that the file is there, then press Retry.",
+        "not_allowed": "This page can’t be shown: {{path}} is in a place the file viewer doesn’t open.",
+        "too_large": "This page is too large to show here: {{path}}. Make it 8 MB or smaller, then press Retry.",
+        "not_page": "This can’t be shown as a page: {{path}} isn’t an .html or .htm file written as UTF-8 text.",
+        "remote_chat": "This page isn’t shown here: this chat runs remotely, and {{path}} is a file on this computer."
+      }
     },
     "workspacePicker": {
       "create": "Create",
@@ -4794,8 +4801,9 @@
       "error_generic": "The guide couldn’t do that. Try again.",
       "other_tab": "This guide is open in another tab, or was before this page reloaded. Take over to continue it here; any other tab stops.",
       "looking_for_control": "Looking for the control…",
-      "target_missing": "The control this step points to isn’t on screen, so the guide stopped here.",
+      "target_missing": "The control isn’t on screen.",
       "go_back_to_step": "Go back to this step",
+      "open_page": "Open {{page}}",
       "left_step": "You left the page this step is on. Go back to pick up where you left off.",
       "waiting_for_confirmation": "Submitted. The guide finishes once {{productName}} confirms the save.",
       "waiting_for_your_answer": "Answer the confirmation that opened. The guide finishes once you confirm.",
@@ -8797,7 +8805,7 @@
         "scope_switch_on": "{{label}}: on (click to turn off, then Apply)",
         "scope_switch_off": "{{label}}: off (click to turn on, then Apply)",
         "builtin": "Built into {{productName}}",
-        "builtin_help": "{{productName}} runs its own features on this server (memory, scheduling, sessions, the guide), so it cannot be turned off or uninstalled here.",
+        "builtin_help": "{{productName}} adds this server to its agents, so it cannot be turned off or uninstalled here.",
         "scope_builtin": "{{label}}: on (built into {{productName}}; it cannot be turned off)",
         "app_owned": "From the {{app}} app",
         "app_owned_help": "The {{app}} app provides this server, so it cannot be uninstalled here: {{productName}} would add it back from the app. Switch it off here, or disable or uninstall the app under Apps.",
@@ -9290,6 +9298,7 @@
         "unattributed": "Unattributed",
         "unattributed_hint": "Unattributed: turns that didn't record this detail.",
         "channel_unrecognized": "Unrecognized sessions",
+        "channel_bot": "Bots",
         "cohort_week": "Week of {{date}}",
         "cohort_started_by": "Started by {{date}}",
         "cohort_caption": "Layers group spend by the week each session was first seen in this window; a session that began earlier counts from its first turn here, so the oldest layer, “Started by” a date, also holds older sessions.",
@@ -11421,7 +11430,7 @@
         "credentials_error": "Kiro’s Chromium could not be signed in.",
         "credentials_error_reason": "Kiro’s Chromium could not be signed in ({{reason}}).",
         "cred_domains_label": "Sign-in sites",
-        "cred_domains_hint": "Where the sign-in from {{provider}} may be used. example.com covers its subdomains. Only sites {{provider}} also serves are used.",
+        "cred_domains_hint": "Limits the sign-in {{provider}} sets when the browser starts. example.com covers its subdomains. A site a page in the browser moves to or calls can still be signed in for itself.",
         "cred_domains_empty": "Following {{provider}}’s defaults",
         "cred_domain_invalid": "Use a domain such as example.com, with no port, wildcard or IP address.",
         "cred_domains_full": "At most {{count}} sites. Remove one to add another.",

@@ -49,6 +49,104 @@ export interface NativeNotifyOptions {
    * the push banner's destination. Not relayed.
    */
   data?: { url?: string }
+  /**
+   * Runs when the user clicks a banner the page itself constructed (the desktop
+   * app, or a browser with no service worker). A banner the service worker
+   * shows is clicked in `sw.js` `notificationclick` instead. Not relayed.
+   */
+  onClick?: () => void
+}
+
+/**
+ * The constructor banners this page raised, the newest per tag, so an answered
+ * ask can close its chat's banner: `getNotifications()` lists only what a
+ * service worker showed, and the desktop app shows through the constructor.
+ * A later banner with the same tag replaced the earlier one on screen, so only
+ * the newest is kept. Bounded: the oldest is dropped past the cap.
+ */
+const KEPT_BANNERS_MAX = 64
+const keptBanners = new Map<string, Notification>()
+
+function keepBanner(tag: string | undefined, n: Notification): void {
+  if (!tag) return
+  keptBanners.delete(tag)
+  keptBanners.set(tag, n)
+  while (keptBanners.size > KEPT_BANNERS_MAX) {
+    const oldest = keptBanners.keys().next().value
+    if (oldest === undefined) break
+    keptBanners.delete(oldest)
+  }
+}
+
+function closeKept(tag: string): void {
+  const kept = keptBanners.get(tag)
+  if (!kept) return
+  keptBanners.delete(tag)
+  try {
+    kept.close()
+  } catch {
+    /* already gone */
+  }
+}
+
+/**
+ * The service-worker shows this page asked for, by tag: the order number of the
+ * last one, and its landing, which settles once the banner is shown or fell back
+ * to the constructor (within the 2 s `ready` timeout). A close waits for the show
+ * asked before it, so a banner whose show had not landed yet closes too, and it
+ * closes nothing once a show for the tag is asked after it: that banner is a
+ * newer note's, and its tag replaced the old one on screen. Bounded like
+ * `keptBanners`.
+ */
+let swShowsAsked = 0
+const swShows = new Map<string, { seq: number; landed: Promise<unknown> }>()
+
+function noteSwShow(tag: string | undefined, landed: Promise<unknown>): void {
+  if (!tag) return
+  swShows.delete(tag)
+  swShows.set(tag, { seq: ++swShowsAsked, landed })
+  while (swShows.size > KEPT_BANNERS_MAX) {
+    const oldest = swShows.keys().next().value
+    if (oldest === undefined) break
+    swShows.delete(oldest)
+  }
+}
+
+/**
+ * Close this device's OS banners for `tags`: the constructor banners this page
+ * kept, and in a browser the ones its service worker registration lists, a
+ * Web Push banner left from before the page opened among them. Never throws
+ * and never waits on `serviceWorker.ready` (which never settles with no
+ * registration), only on a show this page asked for before it (see `swShows`).
+ * A banner shown for a show asked after the close is never closed. An embedded
+ * pane raised its banners through its parent, under the parent's own tag, so it
+ * closes nothing.
+ */
+export function closeNativeNotifications(tags: readonly string[]): void {
+  const wanted = new Set(tags.filter((t) => typeof t === 'string' && t))
+  if (wanted.size === 0 || isEmbeddedPane()) return
+  for (const tag of wanted) closeKept(tag)
+  if (isElectron || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  const sw = navigator.serviceWorker as ServiceWorkerContainer | undefined
+  if (!sw || typeof sw.getRegistration !== 'function') return
+  for (const tag of wanted) {
+    const asked = swShows.get(tag)
+    const seq = asked?.seq ?? 0
+    const newer = () => (swShows.get(tag)?.seq ?? 0) > seq
+    Promise.resolve(asked?.landed)
+      .then((): Notification[] | Promise<Notification[]> => {
+        if (newer()) return []
+        // A show that fell back to the constructor kept its banner meanwhile.
+        closeKept(tag)
+        return sw.getRegistration()
+          .then((reg) => (reg && typeof reg.getNotifications === 'function' ? reg.getNotifications({ tag }) : []))
+      })
+      .then((shown) => {
+        if (newer()) return
+        for (const n of shown) if (n.tag === tag) n.close()
+      })
+      .catch(() => { /* a closed banner is best effort */ })
+  }
 }
 
 /** Wire shape a pane posts to its parent. */
@@ -130,7 +228,8 @@ export function postNativeNotification(title: string, options: NativeNotifyOptio
     return
   }
   if (typeof Notification === 'undefined') return
-  deliverNativeNotification(title, { ...options, silent })
+  const { onClick, ...shown } = options
+  deliverNativeNotification(title, { ...shown, silent }, onClick)
 }
 
 /**
@@ -147,11 +246,16 @@ export function postNativeNotification(title: string, options: NativeNotifyOptio
  * notification there can resolve without showing anything. Both paths swallow their
  * errors: an uncaught throw on the WebSocket message path kills the rest of the
  * handler, and an unsupported platform is not the caller's problem.
+ *
+ * A constructor banner is kept by its tag (see `closeNativeNotifications`) and
+ * takes `onClick`; a service-worker banner's click is `sw.js`'s.
  */
-function deliverNativeNotification(title: string, options: NotificationOptions): void {
+function deliverNativeNotification(title: string, options: NotificationOptions, onClick?: () => void): void {
   const withConstructor = () => {
     try {
-      new Notification(title, options)
+      const n = new Notification(title, options)
+      keepBanner(options.tag, n)
+      if (onClick) n.onclick = () => { onClick() }
     } catch {
       /* unsupported platform */
     }
@@ -162,12 +266,13 @@ function deliverNativeNotification(title: string, options: NotificationOptions):
     // constructor fallback fires instead of hanging silently.
     const SW_READY_TIMEOUT_MS = 2_000
     const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), SW_READY_TIMEOUT_MS))
-    Promise.race([navigator.serviceWorker.ready, timeout])
+    const landed = Promise.race([navigator.serviceWorker.ready, timeout])
       .then((reg) => {
         if (reg) return reg.showNotification(title, options)
         withConstructor()
       })
       .catch(withConstructor)
+    noteSwShow(options.tag, landed)
     return
   }
   withConstructor()
