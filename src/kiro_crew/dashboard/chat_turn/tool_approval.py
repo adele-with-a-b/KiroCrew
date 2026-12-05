@@ -357,9 +357,8 @@ _CREW_ROOT_OWN_WORKER_VERBS = frozenset({"session_status", "session_read_message
 #: The writes a conductor makes into its OWN children without a prompt, and the
 #: agents allowed to (rfc-conductor-own-child-verbs.md, section 5.2). A Bot's
 #: conducting worker is admitted beside them by ``members.conducting_worker_session``,
-#: never by its template's name, and an agent ``agent.crew_mode_extra_agents`` names
-#: by the usability verdict ``crew_mode.extra_crew_mode_agents`` carries, never by a
-#: list of its own. Any other conductor agent, verb or target keeps prompting.
+#: never by its template's name. Any other conductor agent, verb or target keeps
+#: prompting.
 _CONDUCTOR_OWN_CHILD_VERBS = frozenset({"session_send", "session_close"})
 _CONDUCTOR_OWN_CHILD_AGENTS = frozenset({"kirocrew-conductor", "kirocrew-team-lead"})
 
@@ -458,12 +457,7 @@ def _conductor_own_child_call(state: Any, slot: Any, event: Any) -> bool:
     """A conductor's OWN ``session_send`` / ``session_close`` into a session it created.
 
     The caller's agent must be ``kirocrew-conductor`` or ``kirocrew-team-lead``
-    (:data:`_CONDUCTOR_OWN_CHILD_AGENTS`), or an agent the operator added to
-    conductor mode that the usability check found usable
-    (``crew_mode.extra_crew_mode_agents``, the one verdict
-    ``crew_mode.conductor_agents`` reads: a chat on such an agent IS a conductor, so
-    a click for every message into its own workers is the same cost the two named
-    agents are exempt from), or the caller is a Bot's conducting worker
+    (:data:`_CONDUCTOR_OWN_CHILD_AGENTS`), or the caller is a Bot's conducting worker
     (``mate_worker_conducts.holds_conducting_kit``: the Bot's own worker, created by
     the Bot's thread, whose running handle took the session-control mount at start,
     so a switch change reaches it at its next start; never admitted by its
@@ -474,23 +468,11 @@ def _conductor_own_child_call(state: Any, slot: Any, event: Any) -> bool:
     ``crew_mode.APPROVAL_ROUTING_LIVE``: it is keyed on the caller, so it serves a
     Bot conductor in an ordinary tab and a conductor mode chat alike. Deny rules
     and PreToolUse hooks have already run by the time it is consulted.
-
-    The added admission fails CLOSED on every answer short of usable: the extras
-    read does no I/O and answers the empty set while the setting is empty, while no
-    verdict stands for the name (a typo, a crewmate's name, a template not resolved
-    yet) and while no config can be read at all, and an unreadable config or a
-    discarded ``agent`` section is refused once more by
-    :func:`_conductor_own_child_verbs_enabled` below.
     """
-    from kiro_crew import crew_mode
     from kiro_crew.mate_worker_conducts import holds_conducting_kit
 
     agent = getattr(slot, "agent", "") or ""
-    if (
-        agent not in _CONDUCTOR_OWN_CHILD_AGENTS
-        and agent not in crew_mode.extra_crew_mode_agents()
-        and not holds_conducting_kit(state, slot)
-    ):
+    if agent not in _CONDUCTOR_OWN_CHILD_AGENTS and not holds_conducting_kit(state, slot):
         return False
     if not _targets_own_child(state, slot, event, _CONDUCTOR_OWN_CHILD_VERBS):
         return False
