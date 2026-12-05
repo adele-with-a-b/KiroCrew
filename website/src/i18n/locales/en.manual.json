@@ -3408,7 +3408,14 @@
         "relay_crew_added_body": "Open it from Remote Crews in the Crew switcher.",
         "relay_crews_available_title_one": "You have access to {{count}} Shared Crew",
         "relay_crews_available_title_other": "You have access to {{count}} Shared Crews",
-        "relay_crews_available_body": "Open them from Remote Crews in the Crew switcher."
+        "relay_crews_available_body": "Open them from Remote Crews in the Crew switcher.",
+        "needs_you_title": "{{chat}} needs you",
+        "needs_you_waiting_more_body_one": "{{words}} · and {{count}} more",
+        "needs_you_waiting_more_body_other": "{{words}} · and {{count}} more",
+        "needs_you_more_body_one": "{{count}} more is waiting",
+        "needs_you_more_body_other": "{{count}} more are waiting",
+        "needs_you_answered_body": "Answered · note settled on its own",
+        "needs_you_no_longer_waiting_body": "No longer waiting · note settled on its own"
       },
       "notificationBanner": {
         "dismiss_notification": "Dismiss notification",
@@ -3431,7 +3438,11 @@
         "decision_recorded": "Your decision was recorded.",
         "show_less": "Show less",
         "show_muted_count": "Show muted ({{count}})",
-        "try_a_different_search": "Try a different search"
+        "try_a_different_search": "Try a different search",
+        "needs_you_group": "Needs you ({{count}})",
+        "quiet_notes_one": "{{count}} quiet note",
+        "quiet_notes_other": "{{count}} quiet notes",
+        "finished_turn_line": "An ordinary finished turn makes no note here. For a desktop pop-up while you are away, turn it on in <settings>Settings</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Get alerted when you're away",

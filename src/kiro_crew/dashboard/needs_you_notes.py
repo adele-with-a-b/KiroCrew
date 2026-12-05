@@ -343,7 +343,13 @@ def _chat(
             # again: the note stays as it is until that turn ends.
             return
         body = BODY_ANSWERED if answered else BODY_NO_LONGER_WAITING
-        _publish(state, memory, row, title, body, "passive", quiet=True, settled=True)
+        settled_copy: dict[str, Any] = {
+            "id": "needs_you_answered" if answered else "needs_you_no_longer_waiting",
+            "params": {"chat": _chat_name(row)},
+        }
+        _publish(
+            state, memory, row, title, body, "passive", quiet=True, settled=True, i18n=settled_copy
+        )
         _remember(state, slot, before, told, note=False, person=person_ts, reply=reply_told)
         return
 
@@ -372,6 +378,19 @@ def _chat(
     words = str(value.get("first_words") or "") if isinstance(value, dict) else ""
     more = f" · and {count - 1} more" if count > 1 else ""
     body = f"{words}{more}" if words else more.removeprefix(" · ")
+    # The bell draws the title and the counted words from its catalog by this id;
+    # the English above stays for every reader with no catalog (push, chat route).
+    chat = _chat_name(row)
+    waiting_copy: dict[str, Any]
+    if count > 1 and words:
+        waiting_copy = {
+            "id": "needs_you_waiting_more",
+            "params": {"chat": chat, "words": words, "count": count - 1},
+        }
+    elif count > 1:
+        waiting_copy = {"id": "needs_you_more", "params": {"chat": chat, "count": count - 1}}
+    else:
+        waiting_copy = {"id": "needs_you_waiting", "params": {"chat": chat}}
     # A muted chat's note and an approval's (it has its own alert) are history only.
     passive = row.get("muted") is True or not waiting
     priority = "passive" if passive else None
@@ -389,17 +408,22 @@ def _chat(
             banner_on=banner_on,
             push_on=push_on,
             soft=any(not base.startswith(_QUESTION_PREFIX) for base in bases),
+            i18n=waiting_copy,
         )
     if key in memory.held:
         memory.held[key].bases = frozenset(bases)
     _remember(state, slot, before, told, note=True, person=person_ts, reply=reply_told)
 
 
-def _title(row: dict[str, Any]) -> str:
+def _chat_name(row: dict[str, Any]) -> str:
     name = str(row.get("title") or row.get("key") or "").strip()
     if len(name) > _TITLE_MAX:
         name = name[: _TITLE_MAX - 1] + "…"
-    return f"{name} needs you"
+    return name
+
+
+def _title(row: dict[str, Any]) -> str:
+    return f"{_chat_name(row)} needs you"
 
 
 def _link(row: dict[str, Any]) -> str:
@@ -439,6 +463,7 @@ def _publish(
     banner_on: bool = True,
     push_on: bool = True,
     soft: bool = True,
+    i18n: dict[str, Any] | None = None,
 ) -> None:
     key = row["key"]
     meta: dict[str, Any] = {"slot": key}
@@ -458,6 +483,7 @@ def _publish(
         meta=meta,
         no_banner=quiet or not banner_on,
         no_push=quiet or not push_on,
+        i18n=i18n,
     )
     try:
         payload.validate()

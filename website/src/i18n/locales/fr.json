@@ -8525,7 +8525,16 @@
         "relay_crews_available_title_one": "Tu as accès à {{count}} Crew partagée",
         "relay_crews_available_title_many": "Tu as accès à {{count}} Crews partagées",
         "relay_crews_available_title_other": "Tu as accès à {{count}} Crews partagées",
-        "relay_crews_available_body": "Ouvre-les depuis Crews distantes, dans le sélecteur de crew."
+        "relay_crews_available_body": "Ouvre-les depuis Crews distantes, dans le sélecteur de crew.",
+        "needs_you_title": "{{chat}} t’attend",
+        "needs_you_waiting_more_body_one": "{{words}} · et {{count}} autre",
+        "needs_you_waiting_more_body_many": "{{words}} · et {{count}} autres",
+        "needs_you_waiting_more_body_other": "{{words}} · et {{count}} autres",
+        "needs_you_more_body_one": "Encore {{count}} autre en attente",
+        "needs_you_more_body_many": "Encore {{count}} autres en attente",
+        "needs_you_more_body_other": "Encore {{count}} autres en attente",
+        "needs_you_answered_body": "Répondu · note close d’elle-même",
+        "needs_you_no_longer_waiting_body": "N’attend plus · note close d’elle-même"
       },
       "notificationBanner": {
         "dismiss_notification": "Ignorer la notification",
@@ -8591,7 +8600,12 @@
         "decision_recorded": "Ta décision a été enregistrée.",
         "show_less": "Afficher moins",
         "show_muted_count": "Afficher en sourdine ({{count}})",
-        "try_a_different_search": "Essaie une autre recherche"
+        "try_a_different_search": "Essaie une autre recherche",
+        "needs_you_group": "T’attend ({{count}})",
+        "quiet_notes_one": "{{count}} note silencieuse",
+        "quiet_notes_many": "{{count}} notes silencieuses",
+        "quiet_notes_other": "{{count}} notes silencieuses",
+        "finished_turn_line": "Un tour ordinaire terminé ne laisse pas de note ici. Pour une alerte sur le bureau quand tu es absent, active-la dans les <settings>Réglages</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Soyez alerté même en votre absence",

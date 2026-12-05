@@ -621,5 +621,8 @@
   "components.chatHistorySearch.file_count",
   "pages.chat.subagentProgressBar.older_runs_not_shown",
   "memoryPage.strength_rate_outrank",
-  "pages.chat.ownTurns.fold_count"
+  "pages.chat.ownTurns.fold_count",
+  "components.notifications.notificationFeed.quiet_notes",
+  "components.notifications.systemNote.needs_you_waiting_more_body",
+  "components.notifications.systemNote.needs_you_more_body"
 ]

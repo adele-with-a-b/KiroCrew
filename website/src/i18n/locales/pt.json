@@ -8525,7 +8525,16 @@
         "relay_crews_available_title_one": "Você tem acesso a {{count}} Crew compartilhada",
         "relay_crews_available_title_many": "Você tem acesso a {{count}} Crews compartilhadas",
         "relay_crews_available_title_other": "Você tem acesso a {{count}} Crews compartilhadas",
-        "relay_crews_available_body": "Abra pelo grupo Crews remotas no seletor de crew."
+        "relay_crews_available_body": "Abra pelo grupo Crews remotas no seletor de crew.",
+        "needs_you_title": "{{chat}} precisa de você",
+        "needs_you_waiting_more_body_one": "{{words}} · e mais {{count}}",
+        "needs_you_waiting_more_body_many": "{{words}} · e mais {{count}}",
+        "needs_you_waiting_more_body_other": "{{words}} · e mais {{count}}",
+        "needs_you_more_body_one": "Mais {{count}} esperando",
+        "needs_you_more_body_many": "Mais {{count}} esperando",
+        "needs_you_more_body_other": "Mais {{count}} esperando",
+        "needs_you_answered_body": "Respondida · a nota se encerrou sozinha",
+        "needs_you_no_longer_waiting_body": "Não espera mais · a nota se encerrou sozinha"
       },
       "notificationBanner": {
         "dismiss_notification": "Dispensar notificação",
@@ -8591,7 +8600,12 @@
         "decision_recorded": "Sua decisão foi registrada.",
         "show_less": "Mostrar menos",
         "show_muted_count": "Mostrar silenciadas ({{count}})",
-        "try_a_different_search": "Tente outra busca"
+        "try_a_different_search": "Tente outra busca",
+        "needs_you_group": "Precisa de você ({{count}})",
+        "quiet_notes_one": "{{count}} nota silenciosa",
+        "quiet_notes_many": "{{count}} notas silenciosas",
+        "quiet_notes_other": "{{count}} notas silenciosas",
+        "finished_turn_line": "Um turno comum que termina não gera nota aqui. Para um aviso na área de trabalho enquanto você está fora, ative em <settings>Configurações</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Receba alertas quando estiver longe",

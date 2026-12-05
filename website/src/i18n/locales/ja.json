@@ -8107,7 +8107,12 @@
         "relay_crew_added_title": "{{name}} に追加されました",
         "relay_crew_added_body": "クルーの切り替えメニューの「リモート Crew」から開けます。",
         "relay_crews_available_title_other": "{{count}} 個の共有 Crew にアクセスできます",
-        "relay_crews_available_body": "クルーの切り替えメニューの「リモート Crew」から開けます。"
+        "relay_crews_available_body": "クルーの切り替えメニューの「リモート Crew」から開けます。",
+        "needs_you_title": "{{chat}} があなたを待っています",
+        "needs_you_waiting_more_body_other": "{{words}} · ほか {{count}} 件",
+        "needs_you_more_body_other": "ほかに {{count}} 件が待っています",
+        "needs_you_answered_body": "回答済み · 通知は自動で閉じました",
+        "needs_you_no_longer_waiting_body": "待機終了 · 通知は自動で閉じました"
       },
       "notificationBanner": {
         "dismiss_notification": "通知を閉じる",
@@ -8171,7 +8176,10 @@
         "decision_recorded": "決定は記録されました。",
         "show_less": "少なく表示",
         "show_muted_count": "ミュート済みを表示（{{count}}）",
-        "try_a_different_search": "別の検索を試す"
+        "try_a_different_search": "別の検索を試す",
+        "needs_you_group": "あなた待ち（{{count}}）",
+        "quiet_notes_other": "静かな通知 {{count}} 件",
+        "finished_turn_line": "通常のターンが終わってもここには通知が残りません。離れている間にデスクトップのポップアップを受け取るには、<settings>設定</settings>でオンにできます。"
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "離席中も通知を受け取る",

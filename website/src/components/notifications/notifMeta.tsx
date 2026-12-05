@@ -137,9 +137,16 @@ const SYSTEM_NOTE_TITLE_KEY = {
   moved_to_history_idle: 'components.notifications.systemNote.moved_to_history_title',
   relay_crew_added: 'components.notifications.systemNote.relay_crew_added_title',
   relay_crews_available: 'components.notifications.systemNote.relay_crews_available_title',
+  needs_you_waiting: 'components.notifications.systemNote.needs_you_title',
+  needs_you_waiting_more: 'components.notifications.systemNote.needs_you_title',
+  needs_you_more: 'components.notifications.systemNote.needs_you_title',
+  needs_you_answered: 'components.notifications.systemNote.needs_you_title',
+  needs_you_no_longer_waiting: 'components.notifications.systemNote.needs_you_title',
 } as const
 type SystemNoteId = keyof typeof SYSTEM_NOTE_TITLE_KEY
-const SYSTEM_NOTE_BODY_KEY: Record<SystemNoteId, string> = {
+/** A note whose id is missing here keeps its stored body: a waiting chat's one
+ *  ask is the person's own words, which no catalog translates. */
+const SYSTEM_NOTE_BODY_KEY: Partial<Record<SystemNoteId, string>> = {
   bot_limits_held: 'components.notifications.systemNote.bot_limits_held_body',
   turn_limit: 'components.notifications.systemNote.turn_limit_body',
   default_model_applied: 'components.notifications.systemNote.default_model_applied_body',
@@ -160,6 +167,10 @@ const SYSTEM_NOTE_BODY_KEY: Record<SystemNoteId, string> = {
   moved_to_history_idle: 'components.notifications.systemNote.moved_to_history_idle_body',
   relay_crew_added: 'components.notifications.systemNote.relay_crew_added_body',
   relay_crews_available: 'components.notifications.systemNote.relay_crews_available_body',
+  needs_you_waiting_more: 'components.notifications.systemNote.needs_you_waiting_more_body',
+  needs_you_more: 'components.notifications.systemNote.needs_you_more_body',
+  needs_you_answered: 'components.notifications.systemNote.needs_you_answered_body',
+  needs_you_no_longer_waiting: 'components.notifications.systemNote.needs_you_no_longer_waiting_body',
 }
 
 /** The note's title and body, in the dashboard's language when the gateway
@@ -173,7 +184,8 @@ export function noteText(n: Notification): { title: string; body: string } {
   const params = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'string' || typeof v === 'number'))
     : undefined
-  return { title: i18nT(SYSTEM_NOTE_TITLE_KEY[copy], params), body: i18nT(SYSTEM_NOTE_BODY_KEY[copy], params) }
+  const bodyKey = SYSTEM_NOTE_BODY_KEY[copy]
+  return { title: i18nT(SYSTEM_NOTE_TITLE_KEY[copy], params), body: bodyKey ? i18nT(bodyKey, params) : n.body }
 }
 
 /** The label of the button that follows a note's `url`, for a gateway note

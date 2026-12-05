@@ -8734,7 +8734,18 @@
         "relay_crews_available_title_few": "У тебя есть доступ к {{count}} общим Crew",
         "relay_crews_available_title_many": "У тебя есть доступ к {{count}} общим Crew",
         "relay_crews_available_title_other": "У тебя есть доступ к {{count}} общим Crew",
-        "relay_crews_available_body": "Открой их в разделе «Удалённые Crew» в переключателе команд."
+        "relay_crews_available_body": "Открой их в разделе «Удалённые Crew» в переключателе команд.",
+        "needs_you_title": "{{chat}} ждёт тебя",
+        "needs_you_waiting_more_body_one": "{{words}} · и ещё {{count}}",
+        "needs_you_waiting_more_body_few": "{{words}} · и ещё {{count}}",
+        "needs_you_waiting_more_body_many": "{{words}} · и ещё {{count}}",
+        "needs_you_waiting_more_body_other": "{{words}} · и ещё {{count}}",
+        "needs_you_more_body_one": "Ещё {{count}} ждёт",
+        "needs_you_more_body_few": "Ещё {{count}} ждут",
+        "needs_you_more_body_many": "Ещё {{count}} ждут",
+        "needs_you_more_body_other": "Ещё {{count}} ждут",
+        "needs_you_answered_body": "Отвечено · заметка закрылась сама",
+        "needs_you_no_longer_waiting_body": "Больше не ждёт · заметка закрылась сама"
       },
       "notificationBanner": {
         "dismiss_notification": "Скрыть уведомление",
@@ -8801,7 +8812,13 @@
         "decision_recorded": "Твоё решение записано.",
         "show_less": "Свернуть",
         "show_muted_count": "Показать без звука ({{count}})",
-        "try_a_different_search": "Попробуй другой запрос"
+        "try_a_different_search": "Попробуй другой запрос",
+        "needs_you_group": "Ждёт тебя ({{count}})",
+        "quiet_notes_one": "{{count}} тихая заметка",
+        "quiet_notes_few": "{{count}} тихие заметки",
+        "quiet_notes_many": "{{count}} тихих заметок",
+        "quiet_notes_other": "{{count}} тихой заметки",
+        "finished_turn_line": "Обычный завершённый ход не оставляет здесь заметки. Чтобы получать всплывающее окно на рабочем столе, пока тебя нет, включи это в <settings>Настройках</settings>."
       },
       "notificationPermissionHint": {
         "get_alerted_when_you_re_away": "Получайте оповещения, когда вас нет",

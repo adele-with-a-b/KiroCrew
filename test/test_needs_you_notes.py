@@ -1389,6 +1389,94 @@ async def test_one_answered_and_one_withdrawn_question_settle_as_no_longer_waiti
     assert bell.note()["body"] == NO_LONGER
 
 
+# ── the dashboard copy each note names ──
+
+
+def _chat(note: dict) -> str:
+    return note["title"].removesuffix(" needs you")
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_note_names_its_copy_and_keeps_its_english(bell: Bell, store: Store):
+    """The bell draws the title and the counted words from the catalog by the id;
+    the stored English title and body stay for every reader with no catalog."""
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    await bell.show(slot)
+    note = bell.note()
+    assert note["i18n"] == {"id": "needs_you_waiting", "params": {"chat": _chat(note)}}
+    assert note["body"] == "Q7a Ship tonight? I would."
+    store.ask(KEY, "Q8a", NOW - 150, crew_mid="m-last")
+    assert store.read()
+    await bell.show(slot)
+    note = bell.note()
+    assert note["body"] == "Q7a Ship tonight? I would. · and 1 more"
+    assert note["i18n"] == {
+        "id": "needs_you_waiting_more",
+        "params": {"chat": _chat(note), "words": "Q7a Ship tonight? I would.", "count": 1},
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_note_with_no_words_names_the_count_of_the_other_asks(bell: Bell):
+    await bell.warm()
+    slot = _slot(key="chat-1")
+
+    def edit(rows: list[dict]) -> None:
+        rows[0]["needs_you"] = {
+            "count": 3,
+            "oldest_ts": NOW - 60,
+            "first_words": "",
+            "row_id": None,
+            "kinds": ["labelled"],
+            "ask_ids": ["label:Q4a", "label:Q4b", "label:Q4c"],
+        }
+        rows[0]["needs_you_person"] = {"person_ts": NOW - 90, "standing_ids": []}
+
+    await bell.show(slot, edit=edit)
+    note = bell.note()
+    assert note["body"] == "and 2 more"
+    assert note["i18n"] == {"id": "needs_you_more", "params": {"chat": _chat(note), "count": 2}}
+
+
+@pytest.mark.asyncio
+async def test_a_settled_note_names_answered_or_no_longer_waiting(bell: Bell, store: Store):
+    await bell.warm()
+    slot = _moved_on()
+    _asked_q7a(store)
+    store.ask(KEY, "Q7b", NOW - 400, crew_mid="m-ask")
+    assert store.read()
+    await bell.show(slot)
+    store.set_status(KEY, "Q7a", "answered")
+    store.set_status(KEY, "Q7b", "withdrawn")
+    assert store.read()
+    await bell.show(slot)
+    note = bell.note()
+    assert note["body"] == NO_LONGER
+    assert note["i18n"] == {"id": "needs_you_no_longer_waiting", "params": {"chat": _chat(note)}}
+
+
+@pytest.mark.asyncio
+async def test_a_note_settled_by_the_owners_answer_names_answered(bell: Bell):
+    await bell.warm()
+    slot = _asking()
+    await bell.show(slot)
+    slot.messages.append(_person("Ship it.", NOW - 60))
+    slot.task = asyncio.get_running_loop().create_future()
+    await bell.show(slot)
+    note = bell.note()
+    assert note["body"] == ANSWERED
+    assert note["i18n"] == {"id": "needs_you_answered", "params": {"chat": "Release plan"}}
+    # The stored English and the dashboard's English copy say the same thing.
+    catalog = Path(__file__).parent.parent / "website/src/i18n/locales/en.manual.json"
+    notes_copy = json.loads(catalog.read_text(encoding="utf-8"))["components"]["notifications"]
+    system_note = notes_copy["systemNote"]
+    assert note["title"] == system_note["needs_you_title"].replace("{{chat}}", "Release plan")
+    assert ANSWERED == system_note["needs_you_answered_body"]
+    assert NO_LONGER == system_note["needs_you_no_longer_waiting_body"]
+
+
 # ── the hook's guard and the record's bounds ──
 
 
