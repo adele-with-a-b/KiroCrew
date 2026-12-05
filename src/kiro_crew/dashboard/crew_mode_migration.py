@@ -17,10 +17,22 @@ nothing and moves nothing; the pass logs one warning and reads it again on every
 
 A root on an agent ``agent.crew_mode_extra_agents`` names is the one root no pass
 moves: that setting says the chat runs Crew Mode on its own agent, so it is left where
-it is and does not hold the recorded name back. Each pass first checks which of those
-names can run Crew Mode at all, with the check a configured name meets
-(:func:`check_extra_agents`, :func:`_usable`), and records the answer in memory for
-``crew_mode.conductor_agents``.
+it is and does not hold the recorded name back -- its key leaves :data:`_pending` and
+:data:`_failed`, so the recorded name still advances past it. That exemption is the
+SETTING's, not a verdict's, and it holds whatever a usability check currently answers:
+a move is irreversible, because the agent switch locks the root it lands on, so a
+half-written agent file at a restart must never cost the person the chat they run
+Crew Mode in.
+
+Each pass checks which of those names can run Crew Mode at all, with the check a
+configured name meets (:func:`check_extra_agents`, :func:`_usable`), and records the
+answer in memory for ``crew_mode.conductor_agents``. A check answers one of three
+ways: usable (the name resolves as an agent template), a definite no (an invalid name,
+or one no template carries), or undecided -- an answer in :data:`UNDECIDED`: a config
+read that raised, a resolve that raised, or a check that outran
+:data:`CHECK_TIMEOUT_SECS`. Only a definite no is recorded as a no. An undecided check
+records NOTHING, so the name is a conductor for no new decision and the next pass asks
+again.
 
 The same start pass converts existing conductor sessions on load: a live root that
 runs a conductor but carries no Crew Mode stamp gets one (and its metadata line), and
@@ -35,7 +47,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any
+from typing import Any, Final
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +56,29 @@ STATE_FILENAME = "crew-mode-conductor.json"
 
 #: Seconds between retries of roots that were busy when a migration ran.
 RETRY_SECS = 15.0
+
+#: The answers :func:`_usable` gives when the check got no answer at all, each mapped
+#: to what the CONFIGURED conductor's rule makes of it: a config read that raised says
+#: nothing about the name, so the one name every Crew Mode chat switches to stays
+#: usable there (the config watcher had just loaded that file, and the switch itself
+#: re-validates the name); a resolve that raised is a failure of that name, so the
+#: configured name is held unusable and the conductor last applied stays in force. For
+#: an ``agent.crew_mode_extra_agents`` name every key here means the same thing --
+#: nothing is recorded and the next pass asks again (:func:`check_extra_agents`).
+UNDECIDED: Final[dict[str, str]] = {
+    "config_unreadable": "",
+    "agent_unresolved": "agent_unresolved",
+}
+
+#: Seconds one ``agent.crew_mode_extra_agents`` name's usability check may take before
+#: the pass stops waiting and leaves it undecided. The gateway awaits that pass before
+#: it accepts a request, so an unbounded wait would hold the socket closed on one
+#: stuck read. A check is a ``KiroCrewConfig.load`` plus an in-memory resolve, and an
+#: agents-folder rescan for a name no template carries; the bound is orders of
+#: magnitude above both, so only a read that is stuck rather than slow trips it. The
+#: thread the check runs on is not killed when the wait ends; it finishes unheard and
+#: the next pass asks again.
+CHECK_TIMEOUT_SECS: Final[float] = 5.0
 
 #: Root slot keys still owed a move onto the configured conductor: every root not on
 #: it when a migration starts, so a cancel before a root is visited still leaves it
@@ -133,21 +168,45 @@ def write_applied(agent: str) -> None:
     atomic_write(path, json.dumps({"applied": agent}) + "\n", mode=0o600)
 
 
-def _roots(state: Any) -> list[Any]:
-    """Every live Crew Mode root this migration may move onto the configured conductor.
+def _exempt(state: Any) -> set[str]:
+    """Slot keys of the live Crew Mode roots no pass may move.
 
-    A root on an agent ``agent.crew_mode_extra_agents`` names, and a check found usable
-    (``crew_mode.extra_crew_mode_agents``), is left out: that setting says the chat runs
-    Crew Mode on its own agent, so the migration never moves it and it never holds the
-    recorded name back.
+    A root whose agent, or whose Crew Mode stamp, is a name
+    ``agent.crew_mode_extra_agents`` carries: that setting says the chat runs Crew Mode
+    on its own agent. The exemption is that SETTING's, so it holds in every state a
+    usability check can be in -- usable, a definite no, or undecided. A move cannot be
+    undone (the agent switch locks the root it lands on), so an agent file that is
+    half-written at the moment of a restart must not cost the person their lead chat;
+    the cost of the other reading is one chat on the configured conductor instead,
+    which the switch there would refuse to move back. Adding or removing a name takes
+    effect at the next pass, with no restart: the setting is read here, not a verdict.
     """
     from kiro_crew import crew_mode
 
-    extras = crew_mode.extra_crew_mode_agents()
+    names = set(crew_mode.configured_extra_agents())
+    if not names:
+        return set()
+    return {
+        s.key
+        for s in list(state._slots.values())
+        if crew_mode.slot_is_crew_mode_root(s)
+        and (
+            str(getattr(s, "agent", "") or "") in names
+            or str(getattr(s, crew_mode.STAMP_FIELD, "") or "") in names
+        )
+    }
+
+
+def _roots(state: Any) -> list[Any]:
+    """Every live Crew Mode root this migration may move onto the configured conductor:
+    every one of them but the roots the setting exempts (:func:`_exempt`)."""
+    from kiro_crew import crew_mode
+
+    exempt = _exempt(state)
     return [
         s
         for s in list(state._slots.values())
-        if crew_mode.slot_is_crew_mode_root(s) and str(getattr(s, "agent", "") or "") not in extras
+        if crew_mode.slot_is_crew_mode_root(s) and s.key not in exempt
     ]
 
 
@@ -186,6 +245,11 @@ def _usable(target: str) -> str:
     never a crewmate, and a name that is only a crewmate's does not resolve there. A
     crewmate that shares its name with an installed template (an upgraded install
     can keep such an entry) does not make the template unusable.
+
+    Two of the answers are in :data:`UNDECIDED`: the check got no answer, and the
+    caller decides what that is worth. For a configured extra it is worth nothing and
+    no verdict is recorded; for ``agent.crew_mode_agent`` that mapping is the rule
+    stated on :data:`UNDECIDED`.
     """
     from kiro_crew.config import KiroCrewConfig
     from kiro_crew.config.loader_agents import resolve_agent_bindings
@@ -197,9 +261,9 @@ def _usable(target: str) -> str:
     try:
         cfg = KiroCrewConfig.load()
     except Exception:
-        # The config watcher just loaded this config; a read failure here is
-        # transient, and the switch itself re-validates the name.
-        return ""
+        # Nothing was learned about the name: a read that raised is the FILE's
+        # failure, not this name's (see ``UNDECIDED``).
+        return "config_unreadable"
     try:
         bindings = resolve_agent_bindings(
             cfg, target, None, validate_memory_files=False, selection_kind="template"
@@ -228,6 +292,17 @@ async def check_extra_agents(cfg: Any = None) -> None:
     names no chat, so there is nothing for a person to do about it beyond the setting
     they typed. Never raises.
 
+    A check that answers neither yes nor no records NOTHING for that name, so it is a
+    conductor for no new decision and the next pass asks again: an answer in
+    :data:`UNDECIDED` (the config read raised, the resolve raised), a check that
+    raised, and a check that outran :data:`CHECK_TIMEOUT_SECS`. The bound is what
+    keeps a stuck read off the boot path, where this is awaited before the gateway
+    accepts a request; it is logged at warning level because a check that slow is a
+    fault of the host, not of the setting, and the chats of that boot carry no stamp
+    until a later pass answers. The migration's own exemption does not rest on any of
+    this: a root on a name the setting carries stays where it is in all three states
+    (:func:`_exempt`).
+
     *cfg* is the config to read the setting from, for a caller that holds one before
     the live config watcher is armed: the gateway awaits this once before it accepts a
     request (``dashboard/server.py``), and at that point the watcher's snapshot is
@@ -240,9 +315,30 @@ async def check_extra_agents(cfg: Any = None) -> None:
     verdicts: dict[str, bool] = {}
     for name in crew_mode.extra_agents_to_check(cfg):
         try:
-            why = await asyncio.to_thread(_usable, name)
+            # The thread outlives a timeout: nothing can interrupt a blocking read,
+            # so the wait ends and that call finishes with nobody listening.
+            why = await asyncio.wait_for(
+                asyncio.to_thread(_usable, name), timeout=CHECK_TIMEOUT_SECS
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "crew mode: the usability check for agent.crew_mode_extra_agents name "
+                "%r did not answer within %.0fs; it runs no Crew Mode until a later "
+                "pass answers, and chats started on it meanwhile are ordinary chats",
+                name,
+                CHECK_TIMEOUT_SECS,
+            )
+            continue
         except Exception:
             logger.debug("crew mode: extra agent %r not checked", name, exc_info=True)
+            continue
+        if why in UNDECIDED:
+            logger.debug(
+                "crew mode: the usability check for agent.crew_mode_extra_agents name "
+                "%r got no answer (%s); the next pass asks again",
+                name,
+                why,
+            )
             continue
         if why:
             logger.debug(
@@ -296,8 +392,8 @@ async def migrate(
 ) -> dict[str, list[str]]:
     """Move every live Crew Mode root onto *target* (default: the configured one).
 
-    Every root but one on a usable ``agent.crew_mode_extra_agents`` agent, which stays
-    on its own agent (:func:`_roots`).
+    Every root but one the ``agent.crew_mode_extra_agents`` setting exempts, which
+    stays on its own agent and is owed nothing (:func:`_exempt`, :func:`_roots`).
 
     Idle roots move now; busy ones, and ones a refusal that clears on its own sent
     back, stay in :func:`pending` for the retry loop. A permanent refusal is
@@ -313,6 +409,14 @@ async def migrate(
         roots = _roots(state)
         if retry_failed:
             _failed.clear()
+        # A root the setting exempts is owed nothing, so it leaves both sets. A root
+        # that was pending or refused BEFORE its agent was named there would otherwise
+        # keep the recorded name back for good: ``write_applied`` would never run and
+        # every pass would re-enter this one, until a restart.
+        exempt = _exempt(state)
+        _pending.difference_update(exempt)
+        for key in exempt:
+            _failed.pop(key, None)
         # Every root not on the target is owed the move BEFORE any await, so a
         # cancel part-way through still leaves the unvisited ones owed.
         _pending.update(s.key for s in roots if s.agent != target and s.key not in _failed)
@@ -447,7 +551,10 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
         return None
     _unreadable_logged = False
     if configured != applied:
-        why = await asyncio.to_thread(_usable, configured)
+        answer = await asyncio.to_thread(_usable, configured)
+        # A check that got no answer is not this name's refusal: :data:`UNDECIDED`
+        # says what the configured conductor's rule makes of each such answer.
+        why = UNDECIDED.get(answer, answer)
         if why:
             fallback = applied or crew_mode.DEFAULT_CREW_MODE_AGENT
             first = crew_mode.crew_mode_agent() == configured

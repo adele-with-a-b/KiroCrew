@@ -19,10 +19,17 @@ the server refuses to move a Crew Mode root onto another agent
 ``agent.crew_mode_extra_agents`` names other agent templates that may RUN Crew Mode
 beside that one. A chat started on such an agent, or moved onto it before its first
 message, is a Crew Mode root; the composer's switch still goes to
-``agent.crew_mode_agent``, and the migration leaves such a root on its own agent. A
-name there counts only once the migration's usability check has resolved it as an
-agent template (:func:`note_extra_agents`), so a typo, or a name that is only a
-crewmate's, is ignored.
+``agent.crew_mode_agent``, and the migration leaves a root whose agent or stamp is a
+name that setting carries on its own agent, whatever a check currently answers about
+the name (``crew_mode_migration._exempt``). A name counts as a conductor only once the
+migration's usability check has resolved it as an agent template
+(:func:`note_extra_agents`), so a typo, a name that is only a crewmate's, and a name
+whose check got no answer yet are all ignored -- three states, of which the first two
+are recorded as a no and the third records nothing at all, so it is asked again
+(:data:`_extra_usable`). Every session on an added name
+is a conductor, workers included, with a Conductor's limits; what such an agent gets
+and does not get is the help text of the setting
+(``config/sections_agent_fields.CREW_MODE_EXTRA_AGENTS_HELP``).
 
 The chat keeps a stamp (``crew_mode_agent`` on the slot, persisted with it) only to
 mark it as Crew Mode: a root on a custom conductor absent from the config
@@ -259,15 +266,25 @@ def configured_extra_agents(cfg: Any = None) -> tuple[str, ...]:
 #: check answered it (:func:`note_extra_agents`). The check needs a config read and an
 #: agent resolve, which no reader here may do, so the answer is memoized: an extra
 #: counts as a conductor only while it stands at ``True``.
+#:
+#: A configured name is in one of three states, and a missing key is not the same as
+#: ``False``: ``True`` is a registered agent template, ``False`` is a definite no (an
+#: invalid name, or one no template carries), and NO KEY is an undecided check -- one
+#: that has not run yet, or that got no answer (a config read that raised, a resolve
+#: that raised, a check that outran its bound; ``crew_mode_migration.UNDECIDED``). A
+#: name with no key is a conductor for no new decision and is asked again next pass,
+#: exactly as a ``False`` one is; what it must never do is record a verdict, because a
+#: failed check would otherwise decide for the whole life of the process.
 _extra_usable: dict[str, bool] = {}
 
 
 def note_extra_agents(verdicts: Mapping[str, bool], cfg: Any = None) -> None:
     """Record whether each checked extra can run Crew Mode; forget unconfigured names.
 
-    *verdicts* names the extras one pass checked, which need not be all of them
-    (:func:`extra_agents_to_check`). A memoized name the config does not list is
-    dropped, so the memo stays the size of the setting.
+    *verdicts* names the extras one pass ANSWERED, which need not be all of them
+    (:func:`extra_agents_to_check`): a name the pass could not decide is left out and
+    keeps no verdict at all (:data:`_extra_usable`). A memoized name the config does
+    not list is dropped, so the memo stays the size of the setting.
     """
     _extra_usable.update({name: bool(ok) for name, ok in verdicts.items() if name})
     configured = set(configured_extra_agents(cfg))
@@ -280,7 +297,9 @@ def extra_agents_to_check(cfg: Any = None) -> tuple[str, ...]:
 
     What the migration's pass reads each tick: a name already resolved stays usable
     without another resolve, and a name that is not an agent template yet is asked
-    again, so one installed later is picked up without a config edit.
+    again, so one installed later is picked up without a config edit. A name whose
+    check got no answer is here too, for the same reason: no verdict was recorded
+    (:data:`_extra_usable`).
     """
     return tuple(name for name in configured_extra_agents(cfg) if not _extra_usable.get(name))
 
@@ -289,7 +308,10 @@ def extra_crew_mode_agents(cfg: Any = None) -> frozenset[str]:
     """Every configured extra a check found usable: a conductor beside :func:`crew_mode_agent`.
 
     Empty while ``agent.crew_mode_extra_agents`` is empty, and empty for a name no
-    check has resolved as an agent template. No I/O.
+    check has resolved as an agent template -- one not checked yet, one a check said
+    no to, and one whose check got no answer alike (:data:`_extra_usable`). This is
+    the set of CONDUCTORS; the migration's exemption reads the setting itself, so a
+    root stays on its own agent in all three states. No I/O.
     """
     return frozenset(name for name in configured_extra_agents(cfg) if _extra_usable.get(name))
 

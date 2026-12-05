@@ -9,11 +9,15 @@ The setting names agent templates that run conductor mode as well as
 * an extra counts only while the migration's usability check stands at usable, so a
   typo and a name that is only a crewmate's are ignored, and a template installed
   later is picked up on a later pass without a config edit;
+* a check answers one of three ways, and only a definite no is recorded as a no: a
+  check that got no answer (a config read that raised, a resolve that raised, one that
+  outran its bound) records nothing, so the name decides nothing and is asked again;
 * the verdict a stamp needs does not wait for the dashboard's slot restore, and the
   pass the gateway runs before it accepts a request reads the config it is handed, so
   a chat born in either window is stamped and a name that is no template still is not;
-* the migration never moves a root on a usable extra, and such a root does not hold
-  the applied name back;
+* the migration never moves a root whose agent or stamp is a name the SETTING carries,
+  in any of the three states, and such a root holds neither the applied name nor the
+  pending and failed sets back;
 * the agent the conductor mode switch moves a chat to is the configured one;
 * the config pipeline reads the key as trimmed names, in order, once each;
 * a root on an extra arms the fixed work-ledger patrol on a dispatch and a worker's
@@ -24,6 +28,7 @@ The setting names agent templates that run conductor mode as well as
 from __future__ import annotations
 
 import json
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -413,21 +418,260 @@ async def test_an_extra_installed_later_is_picked_up_without_a_config_edit(monke
     assert LEAD in crew_mode.conductor_agents()
 
 
+# ── the three states a check can answer in ────────────────────────────────
+
+
 @pytest.mark.asyncio
-async def test_a_root_on_an_unusable_extra_is_migrated_like_any_other(switch, monkeypatch):
-    """The exemption is the verdict's, not the setting's: a name no check could resolve
-    leaves its root in the migration's hands."""
+async def test_a_config_read_that_raised_records_no_verdict(monkeypatch):
+    """A read that raised is the FILE's failure, not the name's. Recording it as usable
+    made any well-formed name a conductor for the life of the gateway, on one edit of
+    config.json caught mid-write."""
+    from kiro_crew.config import KiroCrewConfig
+
+    def _raises(cls: Any) -> Any:
+        raise OSError("config.json caught mid-write")
+
+    monkeypatch.setattr(_mig, "_usable", _REAL_USABLE)  # the autouse fixture stubbed it
+    monkeypatch.setattr(KiroCrewConfig, "load", classmethod(_raises))
+    _extras(monkeypatch, LEAD)
+
+    await _mig.check_extra_agents()
+
+    assert LEAD not in crew_mode._extra_usable  # no verdict at all, not a no
+    assert crew_mode.extra_crew_mode_agents() == frozenset()
+    assert LEAD not in crew_mode.conductor_agents()
+    assert not crew_mode.runs_crew_mode(LEAD, "template", "", "")
+    assert crew_mode.stamp_for_switch(LEAD, "template") == ""
+    assert crew_mode.extra_agents_to_check() == (LEAD,)  # asked again next pass
+
+
+@pytest.mark.asyncio
+async def test_a_resolve_that_raised_is_undecided_while_a_missing_template_is_a_no(monkeypatch):
+    """The two answers that look alike from outside and must not be stored alike: a
+    resolve that raised learned nothing, a resolve that answered "no such template"
+    learned the answer. Both leave the name out of conductor mode and both are asked
+    again; only the second is recorded."""
+    from kiro_crew.config import KiroCrewConfig, loader_agents
+
+    def _raises(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("the agent file is half-written")
+
+    monkeypatch.setattr(_mig, "_usable", _REAL_USABLE)
+    monkeypatch.setattr(KiroCrewConfig, "load", classmethod(lambda cls: SimpleNamespace(agents={})))
+    monkeypatch.setattr(loader_agents, "resolve_agent_bindings", _raises)
+    _extras(monkeypatch, LEAD)
+
+    await _mig.check_extra_agents()
+
+    assert LEAD not in crew_mode._extra_usable
+    assert crew_mode.extra_agents_to_check() == (LEAD,)
+
+    monkeypatch.setattr(
+        loader_agents,
+        "resolve_agent_bindings",
+        lambda c, name, p, **k: SimpleNamespace(requested_resolved=False),
+    )
+
+    await _mig.check_extra_agents()
+
+    assert crew_mode._extra_usable[LEAD] is False  # a definite no IS recorded
+    assert LEAD not in crew_mode.conductor_agents()
+    assert crew_mode.extra_agents_to_check() == (LEAD,)
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_does_not_answer_in_time_records_no_verdict(monkeypatch, caplog):
+    """The gateway awaits this pass before it accepts a request, so one stuck read must
+    not hold the socket closed: the wait is bounded, the name keeps no verdict, and a
+    check that slow is said at warning level because it is the host's fault.
+
+    The stub's own wait is bounded too, on purpose: with the production bound removed
+    this test FAILS on its assertions instead of hanging the worker.
+    """
+    import threading
+
+    released = threading.Event()
+
+    def _stuck(name: str) -> str:
+        released.wait(timeout=10.0)
+        return ""
+
+    _extras(monkeypatch, LEAD)
+    # ``raising=False``: prove.py runs this against the base module, which has no bound.
+    monkeypatch.setattr(_mig, "CHECK_TIMEOUT_SECS", 0.01, raising=False)
+    monkeypatch.setattr(_mig, "_usable", _stuck)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="kiro_crew.dashboard.crew_mode_migration"):
+            await _mig.check_extra_agents()
+    finally:
+        released.set()
+
+    assert LEAD not in crew_mode._extra_usable
+    assert LEAD not in crew_mode.conductor_agents()
+    assert crew_mode.extra_agents_to_check() == (LEAD,)
+    said = [r for r in caplog.records if r.name == _mig.logger.name]
+    assert [r.levelname for r in said] == ["WARNING"]
+    assert "did not answer within" in said[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_config_read_that_raised_does_not_condemn_the_configured_conductor(
+    switch, monkeypatch
+):
+    """The behaviour the three states must leave alone. The answer an extra treats as
+    "nothing learned" must not make the ONE name every conductor mode chat switches to
+    unusable: the config watcher had just loaded that file, and the switch itself
+    re-validates the name. ``test_E6`` in ``test_crew_mode_migration_edges.py`` pins
+    the other half -- a resolve that raised still holds the configured name back.
+    """
+    _mig.write_applied(CONFIGURED)
+    monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
+    monkeypatch.setattr(_mig, "_usable", lambda name: "config_unreadable")
+    plain = _slot("r")
+    state = _State(plain)
+
+    out = await _mig.reconcile(state)
+
+    assert out == {"moved": ["r"], "pending": []}
+    assert plain.agent == "better-conductor"
+    assert crew_mode.crew_mode_agent() == "better-conductor"
+    assert state.notices == []
+
+
+def test_the_gateway_resolves_the_extras_before_it_accepts_a_request():
+    """The boot window's pin. ``check_extra_agents`` is awaited on the start path
+    BEFORE the runner is set up and the socket serves; a chat created the instant the
+    gateway accepts is stamped because of that order.
+
+    No unit test can reach the await itself -- it sits inside ``start_dashboard``,
+    which reserves a port, builds the whole app and starts the runtime -- so what is
+    pinned here is the ORDER of those statements in that function's source, and that
+    the await still sits under the setting's guard (an install that typed no name pays
+    one in-memory read). Run 4 of the live proof is what measured the window closing
+    on a real gateway.
+    """
+    import inspect
+
+    from kiro_crew.dashboard import server
+
+    src = inspect.getsource(server.start_dashboard)
+
+    at = src.index("await _crew_mode_warm.check_extra_agents(")
+    assert at < src.index("await runner.setup()") < src.index("await site.start()")
+    guard = src.rindex("if _cfg.agent.crew_mode_extra_agents:", 0, at)
+    assert src.count("\n", guard, at) <= 3  # the await sits under that guard
+
+
+@pytest.mark.asyncio
+async def test_the_pass_reads_the_setting_from_the_live_config_snapshot(monkeypatch):
+    """Every other case here has ``crew_mode._live_cfg`` answer ``None`` and leans on
+    the names a config read remembered; the gateway's own passes read the live
+    watcher's snapshot, so one case runs that path end to end."""
+    live = SimpleNamespace(agent=SimpleNamespace(crew_mode_extra_agents=["  my-lead ", "my-lead"]))
+    monkeypatch.setattr(crew_mode, "_live_cfg", lambda: live)
+    monkeypatch.setattr(crew_mode, "_configured_extras", ())  # nothing remembered
+    asked: list[str] = []
+    monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
+
+    assert crew_mode.configured_extra_agents() == (LEAD,)
+
+    await _mig.check_extra_agents()
+
+    assert asked == [LEAD]
+    assert crew_mode.extra_crew_mode_agents() == frozenset({LEAD})
+    assert LEAD in crew_mode.conductor_agents()
+    assert crew_mode.stamp_for_switch(LEAD, "template") == LEAD
+
+
+# ── the root the migration never moves ────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_root_on_a_configured_extra_is_never_migrated(switch, monkeypatch):
+    """The exemption is the SETTING's, not a verdict's. A move cannot be undone -- the
+    agent switch locks the root it lands on -- so a name the person typed keeps its
+    root where it is even when the check says there is no such template. The plain
+    root still moves and the recorded name still advances.
+    """
     _mig.write_applied(CONFIGURED)
     monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
     _extras(monkeypatch, LEAD)
     monkeypatch.setattr(_mig, "_usable", lambda name: "agent_not_found" if name == LEAD else "")
     lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    plain = _slot("r")
+    state = _State(lead, plain)
+
+    out = await _mig.reconcile(state)
+
+    assert out == {"moved": ["r"], "pending": []}
+    assert (lead.agent, lead.crew_mode_agent) == (LEAD, LEAD)
+    assert switch.calls == [("r", "better-conductor")]
+    assert _mig.read_applied() == "better-conductor"
+    # No conductor, so no board and no ledger; its own stamp keeps it a root.
+    assert LEAD not in crew_mode.conductor_agents()
+    assert crew_mode.slot_is_crew_mode_root(lead)
+
+
+@pytest.mark.asyncio
+async def test_a_root_on_an_extra_whose_check_got_no_answer_is_never_migrated(switch, monkeypatch):
+    """The restart that costs the chat if the exemption reads a verdict: the agent file
+    is half-written at the one moment a migration is owed, so the check gets no answer
+    and the root would be switched onto the configured conductor and locked there."""
+    _mig.write_applied(CONFIGURED)
+    monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
+    _extras(monkeypatch, LEAD)
+    monkeypatch.setattr(_mig, "_usable", lambda name: "config_unreadable" if name == LEAD else "")
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
     state = _State(lead)
 
     out = await _mig.reconcile(state)
 
-    assert out == {"moved": ["lead"], "pending": []}
-    assert lead.agent == "better-conductor"
+    assert out == {"moved": [], "pending": []}
+    assert lead.agent == LEAD
+    assert switch.calls == []
+    assert LEAD not in crew_mode._extra_usable
+    assert _mig.read_applied() == "better-conductor"
+
+
+@pytest.mark.asyncio
+async def test_a_root_stamped_on_a_configured_extra_is_never_migrated_either(switch, monkeypatch):
+    """The stamp is what says a chat runs conductor mode on that agent, and it outlives
+    the agent record a slot currently carries, so the exemption reads both."""
+    _mig.write_applied(CONFIGURED)
+    monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
+    _extras(monkeypatch, LEAD)
+    lead = _slot("lead", agent="some-other-agent", crew_mode_agent=LEAD)
+    state = _State(lead)
+
+    out = await _mig.reconcile(state)
+
+    assert out == {"moved": [], "pending": []}
+    assert lead.agent == "some-other-agent"
+    assert switch.calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_exempt_root_leaves_the_pending_and_failed_sets(switch, monkeypatch):
+    """A root owed a move BEFORE its agent was named in the setting would otherwise
+    hold the recorded name back for good: ``write_applied`` never runs, so every pass
+    re-enters ``migrate`` until a restart. Adding the name takes effect at the next
+    pass, and the pass after it has nothing to do."""
+    _mig.write_applied(CONFIGURED)
+    monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
+    _extras(monkeypatch, LEAD)
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    state = _State(lead)
+    _mig._pending.add("lead")
+    _mig._failed["lead"] = "crew_mode_locked"
+
+    out = await _mig.reconcile(state, retry_failed=False)
+
+    assert out == {"moved": [], "pending": []}
+    assert _mig._pending == set()
+    assert _mig._failed == {}
+    assert _mig.read_applied() == "better-conductor"
+    assert await _mig.reconcile(state, retry_failed=False) is None
 
 
 # ── what an extra inherits unchanged ──────────────────────────────────────

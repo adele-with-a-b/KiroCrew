@@ -1098,17 +1098,20 @@ chat as conductor mode until the migration moves it. `agent.crew_mode_agent` is 
 place that names the conductor; when it changes, or an update ships a new default,
 `dashboard/crew_mode_migration.py` moves every conductor mode root onto it through
 `switch_slot_agent` (busy roots at their next idle point), keeps the work ledger keyed
-on the session, and writes one `crew_mode.migrate` audit line per move. A root on a
-usable `agent.crew_mode_extra_agents` agent is the one root no pass moves and the one
-that does not hold the recorded name back (`_roots`): that setting says the chat runs
-conductor mode on its own agent. Each pass resolves the extras first
-(`check_extra_agents`), because the exemption reads a verdict the readers of
-`conductor_agents` cannot compute. That resolve sits AHEAD of the `_slots_restored`
-gate below and the gateway awaits one more before it accepts a request (one `if` on
-the setting in `dashboard/server.py`, so an install that names no extra pays nothing):
-the verdict is about a name, not about the slot table, and the conductor mode stamp a
-chat is born with is written once, so a chat created in the window the gate covers
-would otherwise carry none. The config
+on the session, and writes one `crew_mode.migrate` audit line per move. A root whose
+agent, or whose stamp, is an `agent.crew_mode_extra_agents` name is the one root no
+pass moves and the one that holds neither the recorded name nor the pending and failed
+sets back (`_exempt`, `_roots`): that setting says the chat runs conductor mode on its
+own agent, and the exemption reads the setting rather than a usability verdict,
+because a move cannot be undone (the root it lands on is locked). Each pass still
+resolves the extras first (`check_extra_agents`), which is what decides whether the
+name is a CONDUCTOR -- usable, a definite no, or undecided and recorded as nothing,
+each wait bounded by `CHECK_TIMEOUT_SECS`. That resolve sits AHEAD of the
+`_slots_restored` gate below and the gateway awaits one more before it accepts a
+request (one `if` on the setting in `dashboard/server.py`, so an install that names no
+extra pays nothing): the verdict is about a name, not about the slot table, and the
+conductor mode stamp a chat is born with is written once, so a chat created in the
+window the gate covers would otherwise carry none. The config
 watcher starts the migration as a background task (`schedule_on_config_change`), off
 the applier's 10 s bound, so a cancel never lands inside a switch; a cancel inside
 the switch's reset still rolls the commit back. One migration runs at a time (a
