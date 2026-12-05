@@ -91,9 +91,13 @@ export function SetAsideLine({ ask, lineCls, iconPx }: { ask: ReplyAsk; lineCls:
 /** The states in which SessionRow shows the row's actions, written out whole so the
  *  class scanner keeps them: the count moves 12px down (the actions end 11px above
  *  its top), and the age fades rather than fall below the row. Faded, the age
- *  still lies over the moved count, so it lets presses through to it. */
-const MOVE_CLEAR_CLS = 'transition-transform motion-reduce:transition-none group-hover:translate-y-3 [@media(hover:none)]:translate-y-3 group-focus-visible:translate-y-3 group-has-[:focus-visible]:translate-y-3'
-const STEP_ASIDE_CLS = 'transition-opacity motion-reduce:transition-none group-hover:opacity-0 [@media(hover:none)]:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0 group-hover:pointer-events-none [@media(hover:none)]:pointer-events-none group-focus-visible:pointer-events-none group-has-[:focus-visible]:pointer-events-none'
+ *  still lies over the moved count, so it lets presses through to it. The touch
+ *  screen's part is its own constant: the i18n check reads a class string either as
+ *  plain utilities or as `[@media(…)]` tokens only, never the two mixed. */
+const MOVE_CLEAR_CLS = 'transition-transform motion-reduce:transition-none group-hover:translate-y-3 group-focus-visible:translate-y-3 group-has-[:focus-visible]:translate-y-3 '
+  + '[@media(hover:none)]:translate-y-3'
+const STEP_ASIDE_CLS = 'transition-opacity motion-reduce:transition-none group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0 group-hover:pointer-events-none group-focus-visible:pointer-events-none group-has-[:focus-visible]:pointer-events-none '
+  + '[@media(hover:none)]:opacity-0 [@media(hover:none)]:pointer-events-none'
 
 /** The row's right edge while it waits: the open asks as a count, and how long
  *  the oldest one has waited. Both are read out by name. The count is a button:
