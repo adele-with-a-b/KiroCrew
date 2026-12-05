@@ -2458,6 +2458,33 @@ with a fresh spawn — this handles slow kiro-cli first launches where MCP serve
 still initializing. A scope admission timeout is not retried.  `_wait_for_response()` checks `shutdown_event` each iteration
 so init aborts promptly on Ctrl+C instead of blocking for the full timeout.
 
+`AcpClient.set_config_option` waits 10 s for its answer (`_CONFIG_WRITE_TIMEOUT`), the
+bound of a live write a person waits on (the picker, an effort switch). The model write
+and the permission-routing write of `_initialize_session` (steps 5 and 6) run inside
+`start_config_writes()` and wait the start's own 240 s instead, as the steps before
+them do. A chat that lived before a gateway restart starts its harness again on its
+first message and restores its conversation; on a slow machine the harness answered
+that model write after 10 s, so the start and its retry both timed out (`ACP request 6
+timed out after 10s`) and the message never reached the model. The 240 s is activity
+based, like every wait here: 240 s with no frame, up to the 600 s cap. A write still
+unanswered then raises `AcpTimeoutError`, and `ensure_ready` retries the start once on
+a fresh process, which opens `session/new` (the resume id went to the first attempt);
+a silent restore instead falls back to `session/new` inside the same attempt. Writes
+of a start that still wait 10 s: the model write of a fresh conversation on the live
+process (`new_conversation`), and the provider's start-up effort write and model
+re-pin, which run after `ensure_ready`.
+
+A cancel during a start (`cancel_session`, the first thing a Stop sends) marks the
+start stopped (`_start_stopped`, which `_reset_state()` leaves alone because a hard
+Stop's shutdown resets the state under the running start). A stopped start takes no
+retry on a fresh process and sends no prompt: it ends on `The turn was stopped while
+its session was starting, so the message was not sent.`, whether its read hit the
+cancel grace, a hard Stop's shutdown ended the process under it, or it finished. A
+cancel or an error `ensure_ready`'s handlers do not take, raised in steps 5 and 6,
+tears the process and the session down there, as step 4 does, so the next message
+makes a full start instead of the warm return into a session whose writes never
+landed.
+
 **Activity-based deadline.** `_wait_for_response()`'s deadline is *not* a fixed
 wall-clock. Every received frame (notification, deferred server request, or
 foreign response) resets the deadline to `now + timeout`, bounded by an absolute
