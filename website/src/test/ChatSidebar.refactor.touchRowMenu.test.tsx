@@ -70,7 +70,7 @@ Object.defineProperty(window, 'matchMedia', {
 
 import ChatSidebar from '../pages/ChatSidebar'
 
-const SLOTS = [{ key: 'k1', title: 'Only session', running: false, messages: 2 }] as unknown as ChatSlot[]
+let SLOTS = [{ key: 'k1', title: 'Only session', running: false, messages: 2 }] as unknown as ChatSlot[]
 
 function rowControls() {
   const defaults = createTestStore().getState()
@@ -100,24 +100,56 @@ function rowControls() {
     more: within(row).queryAllByRole('button', { name: 'More options' }).length,
     close: within(row).queryAllByRole('button', { name: 'Close session' }).length,
     fork: within(row).queryAllByRole('button', { name: 'Fork chat' }).length,
+    row,
   }
 }
 
-beforeEach(() => { localStorage.clear(); device.phoneWidth = false; device.touch = false })
+const PLAIN = [{ key: 'k1', title: 'Only session', running: false, messages: 2 }] as unknown as ChatSlot[]
+// A chat that has waited ten minutes on one ask: its row draws the Needs-you number and the age.
+const WAITING = [{
+  key: 'k1', title: 'Only session', running: false, messages: 2, pending_approval: true,
+  needs_you: { count: 1, oldest_ts: Date.now() / 1000 - 600, first_words: 'Push?', row_id: 'm-1', kinds: ['approval'], ask_ids: ['approval:req-1'] },
+}] as unknown as ChatSlot[]
+
+beforeEach(() => { localStorage.clear(); device.phoneWidth = false; device.touch = false; SLOTS = PLAIN })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('the session row menu on a touch screen', () => {
   it('a touch screen that is not phone-width gets the single ⋯ menu', () => {
     device.touch = true
-    expect(rowControls()).toEqual({ more: 1, close: 0, fork: 0 })
+    expect(rowControls()).toMatchObject({ more: 1, close: 0, fork: 0 })
   })
 
   it('a phone-width viewport gets it too', () => {
     device.phoneWidth = true
-    expect(rowControls()).toEqual({ more: 1, close: 0, fork: 0 })
+    expect(rowControls()).toMatchObject({ more: 1, close: 0, fork: 0 })
   })
 
   it('a pointer device keeps the hover cluster beside the ⋯ menu', () => {
-    expect(rowControls()).toEqual({ more: 1, close: 1, fork: 1 })
+    expect(rowControls()).toMatchObject({ more: 1, close: 1, fork: 1 })
+  })
+})
+
+// F5: nothing is drawn over the Needs-you number on a phone or a touch screen (the row's
+// menu is in flow there), so the number keeps its place and the age stays drawn.
+describe('the Needs-you number where no actions are drawn over it', () => {
+  const marks = (row: HTMLElement) => ({
+    number: within(row).getByTestId('session-needs-you-count').className.split(' '),
+    age: within(row).getByTestId('session-needs-you-age').className.split(' '),
+  })
+
+  it.each([['a phone-width viewport', 'phoneWidth'], ['a touch screen', 'touch']] as const)('on %s the number does not move and the age is drawn', (_name, flag) => {
+    SLOTS = WAITING
+    device[flag] = true
+    const { number, age } = marks(rowControls().row)
+    expect(number.filter(c => c.includes('translate-y'))).toEqual([])
+    expect(age.filter(c => c.includes('opacity-0') || c.includes('pointer-events-none'))).toEqual([])
+  })
+
+  it('on a pointer device, under the actions, the number still moves clear and the age steps aside', () => {
+    SLOTS = WAITING
+    const { number, age } = marks(rowControls().row)
+    expect(number).toContain('group-hover:translate-y-4')
+    expect(age).toContain('group-hover:opacity-0')
   })
 })

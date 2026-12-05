@@ -1825,6 +1825,19 @@ describe('chat sidebar — conductor lane', () => {
       expect(mocks.navigate).toHaveBeenCalledWith('/members?member=kirocrew-pipeline-conductor')
     })
 
+    // F4: the Needs-you card's "Open in chat" goes where the row's own click goes.
+    it('"Open in chat" on the card of a member\'s row goes to the Members page, not to the chat pane', async () => {
+      localStorage.setItem('mc-sidebar-lane', 'conductor')
+      const waiting = { ...MEMBER, needs_input: true, needs_you: { count: 1, oldest_ts: Date.now() / 1000 - 60, first_words: 'Which issue first?', row_id: 'm-1', kinds: ['question'], ask_ids: ['question:q-1'] } }
+      const { getByTestId, store } = renderSidebar(listed, [], null, {}, [], [waiting, ...WORKERS])
+      const row = getByTestId('conductor-view-lane').querySelector('[data-session-row="member-pipeline"]') as HTMLElement
+      fireEvent.click(within(row).getByTestId('session-needs-you-count'))
+      const card = await screen.findByTestId('needs-me-card')
+      fireEvent.click((await within(card).findAllByTestId('needs-list-open-chat'))[0])
+      expect(mocks.navigate).toHaveBeenCalledWith('/members?member=kirocrew-pipeline-conductor')
+      expect(store.getState().chat.activeSlot).toBeNull()
+    })
+
     it("shows the mate's name as the anchor title, not the stored generated one", () => {
       // The member's own DM thread is one long conversation with one crewmate; a stored
       // topic title ('Pipeline Work Focus On Issues') must not name its row.

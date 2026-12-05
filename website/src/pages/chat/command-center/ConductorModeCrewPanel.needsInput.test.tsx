@@ -248,10 +248,28 @@ describe('Conductor mode Needs your input', () => {
     const row = await screen.findByTestId('conductor-mode-person-ask')
     expect(row).toHaveTextContent('Pick a tea')
     expect(within(row).queryByTestId('conductor-mode-person-ask-reply')).toBeNull()
-    expect(within(row).getAllByTestId('conductor-mode-person-ask-option').map(o => o.tagName)).toEqual(['DIV', 'DIV'])
+    // The record's answers are drawn once, by the record itself, as text: none is a button.
+    expect(within(row).getAllByTestId('ask-record-label').map(o => o.tagName)).toEqual(['SPAN', 'SPAN'])
+    expect(within(row).queryAllByRole('button', { name: /Oolong|Green/ })).toEqual([])
     expect(within(row).getByTestId('conductor-mode-person-ask-open-main')).toHaveTextContent('Back to main chat')
     fireEvent.click(within(row).getByTestId('conductor-mode-person-ask-open-main'))
     expect(store.getState().chat.activeSlot).toBe('root-1')
+  })
+
+  // F6: the read-only branch draws each answer once.
+  it('with a crew member on screen each answer label appears once', async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({})] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="w-1" active onAct={vi.fn()} />, [{ key: 'root-1', title: 'Root', crew_mode_root: true, messages: 2 }, { key: 'w-1', title: 'Worker', crew_root: 'root-1' }])
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    expect(within(row).getAllByText('Oolong')).toHaveLength(1)
+    expect(within(row).getAllByText('Green')).toHaveLength(1)
+  })
+
+  it("read-only, a record with no answers of its own lists goal-board's offered labels once", async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ ask: { ...ASK, options: [], pick: '', pick_why: '' } })], asks: { it_q: ['Oolong', 'Green'] } })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="w-1" active onAct={vi.fn()} />, [{ key: 'root-1', title: 'Root', crew_mode_root: true, messages: 2 }, { key: 'w-1', title: 'Worker', crew_root: 'root-1' }])
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    expect(within(row).getAllByTestId('conductor-mode-person-ask-option').map(o => o.textContent)).toEqual(['Oolong', 'Green'])
   })
 
   it('with the main chat closed, the row reopens it from its saved transcript', async () => {
