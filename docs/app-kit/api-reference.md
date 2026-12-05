@@ -2249,6 +2249,22 @@ WebSocket event types include `chat_chunk`, `chat_thinking`, `chat_status`,
 emitted types and how each is scoped to an app; read it rather than this list
 when you need every type.
 
+A `slots` frame carries `data`, the chats your app may see, and two fields that say
+whether that list is whole. It is sent when your socket connects and again whenever
+the list changes. Both fields are always present on an app's socket; absent means an
+older Crew.
+
+- `slotsPartial`: `true` while Crew is still restoring chats after a restart. A chat
+  missing from a partial list may only not be back yet, so keep what you hold for
+  it. `false` once the restore is done.
+- `slotsHeldKeys`: the keys of chats your app may see that are still being restored.
+  Do not treat one as deleted, even when `slotsPartial` is `false`. `[]` when none
+  is held.
+
+A chat the restore has not rebuilt yet has nothing yet that says whose it is, so its
+key is never sent to an app. A frame Crew could not filter for your app arrives with
+an empty `data` and neither field: read it as you would an older Crew's.
+
 An `approval_resolved` frame says a pending approval is no longer waiting. Its
 `data` carries:
 

@@ -3732,6 +3732,17 @@ declaration that gates `yolo_expired`, and `channelTrusted` is withheld from app
 tokens outright. A withheld field is OMITTED, never sent as `false`, because a
 falsy default still answers a question the app must not ask.
 
+The slot-list hold after a restart is narrowed rather than withheld. An app's
+`slots` frame, the connect snapshot and every broadcast, always carries
+`slotsPartial` and `slotsHeldKeys` (`ws_app_slot_hold`), `false` and `[]` included,
+so an app can tell a whole list from a partial one and a frame without them means an
+older Crew. The label says the same thing to every reader. The held keys pass
+`filter_slots_for_app` with the scope set the rows pass, so an app is told only keys
+of chats it may see; a held key with no slot to judge (a tab the restore has not
+rebuilt) is never sent to an app, nor is `slotsHoldChannels`. The rule and its
+reasons are in [learn-cron-dashboard](learn-cron-dashboard.md) under `ws.py`,
+**Partial slot lists**; `test/test_ws_app_slot_list_hold.py` pins it.
+
 `GET /api/stream` gets the same raw note on every SSE queue, so for an app-token
 reader (`request["app"]` set, not a dashboard user) `api_stream` passes each note
 through `dashboard/sse_event_scope.scope_note_for_app`, which reuses
