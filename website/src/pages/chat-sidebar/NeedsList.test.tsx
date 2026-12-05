@@ -4,6 +4,8 @@
  *  questions), a line for what it cannot draw, and from each entry the way to
  *  act: an answer fills the chat's message box (never sends), "Open in chat"
  *  opens the chat. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { useRef } from 'react'
 import { Provider } from 'react-redux'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -170,6 +172,27 @@ describe('the Needs-you number opens what it counts', () => {
     expect(rowClick).not.toHaveBeenCalled()
     expect(rowKey).not.toHaveBeenCalled()
     expect(onOpenChat).not.toHaveBeenCalled()
+  })
+
+  // The row's actions (More options, Fork chat, Close session) sit at its top right, over
+  // the number, and show on hover, on touch screens and on focus: in a browser a press
+  // aimed at the number then lands on Close session. In each state that shows them, the
+  // number moves down, clear of them, and the age under it steps aside.
+  it('moves clear of the row actions in every state that shows them', () => {
+    const row = readFileSync(join(__dirname, 'SessionRow.tsx'), 'utf-8')
+    const actions = row.split('\n').find(l => l.includes('<IconButtonGroup className={`absolute top-1.5 right-1.5'))
+    expect(actions).toBeTruthy()
+    // `has-[[data-state=open]]` is the actions' own menu, open under the pointer; the
+    // guide's `!opacity-100` points at the actions.
+    const shows = [...actions!.matchAll(/(\S+):opacity-100/g)].map(m => m[1]).filter(v => !v.startsWith('has-['))
+    expect(shows).toEqual(['group-hover', '[@media(hover:none)]', 'group-focus-visible', 'group-has-[:focus-visible]'])
+    mount()
+    const number = numberOf('choice')
+    const age = within(screen.getByTestId('row-choice')).getByTestId('session-needs-you-age')
+    for (const v of shows) {
+      expect(number.className.split(' ')).toContain(`${v}:translate-y-3`)
+      expect(age.className.split(' ')).toContain(`${v}:opacity-0`)
+    }
   })
 })
 
