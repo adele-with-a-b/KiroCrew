@@ -823,7 +823,7 @@ jobs:
     runs-on: ${{ github.repository == 'kirodotdev/KiroCrew' && contains(fromJSON(vars.CODEBUILD_ACTOR_IDS || '[]'), github.actor_id) && (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'synchronize') && github.event.pull_request.head.repo.full_name == github.repository)) && format('codebuild-kirocrew-gha-linux-{0}-{1}', github.run_id, github.run_attempt) || github.repository == 'kirodotdev/KiroCrew' && 'kirocrew-linux-4-core' || 'ubuntu-latest' }}
     # Covers TOTAL_BUDGET (2100s, await-fast-gate.sh) plus CANCEL_WAIT, so
     # the step reports its own verdict instead of being killed mid-poll. At
-    # 40 it is no longer than changes plus backend-lint (15 + 25), so the
+    # 40 it is no longer than changes plus backend-lint (15 + 45), so the
     # longest needs chain merge-queue-readiness.yml is sized to is unchanged.
     timeout-minutes: 40
     permissions:
@@ -1081,11 +1081,11 @@ jobs:
     # Large alone did not fix black's process-pool failure. Bound its workers
     # below as well, on hosted and fleet alike; preserve every lint/type gate.
     runs-on: ${{ startsWith(needs.changes.outputs.linux_runner_large, 'codebuild-') && format('codebuild-kirocrew-gha-linux-{0}-{1} instance-size:large', github.run_id, github.run_attempt) || needs.changes.outputs.linux_runner_large || 'ubuntu-latest' }}
-    # The job's floor on today's hosted runners is ~14-15 min (black --check
-    # over the whole tree alone takes 7-8 min, flake8 ~2 min, mypy cold ~3 min),
-    # so 15 cancelled mypy mid-run on green PRs. 25 is the budget frontend-test
-    # and bundle-size already run on, and leaves headroom for runner variance.
-    timeout-minutes: 60
+    # A change to pyproject.toml makes black --check read the whole tree, which
+    # takes 22-24 min on a hosted runner, and flake8 and mypy need ~5 min more.
+    # 45 holds that with headroom for runner variance; merge-queue-readiness.yml
+    # sizes its budget to the needs chain this cap sits on.
+    timeout-minutes: 45
     strategy:
       max-parallel: 4
       matrix:
