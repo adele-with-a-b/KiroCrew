@@ -39,11 +39,11 @@ function wrapper({ children }: { children: ReactNode }) {
   return createElement(QueryClientProvider, { client: new QueryClient() }, children)
 }
 
-function nav(ownTurns?: OwnTurns) {
+function nav(ownTurns?: OwnTurns, messages: ChatMessage[] = chat) {
   const displayItemsRef = { current: [] as DisplayItem[] }
   return renderHook(() => {
     const rows = useTranscriptRows({
-      messages: chat, transcriptLoaded: true, slotRunning: false, activeSlot: 'chat-a', appToolCallIds: NO_APPS, displayItemsRef, scrollerRef: { current: null }, ownTurns,
+      messages, transcriptLoaded: true, slotRunning: false, activeSlot: 'chat-a', appToolCallIds: NO_APPS, displayItemsRef, scrollerRef: { current: null }, ownTurns,
     })
     const map = buildMessageToDisplayIdx(rows.renderedDisplayItems)
     const sections = useChatNavigation(rows.renderedTranscript.messages, map, !!ownTurns?.on).sections
@@ -73,5 +73,13 @@ describe('the navigator with "Only my messages"', () => {
     const { sections, items } = nav({ on: true, openIds: new Set(members), needs: null })
     expect(items.some(it => it.kind === 'turn' && it.ownFold?.open)).toBe(true)
     expect(sections.map(s => s.ts)).toEqual(['t0', 't6', 't8'])
+  })
+
+  it('on: a reply with a label in a turn nobody typed, which stays drawn, has a mark of its own; off it has none', () => {
+    const labelled = chat.map(m => (m.ts === 't3' ? { ...m, content: 'noted\n\n[R2] the lorem plan' } : m))
+    const on = nav({ on: true, openIds: NONE, needs: null }, labelled)
+    expect(on.sections.map(s => s.ts)).toEqual(['t0', 't3', 't6', 't8'])
+    for (const s of on.sections) expect(closedLine(on.items[s.displayIdx])).toBe(false)
+    expect(nav(undefined, labelled).sections.map(s => s.ts)).toEqual(['t0', 't2', 't4', 't6', 't8'])
   })
 })

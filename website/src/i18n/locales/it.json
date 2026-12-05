@@ -12058,6 +12058,13 @@
       "sign_in_save_failed": "Impossibile completare la configurazione. Premi «{{button}}» per riprovare.",
       "continue_with_kiro": "Continua con Kiro",
       "continue_with_kiro_cli": "Continua con Kiro CLI"
+    },
+    "askRecord": {
+      "why": "Perché serve a te: {{why}}",
+      "leads_to": "Porta a: {{outcome}}",
+      "recommended": "Consigliata",
+      "pick_why": "Perché questa: {{why}}",
+      "answer_aria": "Rispondi “{{answer}}”: va nella casella del messaggio della chat"
     }
   },
   "hooks": {
@@ -16065,7 +16072,18 @@
       "hide_linked_items": "Nascondi elementi collegati",
       "show_linked_items_failed_one": "Mostra {{count}} elemento collegato, un controllo non è riuscito",
       "show_linked_items_failed_many": "Mostra {{count}} elementi collegati, un controllo non è riuscito",
-      "show_linked_items_failed_other": "Mostra {{count}} elementi collegati, un controllo non è riuscito"
+      "show_linked_items_failed_other": "Mostra {{count}} elementi collegati, un controllo non è riuscito",
+      "needsList": {
+        "show_count_one": "{{count}} richiesta aperta, mostrala",
+        "show_count_many": "{{count}} richieste aperte, mostrale",
+        "show_count_other": "{{count}} richieste aperte, mostrale",
+        "more_one": "{{count}} altra aspetta nella chat",
+        "more_many": "Altre {{count}} aspettano nella chat",
+        "more_other": "Altre {{count}} aspettano nella chat",
+        "open_in_chat": "Apri nella chat",
+        "answer_hint": "Una risposta va nella casella del messaggio della chat. La invii tu.",
+        "loading": "Lettura di ciò che attende…"
+      }
     },
     "connectionsPage": {
       "action_failed": "Azione non riuscita: {{error}}",

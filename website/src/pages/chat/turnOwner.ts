@@ -88,6 +88,64 @@ export function turnOpenerOwner(msg: ChatMessage): TurnOwner | 'continues' {
   return 'other'
 }
 
+/** The `inject` kinds that run a turn again: an automatic recovery, and the
+ *  request re-sent word for word when a turn wrote nothing. */
+const RECOVERY_INJECT_KIND = 'recovery'
+const REPLAY_INJECT_KIND = 'user_replay'
+
+/**
+ * The `meta.turnActor` values that say a turn running again was started by no
+ * person. A run again carries the actor of the turn it repeats
+ * (`chat_turn/turn_ledgers.py`, `_queue_recovery`), which the turn's entry set
+ * once (`turn_entry.py`, `_crew_log_actor`): a queued entry's kind (cron,
+ * resource, an automation notice's `autonudge`), a stamp (`crew`), a self-wake
+ * (`autonudge`), a dispatch (`app`, `subagent`, `gateway`), else `user`. CLOSED,
+ * like {@link AUTOMATION_TURN_ACTORS}: `user`, `app`, `subagent` (it answers a
+ * request of the person's), `gateway`, any other value and none read as the
+ * person's. `agent` is not here: no recovery is queued for a turn an agent
+ * started (`_queue_recovery` returns first).
+ */
+const RERUN_BY_NOBODY_ACTORS: ReadonlySet<string> = new Set([...AUTOMATION_TURN_ACTORS, 'autonudge', 'resource'])
+
+/**
+ * Whether `msg` is a recovery or a replay of a turn nobody typed: its stored
+ * actor is one of {@link RERUN_BY_NOBODY_ACTORS}. The actor is the turn's, and
+ * a message the person typed into that turn while it ran (a steer) does not
+ * change it, so this alone does not say the person's words are not in the turn
+ * it repeats; `turnStretches` decides that from who opened the newest run turn
+ * before it. Marks only.
+ */
+export function isRerunOfTurnNobodyTyped(msg: ChatMessage): boolean {
+  if (msg.role !== 'inject') return false
+  const kind = msg.meta?.injectKind
+  if (kind !== RECOVERY_INJECT_KIND && kind !== REPLAY_INJECT_KIND) return false
+  const actor = msg.meta?.turnActor
+  return typeof actor === 'string' && RERUN_BY_NOBODY_ACTORS.has(actor)
+}
+
+/**
+ * Whether `msg` is a row nobody typed that landed inside a turn and opens no
+ * turn of its own (`turnOpenerOwner` says `continues`), so inside the person's
+ * turn the fold folds the row itself, and nothing after it:
+ *
+ * - a note or a wake steered into a turn already running (`meta.steer`);
+ * - an `inject` row that dispatches nothing: a note from a terminal, the command
+ *   line or an app (`meta.noteSession`), a hook's halt marker, a policy-block
+ *   notice, and an automatic recovery of the person's own turn (`injectKind:
+ *   recovery`). A kind this build does not know reads the same way. A replay of
+ *   the person's own request (`user_replay`) is their speech and is never one.
+ *
+ * Marks only, never text. A sub-agent's completion and a synthesis answer the
+ * request that spawned them and are never one, and a run again of a turn
+ * nobody typed opens its own stretch instead ({@link isRerunOfTurnNobodyTyped}).
+ */
+export function isOtherRowInTurn(msg: ChatMessage): boolean {
+  if (isPersonRow(msg) || answersAnEarlierRequest(msg) || isRerunOfTurnNobodyTyped(msg)) return false
+  if (msg.role === 'inject' && msg.meta?.injectKind === APP_MESSAGE_INJECT_KIND) return false
+  if (msg.meta?.steer === true && opensDisplayTurn(msg)) return true
+  return msg.role === 'inject' && !opensDisplayTurn(msg) && msg.meta?.injectKind !== REPLAY_INJECT_KIND
+}
+
 /** Whether `msg` is a sub-agent's completion or a fan-out's synthesis: a row
  *  that answers a request made earlier, by a turn this row does not name. */
 function answersAnEarlierRequest(msg: ChatMessage): boolean {
@@ -116,9 +174,10 @@ export interface TurnStretch {
 
 /**
  * `messages` cut into stretches, in order and without gaps. A stretch begins
- * at every message of the person's and at every prompt of a turn nobody typed
- * (so a stretch owned by `other` holds exactly one such prompt, its first
- * row), and where the owner stops being known.
+ * at every message of the person's, at every prompt of a turn nobody typed and
+ * at a run again of such a turn inside the person's stretch while the newest
+ * run turn is theirs (so a stretch owned by `other` holds exactly one such
+ * row, its first), and where the owner stops being known.
  */
 export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
   const out: TurnStretch[] = []
@@ -126,6 +185,8 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
   // completions: from a message of theirs until the next synthesis. The loaded
   // part can begin after such a message, so it starts true.
   let personFanOutMayBeOpen = true
+  // Whether the newest row so far that opens a run turn is the person's.
+  let inPersonRunTurn = false
   const begin = (start: number, owner: TurnOwner | null) => {
     const last = out[out.length - 1]
     if (last) last.end = start
@@ -140,12 +201,20 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
       personFanOutMayBeOpen = true
     } else if (opener === 'other') {
       begin(i, 'other')
+    } else if (open?.owner === 'person' && isRerunOfTurnNobodyTyped(msg) && inPersonRunTurn) {
+      // The newest run turn is the person's, so an automation's actor cannot be
+      // its own: a turn nobody typed, cut by their message and queued again
+      // behind it (`_requeue_owner_cut`), also when they typed a second message
+      // into their running turn. When the newest run turn is nobody's, they
+      // steered or parked into it, and its recovery answers them: theirs.
+      begin(i, 'other')
     } else if (!open) {
       begin(i, null)
     } else if (open.owner === 'other' && personFanOutMayBeOpen && answersAnEarlierRequest(msg)) {
       begin(i, null)
     }
     if (isSynthesisInjection(msg)) personFanOutMayBeOpen = false
+    if (opensRunTurn(msg)) inPersonRunTurn = opener === 'person'
   }
   return out
 }

@@ -3,7 +3,7 @@
  *  count of open asks with how long the oldest has waited, and a one-time ring
  *  when the wait has just begun. The row's own `session-needs-you` class paints
  *  the fill and the edge bar (sidebar-and-side-panel.css). */
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { useMinuteClock } from '../chat/command-center/ConductorModeCrewPanel'
 import { ChevronRight, Hand, ListChecks, MessageCircleQuestionMark, Moon, ShieldCheck, Tag } from 'lucide-react'
@@ -15,6 +15,8 @@ import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { ROW_META_CLS } from '../../components/listShell'
 import { fmtNumber } from '../../i18n/format'
 import { i18nT } from '../../i18n/t'
+import { Btn } from '../../components/ui'
+import { NEEDS_LIST_OPEN_EVENT, setDrawnCount, type NeedsListOpenDetail } from './needsList'
 
 /** What the line says when the gateway sent no first words: the words the row
  *  already uses for that state, so the list keeps one vocabulary. A labelled
@@ -86,23 +88,66 @@ export function SetAsideLine({ ask, lineCls, iconPx }: { ask: ReplyAsk; lineCls:
   )
 }
 
+/** Under a finger the count's press area grows to 24px by an invisible ring outside
+ *  its box, so nothing moves. */
+const TOUCH_HIT_CLS = '[@media(pointer:coarse)]:relative [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[3px]'
+
+const COUNT_CLS = 'min-w-[18px] h-[18px] px-[5px] rounded-full bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums'
+
 /** The row's right edge while it waits: the open asks as a count, and how long
- *  the oldest one has waited. Both are read out by name. */
-export function NeedsYouSide({ needs }: { needs: NeedsYou }) {
+ *  the oldest one has waited. Both are read out by name. The count is a button:
+ *  it opens the Needs-you card on the asks it counts (`NEEDS_LIST_OPEN_EVENT`,
+ *  which the sidebar's card layer takes), and never opens the chat. `crew`: the
+ *  count is a Crew Mode root's crew asks, which the card reads from the Board.
+ *  `peer`: a connected crew's row, which has no card here; its count stays the
+ *  plain mark it was, so a press on it opens the peer chat as the row's does.
+ *  Nothing here moves or fades on hover or focus (hoverNoScale.guard). `actions`:
+ *  the row's hover actions (SessionRow's IconButtonGroup, pointer devices only).
+ *  Drawn in this column, which is positioned, at `right-full`, they end where the
+ *  column starts, so its `pl-2` keeps them 8px clear of the count whatever its or
+ *  the age's width. */
+export function NeedsYouSide({ needs, crew = false, peer = false, actions }: { needs: NeedsYou; crew?: boolean; peer?: boolean; actions?: ReactNode }) {
   const now = useMinuteClock()
   const age = needsYouAge(needs.oldest_ts, now)
   const open = i18nT('pages.chatSidebar.needs_you_open_count', { count: needs.count })
+  const show = i18nT('pages.chatSidebar.needsList.show_count', { count: needs.count })
   const waited = age ? i18nT('pages.chatSidebar.needs_you_waited', { age }) : ''
+  const sideRef = useRef<HTMLDivElement>(null)
+  // The card's count is this one: written as it is drawn, read by the open card.
+  useLayoutEffect(() => {
+    const identity = peer ? null : sideRef.current?.closest('[data-session-row]')?.getAttribute('data-session-row')
+    if (!identity) return
+    setDrawnCount(identity, { count: needs.count, crew })
+    return () => setDrawnCount(identity, null)
+  }, [needs.count, crew, peer])
   return (
-    <div className="shrink-0 self-start pt-3 pl-2 flex flex-col items-end gap-[3px]" data-testid="session-needs-you-side">
-      <span role="img" aria-label={open} title={open} data-testid="session-needs-you-count"
-        className="min-w-[18px] h-[18px] px-[5px] rounded-full bg-needs text-needs-fg text-[11px] leading-[18px] font-extrabold text-center tabular-nums">
-        {fmtNumber(needs.count)}
-      </span>
+    <div ref={sideRef} className="relative shrink-0 self-start pt-3 pl-2 flex flex-col items-end gap-[3px]" data-testid="session-needs-you-side">
+      {peer ? (
+        <span role="img" aria-label={open} title={open} data-testid="session-needs-you-count" className={COUNT_CLS}>{fmtNumber(needs.count)}</span>
+      ) : (
+        <Btn type="button" aria-label={show} title={open} data-testid="session-needs-you-count" aria-haspopup="dialog"
+          // The row opens its chat on a click and on Enter or Space: this press is the card's alone.
+          onClick={e => {
+            e.stopPropagation()
+            const detail: NeedsListOpenDetail = { keyboard: e.detail === 0, count: { count: needs.count, crew } }
+            e.currentTarget.dispatchEvent(new CustomEvent(NEEDS_LIST_OPEN_EVENT, { bubbles: true, detail }))
+          }}
+          // A held key repeats: only its first press opens the card, so a repeat can
+          // never reach a control inside it.
+          onKeyDown={e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return
+            e.stopPropagation()
+            if (e.repeat) e.preventDefault()
+          }}
+          className={`inline-block py-0 border-0 hover:bg-needs hover:border-0 hover:ring-2 hover:ring-needs-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${COUNT_CLS} ${TOUCH_HIT_CLS}`}>
+          {fmtNumber(needs.count)}
+        </Btn>
+      )}
       {age && (
         <span role="img" aria-label={waited} title={waited} data-testid="session-needs-you-age"
           className={`${ROW_META_CLS} font-mono text-needs`}>{age}</span>
       )}
+      {actions}
     </div>
   )
 }
@@ -124,11 +169,12 @@ export function needsYouStatusLine(needs: NeedsYou | null, ask: ReplyAsk | null 
 }
 
 /** A waiting row's right edge and its one-time ring. A Crew Mode root's count is
- *  its open asks (`crewAsks`) once its crew summary line has counted them. */
-export function NeedsYouMarks({ needs, crewAsks = 0 }: { needs: NeedsYou; crewAsks?: number }) {
+ *  its open asks (`crewAsks`) once its crew summary line has counted them.
+ *  `peer` and `actions` as `NeedsYouSide` takes them. */
+export function NeedsYouMarks({ needs, crewAsks = 0, peer = false, actions }: { needs: NeedsYou; crewAsks?: number; peer?: boolean; actions?: ReactNode }) {
   return (
     <>
-      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} />
+      <NeedsYouSide needs={crewAsks > 0 ? { ...needs, count: crewAsks } : needs} crew={crewAsks > 0} peer={peer} actions={actions} />
       <NeedsYouPulse needs={needs} />
     </>
   )

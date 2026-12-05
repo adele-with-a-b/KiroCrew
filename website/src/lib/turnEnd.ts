@@ -23,8 +23,9 @@ export const isTurnEnd = (msg: { role?: string; meta?: unknown }): boolean =>
  * (`meta.turnEnded`, in the store's run-state step `finalizeTurnTranscript`)
  * when the turn ends, before the slot refresh brings the server's stamp. For the
  * readers that draw or speak a reply the way its turn's end does (a reply
- * written wholly inside a thinking block); the fold and turn-boundary readers
- * keep `isTurnEnd`, the server's stamp.
+ * written wholly inside a thinking block, and "Only my messages" deciding whether
+ * the newest turn has ended); the turn-boundary readers keep `isTurnEnd`, the
+ * server's stamp.
  */
 export const endsItsTurn = (msg: { role?: string; meta?: unknown }): boolean =>
   isTurnEnd(msg) ||

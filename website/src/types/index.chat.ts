@@ -58,6 +58,10 @@ export interface NeedsYou {
   /** The transcript row the oldest ask sits on, or null when it has none. */
   row_id: string | null
   kinds: NeedsYouKind[]
+  /** One id per open ask, sorted (`approval:<id>`, `question:<id>`, `label:Q7a`,
+   *  `label:Q7a#2`, `options`); `count` is their number. Read off the slot row
+   *  by the Needs-you card, which lists what the count counts. */
+  ask_ids?: string[]
 }
 
 /** The newest reply's own ask (`reply_ask` on its slot row): an options line or a

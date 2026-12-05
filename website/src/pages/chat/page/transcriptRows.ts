@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 
 import { useStableMessageKey } from '../../../chat-core/transcript/useStableMessageKey'
 import { useLatchedRunning } from '../../../hooks/useLatchedRunning'
@@ -7,7 +7,7 @@ import { mcpAppKey } from '../../../store/chatSlice'
 import type { ChatMessage } from '../../../types'
 import { anchorAltIdFor, stableAnchorIdFor, uniqueRowKeys, virtualKeyFor } from '../ChatPageMessageContent'
 import { applyRunningState, createTurnGrouper, isTurnEnd, opensDisplayTurn, opensRunTurn } from '../groupDisplayItems'
-import { createOwnTurnsFolder, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from '../ownTurnsFold'
+import { createOwnTurnsFolder, heldTurnKey, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from '../ownTurnsFold'
 import type { DisplayItem, TurnItem } from '../types'
 import { useBubbleVanishProbe } from '../useBubbleVanishProbe'
 import type { useScrollManager } from '../useScrollManager'
@@ -223,6 +223,22 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
   const foldKeep = ownTurns?.keep
   const hasFoldNeeds = foldNeeds !== null
   const renderedMessages = renderedTranscript.messages
+  // A turn the reader saw being written stays drawn after it ends, until the
+  // next turn's prompt arrives: noted here while it runs with the switch on, in
+  // this chat. A page that enters the chat (from another chat too), a reload and
+  // a switch turned off and on note nothing, so there the ended turn folds.
+  const runningTurnKey = useMemo(
+    () => (foldOn && runningLatched ? heldTurnKey(renderedMessages, foldMsgKey) : null),
+    [foldOn, runningLatched, renderedMessages, foldMsgKey],
+  )
+  const [watched, setWatched] = useState<{ slot: string | null | undefined; key: string } | null>(null)
+  useEffect(() => {
+    if (!foldOn) { setWatched(null); return }
+    if (runningTurnKey !== null) setWatched(w => (w?.key === runningTurnKey && w.slot === activeSlot ? w : { slot: activeSlot, key: runningTurnKey }))
+    // Leaving the chat drops the note, so coming back is an entry.
+    else setWatched(w => (w && w.slot !== activeSlot ? null : w))
+  }, [foldOn, runningTurnKey, activeSlot])
+  const foldHeld = watched && watched.slot === activeSlot ? watched.key : null
   const renderedDisplayItems = useMemo<DisplayItem[]>(() => {
     if (!foldOn || !foldOpenIds) return promotedDisplayItems
     return foldOwnTurns(promotedDisplayItems, renderedMessages, {
@@ -230,8 +246,10 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
       msgKey: foldMsgKey,
       needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords, count: foldNeedsCount } : null,
       keep: foldKeep,
+      running: runningLatched,
+      held: foldHeld,
     })
-  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount, foldKeep])
+  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount, foldKeep, runningLatched, foldHeld])
 
   // Keep the ref in sync so handleRangeChanged / updatePinnedPrompt
   // read the latest displayItems. useLayoutEffect (not useEffect): the DOM's

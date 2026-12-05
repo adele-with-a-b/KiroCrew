@@ -11500,6 +11500,13 @@
       "sign_in_save_failed": "无法完成设置。点“{{button}}”重试。",
       "continue_with_kiro": "使用 Kiro 继续",
       "continue_with_kiro_cli": "使用 Kiro CLI 继续"
+    },
+    "askRecord": {
+      "why": "为什么需要你：{{why}}",
+      "leads_to": "结果：{{outcome}}",
+      "recommended": "推荐",
+      "pick_why": "推荐理由：{{why}}",
+      "answer_aria": "回答“{{answer}}”：填入聊天的消息框"
     }
   },
   "hooks": {
@@ -15189,7 +15196,14 @@
       "reclick_toggles_side_panel_shortcut": "再次点击可显示或隐藏侧边面板（{{shortcut}}）",
       "show_linked_items_other": "显示 {{count}} 个关联项",
       "hide_linked_items": "隐藏关联项",
-      "show_linked_items_failed_other": "显示 {{count}} 个关联项，有检查失败"
+      "show_linked_items_failed_other": "显示 {{count}} 个关联项，有检查失败",
+      "needsList": {
+        "show_count_other": "{{count}} 个待处理请求，查看",
+        "more_other": "另有 {{count}} 个在聊天中等待",
+        "open_in_chat": "在聊天中打开",
+        "answer_hint": "回答会填入聊天的消息框，由你来发送。",
+        "loading": "正在读取等待处理的内容…"
+      }
     },
     "connectionsPage": {
       "action_failed": "操作失败：{{error}}",

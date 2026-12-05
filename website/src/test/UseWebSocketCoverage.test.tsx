@@ -1485,9 +1485,11 @@ describe('useWebSocket frame router', () => {
     const answer = chat().messages.find(m => m.meta?.mid === 'm-answer') as ChatMessage
     expect(turnOpenerOwner(answer)).toBe('person')
     // Steered into a check-in nobody typed, with a later turn started: the
-    // check-in may fold, the answer and what follows it may not.
+    // check-in may fold, the answer and what follows it may not. The later
+    // check-in folds once it has ended, not while it runs.
     const all = [{ role: 'nudge', content: 'check in', ts: '38' }, { role: 'assistant', content: 'pick one', ts: '39' }, answer, { role: 'assistant', content: 'done', ts: '41' }, { role: 'nudge', content: 'again', ts: '42' }, { role: 'assistant', content: 'ok', ts: '43' }] as ChatMessage[]
-    expect(foldableRows(all).foldable).toEqual([true, true, false, false, false, false])
+    expect(foldableRows(all, undefined, { running: true }).foldable).toEqual([true, true, false, false, false, false])
+    expect(foldableRows(all).foldable).toEqual([true, true, false, false, true, true])
   })
 
   it('a teammate steer echo keeps its server-named author, so it draws as theirs', () => {

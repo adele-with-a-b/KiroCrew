@@ -97,11 +97,17 @@ def runtime(_floor_monkeypatch):
 
 @pytest.fixture(autouse=True)
 def aws_profiles(tmp_path, _floor_monkeypatch):
-    """AWS config files naming exactly one profile, ``research``; no credential file."""
+    """AWS config files naming exactly one profile, ``research``; no credential file.
+
+    The shell's own profile choice is dropped too: a profile these files lack makes
+    botocore raise ``ProfileNotFound`` before it reads its bundled region list.
+    """
     config = tmp_path / "aws-config"
     config.write_text("[default]\nregion = us-west-2\n\n[profile research]\n", encoding="utf-8")
     _floor_monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
     _floor_monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "no-credentials"))
+    _floor_monkeypatch.delenv("AWS_PROFILE", raising=False)
+    _floor_monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
 
 
 @pytest.fixture(autouse=True)
