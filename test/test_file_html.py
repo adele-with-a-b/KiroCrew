@@ -9,6 +9,7 @@ byte for byte, so a mock page past ``/api/file-read``'s cap shows its images.
 from __future__ import annotations
 
 import base64
+import json
 import threading
 from unittest.mock import MagicMock, patch
 
@@ -213,6 +214,24 @@ async def test_a_file_that_is_not_html_is_refused_before_it_is_read(tmp_path, mo
         status, _, _ = await _get(f)
     assert status == 400
     opened.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_the_answers_a_widget_file_page_words(tmp_path, mock_sel, monkeypatch):
+    """What a widget's file page maps to words (website/src/lib/widgetFileSource.ts):
+    a real ``~/.ssh`` page is 400 with no ``not_html`` code (not allowed), a name
+    that is not .html is 400 ``not_html`` (not a page), a missing page is 404."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    ssh = tmp_path / ".ssh"
+    ssh.mkdir()
+    (ssh / "page.html").write_bytes(b"<p>secret page</p>")
+    status, _, body = await _get(ssh / "page.html")
+    assert status == 400 and b"secret page" not in body
+    assert json.loads(body).get("code") != "not_html"
+    status, _, body = await _get(tmp_path / "notes.txt")
+    assert status == 400 and json.loads(body)["code"] == "not_html"
+    status, _, _ = await _get(tmp_path / "gone.html")
+    assert status == 404
 
 
 @pytest.mark.asyncio

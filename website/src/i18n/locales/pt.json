@@ -10196,7 +10196,14 @@
       "save_failed": "falha ao salvar",
       "star_as_artifact": "Marcar como artefato",
       "popout_blocked": "Não foi possível abrir este widget em uma nova aba. A janela foi bloqueada.",
-      "open_artifact_named": "Abrir o artefato “{{slug}}”"
+      "open_artifact_named": "Abrir o artefato “{{slug}}”",
+      "file_page": {
+        "missing": "Nenhum arquivo de página em {{path}}. Verifique se o arquivo existe e toque em Tentar novamente.",
+        "not_allowed": "Não é possível mostrar esta página: {{path}} está num local que o visualizador de arquivos não abre.",
+        "too_large": "Esta página é grande demais para ser mostrada aqui: {{path}}. Deixe-a com 8 MB ou menos e toque em Tentar novamente.",
+        "not_page": "Não é possível mostrar isto como página: {{path}} não é um arquivo .html ou .htm com texto UTF-8.",
+        "remote_chat": "Esta página não é mostrada aqui: este chat é executado remotamente e {{path}} é um arquivo deste computador."
+      }
     },
     "widgetPlaceholder": {
       "generating": "gerando…"
@@ -11128,8 +11135,9 @@
       "error_generic": "O guia não conseguiu fazer isso. Tente novamente.",
       "other_tab": "Este guia está aberto em outra aba, ou estava antes de esta página ser recarregada. Assuma aqui para continuar; qualquer outra aba para.",
       "looking_for_control": "Procurando o controle…",
-      "target_missing": "O controle indicado por esta etapa não está na tela, então o guia parou aqui.",
+      "target_missing": "O controle não está na tela.",
       "go_back_to_step": "Voltar para esta etapa",
+      "open_page": "Abrir {{page}}",
       "left_step": "Você saiu da página desta etapa. Volte para continuar de onde parou.",
       "waiting_for_confirmation": "Enviado. O guia termina quando o {{productName}} confirmar o salvamento.",
       "waiting_for_your_answer": "Responda à confirmação que abriu. O guia termina assim que você confirmar.",
@@ -18448,7 +18456,7 @@
         "scope_switch_on": "{{label}}: ligado (clique para desligar e depois Aplicar)",
         "scope_switch_off": "{{label}}: desligado (clique para ligar e depois Aplicar)",
         "builtin": "Integrado ao {{productName}}",
-        "builtin_help": "O {{productName}} executa os próprios recursos (memória, agendamento, sessões, guia) neste servidor, por isso ele não pode ser desligado nem desinstalado aqui.",
+        "builtin_help": "O {{productName}} adiciona este servidor aos seus agentes, por isso ele não pode ser desligado nem desinstalado aqui.",
         "scope_builtin": "{{label}}: ligado (integrado ao {{productName}}; não pode ser desligado)",
         "app_owned": "Do app {{app}}",
         "app_owned_help": "O app {{app}} fornece este servidor, por isso ele não pode ser desinstalado aqui: o {{productName}} o adicionaria de volta a partir do app. Desligue-o aqui, ou desative ou desinstale o app em Apps.",
@@ -19341,6 +19349,7 @@
         "unattributed": "Sem atribuição",
         "unattributed_hint": "Sem atribuição: turnos que não registraram este detalhe.",
         "channel_unrecognized": "Sessões não reconhecidas",
+        "channel_bot": "Bots",
         "cohort_week": "Semana de {{date}}",
         "cohort_started_by": "Iniciadas até {{date}}",
         "cohort_caption": "As camadas agrupam o gasto pela semana em que cada sessão apareceu pela primeira vez nesta janela; uma sessão que começou antes conta a partir do primeiro turno aqui, então a camada mais antiga, “Iniciadas até” uma data, também contém sessões mais antigas.",
@@ -20377,7 +20386,7 @@
         "credentials_error": "Não foi possível conectar o Chromium do Kiro.",
         "credentials_error_reason": "Não foi possível conectar o Chromium do Kiro ({{reason}}).",
         "cred_domains_label": "Sites de login",
-        "cred_domains_hint": "Onde o login de {{provider}} pode ser usado. example.com cobre seus subdomínios. Só são usados os sites que {{provider}} também atende.",
+        "cred_domains_hint": "Limita o login que {{provider}} define quando o navegador inicia. example.com abrange seus subdomínios. Um site para o qual uma página do navegador vai, ou que ela chama, ainda pode ter seu próprio login.",
         "cred_domains_empty": "Segue os padrões de {{provider}}",
         "cred_domain_invalid": "Use um domínio como example.com, sem porta, curinga ou endereço IP.",
         "cred_domains_full": "No máximo {{count}} sites. Remova um para adicionar outro.",
@@ -25981,7 +25990,7 @@
     "adv_title": "Avançado",
     "adv_admission": "Admissão justa",
     "adv_principal": "Tarefas simultâneas por pessoa",
-    "adv_crew": "Tarefas simultâneas de toda a Crew (0 = auto)",
+    "adv_crew": "Tarefas simultâneas de toda a Crew (0 = sem limite)",
     "adv_typing": "Bloqueio de digitação inativo (segundos)",
     "adv_direct": "Link direto da tailnet",
     "setup_ssm": "AWS SSM",

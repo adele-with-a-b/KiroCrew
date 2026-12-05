@@ -2,7 +2,7 @@ import type { ChatMessage } from '../types'
 import { stripMarkersForDisplay } from '../app-sdk/protocol/optionMarker'
 import { stripKeepVisibleMarker } from '../app-sdk/protocol/keepVisibleMarker'
 import { extractInlineThinking } from '../app-sdk/protocol/inlineThinking'
-import { isTurnEnd } from '../lib/turnEnd'
+import { endsItsTurn } from '../lib/turnEnd'
 import { warmBriefOf, warmBriefVisibleText } from '../components/chat/WarmBriefCard'
 
 // `<mcwidget>...</mcwidget>` bodies render as a sandboxed iframe (WidgetFrame).
@@ -40,7 +40,7 @@ export function searchableText(m: ChatMessage): string {
     // body mounts only when opened, so it is split off here exactly as the
     // bubble splits it (a turn-end row with nothing outside it draws the block
     // as its answer); a hit inside a split block would be a phantom match.
-    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming', wholeIsAnswer: isTurnEnd(m) }).cleaned
+    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming', wholeIsAnswer: endsItsTurn(m) }).cleaned
     return stripKeepVisibleMarker(stripMarkersForDisplay(shown).replace(MCWIDGET_RE, '')).trimEnd()
   }
   return m.content
@@ -65,7 +65,7 @@ export function searchableTextMemo(m: ChatMessage): string {
   if (warmBriefOf(m)) return searchableText(m)
   // The turn's end lands as meta on a row whose content may not change, and it
   // decides whether a whole-block reply is drawn, so it keys the cache too.
-  const turnEnd = isTurnEnd(m)
+  const turnEnd = endsItsTurn(m)
   const hit = _memo.get(m)
   if (hit && hit.content === m.content && hit.turnEnd === turnEnd) return hit.text
   const text = searchableText(m)

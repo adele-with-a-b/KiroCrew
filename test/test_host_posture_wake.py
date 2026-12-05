@@ -84,9 +84,14 @@ def test_combined_posture_is_the_worse_of_memory_and_disk():
 # -- the notifier's pull --------------------------------------------------------- #
 
 
-def _notifier(pulls: list[int], disk: list[tuple[str, str]]) -> rp.ResourcePressureNotifier:
+def _notifier(
+    pulls: list[int], disk: list[tuple[str, str]], now: list[float] | None = None
+) -> rp.ResourcePressureNotifier:
+    """A notifier on a clock the test moves; standing still unless *now* is moved."""
+    clock = [0.0] if now is None else now
     notifier = rp.ResourcePressureNotifier(
         SimpleNamespace(push=lambda _note: None),
+        clock=lambda: clock[0],
         disk_fn=lambda: disk[0],
         on_posture_change=lambda: pulls.append(1),
     )
@@ -117,12 +122,13 @@ def test_a_disk_only_change_pulls_too():
     assert rp.current_posture() == (POSTURE_CRITICAL, "memory 8.0 GB free; /tmp 2% free")
 
 
-def test_a_flapping_posture_pulls_per_change_and_unknown_is_no_signal():
+def test_a_flapping_posture_pulls_once_and_unknown_is_no_signal():
+    """The flip back to ample has not held, and tight again equals what was announced."""
     pulls: list[int] = []
     notifier = _notifier(pulls, [(POSTURE_AMPLE, "")])
     for memory in (POSTURE_TIGHT, "unknown", POSTURE_AMPLE, POSTURE_TIGHT, POSTURE_TIGHT):
         _feed(notifier, memory, (POSTURE_AMPLE, ""))
-    assert len(pulls) == 3
+    assert len(pulls) == 1
 
 
 def test_the_sample_reads_disk_in_the_worker_thread_and_publishes(monkeypatch):
@@ -241,6 +247,185 @@ def test_a_posture_change_releases_a_person_wait_hold(monkeypatch):
 def test_no_posture_yet_wakes_nobody():
     _bound_item(CONDUCTOR, "chat-w1")
     assert _posture_briefs(CONDUCTOR) == []
+
+
+# -- a posture sitting on a line holds steady ------------------------------------ #
+
+# The disk reading as ``disk_posture`` words it, and the causes the notifier reads
+# beside it: one temp root low on space, then on space and inodes both.
+_LOW_SPACE = "/tmp LOW on space, 9% space free, 50% inodes free (100000 inodes)"
+_LOW_BOTH = "/tmp LOW on space and inodes, 9% space free, 5% inodes free (900 inodes)"
+_SPACE = frozenset({"/tmp space"})
+_BOTH = frozenset({"/tmp space", "/tmp inodes"})
+
+
+def _at(
+    notifier,
+    now: list[float],
+    at: float,
+    *,
+    memory: str = POSTURE_AMPLE,
+    free_gb: float = 8.0,
+    disk: tuple[str, str] = (POSTURE_AMPLE, ""),
+    causes: frozenset[str] = frozenset(),
+) -> list[str]:
+    """One sample at *at* seconds, then the patrol tick it pulls: the briefs it wakes."""
+    now[0] = at
+    notifier._disk = disk
+    notifier._disk_causes = causes
+    notifier.observe_posture(_status(memory, free_gb))
+    return _posture_briefs(CONDUCTOR)
+
+
+def _wakes(notifier, now: list[float], samples) -> list[tuple[float, str]]:
+    """``(at, brief)`` for every wake over ``(at, sample kwargs)`` *samples*."""
+    return [(at, brief) for at, kwargs in samples for brief in _at(notifier, now, at, **kwargs)]
+
+
+_TIGHT_DISK = {"disk": (POSTURE_TIGHT, _LOW_SPACE), "causes": _SPACE}
+_TIGHT_BRIEF = f"[work-ledger wake] host posture is tight (memory 8.0 GB free; {_LOW_SPACE})"
+_AMPLE_BRIEF = "[work-ledger wake] host posture is ample (memory 8.0 GB free)"
+
+
+def test_a_disk_flipping_across_its_line_every_two_minutes_announces_tight_once():
+    """Sampled every 30 s for an hour, the disk low for two minutes, then not for two:
+    tight is announced once, and no flip back to ample holds long enough to be."""
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    samples = [
+        (float(at), _TIGHT_DISK if (at // 120) % 2 == 0 else {}) for at in range(0, 3601, 30)
+    ]
+    assert _wakes(notifier, now, samples) == [(0.0, _TIGHT_BRIEF)]
+    assert pulls == [1]
+
+
+def test_a_recovery_that_holds_ten_minutes_is_announced_once():
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    samples = [(0.0, _TIGHT_DISK)] + [(float(at), {}) for at in range(30, 1801, 30)]
+    # Ample from 30 s on: held ten minutes at 630 s.
+    assert _wakes(notifier, now, samples) == [(0.0, _TIGHT_BRIEF), (630.0, _AMPLE_BRIEF)]
+    assert pulls == [1, 1]
+
+
+def test_a_recovery_that_breaks_at_nine_minutes_is_not_announced():
+    """Ample for nine minutes, tight again (what was announced), then ample: the
+    clock starts again from the second recovery."""
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    samples = (
+        [(0.0, _TIGHT_DISK)]
+        + [(float(at), {}) for at in range(60, 601, 30)]
+        + [(630.0, _TIGHT_DISK)]
+        + [(float(at), {}) for at in range(660, 1291, 30)]
+    )
+    assert _wakes(notifier, now, samples) == [(0.0, _TIGHT_BRIEF), (1260.0, _AMPLE_BRIEF)]
+
+
+def test_a_worse_level_is_announced_at_once_inside_a_held_recovery():
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    samples = (
+        [(0.0, _TIGHT_DISK)]
+        + [(float(at), {}) for at in range(60, 301, 30)]
+        + [(330.0, {"memory": POSTURE_CRITICAL, "free_gb": 1.5})]
+    )
+    assert _wakes(notifier, now, samples) == [
+        (0.0, _TIGHT_BRIEF),
+        (330.0, "[work-ledger wake] host posture is critical (memory 1.5 GB free)"),
+    ]
+
+
+def test_a_new_cause_at_the_same_level_is_announced_at_once_inside_a_held_recovery():
+    """Memory joining a disk cause, then inodes joining space while a recovery holds."""
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    memory_too = {"memory": POSTURE_TIGHT, "free_gb": 3.5, **_TIGHT_DISK}
+    inodes_too = {"disk": (POSTURE_TIGHT, _LOW_BOTH), "causes": _BOTH}
+    samples = (
+        [(0.0, _TIGHT_DISK), (30.0, memory_too)]
+        + [(float(at), {}) for at in range(60, 241, 30)]
+        + [(270.0, inodes_too)]
+    )
+    assert _wakes(notifier, now, samples) == [
+        (0.0, _TIGHT_BRIEF),
+        (30.0, f"[work-ledger wake] host posture is tight (memory 3.5 GB free; {_LOW_SPACE})"),
+        (270.0, f"[work-ledger wake] host posture is tight (memory 8.0 GB free; {_LOW_BOTH})"),
+    ]
+
+
+def test_a_cause_that_leaves_at_the_same_level_is_announced_once_it_has_held():
+    _bound_item(CONDUCTOR, "chat-w1")
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    memory_too = {"memory": POSTURE_TIGHT, "free_gb": 3.5, **_TIGHT_DISK}
+    samples = [(0.0, memory_too)] + [(float(at), _TIGHT_DISK) for at in range(30, 661, 30)]
+    assert _wakes(notifier, now, samples) == [
+        (0.0, f"[work-ledger wake] host posture is tight (memory 3.5 GB free; {_LOW_SPACE})"),
+        (630.0, _TIGHT_BRIEF),
+    ]
+
+
+def test_the_words_of_a_posture_wake_are_the_documented_ones(monkeypatch):
+    """src/kiro_crew/docs/work-ledger.md's example, word for word."""
+    _bound_item(CONDUCTOR, "chat-w1")
+    reading = "memory 3.1 GB free; /tmp LOW on space, 6% space free, 40% inodes free (90000 inodes)"
+    monkeypatch.setattr(rp, "_current_posture", (POSTURE_TIGHT, reading))
+    assert _posture_briefs(CONDUCTOR) == [f"[work-ledger wake] host posture is tight ({reading})"]
+
+
+def test_the_first_reading_after_a_start_is_announced_as_it_is():
+    """No posture is held across a start: a new notifier publishes its first reading
+    at once, and pulls only when it is not ample."""
+    for disk, pulled in (((POSTURE_AMPLE, ""), []), ((POSTURE_TIGHT, _LOW_SPACE), [1])):
+        pulls: list[int] = []
+        now = [5000.0]
+        notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+        notifier._disk = disk
+        notifier._disk_causes = _SPACE if disk[0] == POSTURE_TIGHT else frozenset()
+        notifier.observe_posture(_status(POSTURE_AMPLE))
+        assert rp.current_posture() == rp.combined_posture(_status(POSTURE_AMPLE), disk)
+        assert pulls == pulled
+
+
+def test_a_flip_inside_the_hold_keeps_a_person_wait_held():
+    """The patrol's hold fingerprint follows the announced posture, so a flip that
+    announces nothing releases nothing; the recovery once it has held does."""
+    from kiro_crew.probes.work_ledger import person_wait_fingerprint
+
+    item_id = _bound_item(CONDUCTOR, "chat-w1")
+    work_ledger.apply_worker_report(
+        CONDUCTOR, item_id, status="blocked", summary="waits on approval", reason="approval"
+    )
+    now, pulls = [0.0], []
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
+    _at(notifier, now, 0.0, **_TIGHT_DISK)
+    tight = person_wait_fingerprint(CONDUCTOR)
+    _at(notifier, now, 120.0)
+    assert person_wait_fingerprint(CONDUCTOR) == tight
+    _at(notifier, now, 240.0, **_TIGHT_DISK)
+    _at(notifier, now, 300.0)
+    _at(notifier, now, 900.0)
+    assert person_wait_fingerprint(CONDUCTOR) not in (None, tight)
+
+
+def test_the_disk_read_names_each_low_axis_as_a_cause(monkeypatch):
+    monkeypatch.setattr(rp, "temp_roots", lambda: ["/a", "/b", "/c"])
+    monkeypatch.setattr(
+        rp,
+        "temp_headroom",
+        lambda root: {
+            "/a": _headroom(root, 40.0),
+            "/b": _headroom(root, 7.5),
+            "/c": _headroom(root, 40.0, inodes=900),
+        }[root],
+    )
+    assert rp._read_disk_posture()[3] == frozenset({"/b space", "/c inodes"})
 
 
 # -- the per-worker rows --------------------------------------------------------- #
@@ -463,13 +648,15 @@ def test_a_recovery_and_a_fall_back_inside_the_level_wake_nobody():
 
 def test_an_axis_off_the_level_does_not_raise_its_reference_either():
     """On a host tight on disk, memory crossing its own line back and forth
-    (4.4 <-> 3.4 GB) steps once, not on every fall."""
+    (4.4 <-> 3.4 GB) is announced once, as a cause joining the disk's, and never
+    steps: its reading off the level does not raise the reference."""
     pulls: list[int] = []
     notifier = _notifier(pulls, [(POSTURE_AMPLE, "")])
     for _ in range(30):
         _feed_free(notifier, POSTURE_AMPLE, 4.4, disk_pct=8.0, disk_level=POSTURE_TIGHT)
         _feed_free(notifier, POSTURE_TIGHT, 3.4, disk_pct=8.0, disk_level=POSTURE_TIGHT)
-    assert len(pulls) == 2 and "was 4.4 GB" in rp.worsened()[1]
+    assert len(pulls) == 2 and rp.worsened() is None
+    assert rp.current_posture() == (POSTURE_TIGHT, "memory 3.4 GB free")
 
 
 def test_the_critical_step_is_half_a_gb():
@@ -518,13 +705,16 @@ def test_only_the_axis_at_the_level_can_step():
 
 def test_a_level_change_clears_the_step_and_ample_never_steps():
     pulls: list[int] = []
-    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")])
+    now = [0.0]
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
     _feed_free(notifier, POSTURE_TIGHT, 3.8)
     _feed_free(notifier, POSTURE_TIGHT, 2.5)
     assert rp.worsened() is not None
     _feed_free(notifier, POSTURE_CRITICAL, 1.9)
     assert rp.worsened() is None and len(pulls) == 3
     _feed_free(notifier, POSTURE_AMPLE, 9.0)
+    assert len(pulls) == 3  # a recovery is announced only once it has held
+    now[0] = 600.0
     _feed_free(notifier, POSTURE_AMPLE, 5.0)  # ample falling is not news
     assert rp.worsened() is None and len(pulls) == 4
 
@@ -693,17 +883,20 @@ def test_a_renewed_fall_to_an_earlier_reading_is_a_new_step():
     Inside one period, 4 -> 3 -> 4 -> 3 is one step on purpose: the recovery leaves
     the reference at 3 GB (RFC §4.2)."""
     pulls: list[int] = []
-    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")])
+    now = [0.0]
+    notifier = _notifier(pulls, [(POSTURE_AMPLE, "")], now)
     tokens: list[str] = []
-    for level, free in [
-        (POSTURE_TIGHT, 4.0),
-        (POSTURE_TIGHT, 3.0),
-        (POSTURE_TIGHT, 4.0),
-        (POSTURE_TIGHT, 3.0),
-        (POSTURE_AMPLE, 9.0),
-        (POSTURE_TIGHT, 4.0),
-        (POSTURE_TIGHT, 3.0),
+    for at, level, free in [
+        (0.0, POSTURE_TIGHT, 4.0),
+        (0.0, POSTURE_TIGHT, 3.0),
+        (0.0, POSTURE_TIGHT, 4.0),
+        (0.0, POSTURE_TIGHT, 3.0),
+        (0.0, POSTURE_AMPLE, 9.0),
+        (600.0, POSTURE_AMPLE, 9.0),  # the recovery has held: a later period follows
+        (600.0, POSTURE_TIGHT, 4.0),
+        (600.0, POSTURE_TIGHT, 3.0),
     ]:
+        now[0] = at
         _feed_free(notifier, level, free)
         if rp.worsened() is not None and rp.worsened()[0] not in tokens:
             tokens.append(rp.worsened()[0])
@@ -713,15 +906,18 @@ def test_a_renewed_fall_to_an_earlier_reading_is_a_new_step():
 def test_the_probe_wakes_again_for_the_same_reading_in_a_later_tight_period(monkeypatch):
     """Opus 74fc18755a62, end to end through the notifier and the probe."""
     _bound_item(CONDUCTOR, "chat-w1")
-    notifier = _notifier([], [(POSTURE_AMPLE, "")])
+    now = [0.0]
+    notifier = _notifier([], [(POSTURE_AMPLE, "")], now)
     worse: list[str] = []
-    for level, free in [
-        (POSTURE_TIGHT, 4.0),
-        (POSTURE_TIGHT, 3.0),
-        (POSTURE_AMPLE, 9.0),
-        (POSTURE_TIGHT, 4.0),
-        (POSTURE_TIGHT, 3.0),
+    for at, level, free in [
+        (0.0, POSTURE_TIGHT, 4.0),
+        (0.0, POSTURE_TIGHT, 3.0),
+        (0.0, POSTURE_AMPLE, 9.0),
+        (600.0, POSTURE_AMPLE, 9.0),  # the recovery has held: a later period follows
+        (600.0, POSTURE_TIGHT, 4.0),
+        (600.0, POSTURE_TIGHT, 3.0),
     ]:
+        now[0] = at
         _feed_free(notifier, level, free)
         worse += [b for b in _posture_briefs(CONDUCTOR) if "still tight" in b]
     assert len(worse) == 2

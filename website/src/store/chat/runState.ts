@@ -129,6 +129,16 @@ export const historyReportsRunning = (
   return running && !(identity && turnAlreadyEnded(state, slot, identity))
 }
 
+/** A row that can sit below a turn's last reply when the turn ends, and is not
+ *  a reply of that turn: a send parked behind it (its `queued` card, or the row
+ *  a crewmate send writes while the turn runs, `queuedEntryId`), its stop card,
+ *  a steer it never read (a person's or an automation's, `meta.steer`), or its
+ *  error card. The server stamps the reply above such a row. */
+const leftBelowTheReply = (m: ChatState['messages'][number]): boolean =>
+  m.role === 'queued' || m.role === 'error'
+  || m.kind === 'stop_event' || m.meta?.kind === 'stop_event'
+  || ((m.role === 'user' || m.role === 'nudge') && (!!m.meta?.steer || !!m.meta?.queuedEntryId))
+
 /** Finalize the last streaming row with turn-end semantics.
  *
  *  Deliberately not `finalizeTrailingStreaming`: that segment-boundary helper
@@ -143,6 +153,16 @@ const finalizeTurnTranscript = (messages: ChatState['messages']): void => {
       break
     }
   }
+  // The turn ended on its last reply; its `turn_stats` come only with the slot
+  // refresh, so it is marked now (`endsItsTurn`). The walk passes the rows the
+  // turn's end can leave below that reply (`leftBelowTheReply`), and stops at
+  // any other row, so a reply of an earlier turn is never reached. A turn that
+  // ended after a tool call ends on the tool row: its step row is the plan,
+  // not the answer, and stays unmarked.
+  let at = messages.length - 1
+  while (at >= 0 && leftBelowTheReply(messages[at])) at--
+  const last = messages[at]
+  if (last?.role === 'assistant' && !last.meta?.turn_stats && !last.meta?.turnEnded) last.meta = { ...last.meta, turnEnded: true }
 }
 
 /** Finalize the active slot exactly as `_done` does. The chunk replay floor

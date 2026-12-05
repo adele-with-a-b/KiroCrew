@@ -9720,7 +9720,14 @@
       "save_failed": "保存に失敗しました",
       "star_as_artifact": "アーティファクトとしてスター付け",
       "popout_blocked": "このウィジェットを新しいタブで開けませんでした。ウィンドウがブロックされました。",
-      "open_artifact_named": "アーティファクト「{{slug}}」を開く"
+      "open_artifact_named": "アーティファクト「{{slug}}」を開く",
+      "file_page": {
+        "missing": "{{path}} にページファイルがありません。ファイルがあることを確認してから「再試行」を押してください。",
+        "not_allowed": "このページは表示できません：{{path}} はファイルビューアーが開かない場所にあります。",
+        "too_large": "このページは大きすぎてここに表示できません：{{path}}。8 MB 以下にしてから「再試行」を押してください。",
+        "not_page": "これはページとして表示できません：{{path}} は UTF-8 テキストの .html または .htm ファイルではありません。",
+        "remote_chat": "このページはここには表示されません：このチャットはリモートで実行されており、{{path}} はこのコンピューター上のファイルです。"
+      }
     },
     "widgetPlaceholder": {
       "generating": "生成中…"
@@ -10602,8 +10609,9 @@
       "error_generic": "ガイドはその操作を完了できませんでした。もう一度お試しください。",
       "other_tab": "このガイドは別のタブで開いているか、このページを再読み込みする前に開いていました。ここで続けるには引き継いでください。ほかのタブでは停止します。",
       "looking_for_control": "コントロールを探しています…",
-      "target_missing": "このステップが指すコントロールが画面にないため、ガイドはここで停止しました。",
+      "target_missing": "コントロールが画面にありません。",
       "go_back_to_step": "このステップに戻る",
+      "open_page": "{{page}}を開く",
       "left_step": "このステップのページから移動しました。戻ると、中断したところから続けられます。",
       "waiting_for_confirmation": "送信しました。{{productName}} が保存を確認するとガイドは完了します。",
       "waiting_for_your_answer": "表示された確認に答えてください。確認するとガイドは完了します。",
@@ -17460,7 +17468,7 @@
         "scope_switch_on": "{{label}}: オン（クリックしてオフにし、「適用」を押す）",
         "scope_switch_off": "{{label}}: オフ（クリックしてオンにし、「適用」を押す）",
         "builtin": "{{productName}} に組み込み",
-        "builtin_help": "{{productName}} は自身の機能（メモリ、スケジュール、セッション、ガイド）をこのサーバーで動かしているため、ここではオフにもアンインストールもできません。",
+        "builtin_help": "このサーバーは {{productName}} が自身のエージェントに追加しているため、ここではオフにもアンインストールもできません。",
         "scope_builtin": "{{label}}: オン（{{productName}} に組み込み。オフにはできません）",
         "app_owned": "{{app}} アプリから",
         "app_owned_help": "このサーバーは {{app}} アプリが提供しているため、ここではアンインストールできません。{{productName}} がアプリから再び追加します。ここでオフにするか、「アプリ」でそのアプリを無効化またはアンインストールしてください。",
@@ -18293,6 +18301,7 @@
         "unattributed": "未分類",
         "unattributed_hint": "未分類: この項目が記録されていないターンです。",
         "channel_unrecognized": "認識できないセッション",
+        "channel_bot": "Bot",
         "cohort_week": "{{date}}の週",
         "cohort_started_by": "{{date}}までに開始",
         "cohort_caption": "各レイヤーはこの期間内でセッションが最初に現れた週ごとの支出で、それより前に始まったセッションはここでの最初のターンから数えるため、「…までに開始」と表示される最も古いレイヤーには古いセッションも含まれます。",
@@ -19261,7 +19270,7 @@
         "credentials_error": "Kiro の Chromium にサインインできませんでした。",
         "credentials_error_reason": "Kiro の Chromium にサインインできませんでした（{{reason}}）。",
         "cred_domains_label": "サインインするサイト",
-        "cred_domains_hint": "{{provider}} のサインインを使ってよい場所です。example.com はそのサブドメインも含みます。{{provider}} も扱うサイトだけが使われます。",
+        "cred_domains_hint": "ブラウザーの起動時に {{provider}} が設定するサインインを制限します。example.com はそのサブドメインも含みます。ブラウザー内のページが移動したり呼び出したりするサイトは、そのサイトだけで引き続きサインインできます。",
         "cred_domains_empty": "{{provider}} の既定に従います",
         "cred_domain_invalid": "example.com のようなドメインを入力してください。ポート、ワイルドカード、IP アドレスは使えません。",
         "cred_domains_full": "最大 {{count}} サイトです。追加するには 1 つ削除してください。",
@@ -24747,7 +24756,7 @@
     "adv_title": "詳細",
     "adv_admission": "公平な受け付け",
     "adv_principal": "1人あたりの同時タスク数",
-    "adv_crew": "Crew 全体の同時タスク数（0 = 自動）",
+    "adv_crew": "Crew 全体の同時タスク数（0 = 上限なし）",
     "adv_typing": "入力ロックの待機時間（秒）",
     "adv_direct": "tailnet 直接リンク",
     "setup_ssm": "AWS SSM",

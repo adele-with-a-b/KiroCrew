@@ -567,7 +567,9 @@ class WebSocketHub:
 
         snapshot: frozenset[str] = ws.get("_allowed_events", frozenset())
         ws_app: str = ws.get("_app", "")
+        extras: dict[str, object]
         try:
+            from kiro_crew.dashboard.ws_app_slot_hold import app_slot_hold_fields
             from kiro_crew.dashboard.ws_event_scope import (
                 effective_allowed_events,
                 filter_slots_for_app,
@@ -577,10 +579,22 @@ class WebSocketHub:
             allowed = effective_allowed_events(ws_app, snapshot)
             scope_state = self._scope_state_provider()
             filtered = filter_slots_for_app(data["slots"], ws_app, allowed, scope_state)
-            extras = slots_envelope_extras(allowed, yolo=bool(data.get("yolo", False)))
+            extras = {
+                **slots_envelope_extras(allowed, yolo=bool(data.get("yolo", False))),
+                **app_slot_hold_fields(
+                    data.get("slotsHeldKeys") or (),
+                    partial=bool(data.get("slotsPartial", False)),
+                    app=ws_app,
+                    allowed_events=allowed,
+                    state=scope_state,
+                ),
+            }
         except Exception:
             # The safe fallback is an empty slot list with no global posture
-            # fields; defaulting those fields to false still reveals state.
+            # fields; defaulting those fields to false still reveals state. The
+            # hold fields are left out too: an empty list labelled complete would
+            # tell the app every chat is gone, while a frame without them reads as
+            # one that does not say.
             filtered = []
             extras = {}
         return json.dumps({"type": "slots", "data": filtered, **extras})

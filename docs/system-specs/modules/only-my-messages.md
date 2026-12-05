@@ -67,14 +67,23 @@ it was given when nothing folds.
   The turn that holds that row stays drawn.
 - A turn that stays drawn splits its run: the turns before it and after it
   fold as lines of their own.
-- The record names the oldest ask's row only, so the other asks, and the
-  oldest too when its row is not loaded or none is named (an approval, a
-  question card), have no row the fold can keep drawn. While any such ask
-  waits, the fold line nearest the composer says **Needs you** in the list's
-  colour, how many asks wait (the list's own "open asks" words), and, when the
-  oldest's row is not drawn, its label and first words. The other lines say
-  nothing of the wait. Naming every waiting ask's row would take a new field on
-  every sessions-list row; it is not done.
+- When the record names no row (an approval held elsewhere, a question card)
+  or a row that is not loaded, its asks have no row the fold can keep drawn.
+  Then the fold line nearest the composer says **Needs you** in the list's
+  colour, how many asks wait (the list's own "open asks" words), and the
+  oldest's label and first words. The other lines say nothing of the wait.
+- When the named row is loaded and one ask waits, no line says anything of
+  the wait.
+- When the named row is loaded and more than one waits, the record names the
+  oldest ask's row only. For a chat an installed app's store of waiting asks
+  knows, it counts every waiting record and names the oldest one's reply, so
+  the newer asks can sit in later replies, in turns that fold. (Only for a chat
+  no store knows does the gateway read labelled questions from the newest reply
+  alone.) So the fold line nearest the composer says **Needs you** and the
+  count, without words, when its run starts after the named row's message; a
+  last run that lies before the named row could hold no newer ask and says
+  nothing. An approval or a form keeps its own turn drawn. Naming every waiting
+  ask's row would take a new field on every sessions-list row; it is not done.
 
 A fold line is a display row of kind `turn` carrying `ownFold`. Closed, it holds
 every row of its run. Open, it is a
@@ -166,7 +175,8 @@ messages of the person's appear as earlier pages load.
   or more waiting, its row not loaded or not named), opened lines, the line's
   identity, a reply with a card block open, the turn a saved reading place
   names, and a chat where nearly every turn is one nobody typed while several
-  asks wait.
+  asks wait (the newest reply holding them, a turn still running at the tail,
+  an unrecovered error in the middle).
 - `website/src/pages/chat/page/transcriptRows.ownTurns.test.ts`: off is the same
   array and the same keys; on, the line's row and key, the waiting ask's turn
   and a card block's turn drawn between lines.

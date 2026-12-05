@@ -10196,7 +10196,14 @@
       "save_failed": "salvataggio non riuscito",
       "star_as_artifact": "Aggiungi ai preferiti come artefatto",
       "popout_blocked": "Non è stato possibile aprire questo widget in una nuova scheda. La finestra è stata bloccata.",
-      "open_artifact_named": "Apri l’artefatto «{{slug}}»"
+      "open_artifact_named": "Apri l’artefatto «{{slug}}»",
+      "file_page": {
+        "missing": "Nessun file di pagina in {{path}}. Controlla che il file esista, poi premi Riprova.",
+        "not_allowed": "Impossibile mostrare questa pagina: {{path}} si trova in un percorso che il visualizzatore di file non apre.",
+        "too_large": "Questa pagina è troppo grande per essere mostrata qui: {{path}}. Riducila a 8 MB o meno, poi premi Riprova.",
+        "not_page": "Impossibile mostrarlo come pagina: {{path}} non è un file .html o .htm con testo UTF-8.",
+        "remote_chat": "Questa pagina non viene mostrata qui: questa chat è in esecuzione in remoto e {{path}} è un file di questo computer."
+      }
     },
     "widgetPlaceholder": {
       "generating": "generazione…"
@@ -11128,8 +11135,9 @@
       "error_generic": "La guida non è riuscita a farlo. Riprova.",
       "other_tab": "Questa guida è aperta in un’altra scheda, o lo era prima che questa pagina venisse ricaricata. Riprendila qui per continuare; ogni altra scheda si ferma.",
       "looking_for_control": "Ricerca del controllo…",
-      "target_missing": "Il controllo indicato da questo passaggio non è sullo schermo, quindi la guida si è fermata qui.",
+      "target_missing": "Il controllo non è sullo schermo.",
       "go_back_to_step": "Torna a questo passaggio",
+      "open_page": "Apri {{page}}",
       "left_step": "Hai lasciato la pagina di questo passaggio. Torna indietro per riprendere da dove avevi lasciato.",
       "waiting_for_confirmation": "Inviato. La guida termina quando {{productName}} conferma il salvataggio.",
       "waiting_for_your_answer": "Rispondi alla conferma che si è aperta. La guida termina appena confermi.",
@@ -18448,7 +18456,7 @@
         "scope_switch_on": "{{label}}: attivo (fai clic per disattivare, poi Applica)",
         "scope_switch_off": "{{label}}: disattivo (fai clic per attivare, poi Applica)",
         "builtin": "Integrato in {{productName}}",
-        "builtin_help": "{{productName}} esegue le proprie funzioni (memoria, pianificazione, sessioni, guida) su questo server, quindi qui non si può disattivare né disinstallare.",
+        "builtin_help": "{{productName}} aggiunge questo server ai propri agenti, quindi qui non si può disattivare né disinstallare.",
         "scope_builtin": "{{label}}: attivo (integrato in {{productName}}; non si può disattivare)",
         "app_owned": "Dall'app {{app}}",
         "app_owned_help": "L'app {{app}} fornisce questo server, quindi qui non si può disinstallare: {{productName}} lo aggiungerebbe di nuovo dall'app. Disattivalo qui, oppure disabilita o disinstalla l'app in App.",
@@ -19341,6 +19349,7 @@
         "unattributed": "Non attribuito",
         "unattributed_hint": "Non attribuito: turni che non hanno registrato questo dettaglio.",
         "channel_unrecognized": "Sessioni non riconosciute",
+        "channel_bot": "Bot",
         "cohort_week": "Settimana del {{date}}",
         "cohort_started_by": "Iniziate entro il {{date}}",
         "cohort_caption": "Gli strati raggruppano la spesa per la settimana in cui ogni sessione è stata vista per la prima volta in questa finestra; una sessione iniziata prima conta dal suo primo turno qui, quindi lo strato più vecchio, “Iniziate entro il” una data, contiene anche sessioni più vecchie.",
@@ -20377,7 +20386,7 @@
         "credentials_error": "Impossibile far accedere il Chromium di Kiro.",
         "credentials_error_reason": "Impossibile far accedere il Chromium di Kiro ({{reason}}).",
         "cred_domains_label": "Siti di accesso",
-        "cred_domains_hint": "Dove si può usare l’accesso di {{provider}}. example.com comprende i suoi sottodomini. Si usano solo i siti serviti anche da {{provider}}.",
+        "cred_domains_hint": "Limita l’accesso che {{provider}} imposta all’avvio del browser. example.com include i suoi sottodomini. Un sito verso cui una pagina del browser si sposta, o che chiama, può comunque ottenere un accesso tutto suo.",
         "cred_domains_empty": "Segue le impostazioni predefinite di {{provider}}",
         "cred_domain_invalid": "Usa un dominio come example.com, senza porta, carattere jolly o indirizzo IP.",
         "cred_domains_full": "Al massimo {{count}} siti. Rimuovine uno per aggiungerne un altro.",
@@ -25981,7 +25990,7 @@
     "adv_title": "Avanzate",
     "adv_admission": "Ammissione equa",
     "adv_principal": "Attività simultanee per persona",
-    "adv_crew": "Attività simultanee dell’intera Crew (0 = auto)",
+    "adv_crew": "Attività simultanee dell’intera Crew (0 = nessun limite)",
     "adv_typing": "Blocco digitazione inattivo (secondi)",
     "adv_direct": "Link diretto tailnet",
     "setup_ssm": "AWS SSM",

@@ -10196,7 +10196,14 @@
       "save_failed": "error al guardar",
       "star_as_artifact": "Destacar como artefacto",
       "popout_blocked": "No se pudo abrir este widget en una pestaña nueva. La ventana fue bloqueada.",
-      "open_artifact_named": "Abrir el artefacto “{{slug}}”"
+      "open_artifact_named": "Abrir el artefacto “{{slug}}”",
+      "file_page": {
+        "missing": "No hay ningún archivo de página en {{path}}. Comprueba que el archivo existe y pulsa Reintentar.",
+        "not_allowed": "No se puede mostrar esta página: {{path}} está en un lugar que el visor de archivos no abre.",
+        "too_large": "Esta página es demasiado grande para mostrarla aquí: {{path}}. Déjala en 8 MB o menos y pulsa Reintentar.",
+        "not_page": "Esto no se puede mostrar como página: {{path}} no es un archivo .html o .htm con texto UTF-8.",
+        "remote_chat": "Esta página no se muestra aquí: este chat se ejecuta de forma remota y {{path}} es un archivo de este equipo."
+      }
     },
     "widgetPlaceholder": {
       "generating": "generando…"
@@ -11128,8 +11135,9 @@
       "error_generic": "La guía no pudo hacer eso. Vuelve a intentarlo.",
       "other_tab": "Esta guía está abierta en otra pestaña, o lo estaba antes de recargar esta página. Toma el control para continuarla aquí; cualquier otra pestaña se detiene.",
       "looking_for_control": "Buscando el control…",
-      "target_missing": "El control al que apunta este paso no está en pantalla, así que la guía se detuvo aquí.",
+      "target_missing": "El control no está en pantalla.",
       "go_back_to_step": "Volver a este paso",
+      "open_page": "Abrir {{page}}",
       "left_step": "Saliste de la página de este paso. Vuelve para seguir donde lo dejaste.",
       "waiting_for_confirmation": "Enviado. La guía termina cuando {{productName}} confirme el guardado.",
       "waiting_for_your_answer": "Responde a la confirmación que se abrió. La guía termina en cuanto confirmes.",
@@ -18448,7 +18456,7 @@
         "scope_switch_on": "{{label}}: activado (haz clic para desactivar y luego Aplicar)",
         "scope_switch_off": "{{label}}: desactivado (haz clic para activar y luego Aplicar)",
         "builtin": "Integrado en {{productName}}",
-        "builtin_help": "{{productName}} ejecuta sus propias funciones (memoria, programación, sesiones, guía) en este servidor, así que aquí no se puede desactivar ni desinstalar.",
+        "builtin_help": "{{productName}} añade este servidor a sus agentes, así que aquí no se puede desactivar ni desinstalar.",
         "scope_builtin": "{{label}}: activado (integrado en {{productName}}; no se puede desactivar)",
         "app_owned": "De la app {{app}}",
         "app_owned_help": "La app {{app}} proporciona este servidor, así que no se puede desinstalar aquí: {{productName}} lo volvería a añadir desde la app. Desactívalo aquí, o desactiva o desinstala la app en Apps.",
@@ -19341,6 +19349,7 @@
         "unattributed": "Sin atribuir",
         "unattributed_hint": "Sin atribuir: turnos que no registraron este dato.",
         "channel_unrecognized": "Sesiones no reconocidas",
+        "channel_bot": "Bots",
         "cohort_week": "Semana del {{date}}",
         "cohort_started_by": "Iniciadas hasta el {{date}}",
         "cohort_caption": "Las capas agrupan el gasto por la semana en que cada sesión se vio por primera vez en esta ventana; una sesión que empezó antes cuenta desde su primer turno aquí, así que la capa más antigua, “Iniciadas hasta el” una fecha, también contiene sesiones más antiguas.",
@@ -20377,7 +20386,7 @@
         "credentials_error": "No se pudo iniciar sesión en el Chromium de Kiro.",
         "credentials_error_reason": "No se pudo iniciar sesión en el Chromium de Kiro ({{reason}}).",
         "cred_domains_label": "Sitios de inicio de sesión",
-        "cred_domains_hint": "Dónde se puede usar el inicio de sesión de {{provider}}. example.com incluye sus subdominios. Solo se usan los sitios que {{provider}} también sirve.",
+        "cred_domains_hint": "Limita el inicio de sesión que {{provider}} configura al abrirse el navegador. example.com incluye sus subdominios. Un sitio al que una página del navegador se mueve o al que llama puede seguir iniciando sesión por sí solo.",
         "cred_domains_empty": "Sigue los valores predeterminados de {{provider}}",
         "cred_domain_invalid": "Usa un dominio como example.com, sin puerto, comodín ni dirección IP.",
         "cred_domains_full": "Como máximo {{count}} sitios. Quita uno para añadir otro.",
@@ -25981,7 +25990,7 @@
     "adv_title": "Avanzado",
     "adv_admission": "Admisión equitativa",
     "adv_principal": "Tareas simultáneas por persona",
-    "adv_crew": "Tareas simultáneas de toda la Crew (0 = auto)",
+    "adv_crew": "Tareas simultáneas de toda la Crew (0 = sin límite)",
     "adv_typing": "Bloqueo de escritura inactivo (segundos)",
     "adv_direct": "Enlace directo por tailnet",
     "setup_ssm": "AWS SSM",
