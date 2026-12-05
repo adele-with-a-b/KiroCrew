@@ -171,7 +171,9 @@ describe('chat sidebar — Needs you, unfiled', () => {
     expect(train.classList.contains('session-needs-you')).toBe(true)
     expect(within(train).getByTestId('session-needs-you').textContent).toBe('Needs you · Q4a Ship 0.13.2 tonight?')
     expect(within(train).getByTestId('session-needs-you-more').textContent).toBe('+1 more')
-    expect(within(train).getByTestId('session-needs-you-count').getAttribute('aria-label')).toBe('2 open asks')
+    // A button that opens the asks it counts, named for that.
+    expect(within(train).getByTestId('session-needs-you-count').getAttribute('aria-label')).toBe('2 open asks, show them')
+    expect(within(train).getByTestId('session-needs-you-count').getAttribute('title')).toBe('2 open asks')
     expect(within(train).getByTestId('session-needs-you-age').textContent).toBe('34m')
     // With no first words, the line says the row's own word for that ask.
     expect(within(rowOf(container, 'flaky')[0]).getByTestId('session-needs-you').textContent).toBe('Needs approval')
@@ -435,7 +437,7 @@ describe('a Crew Mode root with two waits', () => {
     await waitFor(() => expect(rowOf(container, 'root')).toHaveLength(1))
     const root = rowOf(container, 'root')[0]
     expect(within(root).getByTestId('crew-root-attention').textContent).toBe('2 need you')
-    await waitFor(() => expect(within(root).getByTestId('session-needs-you-count').getAttribute('aria-label')).toBe('2 open asks'))
+    await waitFor(() => expect(within(root).getByTestId('session-needs-you-count').getAttribute('aria-label')).toBe('2 open asks, show them'))
     expect(rowOf(container, 'member')).toHaveLength(0)
     expect(container.querySelector('[data-testid="needs-you-group"] [data-slot-key]')).toBeNull()
     expect(container.querySelector('[data-testid="needs-you-off-chip"]')?.getAttribute('aria-label')).toBe('Needs you: 1 chat waits on you')

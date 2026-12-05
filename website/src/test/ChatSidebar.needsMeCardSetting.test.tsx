@@ -95,7 +95,7 @@ async function renderSidebar() {
   )
   // Let the mocked reads settle inside act before the test drives the row.
   await act(async () => {})
-  return view
+  return { ...view, store }
 }
 
 function row(container: HTMLElement): HTMLElement {
@@ -144,6 +144,16 @@ describe('Quick Reply Card on Hover setting', () => {
     act(() => { vi.advanceTimersByTime(OPEN_DELAY_MS + 10) })
     expect(screen.queryByTestId('needs-me-card')).toBeNull()
     expect(el.textContent).toContain('Pick a plan')
+  })
+
+  it("off: the row's Needs-you number still opens its card, and does not open the chat", async () => {
+    localStorage.setItem('mc-chat-config', JSON.stringify({ needsMeHoverCard: false }))
+    const { container, store } = await renderSidebar()
+    const number = row(container).querySelector<HTMLElement>('[data-testid="session-needs-you-count"]')!
+    expect(number.tagName).toBe('BUTTON')
+    fireEvent.click(number)
+    expect(await screen.findByTestId('needs-me-card')).toBeTruthy()
+    expect(store.getState().chat.activeSlot).toBeNull()
   })
 
   it('turning it off live closes the layer without a reload', async () => {

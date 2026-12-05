@@ -4500,6 +4500,42 @@ those ids for every chat a caller may see, open or closed, and never the row's
 links, `cwd`, flags or engine fields; who may call it and which chats it lists are
 in [app-kit-platform](app-kit-platform.md).
 
+### Attaching an existing conversation to a new chat
+
+`POST /api/chat/slots/{slot}/attach-conversation`
+(`dashboard/attach_conversation.py`, fork-only) records on a NEW chat which Claude
+conversation it continues, through the same `seed_conversation` join session transfer
+uses, with the folder the conversation ran in. It is refused unless the caller is the
+dashboard owner (never an app token), the chat exists, it has no conversation of its own
+yet, it runs on Claude Code, the id is a UUID, exactly one transcript carries that id,
+and **no other chat open right now is already continuing it** — the last of those is
+`409 conversation_open_elsewhere`.
+
+That refusal is what keeps one conversation to one writer. Two chats pointed at one id
+are two writers appending to one transcript, and everything an installed app keys by the
+conversation id is then shared by both. The check reads each OPEN chat's CURRENT id and
+compares, inside the same `slot._lock` section as the "this chat already has a
+conversation" refusal and with no `await` before the seed, so a second attach cannot pass
+its own read before the first records the join.
+
+Three distinctions decide what it refuses, and each is deliberate:
+
+- **Open, not merely mapped.** OPEN is `state._slots`: closing a chat pops its name out
+  of that register and reviving one writes it back, while the session map row is left
+  alone (that row is what the revive resumes from). So a CLOSED chat's row still names
+  the id, and re-opening an archived conversation in a new chat stays allowed.
+- **Current, not past.** The read is `SessionMap.sid_record(key)["sid"]`, the row's `sid`
+  field alone. Not `mapped_sid`, which falls back to `discarded_sid` and so reports a
+  chat whose conversation was discarded, switched or stale-repaired as a holder; and not
+  `sid_history`. An id that sits only in another chat's past stays attachable.
+- **Every holder, not the first.** Each open chat is asked rather than taking
+  `find_key_by_sid`, which answers with the first row in map order: a closed holder
+  coming first must not hide an open one.
+
+Two chats that ALREADY share an id are not cleaned up by this, and forking an attached
+conversation onto a new id is not offered. The error text names no session key: it says
+the conversation is open in another chat and to continue there or close that chat first.
+
 ### Asking for a fresh conversation on a slot that stays open
 
 `POST /api/chat/slots/{slot}/reset-conversation` drops one slot's resume pointer

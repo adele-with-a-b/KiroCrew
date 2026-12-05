@@ -184,23 +184,34 @@ describe('the reading place a chat is entered at', () => {
       expect(now[0].members).toEqual(expect.arrayContaining(['t2', 't5']))
     }
 
-    it('the newest: opens nothing, and once the next turn starts the run above is still closed', () => {
-      const entry = [...older, msg('nudge', 't5'), msg('assistant', 't6')]
-      enter(entry, [...entry, msg('nudge', 't7')])
-    })
-
     it('one with an approval still waiting: opens nothing, and once it is answered the run is still closed', () => {
       const waiting = (meta: Record<string, unknown>) =>
         [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('permission', 't7', meta), msg('user', 't8', { human: true }), msg('assistant', 't9')]
       enter(waiting({ approval_id: 'a1' }), waiting({ approval_id: 'a1', resolved: 'allow' }))
     })
-
-    it('one whose error had no recovery: opens nothing, and once a recovery follows the run is still closed', () => {
-      const failed = [...older, msg('nudge', 't5'), msg('assistant', 't6'), msg('error', 't7')]
-      const after = [msg('user', 't8', { human: true }), msg('assistant', 't9')]
-      enter([...failed, ...after], [...failed, msg('inject', 't7r', { injectKind: 'recovery' }), ...after])
-    })
   })
+
+  it('on a reply with a label, which stays drawn: opens nothing', () => {
+    localStorage.setItem(KEY('chat-a'), '1')
+    saveScrollAnchor('chat-a', { key: 'a-t6', top: 40, alt: 'l-t6' })
+    const labelled = { ...msg('assistant', 't6'), content: '[R1] t6' } as ChatMessage
+    const view = mount({ messages: [...typedOnly, msg('nudge', 't2'), msg('assistant', 't3'), msg('nudge', 't5'), labelled, msg('user', 't8', { human: true })] })
+    expect([...view.result.current.rows!.openIds]).toEqual([])
+  })
+
+  // The newest turn and a turn whose error had no recovery fold like any other
+  // turn nobody typed, so a place in one opens its line.
+  for (const [what, tail] of [
+    ['the newest turn', [msg('nudge', 't5'), msg('assistant', 't6')]],
+    ['a turn whose error had no recovery', [msg('nudge', 't5'), msg('assistant', 't6'), msg('error', 't7'), msg('user', 't8', { human: true })]],
+  ] as const) {
+    it(`in ${what}: opens its line`, () => {
+      localStorage.setItem(KEY('chat-a'), '1')
+      saveScrollAnchor('chat-a', { key: 'a-t6', top: 40, alt: 'l-t6' })
+      const view = mount({ messages: [...typedOnly, ...tail] })
+      expect([...view.result.current.rows!.openIds]).toEqual(['t5'])
+    })
+  }
 
   it('off: opens nothing, and the place is not read', () => {
     saveScrollAnchor('chat-a', { key: 'a-t3', top: 40 })

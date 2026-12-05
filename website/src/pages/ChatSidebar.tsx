@@ -59,7 +59,7 @@ import { makeSidebarSearchView, SearchFailedNotice, SearchFolderHits, SearchPend
 import { openCrewWindow, useCrewWindow } from './chat/crew-window/crewWindowStore'
 import { useStableCallbackProps } from './chat/useStableCallbackProps'
 import { isPeerRow, sessionRowIdentity } from './chat-sidebar/rowIdentity'
-import { buildSidebarRows, guideStepOnRowControl, makeWaitsOnPerson, type RowScene, type RowShell, type SidebarRows } from './chat-sidebar/rows'
+import { buildSidebarRows, guideStepOnRowControl, makeWaitsOnPerson, opensElsewhereOf, type RowScene, type RowShell, type SidebarRows } from './chat-sidebar/rows'
 import { useSessionSources } from './chat-sidebar/sessionSources'
 import { crewSpaceChain, useCollapsedCrews, useCollapsedCrewSpaces, useCrewEnable } from './chat-sidebar/CrewGroups'
 import { crewOf, type CrewGroup } from '../hooks/useInstanceSessions'
@@ -963,6 +963,21 @@ function ChatSidebarBody({
     const row = landingRowsRef.current.find(s => !isPeerRow(s) && s.key === key)
     landOnAsk(key, row ? landingNeedsOfRef.current(row) : null)
   }, [onSelectSlot])
+  // The Needs-you card's "Open in chat" and its answers: open the chat where its
+  // row's click does, at its ask. A row whose surface this page does not render
+  // goes to its own page (`opensElsewhereOf`), as its click does: `switchSlot`
+  // would land on a transcript the surface filter hides.
+  const liveSlotsRef = useRef(allLiveSlots)
+  liveSlotsRef.current = allLiveSlots
+  const openChatAtAsk = useCallback((key: string) => {
+    // A crew lane's anchor can be a row this list does not hold: the store's slots have it.
+    const local = (s: Slot) => !isPeerRow(s) && s.key === key
+    const row = landingRowsRef.current.find(local) ?? (liveSlotsRef.current as unknown as Slot[]).find(local)
+    const elsewhere = row ? opensElsewhereOf(row) : null
+    if (elsewhere) { openElsewhere(elsewhere); return }
+    dispatch(switchSlot({ key, announceOnMissing: true, gesture: true }))
+    selectSlotAtAsk(key)
+  }, [dispatch, selectSlotAtAsk, openElsewhere])
   // What every session row can do, built once: the row's memo compares this one
   // reference, so none of these may take a new identity per render.
   const rowActions = useMemo(() => ({
@@ -1165,8 +1180,9 @@ function ChatSidebarBody({
       {/* Scroll peek: full titles in a floating, click-through layer. The
           card itself keeps `sidebarWidth`. */}
       <ScrollPeekLayer titles={peekTitles} />
-      {/* Hovering a needs-me row opens its recap, asks and quick reply beside it (desktop pointer only). */}
-      {needsMeHoverCard && <NeedsMeHoverLayer rootRef={sidebarRootRef} />}
+      {/* A row's Needs-you number opens the asks it counts beside the row; with the
+          setting on, hovering a needs-me row (desktop pointer only) and → do too. */}
+      <NeedsMeHoverLayer rootRef={sidebarRootRef} hover={needsMeHoverCard} onOpenChat={openChatAtAsk} />
       {/* Outside the row list on purpose: a notice under a row adds a line every session
           pays for in above-fold density (AUTOSDE session-row-fixed-height). */}
       {duplicateError ? (
