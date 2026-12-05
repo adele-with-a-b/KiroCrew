@@ -16,7 +16,8 @@ Instance fields written: ``_activated_model``, ``_agent_accepts_image``,
 ``_mode_frame_superseded``, ``_native_skill_projection``, ``_pid``, ``_process``,
 ``_process_adapter``, ``_process_instance``, ``_process_tree_confirmed_dead``,
 ``_resume_session_id``, ``_resumed``, ``_scope_unit``, ``_session_id``,
-``_spawn_start_token``, ``_spawned``, ``_start_time``, ``_stderr_task``, ``_work_dir_ready``.
+``_spawn_start_token``, ``_spawned``, ``_start_stopped``, ``_start_time``, ``_stderr_task``,
+``_work_dir_ready``.
 
 Instance fields read: ``_agent``, ``_available_mode_ids``, ``_batch_window``,
 ``_channel_id``, ``_extra_env``, ``_model``, ``_modes_advertised``, ``_sandbox_mode``,
@@ -147,6 +148,9 @@ if TYPE_CHECKING:
 
 #: The client's own logger: this code logged under that name before the split.
 logger = logging.getLogger("kiro_crew.acp.client")
+
+#: The one line a start the person stopped ends on (``ensure_ready``).
+_STOPPED_START = "The turn was stopped while its session was starting, so the message was not sent."
 
 
 #: The name sent as ``clientInfo.name``. It IS the kiro-cli client-application
@@ -1308,19 +1312,37 @@ async def _initialize_session(self: AcpClient) -> None:
     # Steps 5 and 6 write config options, and each write waits the start's own
     # bound like the steps above: a restored harness can still be starting.
     with start_config_writes():
-        # 5. Set model — override if Kiro Crew config specifies non-default.
-        await self._apply_startup_model()
+        try:
+            # 5. Set model — override if Kiro Crew config specifies non-default.
+            await self._apply_startup_model()
 
-        # 6. Arm permission routing for harnesses whose asking is a session
-        #    config option. AFTER the model apply (both write config options, and
-        #    the permission one must land last) and before any prompt can run:
-        #    _initialize_session is entirely pre-prompt, which is what makes this
-        #    placement the guarantee rather than a best effort.
-        #    Gated HERE rather than inside the method, so the first-class Kiro path
-        #    gains no call, no await and no failure point in service of an adapter
-        #    (harness-parity H13). A positive membership test, never "not claude".
-        if acp_tool_gate.routing_for(self.backend) is acp_tool_gate.Routing.SESSION_CONFIG:
-            await self._apply_session_permission_routing()
+            # 6. Arm permission routing for harnesses whose asking is a session
+            #    config option. AFTER the model apply (both write config options,
+            #    and the permission one must land last) and before any prompt can
+            #    run: _initialize_session is entirely pre-prompt, which is what
+            #    makes this placement the guarantee rather than a best effort.
+            #    Gated HERE rather than inside the method, so the first-class Kiro
+            #    path gains no await and no failure point in service of an adapter
+            #    (harness-parity H13): only the bound's context and this guard,
+            #    which await nothing. A positive membership test, never "not claude".
+            if acp_tool_gate.routing_for(self.backend) is acp_tool_gate.Routing.SESSION_CONFIG:
+                await self._apply_session_permission_routing()
+        except (AcpError, OSError):
+            # ensure_ready's handlers end the child and drop the session.
+            raise
+        except BaseException:
+            # A cancel, or an error those handlers do not take, is torn down here
+            # as step 4 is: otherwise the next ensure_ready would take the warm
+            # return into a session whose model or permission write never landed.
+            try:
+                await self._cleanup_failed_live_spawn()
+            except Exception:
+                logger.warning(
+                    "ACP config-write cleanup after a failed start failed", exc_info=True
+                )
+            finally:
+                self._reset_state()
+            raise
 
     # (settings.local.json is re-seeded up in step 2/3, beside the model-cache
     #  persist, rather than as a step of its own down here: see
@@ -1407,6 +1429,8 @@ async def ensure_ready(self: AcpClient) -> None:
     # — including an unexpected non-Acp exception propagating through the
     # finally — is recorded as a failure, never a false "ready".
     _startup_outcome = "error"
+    # A cancel from here on (``cancel_session``) marks this start as stopped.
+    self._start_stopped = False
     try:
         # Retry once — kiro-cli first launch can be slow (MCP server init),
         # and transient failures (MCP crash, bad config read) are recoverable.
@@ -1433,6 +1457,11 @@ async def ensure_ready(self: AcpClient) -> None:
                 except Exception:
                     logger.warning("Failed to snapshot process tree", exc_info=True)
 
+                if self._start_stopped:
+                    # Stopped while it started, and the start then finished: the
+                    # message the person stopped must not go out on it. Ended by
+                    # the stopped-start arm below like a stopped start that failed.
+                    raise AcpError(_STOPPED_START, transient=False, user_worded=True)
                 _startup_outcome = "ready"
                 return
             except AcpToolGateUnroutable:
@@ -1471,6 +1500,15 @@ async def ensure_ready(self: AcpClient) -> None:
                 self._reset_state()
                 raise
             except (AcpTimeoutError, AcpError, OSError) as exc:
+                if self._start_stopped:
+                    # The turn was stopped while this start ran: its read hit the
+                    # cancel grace, or a hard Stop shut the process under it. No
+                    # retry on a fresh process, so the stopped message never runs
+                    # on a new conversation, and no prompt.
+                    _startup_outcome = "cancelled"
+                    await self._cleanup_failed_live_spawn()
+                    self._reset_state()
+                    raise AcpError(_STOPPED_START, transient=False, user_worded=True) from exc
                 # A sandbox that refused to initialize is DETERMINISTIC, so
                 # the second attempt below would rebuild the same profile on
                 # the same host and be refused identically -- paying a spawn

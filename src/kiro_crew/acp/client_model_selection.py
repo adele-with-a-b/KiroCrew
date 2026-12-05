@@ -86,13 +86,17 @@ _START_WRITE_TIMEOUT: contextvars.ContextVar[float | None] = contextvars.Context
 
 @contextlib.contextmanager
 def start_config_writes() -> Iterator[None]:
-    """Config writes a start sends wait the start's own bound, ``_INIT_TIMEOUT``.
+    """The model and permission writes of ``_initialize_session`` wait ``_INIT_TIMEOUT``.
 
-    Every other step of a start (``initialize``, the restore, the mode pin) waits
-    that long. A restored session's harness can still be starting when the model
-    write goes out, and the short live bound ended the start, its one retry and
-    the turn with the person's message never sent. A harness that does not answer
-    within the start's bound still ends the start, as a silent restore does.
+    Every other step of that start (``initialize``, the restore, the mode pin)
+    waits that long. A restored session's harness can still be starting when the
+    model write goes out, and the short live bound ended the start, its one retry
+    and the turn with the person's message never sent. The bound is activity
+    based: 240 s with no frame from the harness, up to the transport's cap. A write
+    still unanswered then raises ``AcpTimeoutError``, and ``ensure_ready`` retries
+    the start once on a fresh process, which opens ``session/new``. The provider's
+    start-up effort write and model re-pin run after ``ensure_ready``, outside
+    this block, and keep the live bound.
     """
     token = _START_WRITE_TIMEOUT.set(_INIT_TIMEOUT)
     try:
@@ -1039,7 +1043,8 @@ async def set_config_option(self: AcpClient, config_id: str, value: str) -> None
     switch reads the previous model's option.
 
     The answer is waited :data:`_CONFIG_WRITE_TIMEOUT`, or the start's own bound
-    for a write a start sends (:func:`start_config_writes`).
+    for the model and permission writes of ``_initialize_session``
+    (:func:`start_config_writes`).
     """
     if not self._session_id:
         raise AcpError("Cannot set config option before session is initialized")

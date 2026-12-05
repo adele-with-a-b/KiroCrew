@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING
 
 from kiro_crew.acp import kas_env_launch
 from kiro_crew.acp._dispatch import BackgroundLaunchRecord
-from kiro_crew.acp.client_model_selection import start_config_writes
 from kiro_crew.acp.client_timeouts import _READ_TIMEOUT
 from kiro_crew.acp.stale_compaction import clear_stale_compaction_state
 from kiro_crew.acp.transport_errors import AcpError, AcpProcessDied
@@ -111,9 +110,7 @@ async def new_conversation(self: ClaudeAcpClient) -> None:
         await asyncio.to_thread(require_unchanged_derived_spec, sent_snapshot)
         self._start_mount_check()
         await self.confirm_member_projection()
-        # The model write waits the start's bound, as in ``_initialize_session``.
-        with start_config_writes():
-            await self._apply_startup_model()
+        await self._apply_startup_model()
         if self.backend in ACP_BACKENDS_NO_MCP_INIT_FRAMES:
             await self._drain_notifications(idle_exit=0.0)
         else:
