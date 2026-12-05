@@ -88,15 +88,16 @@ def _app_socket(app: str) -> _Socket:
     return _Socket(_app=app, _is_dashboard_user=False, _allowed_events=SCOPES[app])
 
 
-def _broadcast(state, sockets: list[_Socket], *, owner: _Socket | None = None) -> dict:
-    """Push one slot list and return the ``slots`` frames each socket was handed."""
+def _broadcast(state, sockets: list[_Socket], *, owner: _Socket | None = None, push=None) -> dict:
+    """Push one slot list (with *push*, or ``push_slots_update``) and return the ``slots``
+    frames each socket was handed."""
     everyone = [*sockets, *([owner] if owner is not None else [])]
     sent: dict[_Socket, list[dict]] = {ws: [] for ws in everyone}
     state._spawn_ws_send = lambda ws, msg: sent[ws].append(json.loads(msg))
     state._ws_clients.extend(everyone)
     if owner is not None:
         state._owner_ws_clients.add(owner)
-    state.push_slots_update()
+    (push or state.push_slots_update)()
     return {ws: [f for f in frames if f.get("type") == "slots"] for ws, frames in sent.items()}
 
 
@@ -214,6 +215,35 @@ def test_partial_is_true_while_restoring_and_false_once_restored(tmp_path) -> No
 
     assert (during.get("slotsPartial"), during.get("slotsHeldKeys")) == (True, ["reader-chat"])
     assert (after.get("slotsPartial"), after.get("slotsHeldKeys")) == (False, [])
+
+
+def test_known_limit_a_dropped_chat_with_no_slot_reads_as_false_and_empty_after_the_deadline(
+    tmp_path,
+) -> None:
+    """KNOWN LIMIT, pinned so that changing it is deliberate (``ws_app_slot_hold``).
+
+    A tab the restore dropped has no slot, so nothing says whose it is. It stays held
+    with no expiry, and no app is told its key. Once the deadline clears the label,
+    an app reads ``false`` and ``[]`` while the dashboard still holds the key; the App
+    Kit reference tells app authors that neither proves the list whole.
+    """
+    state = _state(tmp_path, restarting=True)
+    state.replace_channel_slot_holds([], hold_channels=False)
+    assert NOT_BACK not in state._slots
+    assert state.slot_list_held_keys() == [NOT_BACK]
+    reader, board = _app_socket(READER), _app_socket(BOARD)
+    dashboard = _Socket(_is_dashboard_user=True)
+
+    frames = _broadcast(state, [reader, board, dashboard], push=state._expire_slot_list_rebuild)
+
+    assert state.slot_list_rebuilding is False, "the deadline did not clear the label"
+    assert state.slot_list_held_keys() == [NOT_BACK], "the dropped chat stopped being held"
+    for app_socket in (reader, board):
+        (to_app,) = frames[app_socket]
+        assert (to_app["slotsPartial"], to_app["slotsHeldKeys"]) == (False, [])
+    (to_dashboard,) = frames[dashboard]
+    assert to_dashboard["slotsHeldKeys"] == [NOT_BACK]
+    assert "slotsPartial" not in to_dashboard
 
 
 @pytest.mark.asyncio

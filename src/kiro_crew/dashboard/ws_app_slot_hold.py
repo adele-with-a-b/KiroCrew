@@ -3,8 +3,8 @@
 A restart serves slot lists before every slot is back (``state_parts/slot_list_hold.py``).
 The dashboard's frames say so; an app's socket is told the same two facts, on the
 connect snapshot (``ws._serve_ws``) and on every ``slots`` broadcast
-(``websocket_hub._serialize_for_client``), so an app can tell a whole list from a
-partial one instead of waiting out the partial label's deadline after every connect.
+(``websocket_hub._serialize_for_client``), so an app reads the restart label the
+dashboard reads instead of waiting out its deadline after every connect.
 
 Both fields are ALWAYS on an app's frame, ``false`` and ``[]`` included, unlike the
 dashboard's, which leaves them out when unset (``slots_frame._slots_ws_envelope``):
@@ -15,6 +15,10 @@ The held keys pass :func:`ws_event_scope.filter_slots_for_app`, the gate the app
 rows pass, so an app is told only keys of chats it may see. A held key with no slot in
 ``state._slots`` (a tab the restore has not rebuilt yet) gives that gate nothing to
 judge, so it is withheld: a bare key can name another app's chat or the person's.
+shortcut: that is most held keys, and "not rebuilt yet" includes a dropped tab that
+never comes back, held with no expiry; past the label's deadline an app then reads
+``false`` and ``[]`` while such a chat is held. Upgrade by keeping the owner app and
+origin beside a dropped key and judging it with ``app_sees_saved_chat``.
 ``slotsHoldChannels`` is not sent: it holds every channel session, most of which an
 app's scope does not admit.
 """
