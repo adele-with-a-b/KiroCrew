@@ -177,7 +177,7 @@ describe('the Needs-you number opens what it counts', () => {
   // The row's actions (More options, Fork chat, Close session) sit at its top right, over
   // the number, and show on hover, on touch screens and on focus: in a browser a press
   // aimed at the number then lands on Close session. In each state that shows them, the
-  // number moves down, clear of them, and the age under it steps aside.
+  // number moves down, clear of them, and the age under it steps aside, letting presses through.
   it('moves clear of the row actions in every state that shows them', () => {
     const row = readFileSync(join(__dirname, 'SessionRow.tsx'), 'utf-8')
     const actions = row.split('\n').find(l => l.includes('<IconButtonGroup className={`absolute top-1.5 right-1.5'))
@@ -192,6 +192,8 @@ describe('the Needs-you number opens what it counts', () => {
     for (const v of shows) {
       expect(number.className.split(' ')).toContain(`${v}:translate-y-3`)
       expect(age.className.split(' ')).toContain(`${v}:opacity-0`)
+      // Faded, the age still lies over the moved number: it lets the press through to it.
+      expect(age.className.split(' ')).toContain(`${v}:pointer-events-none`)
     }
   })
 })
