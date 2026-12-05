@@ -230,8 +230,9 @@ export function useTranscriptRows({ messages, transcriptLoaded, slotRunning, act
       msgKey: foldMsgKey,
       needs: hasFoldNeeds ? { rowId: foldNeedsRow, words: foldNeedsWords, count: foldNeedsCount } : null,
       keep: foldKeep,
+      running: runningLatched,
     })
-  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount, foldKeep])
+  }, [foldOn, foldOpenIds, foldOwnTurns, promotedDisplayItems, renderedMessages, foldMsgKey, hasFoldNeeds, foldNeedsRow, foldNeedsWords, foldNeedsCount, foldKeep, runningLatched])
 
   // Keep the ref in sync so handleRangeChanged / updatePinnedPrompt
   // read the latest displayItems. useLayoutEffect (not useEffect): the DOM's

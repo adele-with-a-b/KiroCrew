@@ -88,6 +88,32 @@ export function turnOpenerOwner(msg: ChatMessage): TurnOwner | 'continues' {
   return 'other'
 }
 
+/** The `inject` kind that re-sends the person's own request word for word
+ *  when a turn wrote nothing: their speech, never another sender's. */
+const REPLAY_INJECT_KIND = 'user_replay'
+
+/**
+ * Whether `msg` is a row nobody typed that landed inside a turn and opens no
+ * turn of its own (`turnOpenerOwner` says `continues`), so inside the person's
+ * turn the fold folds the row itself, and nothing after it:
+ *
+ * - a note or a wake steered into a turn already running (`meta.steer`);
+ * - an `inject` row that dispatches nothing: a note from a terminal, the command
+ *   line or an app (`meta.noteSession`), a hook's halt marker, a policy-block
+ *   notice, and an automatic recovery (`injectKind: recovery`). A kind this build
+ *   does not know reads the same way. A replay of the person's own request
+ *   (`user_replay`) is their speech and is never one.
+ *
+ * Marks only, never text. A sub-agent's completion and a synthesis answer the
+ * request that spawned them and are never one.
+ */
+export function isOtherRowInTurn(msg: ChatMessage): boolean {
+  if (isPersonRow(msg) || answersAnEarlierRequest(msg)) return false
+  if (msg.role === 'inject' && msg.meta?.injectKind === APP_MESSAGE_INJECT_KIND) return false
+  if (msg.meta?.steer === true && opensDisplayTurn(msg)) return true
+  return msg.role === 'inject' && !opensDisplayTurn(msg) && msg.meta?.injectKind !== REPLAY_INJECT_KIND
+}
+
 /** Whether `msg` is a sub-agent's completion or a fan-out's synthesis: a row
  *  that answers a request made earlier, by a turn this row does not name. */
 function answersAnEarlierRequest(msg: ChatMessage): boolean {

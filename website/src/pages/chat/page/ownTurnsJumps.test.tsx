@@ -93,10 +93,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('a jump to a message inside a closed line', () => {
-  it('the rows hold one closed line, with the check-in, the card reply, the tool row and the report in it', () => {
+  it('the rows hold one closed line, with the check-in, the card reply, the tool row, the report and the newest check-in, which has ended, in it', () => {
     const { line, items } = setup()
     expect(line?.open).toBe(false)
-    expect(line?.count).toBe(2)
+    expect(line?.count).toBe(3)
     expect(items.filter(it => it.kind === 'turn' && it.ownFold)).toHaveLength(1)
   })
 

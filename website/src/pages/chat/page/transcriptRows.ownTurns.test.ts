@@ -81,24 +81,24 @@ describe('switch on', () => {
     expect([keys[0], keys[1], keys[3], keys[4]]).toEqual([off.keys[0], off.keys[1], off.keys[6], off.keys[7]])
   })
 
-  it('takes the wait into the fold: the turn that holds the named ask stays drawn, and with more than one waiting the line after it counts them', () => {
+  it('takes the wait into the fold: the row that holds the named ask stays drawn, its prompt folds, and with more than one waiting the line after it counts them', () => {
     const asked = chat.map(m => (m.ts === 't3' ? { ...m, meta: { mid: 'm-ask' } } : m))
     const needs = (count: number): FoldNeeds => ({ rowId: 'm-ask', words: 'Q3a · Should I restart the job?', count })
-    const lineOf = (items: DisplayItem[]) => (items.find(isFold) as DisplayItem & { kind: 'turn' }).ownFold
+    const lineOf = (items: DisplayItem[]) => (items.filter(isFold).pop() as DisplayItem & { kind: 'turn' }).ownFold
     const one = mount(asked, { on: true, openIds: NONE, needs: needs(1) }).result.current.items
-    expect(one.map(isFold)).toEqual([false, false, false, false, true, false, false])
+    expect(one.map(isFold)).toEqual([false, false, true, false, true, false, false])
     expect([lineOf(one)?.needs, lineOf(one)?.asks ?? 0]).toEqual([null, 0])
     const two = mount(asked, { on: true, openIds: NONE, needs: needs(2) }).result.current.items
-    expect(two.map(isFold)).toEqual([false, false, false, false, true, false, false])
+    expect(two.map(isFold)).toEqual([false, false, true, false, true, false, false])
     expect([lineOf(two)?.needs, lineOf(two)?.asks ?? 0]).toEqual(['', 2])
     // A named row that is not loaded is counted on the line nearest the composer.
     const older = mount(chat, { on: true, openIds: NONE, needs: needs(2) }).result.current.items
     expect([lineOf(older)?.needs, lineOf(older)?.asks ?? 0]).toEqual(['Q3a · Should I restart the job?', 2])
   })
 
-  it('a reply with a card block open keeps its own turn drawn, the turn after it folds, and both fold once the block closes', () => {
+  it('a reply with a card block open stays drawn, its prompt and the turn after it fold, and all fold as one once the block closes', () => {
     const view = mount(chat, { on: true, openIds: NONE, needs: null, keep: [{ ts: 't3' }] })
-    expect(view.result.current.items.map(isFold)).toEqual([false, false, false, false, true, false, false])
+    expect(view.result.current.items.map(isFold)).toEqual([false, false, true, false, true, false, false])
     view.rerender({ messages: chat, ownTurns: { on: true, openIds: NONE, needs: null, keep: [] } })
     expect(view.result.current.items.map(isFold)).toEqual([false, false, true, false, false])
   })
