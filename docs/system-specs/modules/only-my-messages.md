@@ -51,7 +51,19 @@ a policy-block notice; an automatic recovery, `injectKind: recovery`; a kind thi
 build does not know). Inside the person's stretch the fold folds that row alone,
 as a turn nobody typed, and nothing written after it. A replay of the person's
 own request (`injectKind: user_replay`), an inline app's message, a sub-agent's
-completion and a synthesis are never such a row. Rows before the first
+completion and a synthesis are never such a row.
+
+A turn nobody typed that the person's message cut is queued again behind it
+(`chat_turn/turn_ledgers.py`, `_requeue_owner_cut`) and comes back inside the
+person's stretch as a `recovery` or `user_replay` row that carries the cut
+turn's actor (`meta.turnActor`). Such a row whose actor is in the closed list
+`cron`, `crew`, `autonudge`, `agent`, `resource` (`isRerunOfTurnNobodyTyped`)
+opens a stretch nobody typed: it and the rows after it, up to the person's next
+message, fold as one turn. Any other actor, or none, reads as the person's. A
+cut note from another chat whose run again carries no such actor therefore
+stays drawn: the run again copies the cut turn's actor and addresses, and no
+mark of the note's sender was found on it.
+Rows before the first
 loaded prompt, and a sub-agent's report that lands after a turn nobody typed
 while the person's own fan-out may still be open, have no known owner and are
 never folded.
@@ -71,7 +83,10 @@ after a list marker, a quote marker or four or more spaces leaves the rest of
 the text unread. The gateway's record reads question labels only, since only a
 question waits; this rule also reads reference labels, since a reference is
 found again too. A reply whose `[OPTIONS:]` line draws at least one choice
-(`app-sdk/protocol/options.ts`, `parseOptions`) carries an ask as well. Only an
+(`app-sdk/protocol/options.ts`, `parseOptions`) carries an ask as well. That is
+the parser that draws the chips, read as it reads them: the last marker in the
+reply, on whatever line, with no fence handling, so a reply counts exactly when
+it draws choices. Only an
 agent reply counts (`role: assistant`): not a system notice, and not an envelope
 another writer appends (a workflow result, a sub-agent's completion,
 `isEnvelopeRow`). The answer is remembered per row object, so a streaming flush
@@ -96,8 +111,10 @@ it was given when nothing folds.
   the answer to the person's own message stays drawn with that answer.
 - A reply that carries a label or choices (the one label rule above) stays
   drawn on its own, also in a turn nobody typed: its prompt and steps fold in
-  the line before it, and the rows after it in a line of their own, which
-  opens apart. The chat's order is kept.
+  the line before it, and the rows after it in a line of their own. That line
+  also opens when the line that holds the turn's prompt is open, so a row that
+  becomes drawn inside an open line (a card block opened on a reply there)
+  closes nothing below it. The chat's order is kept.
 - The line's count is the number of turns whose prompt it holds; a line that
   holds only the rows after a drawn reply (the rest of a turn whose prompt is in
   the line before) says one.
@@ -121,7 +138,10 @@ it was given when nothing folds.
 - A row or a turn that stays drawn splits its run: what lies before it and after
   it folds as lines of their own. A turn the grouper drew as one block is cut
   into blocks at such a row; an opened line draws a cut turn's steps as a block,
-  the way the switch off draws them.
+  the way the switch off draws them. Known limit: a row nobody typed folded
+  inside the person's turn cuts their turn's block in two, each piece drawn as
+  a finished block, so a reply written before that row can read as the turn's
+  end; nothing of theirs is hidden.
 - When the record names no row (an approval held elsewhere, a question card)
   or a row that is not loaded, its asks have no row the fold can keep drawn.
   Then the fold line nearest the composer says **Needs you** in the list's
@@ -169,7 +189,10 @@ reload opens the line it lies in from the first rows drawn
 turn joins a run. A place on the named ask's row or on a reply a card block
 keeps drawn is read without them, so it still names its turn, whose line then
 opens once it would fold (a shortcut: deciding from the folded rows would cover
-it). The pinned prompt and the turn
+it). The same shortcut misses a place on a row after such a row: it names the
+turn's prompt, while that row sits in the line of the rest of the turn, which
+opens with the prompt's line only while that line is drawn as a line of its
+own. The pinned prompt and the turn
 keys only ever aim at a drawn prompt, never at a closed line.
 
 ## The turn navigator and the turn keys
@@ -238,9 +261,11 @@ messages of the person's appear as earlier pages load.
 - `website/src/pages/chat/ownTurnsFold.test.ts`: what folds, what never does,
   a labelled reply drawn alone in a turn nobody typed, a note steered into the
   person's turn, a note from a terminal, a hook's notice and a recovery in the
-  person's turn, a replay of their request, the errors and recoveries of a
+  person's turn, a replay of their request, a turn nobody typed cut by the
+  person and run again behind them, the errors and recoveries of a
   folded turn and the error in the person's answer, a turn that ended under a
-  running flag, an opened line over a cut turn,
+  running flag, an opened line over a cut turn, the rest of a turn opening with
+  its prompt's line,
   the waiting question (the named row first and in the middle of its run, one
   or more waiting, its row not loaded or not named), opened lines, the line's
   identity, a reply with a card block open, the turn a saved reading place

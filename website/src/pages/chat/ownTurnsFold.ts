@@ -42,7 +42,7 @@ import type { ChatMessage } from '../../types'
 import { endsItsTurn } from '../../lib/turnEnd'
 import { isTurnStatusRow, opensRunTurn } from './groupDisplayItems'
 import { carriesFindableAsk } from './replyAsks'
-import { isOtherRowInTurn, turnOpenerOwner, turnStretches } from './turnOwner'
+import { isOtherRowInTurn, isRerunOfTurnNobodyTyped, turnOpenerOwner, turnStretches } from './turnOwner'
 import type { DisplayItem, OwnTurnsFold, TurnItem } from './types'
 
 /** Row-key namespace of a fold line. No message key spells it. */
@@ -104,12 +104,16 @@ function waitsForAnAnswer(m: ChatMessage): boolean {
  *   everything else there, an error included, stays.
  *
  * `memberAt[i]` is the index of the row that names the turn row `i` folds
- * with, or -1 for a row that does not fold.
+ * with, or -1 for a row that does not fold. `promptOf[i]` is the index of the
+ * prompt of the turn nobody typed that row `i` belongs to, or -1: a line that
+ * holds the rest of a turn after a drawn row opens with the line that holds
+ * its prompt.
  */
-export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatMessage) => boolean, options: { running?: boolean } = {}): { foldable: boolean[]; turnStarts: boolean[]; memberAt: number[] } {
+export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatMessage) => boolean, options: { running?: boolean } = {}): { foldable: boolean[]; turnStarts: boolean[]; memberAt: number[]; promptOf: number[] } {
   const foldable: boolean[] = new Array(messages.length).fill(false)
   const turnStarts: boolean[] = new Array(messages.length).fill(false)
   const memberAt: number[] = new Array(messages.length).fill(-1)
+  const promptOf: number[] = new Array(messages.length).fill(-1)
   let newestTurn = messages.length
   if (options.running) {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -142,12 +146,13 @@ export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatM
       if (afterDrawn) { member = i; afterDrawn = false }
       foldable[i] = true
       memberAt[i] = member
+      promptOf[i] = stretch.start
     }
     // One per turn, so the line's count is of turns: the rest of a turn after
     // a drawn row counts in the line that holds its prompt.
     turnStarts[stretch.start] = foldable[stretch.start]
   }
-  return { foldable, turnStarts, memberAt }
+  return { foldable, turnStarts, memberAt, promptOf }
 }
 
 /** Whether the turn opened at `from` has ended: its last row that is not a
@@ -201,7 +206,7 @@ function sameFold(a: OwnTurnsFold, b: OwnTurnsFold): boolean {
 export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
   // Every prompt nobody typed opens a stretch of its own, so the first one
   // found answers, without cutting the whole transcript into stretches.
-  return messages.some(m => turnOpenerOwner(m) === 'other' || isOtherRowInTurn(m))
+  return messages.some(m => turnOpenerOwner(m) === 'other' || isOtherRowInTurn(m) || isRerunOfTurnNobodyTyped(m))
 }
 
 /** The fold member (`OwnTurnsFold.members`) of the turn that holds the row a
@@ -252,7 +257,7 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
     // The named ask's row and a reply with a card block open on it stand in the
     // chat as drawn; the rows around them fold as lines of their own.
     const stays = (m: ChatMessage) => (!!named && m.meta?.mid === named) || (keepReplies.length > 0 && keeps(m, keepReplies))
-    const { foldable, turnStarts, memberAt } = foldableRows(messages, stays, { running })
+    const { foldable, turnStarts, memberAt, promptOf } = foldableRows(messages, stays, { running })
     const foldsWhole = (item: DisplayItem | TurnItem) => {
       let draws = false
       let all = true
@@ -329,10 +334,16 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
       for (; at < run.from; at++) out.push(items[at])
       const rows = items.slice(run.from, run.to)
       const members: string[] = []
+      // The prompts of the turns whose rest this line holds after a drawn row:
+      // the line opens when the line that holds that prompt does.
+      const promptIds: string[] = []
       let starts = 0
       for (const row of rows) {
         eachMessageIndex(row, (idx) => {
-          if (memberAt[idx] === idx) members.push(msgIdentityKey(messages[idx], msgKey))
+          if (memberAt[idx] === idx) {
+            members.push(msgIdentityKey(messages[idx], msgKey))
+            if (promptOf[idx] >= 0 && promptOf[idx] !== idx) promptIds.push(msgIdentityKey(messages[promptOf[idx]], msgKey))
+          }
           if (turnStarts[idx]) starts++
         })
       }
@@ -344,7 +355,7 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
         id: FOLD_KEY_PREFIX + lead,
         members,
         count: Math.max(1, starts),
-        open: members.some(id => openIds.has(id)),
+        open: members.some(id => openIds.has(id)) || promptIds.some(id => openIds.has(id)),
         needs: carries ? words : null,
         ...(carries ? { asks: unplaced } : {}),
       }

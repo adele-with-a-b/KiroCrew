@@ -560,7 +560,7 @@ describe('rows nobody typed inside the person\'s turn, a turn that ended, and a 
   it('F1: a note from a terminal, a hook\'s notice and an automatic recovery in the person\'s turn fold on their own; a replay of their request stays', () => {
     const ask = typed('please do it')
     const hookNotice = row('inject', 'a hook stopped the turn')
-    const recovery = row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'autonudge' })
+    const recovery = row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'user' })
     const replay = row('inject', 'please do it', { injectKind: 'user_replay' })
     const messages = [ask, reply('on it'), terminalNote(), reply('noted'), hookNotice, recovery, replay, reply('done'), typed('next'), reply()]
     const { out, lines } = fold(messages)
@@ -595,5 +595,43 @@ describe('rows nobody typed inside the person\'s turn, a turn that ended, and a 
     const again = fold(messages, { open: [member], folder, group })
     expect(again.out.filter(item => item.kind === 'turn' && !item.ownFold)).toEqual(blocks)
     expect(again.out.find(item => item.kind === 'turn' && !item.ownFold && drawn([item]).includes(steps[1]))).toBe(blocks.find(b => drawn([b]).includes(steps[1])))
+  })
+})
+
+describe('a turn nobody typed that the person\'s message cut, run again behind it', () => {
+  it('F1: the run again (a recovery or a replay with an automation\'s actor) folds as one turn, its steps and reply with it; a labelled reply in it stays', () => {
+    const ask = typed('stop, do this first')
+    const rerun = row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'crew' })
+    const steps = [reply('looking again'), row('tool', 'ran'), row('error', 'the call failed')]
+    const ref = row('assistant', '[R2] The sed do plan')
+    const messages = [ask, reply('done first'), rerun, ...steps, ref, reply('after the plan'), typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toEqual([ask, messages[1], ref, messages[8], messages[9]])
+    expect(lines.map(l => l.count)).toEqual([1, 1])
+    const replayed = [typed(), reply(), row('inject', 'check in', { injectKind: 'user_replay', turnActor: 'cron' }), reply('nothing new'), typed('next'), reply()]
+    expect(shown(fold(replayed).out)).toEqual([replayed[0], replayed[1], replayed[4], replayed[5]])
+    expect(hasTurnNobodyTyped([typed(), reply(), rerun, reply()])).toBe(true)
+  })
+
+  it('S1: the person\'s own recovery and replay, and an actor this build does not know, stay in their answer', () => {
+    const messages = [typed(), reply(), row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'user' }), row('inject', 'again', { injectKind: 'user_replay', turnActor: 'gateway' }), reply('done')]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toEqual([messages[0], messages[1], messages[3], messages[4]])
+    expect(lines.map(l => l.count)).toEqual([1])
+  })
+})
+
+describe('a line that holds the rest of a turn', () => {
+  it('opens with the line that holds the turn\'s prompt, so a card block opened on a reply inside an open line closes nothing below it', () => {
+    const cited = row('assistant', 'the lorem fix [R4] is done')
+    const messages = [typed(), reply(), checkIn(), reply('looking'), cited, row('tool', 'ran'), reply('nothing new'), typed('next'), reply()]
+    const folder = createOwnTurnsFolder()
+    const group = createTurnGrouper()
+    const member = fold(messages, { folder, group }).lines[0].members[0]
+    const kept = fold(messages, { open: [member], folder, group, keep: [{ ts: cited.ts as string }] })
+    expect(kept.lines.every(l => l.open)).toBe(true)
+    expect(shown(kept.out)).toEqual(messages)
+    const closed = fold(messages, { folder, group, keep: [{ ts: cited.ts as string }] })
+    expect(closed.lines.map(l => l.open)).toEqual([false, false])
   })
 })

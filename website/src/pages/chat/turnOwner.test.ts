@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import reducer, { sseChatMessage } from '../../store/chatSlice'
 import type { ChatMessage } from '../../types'
-import { AUTOMATION_TURN_ACTORS, isPersonRow, turnOpenerOwner, turnOwners, turnStretches } from './turnOwner'
+import { AUTOMATION_TURN_ACTORS, isOtherRowInTurn, isPersonRow, isRerunOfTurnNobodyTyped, turnOpenerOwner, turnOwners, turnStretches } from './turnOwner'
 
 const row = (role: string, content = '', meta?: Record<string, unknown>): ChatMessage =>
   ({ role, content, cls: '', ...(meta ? { meta } : {}) } as ChatMessage)
@@ -180,5 +180,29 @@ describe('stretches', () => {
   it('a loaded part that begins after the person\'s prompt does not claim a report for automation', () => {
     const messages = [row('nudge', 'check in'), reply('waiting'), row('subagent', 'report'), reply('noted')]
     expect(turnOwners(messages)).toEqual(['other', 'other', null, null])
+  })
+})
+
+describe('a run again of a turn nobody typed', () => {
+  const rerun = (injectKind: string, turnActor?: string) => row('inject', 'again', { injectKind, ...(turnActor ? { turnActor } : {}) })
+
+  it('is read from the stored actor: an automation\'s recovery or replay is one, the person\'s own is not, and an actor this build does not know is the person\'s', () => {
+    for (const actor of ['cron', 'crew', 'autonudge', 'agent', 'resource']) {
+      expect(isRerunOfTurnNobodyTyped(rerun('recovery', actor)), actor).toBe(true)
+      expect(isRerunOfTurnNobodyTyped(rerun('user_replay', actor)), actor).toBe(true)
+    }
+    for (const actor of [undefined, 'user', 'app', 'subagent', 'gateway', 'other', 'some_future_actor']) {
+      expect(isRerunOfTurnNobodyTyped(rerun('recovery', actor)), String(actor)).toBe(false)
+    }
+    expect(isRerunOfTurnNobodyTyped(rerun('cron', 'cron'))).toBe(false)
+    expect(isRerunOfTurnNobodyTyped(row('user', 'x', { injectKind: 'recovery', turnActor: 'crew' }))).toBe(false)
+    expect(isOtherRowInTurn(rerun('recovery', 'crew'))).toBe(false)
+  })
+
+  it('opens a stretch nobody typed inside the person\'s stretch, and continues one that is already nobody\'s', () => {
+    const mine = [typed(), reply(), rerun('recovery', 'crew'), reply('again'), typed('next'), reply()]
+    expect(turnOwners(mine)).toEqual(['person', 'person', 'other', 'other', 'person', 'person'])
+    const theirs = [row('nudge', 'wake'), reply(), rerun('recovery', 'autonudge'), reply('again')]
+    expect(turnStretches(theirs)).toEqual([{ start: 0, end: 4, owner: 'other' }])
   })
 })

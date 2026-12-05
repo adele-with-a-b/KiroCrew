@@ -73,5 +73,11 @@ describe('the gateway\'s fence rules, rule for rule', () => {
 
   it('a workflow result or a sub-agent\'s report is not a reply', () => {
     expect(carriesFindableAsk(said('[R1] the run\'s report', 'assistant', { kind: 'workflow_result' }))).toBe(false)
+    const report = ['[Subagent completion event]', 'Agent `0a1b2c3d` (lorem) completed ✅', 'Task: Add the ipsum line', '', '[R1] The dolor change'].join('\n')
+    expect(carriesFindableAsk(said(report))).toBe(false)
+  })
+
+  it('a fence after four or more spaces leaves the rest unread', () => {
+    expect(hasLabelLine('    ```\n[Q1a] unread\n')).toBe(false)
   })
 })
