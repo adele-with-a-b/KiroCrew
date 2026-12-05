@@ -698,8 +698,10 @@ function PersonAskActions({ root, item, options, onAct, back }: { root: string; 
         </div>
       ) : (
         <div className="space-y-1">
-          {/* Read-only: with a crew member on screen there is no chat box to fill. */}
-          {answers.map(o => <div key={o} className="px-2 py-1 text-[12px] break-words" data-testid="conductor-mode-person-ask-option">{clipText(o, 80)}</div>)}
+          {/* Read-only: with a crew member on screen there is no chat box to fill. The
+              record's own answers are drawn by `AskRecord` above; only goal-board's
+              offered labels, for a record with none, are listed here. */}
+          {!ask.options?.length && answers.map(o => <div key={o} className="px-2 py-1 text-[12px] break-words" data-testid="conductor-mode-person-ask-option">{clipText(o, 80)}</div>)}
           <button type="button" onClick={back.back} data-testid="conductor-mode-person-ask-open-main"
             className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-[12px] font-medium conductor-mode-accent hover:bg-bg-hover">
             <ChevronLeft size={12} aria-hidden="true" />{back.label}
