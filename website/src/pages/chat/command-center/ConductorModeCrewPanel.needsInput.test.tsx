@@ -82,6 +82,24 @@ describe('Conductor mode Needs your input', () => {
     expect(screen.queryByTestId('board-story')).toBeNull()
   })
 
+  it("the row shows the record's why, each answer's outcome and the recommendation, drawn as the sidebar's card draws it", async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({})] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active onAct={vi.fn()} />)
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    const record = within(row).getByTestId('ask-record')
+    // The row's "Asks:" line already says what it asks.
+    expect(within(record).queryByTestId('ask-record-what')).toBeNull()
+    expect(within(record).getByTestId('ask-record-why')).toHaveTextContent('Why it needs you: Only you know the guests')
+    expect(within(record).getAllByTestId('ask-record-outcome').map(o => o.textContent)).toEqual(['Leads to: ships today'])
+    const picked = within(record).getAllByTestId('ask-record-option').filter(o => o.getAttribute('data-pick') === 'true')
+    expect(picked).toHaveLength(1)
+    expect(picked[0]).toHaveTextContent('Oolong')
+    expect(within(picked[0]).getByTestId('ask-record-recommended')).toHaveTextContent('Recommended')
+    expect(within(record).getByTestId('ask-record-pick-why')).toHaveTextContent('Why this one: already stocked')
+    // Read-only on the Board: its Reply menu is where an answer is chosen.
+    expect(within(record).queryByTestId('ask-record-answer')).toBeNull()
+  })
+
   it('shows one small Reply; the rest unfolds under it, nothing lost', async () => {
     const report = { id: 'r1', ts: '2026-10-30T00:05:00Z', item_id: 'it_q', kind: 'report', status: 'question', text: '' }
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ events: [report] as never })], asks: { it_q: ['Oolong', 'Green'] } })
@@ -230,10 +248,28 @@ describe('Conductor mode Needs your input', () => {
     const row = await screen.findByTestId('conductor-mode-person-ask')
     expect(row).toHaveTextContent('Pick a tea')
     expect(within(row).queryByTestId('conductor-mode-person-ask-reply')).toBeNull()
-    expect(within(row).getAllByTestId('conductor-mode-person-ask-option').map(o => o.tagName)).toEqual(['DIV', 'DIV'])
+    // The record's answers are drawn once, by the record itself, as text: none is a button.
+    expect(within(row).getAllByTestId('ask-record-label').map(o => o.tagName)).toEqual(['SPAN', 'SPAN'])
+    expect(within(row).queryAllByRole('button', { name: /Oolong|Green/ })).toEqual([])
     expect(within(row).getByTestId('conductor-mode-person-ask-open-main')).toHaveTextContent('Back to main chat')
     fireEvent.click(within(row).getByTestId('conductor-mode-person-ask-open-main'))
     expect(store.getState().chat.activeSlot).toBe('root-1')
+  })
+
+  // F6: the read-only branch draws each answer once.
+  it('with a crew member on screen each answer label appears once', async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({})] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="w-1" active onAct={vi.fn()} />, [{ key: 'root-1', title: 'Root', crew_mode_root: true, messages: 2 }, { key: 'w-1', title: 'Worker', crew_root: 'root-1' }])
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    expect(within(row).getAllByText('Oolong')).toHaveLength(1)
+    expect(within(row).getAllByText('Green')).toHaveLength(1)
+  })
+
+  it("read-only, a record with no answers of its own lists goal-board's offered labels once", async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ ask: { ...ASK, options: [], pick: '', pick_why: '' } })], asks: { it_q: ['Oolong', 'Green'] } })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="w-1" active onAct={vi.fn()} />, [{ key: 'root-1', title: 'Root', crew_mode_root: true, messages: 2 }, { key: 'w-1', title: 'Worker', crew_root: 'root-1' }])
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    expect(within(row).getAllByTestId('conductor-mode-person-ask-option').map(o => o.textContent)).toEqual(['Oolong', 'Green'])
   })
 
   it('with the main chat closed, the row reopens it from its saved transcript', async () => {

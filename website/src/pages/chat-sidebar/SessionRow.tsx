@@ -393,6 +393,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
   const openedRunning = useAppSelector(st => ((s.has_options || s.crew_work) && !s.running)
     ? openedSessionRunning(st.dashboard.slots, s.key) : false)
   const { needs, crewAsks, setCrewAsks } = useRowNeedsYou(s, crewWaiting)
+  const waits = !!needs // the hover actions are then laid out left of the Needs-you number (NeedsYouSide)
   // This session's open ledger work, counted against the live rows: still moving,
   // gone quiet, or waiting on a person. Only rows that conduct a ledger scan.
   const crewWork = useAppSelector(st => s.crew_work && !s.running
@@ -1289,7 +1290,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
       // No `title` here: IconButton then shows each aria-label as an instant tip.
       // Anchored to the top, over the meta and title lines: centred, its 28px
       // reached into the status line and took a press aimed at the links count.
-      <IconButtonGroup className={`absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100 ${guideTarget ? '!opacity-100' : ''}`}>
+      <IconButtonGroup className={`absolute ${waits ? '-top-0.5 right-full' : 'top-1.5 right-1.5'} opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100 ${guideTarget ? '!opacity-100' : ''}`}>
         <DropdownMenu guideScope="menu:sessions.row-menu">
           <DropdownMenuTrigger asChild>
             <IconButton aria-label={i18nT('pages.chatSidebar.more_options')} {...uiLocation('sessions.row-menu')} onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}><MoreVertical size={12} /></IconButton>
@@ -1311,7 +1312,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
       </IconButtonGroup>
     )) : null
     // `langGen` (read with `void` above) because the labels are i18nT strings, which re-translate on a catalog load.
-    ), [renamingHere, foreignRow, isMobile, compactSessionCards, guideTarget, rowMenuProps, onMenuCloseAutoFocus, onDuplicate, onCloseSession, closeReachLabel, releaseLocally, rowKey, langGen])
+    ), [renamingHere, foreignRow, isMobile, compactSessionCards, guideTarget, rowMenuProps, onMenuCloseAutoFocus, onDuplicate, onCloseSession, closeReachLabel, releaseLocally, rowKey, langGen, waits])
     const rowContextMenuContent = useMemo(() => (void langGen, !foreignRow ? (
       <ContextMenuContent className="min-w-[160px]" onClick={e => e.stopPropagation()} onCloseAutoFocus={onMenuCloseAutoFocus}>
         <SessionActionsMenu variant="context" {...rowMenuProps} onDuplicate={() => onDuplicate(rowKey)} />
@@ -1938,7 +1939,7 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
             {/* No tag chips here: every tag renders in the meta line above as
              *  tinted `· name` text. A chip row would print each tag twice. */}
           </div>
-          {needs && <NeedsYouMarks needs={needs} crewAsks={crewRoot ? crewAsks : 0} />}
+          {needs && <NeedsYouMarks needs={needs} crewAsks={crewRoot ? crewAsks : 0} peer={!!peerId} actions={isMobile ? null : rowActions} />}
           {/* Under Manual an unpinned row wears a drag handle in its LEFT PAD,
            *  out of flow, so the agent name, title and status line stay on the
            *  content column and keep the folder name's left edge
@@ -1960,19 +1961,18 @@ export const SessionRow = memo(function SessionRow({ view, actions }: SessionRow
               <GripVertical size={10} className="shrink-0 text-muted" />
             </span>
           )}
-          {/* Hide the hover action popup (⋯ / duplicate / close) while THIS slot
-           *  is being renamed: it is absolute-positioned at right-1.5 and reveals
-           *  on `:focus-visible` inside the row, which a focused text input
-           *  always matches, so the rename input would otherwise make it
-           *  pop up and overlap the input's right edge. Mirrors the folder-header
-           *  guard (!(editingId === folder.id && editScope === 'list')). */}
+          {/* Hide the hover action popup (⋯ / duplicate / close) while THIS slot is being
+           *  renamed: absolute at right-1.5 (left of the Needs-you number while one is drawn,
+           *  which then holds it), it reveals on `:focus-visible` inside the row, which a focused
+           *  text input always matches, so it would overlap the input's right edge. Mirrors the
+           *  folder-header guard (!(editingId === folder.id && editScope === 'list')). */}
           {/* A PEER-OWNED row shows NO action group at all: every entry in it
            *  (⋯ menu, duplicate, close, rename, pin, move-to-folder) is a
            *  local-slot operation that cannot reach a session on another machine.
            *  Omitting beats disabling — the same call `historyRow` makes for its
            *  delete button. A remote-EXECUTED local slot keeps the whole group:
            *  its slot is local, so every one of those operations still applies. */}
-          {rowActions}
+          {(!needs || isMobile) && rowActions}
         </div>
         </ContextMenuStableTrigger>
           )}
