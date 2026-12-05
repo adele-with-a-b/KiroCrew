@@ -10198,11 +10198,11 @@
       "popout_blocked": "Impossible d'ouvrir ce widget dans un nouvel onglet. La fenêtre a été bloquée.",
       "open_artifact_named": "Ouvrir l’artefact « {{slug}} »",
       "file_page": {
-        "missing": "Aucun fichier de page à {{path}}. Vérifiez que le fichier existe, puis appuyez sur Réessayer.",
-        "not_allowed": "Impossible d’afficher cette page : {{path}} se trouve dans un emplacement que la visionneuse de fichiers n’ouvre pas.",
-        "too_large": "Cette page est trop volumineuse pour être affichée ici : {{path}}. Réduisez-la à 8 Mo ou moins, puis appuyez sur Réessayer.",
-        "not_page": "Impossible d’afficher ceci comme une page : {{path}} n’est pas un fichier .html ou .htm en texte UTF-8.",
-        "remote_chat": "Cette page n’est pas affichée ici : ce chat s’exécute à distance, et {{path}} est un fichier de cet ordinateur."
+        "missing": "Aucun fichier de page à {{path}}. Vérifie que le fichier existe, puis appuie sur Réessayer.",
+        "not_allowed": "Impossible d’afficher cette page : {{path}} se trouve dans un emplacement que la visionneuse de fichiers n’ouvre pas.",
+        "too_large": "Cette page est trop volumineuse pour être affichée ici : {{path}}. Réduis-la à 8 Mo ou moins, puis appuie sur Réessayer.",
+        "not_page": "Impossible d’afficher ceci comme une page : {{path}} n’est pas un fichier .html ou .htm en texte UTF-8.",
+        "remote_chat": "Cette page n’est pas affichée ici : ce chat s’exécute à distance, et {{path}} est un fichier de cet ordinateur."
       }
     },
     "widgetPlaceholder": {

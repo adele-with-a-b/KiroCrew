@@ -184,7 +184,7 @@ export default function WidgetFrame({ html: inlineHtml, src, title = 'Widget', s
   // entries, whichever flushed last. This frame lays out at its container's
   // width, so it takes the default key space; a caller measuring at a different
   // width takes its own.
-  const key = useMemo(() => widgetHeightKey(src ? filePageHeightSeed(src) : html), [html, src])
+  const key = useMemo(() => (src ? widgetHeightKey(filePageHeightSeed(src)) : widgetHeightKey(html)), [html, src])
   const [height, setHeight] = useState(() => clampFrameHeight(getWidgetHeight(key) ?? estimateWidgetHeight()))
   // Mirror of `height` so the message handler (wired once per `key`) can
   // compare against the live value, plus a timer used to defer shrinks.
