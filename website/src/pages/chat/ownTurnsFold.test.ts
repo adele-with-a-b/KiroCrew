@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../../types'
 import { createTurnGrouper, groupDisplayItems } from './groupDisplayItems'
-import { createOwnTurnsFolder, foldableRows, foldMemberOf, hasTurnNobodyTyped, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from './ownTurnsFold'
+import { createOwnTurnsFolder, foldableRows, foldMemberOf, hasTurnNobodyTyped, heldTurnKey, ownFoldKey, ownFoldTailKey, type FoldNeeds, type KeptReply } from './ownTurnsFold'
 import type { DisplayItem, OwnTurnsFold } from './types'
 
 let clock = 0
@@ -22,10 +22,10 @@ const workingCheckIn = () => [checkIn(), reply('looking'), row('tool', 'ran'), r
 const msgKey = (m: ChatMessage) => m.ts as string
 const NONE: ReadonlySet<string> = new Set()
 
-function fold(messages: ChatMessage[], options: { open?: Iterable<string>; needs?: FoldNeeds | null; folder?: ReturnType<typeof createOwnTurnsFolder>; group?: typeof groupDisplayItems; keep?: KeptReply[]; running?: boolean } = {}) {
+function fold(messages: ChatMessage[], options: { open?: Iterable<string>; needs?: FoldNeeds | null; folder?: ReturnType<typeof createOwnTurnsFolder>; group?: typeof groupDisplayItems; keep?: KeptReply[]; running?: boolean; held?: string | null } = {}) {
   const items = (options.group ?? groupDisplayItems)(messages).turns
   const folder = options.folder ?? createOwnTurnsFolder()
-  const out = folder(items, messages, { openIds: options.open ? new Set(options.open) : NONE, msgKey, needs: options.needs ?? null, keep: options.keep, running: options.running })
+  const out = folder(items, messages, { openIds: options.open ? new Set(options.open) : NONE, msgKey, needs: options.needs ?? null, keep: options.keep, running: options.running, held: options.held })
   return { items, out, lines: out.map(lineOf).filter((l): l is OwnTurnsFold => l !== null) }
 }
 const lineOf = (item: DisplayItem): OwnTurnsFold | null => (item.kind === 'turn' && item.ownFold) || null
@@ -82,6 +82,18 @@ describe('what folds', () => {
 })
 
 describe('what never folds', () => {
+  it('a turn the reader saw run (`held`, its prompt\'s key): it stays drawn once ended while it is the newest, and folds once the next turn\'s prompt arrives', () => {
+    const first = [typed('one'), reply()]
+    const wake = checkIn()
+    const watched = [...first, wake, row('assistant', 'nothing new', { turnEnded: true })]
+    expect(fold(watched, { held: msgKey(wake) }).lines).toHaveLength(0)
+    expect(fold(watched, { held: null }).lines.map(l => l.count)).toEqual([1])
+    const next = [...watched, checkIn('again'), row('assistant', 'still nothing', { turnEnded: true })]
+    expect(fold(next, { held: msgKey(wake) }).lines.map(l => l.count)).toEqual([2])
+    expect(heldTurnKey(watched.slice(0, 3), msgKey)).toBe(msgKey(wake))
+    expect(heldTurnKey(watched, msgKey)).toBeNull()
+  })
+
   it('the newest turn while the transcript is running: it folds once it has ended', () => {
     const first = [typed('one'), reply()]
     const newest = [checkIn(), reply('nothing new')]
@@ -611,6 +623,14 @@ describe('a turn nobody typed that the person\'s message cut, run again behind i
     const replayed = [typed(), reply(), row('inject', 'check in', { injectKind: 'user_replay', turnActor: 'cron' }), reply('nothing new'), typed('next'), reply()]
     expect(shown(fold(replayed).out)).toEqual([replayed[0], replayed[1], replayed[4], replayed[5]])
     expect(hasTurnNobodyTyped([typed(), reply(), rerun, reply()])).toBe(true)
+  })
+
+  it('S1: the person typed into a running turn nobody typed (a steer), it stalled and was recovered: the recovery and the answer to their words stay drawn', () => {
+    const steer = row('user', 'use the lorem one', { human: true, steer: true, steerState: 'consumed' })
+    const messages = [checkIn(), reply(), steer, reply('partial'), row('error', 'the call failed'), row('inject', 'resuming', { injectKind: 'recovery', turnActor: 'autonudge' }), reply('answer'), typed(), reply()]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toEqual(messages.slice(2))
+    expect(lines.map(l => l.count)).toEqual([1])
   })
 
   it('S1: the person\'s own recovery and replay, and an actor this build does not know, stay in their answer', () => {

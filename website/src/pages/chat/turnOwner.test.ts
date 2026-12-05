@@ -187,11 +187,12 @@ describe('a run again of a turn nobody typed', () => {
   const rerun = (injectKind: string, turnActor?: string) => row('inject', 'again', { injectKind, ...(turnActor ? { turnActor } : {}) })
 
   it('is read from the stored actor: an automation\'s recovery or replay is one, the person\'s own is not, and an actor this build does not know is the person\'s', () => {
-    for (const actor of ['cron', 'crew', 'autonudge', 'agent', 'resource']) {
+    for (const actor of ['cron', 'crew', 'autonudge', 'resource']) {
       expect(isRerunOfTurnNobodyTyped(rerun('recovery', actor)), actor).toBe(true)
       expect(isRerunOfTurnNobodyTyped(rerun('user_replay', actor)), actor).toBe(true)
     }
-    for (const actor of [undefined, 'user', 'app', 'subagent', 'gateway', 'other', 'some_future_actor']) {
+    // `agent`: the gateway queues no recovery for a turn an agent started.
+    for (const actor of [undefined, 'user', 'app', 'subagent', 'gateway', 'agent', 'other', 'some_future_actor']) {
       expect(isRerunOfTurnNobodyTyped(rerun('recovery', actor)), String(actor)).toBe(false)
     }
     expect(isRerunOfTurnNobodyTyped(rerun('cron', 'cron'))).toBe(false)
@@ -204,5 +205,14 @@ describe('a run again of a turn nobody typed', () => {
     expect(turnOwners(mine)).toEqual(['person', 'person', 'other', 'other', 'person', 'person'])
     const theirs = [row('nudge', 'wake'), reply(), rerun('recovery', 'autonudge'), reply('again')]
     expect(turnStretches(theirs)).toEqual([{ start: 0, end: 4, owner: 'other' }])
+  })
+
+  it('stays the person\'s when their stretch began on a message typed into the running turn (a steer) or parked behind it: the run again is that turn\'s, which they answered', () => {
+    const steer = typed('use the lorem one', { steer: true, steerState: 'consumed' })
+    const steered = [row('nudge', 'wake'), reply(), steer, reply('partial'), row('error', 'failed'), rerun('recovery', 'autonudge'), reply('answer')]
+    expect(turnOwners(steered)).toEqual(['other', 'other', 'person', 'person', 'person', 'person', 'person'])
+    const parked = typed('and then this', { queuedEntryId: 'q-1' })
+    const behind = [row('nudge', 'wake'), reply(), parked, reply('partial'), rerun('recovery', 'cron'), reply('answer')]
+    expect(turnOwners(behind)).toEqual(['other', 'other', 'person', 'person', 'person', 'person'])
   })
 })

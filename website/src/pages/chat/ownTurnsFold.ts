@@ -12,7 +12,8 @@
  *   a label's card block is open on: that row alone is drawn, and the rest of
  *   its turn folds on either side of it;
  * - while the transcript is running, the newest turn and everything after it,
- *   so nothing folds under the reader's eyes while it is written;
+ *   so nothing folds under the reader's eyes while it is written; and a turn
+ *   the reader saw being written, until the next turn's prompt arrives;
  * - a turn that holds an approval or a form still waiting for an answer;
  * - a row whose owner cannot be told (`turnOwner.ts`).
  * A row or turn that stays drawn splits its run: what lies before and after it
@@ -71,6 +72,9 @@ export interface FoldOptions {
   /** Whether the transcript's newest turn is still being written: then it,
    *  and what follows it, stays drawn. */
   running?: boolean
+  /** The prompt key of a turn the reader saw being written (`heldTurnKey`):
+   *  while it is still the newest turn it stays drawn, ended or not. */
+  held?: string | null
 }
 
 /** A reply as a label's card block names it: its `ts`, and its `meta.mid` when known. */
@@ -95,9 +99,11 @@ function waitsForAnAnswer(m: ChatMessage): boolean {
  * - A turn that holds an approval or a form still waiting for an answer stays
  *   drawn whole.
  * - While `running`, the newest turn and what follows it stay drawn: nothing
- *   folds while it is written. Once it ended it folds like any other, and a
- *   turn whose last reply says it ended (`endsItsTurn`) is not held again by a
- *   running flag that comes before the next turn's prompt.
+ *   folds while it is written. A turn the reader saw being written (`held`)
+ *   stays drawn after it ends, while it is the newest: it folds once the next
+ *   turn's prompt arrives, and on a page that never saw it run. A turn whose
+ *   last reply says it ended (`endsItsTurn`) and that nobody saw run is not
+ *   held again by a running flag that comes before the next turn's prompt.
  * - In a turn the person typed, a row nobody typed that landed in it (a note or
  *   a wake steered in, a note from a terminal, a hook's or a policy's notice, an
  *   automatic recovery: `isOtherRowInTurn`) folds on its own and names itself;
@@ -109,17 +115,17 @@ function waitsForAnAnswer(m: ChatMessage): boolean {
  * holds the rest of a turn after a drawn row opens with the line that holds
  * its prompt.
  */
-export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatMessage) => boolean, options: { running?: boolean } = {}): { foldable: boolean[]; turnStarts: boolean[]; memberAt: number[]; promptOf: number[] } {
+export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatMessage) => boolean, options: { running?: boolean; held?: string | null; msgKey?: (m: ChatMessage) => string } = {}): { foldable: boolean[]; turnStarts: boolean[]; memberAt: number[]; promptOf: number[] } {
   const foldable: boolean[] = new Array(messages.length).fill(false)
   const turnStarts: boolean[] = new Array(messages.length).fill(false)
   const memberAt: number[] = new Array(messages.length).fill(-1)
   const promptOf: number[] = new Array(messages.length).fill(-1)
   let newestTurn = messages.length
-  if (options.running) {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (opensRunTurn(messages[i])) { newestTurn = i; break }
-    }
-    if (newestTurn < messages.length && hasEnded(messages, newestTurn)) newestTurn = messages.length
+  const { running, held, msgKey } = options
+  if (running || held) {
+    const newest = newestRunTurn(messages)
+    const watched = newest >= 0 && !!held && !!msgKey && msgKey(messages[newest]) === held
+    if (newest >= 0 && (watched || (running && !hasEnded(messages, newest)))) newestTurn = newest
   }
   for (const stretch of turnStretches(messages)) {
     if (stretch.owner === 'person') {
@@ -153,6 +159,23 @@ export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatM
     turnStarts[stretch.start] = foldable[stretch.start]
   }
   return { foldable, turnStarts, memberAt, promptOf }
+}
+
+/** The index of the row that opens the newest run turn, or -1. */
+function newestRunTurn(messages: readonly ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) if (opensRunTurn(messages[i])) return i
+  return -1
+}
+
+/**
+ * The key of the newest turn's prompt while that turn is being written (it has
+ * not ended), else null. The page notes it while the transcript runs, and
+ * passes it back as `held`: a turn the reader saw run stays drawn after it ends,
+ * until the next turn's prompt arrives.
+ */
+export function heldTurnKey(messages: readonly ChatMessage[], msgKey: (m: ChatMessage) => string): string | null {
+  const newest = newestRunTurn(messages)
+  return newest >= 0 && !hasEnded(messages, newest) ? msgKey(messages[newest]) : null
 }
 
 /** Whether the turn opened at `from` has ended: its last row that is not a
@@ -252,12 +275,12 @@ export function ownFoldTailKey(item: DisplayItem): string | undefined {
 export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonly ChatMessage[], options: FoldOptions) => DisplayItem[] {
   let prev = new Map<string, DisplayItem & { kind: 'turn' }>()
   let prevCuts = new Map<string, DisplayItem & { kind: 'turn' }>()
-  return (items, messages, { openIds, msgKey, needs, keep: keepReplies = [], running = false }) => {
+  return (items, messages, { openIds, msgKey, needs, keep: keepReplies = [], running = false, held = null }) => {
     const named = needs?.rowId ?? null
     // The named ask's row and a reply with a card block open on it stand in the
     // chat as drawn; the rows around them fold as lines of their own.
     const stays = (m: ChatMessage) => (!!named && m.meta?.mid === named) || (keepReplies.length > 0 && keeps(m, keepReplies))
-    const { foldable, turnStarts, memberAt, promptOf } = foldableRows(messages, stays, { running })
+    const { foldable, turnStarts, memberAt, promptOf } = foldableRows(messages, stays, { running, held, msgKey })
     const foldsWhole = (item: DisplayItem | TurnItem) => {
       let draws = false
       let all = true

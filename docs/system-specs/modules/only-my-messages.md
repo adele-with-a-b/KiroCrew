@@ -57,12 +57,21 @@ A turn nobody typed that the person's message cut is queued again behind it
 (`chat_turn/turn_ledgers.py`, `_requeue_owner_cut`) and comes back inside the
 person's stretch as a `recovery` or `user_replay` row that carries the cut
 turn's actor (`meta.turnActor`). Such a row whose actor is in the closed list
-`cron`, `crew`, `autonudge`, `agent`, `resource` (`isRerunOfTurnNobodyTyped`)
-opens a stretch nobody typed: it and the rows after it, up to the person's next
-message, fold as one turn. Any other actor, or none, reads as the person's. A
-cut note from another chat whose run again carries no such actor therefore
-stays drawn: the run again copies the cut turn's actor and addresses, and no
-mark of the note's sender was found on it.
+`cron`, `crew`, `autonudge`, `resource` (`isRerunOfTurnNobodyTyped`; the
+actors `_queue_recovery` can write for a turn no person started, and no
+recovery is queued for a turn an agent started) opens a stretch nobody typed
+when the person's stretch it lands in began on a row that opens its own run
+turn: it and the rows after it, up to the person's next message, fold as one
+turn. The actor is the turn's, set once at its entry (`turn_entry.py`), so a
+message the person typed into a running turn nobody typed (a steer) or parked
+behind it leaves the actor as it was: a recovery of that turn is the turn the
+person answered, and in a stretch that began on such a row it stays the
+person's, drawn with the reply to their words. Any other actor, or none, reads
+as the person's. The gateway drains a recovery alone and never merges entries
+of two actors (`_dequeue_next_message`), so no row holds the person's words
+under an automation's actor. A cut note from another chat whose run again
+carries no such actor stays drawn: the run again copies the cut turn's actor
+and addresses, and no mark of the note's sender was found on it.
 Rows before the first
 loaded prompt, and a sub-agent's report that lands after a turn nobody typed
 while the person's own fan-out may still be open, have no known owner and are
@@ -119,12 +128,17 @@ it was given when nothing folds.
   holds only the rows after a drawn reply (the rest of a turn whose prompt is in
   the line before) says one.
 - While the transcript is running, the newest turn and what follows it never
-  fold: nothing folds under the reader's eyes while it is written. Once it has
-  ended it folds like any other turn nobody typed: a turn whose last row that
-  is not a status row carries its end (`endsItsTurn`) is not held again by a
-  running flag that comes before the next prompt. Known limit: a finished turn
-  folds when the page's running flag drops, a moment after it ends, and no
-  reading place is held for that change.
+  fold: nothing folds under the reader's eyes while it is written. A turn the
+  page drew while it was written stays drawn after it ends, until the next
+  turn's prompt arrives: `useTranscriptRows` notes that turn's prompt
+  (`heldTurnKey`) while it runs with the switch on, in this chat, and the fold
+  holds it (`held`) while it is the newest turn. Then it folds with the next
+  turn's arrival, never at its own end. Leaving the chat drops the note. A page
+  that enters the chat (from another chat too), a reload
+  and a switch turned off and on noted nothing, so there an ended turn folds
+  like any other turn nobody typed: a turn whose last row that is not a status
+  row carries its end (`endsItsTurn`) is not held again by a running flag that
+  comes before the next prompt.
 - A turn that holds an approval or a form still waiting for an answer never
   folds.
 - A reply with a label's card block open on it
@@ -262,9 +276,10 @@ messages of the person's appear as earlier pages load.
   a labelled reply drawn alone in a turn nobody typed, a note steered into the
   person's turn, a note from a terminal, a hook's notice and a recovery in the
   person's turn, a replay of their request, a turn nobody typed cut by the
-  person and run again behind them, the errors and recoveries of a
+  person and run again behind them, a recovery of a turn the person steered
+  into, the errors and recoveries of a
   folded turn and the error in the person's answer, a turn that ended under a
-  running flag, an opened line over a cut turn, the rest of a turn opening with
+  running flag, a turn the reader saw run held until the next prompt, an opened line over a cut turn, the rest of a turn opening with
   its prompt's line,
   the waiting question (the named row first and in the middle of its run, one
   or more waiting, its row not loaded or not named), opened lines, the line's
@@ -274,7 +289,9 @@ messages of the person's appear as earlier pages load.
   an unrecovered error in the middle).
 - `website/src/pages/chat/page/transcriptRows.ownTurns.test.ts`: off is the same
   array and the same keys; on, the line's row and key, the waiting ask's row
-  and a card block's reply drawn between lines.
+  and a card block's reply drawn between lines, a turn that ran while the chat
+  was open staying drawn until the next prompt and folding on a remount, a
+  switch flip and a return from another chat.
 - `website/src/pages/chat/page/useOwnTurnsView.test.tsx`: the per-chat memory,
   the key, opened lines, the wait read from the sessions list, the reading place,
   the line a jump opens, the line a reload's reading place opens, a reply with a

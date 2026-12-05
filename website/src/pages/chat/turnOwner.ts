@@ -95,21 +95,25 @@ const REPLAY_INJECT_KIND = 'user_replay'
 
 /**
  * The `meta.turnActor` values that say a turn running again was started by no
- * person (the gateway's actor list, `crew_log/emit_turn.py` `ACTORS`). A run
- * again carries the actor of the turn it repeats (`turn_ledgers.py`,
- * `_queue_recovery`). CLOSED, like {@link AUTOMATION_TURN_ACTORS}: `user`,
- * `app`, `subagent` (it answers a request of the person's), `gateway`, `other`
- * and any value this build does not know read as the person's.
+ * person. A run again carries the actor of the turn it repeats
+ * (`chat_turn/turn_ledgers.py`, `_queue_recovery`), which the turn's entry set
+ * once (`turn_entry.py`, `_crew_log_actor`): a queued entry's kind (cron,
+ * resource, an automation notice's `autonudge`), a stamp (`crew`), a self-wake
+ * (`autonudge`), a dispatch (`app`, `subagent`, `gateway`), else `user`. CLOSED,
+ * like {@link AUTOMATION_TURN_ACTORS}: `user`, `app`, `subagent` (it answers a
+ * request of the person's), `gateway`, any other value and none read as the
+ * person's. `agent` is not here: no recovery is queued for a turn an agent
+ * started (`_queue_recovery` returns first).
  */
-const RERUN_BY_NOBODY_ACTORS: ReadonlySet<string> = new Set([...AUTOMATION_TURN_ACTORS, 'autonudge', 'agent', 'resource'])
+const RERUN_BY_NOBODY_ACTORS: ReadonlySet<string> = new Set([...AUTOMATION_TURN_ACTORS, 'autonudge', 'resource'])
 
 /**
- * Whether `msg` runs again a turn nobody typed: a recovery or a replay whose
- * stored actor is not a person's. The person's message cuts such a turn and
- * the gateway queues its opener again behind theirs (`_requeue_owner_cut`), so
- * the run comes back inside the person's stretch and opens a turn of its own
- * there. Marks only. A cut note from another chat whose run comes back with no
- * such actor reads as the person's (the error this module allows).
+ * Whether `msg` is a recovery or a replay of a turn nobody typed: its stored
+ * actor is one of {@link RERUN_BY_NOBODY_ACTORS}. The actor is the turn's, and
+ * a message the person typed into that turn while it ran (a steer) does not
+ * change it, so this alone does not say the person's words are not in the turn
+ * it repeats; `turnStretches` decides that from where the person's stretch
+ * began. Marks only.
  */
 export function isRerunOfTurnNobodyTyped(msg: ChatMessage): boolean {
   if (msg.role !== 'inject') return false
@@ -171,9 +175,9 @@ export interface TurnStretch {
 /**
  * `messages` cut into stretches, in order and without gaps. A stretch begins
  * at every message of the person's, at every prompt of a turn nobody typed and
- * at a run again of such a turn inside the person's stretch (so a stretch owned
- * by `other` holds exactly one such row, its first), and where the owner stops
- * being known.
+ * at a run again of such a turn inside a stretch the person's own run turn
+ * opened (so a stretch owned by `other` holds exactly one such row, its first),
+ * and where the owner stops being known.
  */
 export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
   const out: TurnStretch[] = []
@@ -195,8 +199,11 @@ export function turnStretches(messages: readonly ChatMessage[]): TurnStretch[] {
       personFanOutMayBeOpen = true
     } else if (opener === 'other') {
       begin(i, 'other')
-    } else if (open?.owner === 'person' && isRerunOfTurnNobodyTyped(msg)) {
-      // A turn nobody typed, cut by the person's message and run again behind it.
+    } else if (open?.owner === 'person' && isRerunOfTurnNobodyTyped(msg) && opensRunTurn(messages[open.start])) {
+      // A turn nobody typed, cut by the person's message and queued again behind
+      // it (`_requeue_owner_cut`): their message ran as a turn of its own. A
+      // stretch that began on their steer or a parked send sits inside that
+      // turn, so its recovery is the turn they answered and stays theirs.
       begin(i, 'other')
     } else if (!open) {
       begin(i, null)
