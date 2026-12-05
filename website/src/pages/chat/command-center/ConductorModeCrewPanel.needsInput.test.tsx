@@ -82,6 +82,24 @@ describe('Conductor mode Needs your input', () => {
     expect(screen.queryByTestId('board-story')).toBeNull()
   })
 
+  it("the row shows the record's why, each answer's outcome and the recommendation, drawn as the sidebar's card draws it", async () => {
+    api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({})] })
+    renderWith(<ConductorModeCrewPanel root="root-1" viewing="root-1" active onAct={vi.fn()} />)
+    const row = await screen.findByTestId('conductor-mode-person-ask')
+    const record = within(row).getByTestId('ask-record')
+    // The row's "Asks:" line already says what it asks.
+    expect(within(record).queryByTestId('ask-record-what')).toBeNull()
+    expect(within(record).getByTestId('ask-record-why')).toHaveTextContent('Why it needs you: Only you know the guests')
+    expect(within(record).getAllByTestId('ask-record-outcome').map(o => o.textContent)).toEqual(['Leads to: ships today'])
+    const picked = within(record).getAllByTestId('ask-record-option').filter(o => o.getAttribute('data-pick') === 'true')
+    expect(picked).toHaveLength(1)
+    expect(picked[0]).toHaveTextContent('Oolong')
+    expect(within(picked[0]).getByTestId('ask-record-recommended')).toHaveTextContent('Recommended')
+    expect(within(record).getByTestId('ask-record-pick-why')).toHaveTextContent('Why this one: already stocked')
+    // Read-only on the Board: its Reply menu is where an answer is chosen.
+    expect(within(record).queryByTestId('ask-record-answer')).toBeNull()
+  })
+
   it('shows one small Reply; the rest unfolds under it, nothing lost', async () => {
     const report = { id: 'r1', ts: '2026-10-30T00:05:00Z', item_id: 'it_q', kind: 'report', status: 'question', text: '' }
     api.crewBoard.mockResolvedValue({ ...BOARD, items: [ITEM({ events: [report] as never })], asks: { it_q: ['Oolong', 'Green'] } })
