@@ -3,9 +3,8 @@
 After a restart every loop that came due while the gateway was down, and every
 conductor's work-ledger replay, would otherwise wake in the same second. Each wake
 can start a session and its MCP servers, and a conductor's wake starts its workers
-too: on the boot this was built for, 4 of 18 first turns were the gateway's own
-wakes, 14 were started by a conductor's message to an idle worker and 3 more starts
-were the memory consolidation job. So one :class:`BootPacer` per process
+too, through messages to idle workers, and the memory consolidation job starts
+sessions of its own. So one :class:`BootPacer` per process
 (``kiro_crew.boot_restore.pacer``) orders every start of the restore:
 
 * ``AutoNudgeService.start()`` queues the loops due at boot, conductors' work-ledger
@@ -20,9 +19,13 @@ were the memory consolidation job. So one :class:`BootPacer` per process
 
 A message a person typed never comes here: it starts at once, ahead of all of them.
 
-The restore is open for :data:`BOOT_RESTORE_BOUND_SECS` from the first
-:meth:`BootPacer.open_restore` (the gateway's start). The gap between two releases
-follows two readings of the host:
+The restore opens at the first :meth:`BootPacer.open_restore` (the gateway's start,
+before the dashboard serves). It ends once the boot's own entries (the loops due at
+boot and the resumed chats, queued ``boot=True``) have left the queue and
+:data:`BOOT_RESTORE_GRACE_SECS` has passed, counted from when the loop service said
+it had queued them all (:meth:`BootPacer.boot_queued`); with none, at that moment.
+:data:`BOOT_RESTORE_BOUND_SECS` from the opening ends it whatever is left. The gap
+between two releases follows two readings of the host:
 
 * memory, the ``decision_posture`` of ``resource_status.probe`` (``ample`` /
   ``tight`` / ``critical``). Memory, not disk: what a woken session costs at start
@@ -35,12 +38,13 @@ The gap is :data:`BOOT_WAKE_GAP_SECS` while memory is ``ample`` and load is belo
 is ``tight`` or unreadable; up to :data:`BOOT_WAKE_LOADED_GAP_SECS` while load is at
 or above it (released sooner once it falls); and memory ``critical`` holds the head
 until memory reads ``ample`` again. Whatever the readings, the entry at the head is
-released once it has waited :data:`BOOT_WAKE_MAX_HOLD_SECS`, and once the restore
-bound has passed the readings are no longer read: the rest drains
-:data:`BOOT_WAKE_DRAIN_GAP_SECS` apart, so entry *k* goes by the bound plus *k*
-drain gaps. Nothing is dropped: a held entry only waits. A waiter that is cancelled
-(a user turn, a stop, a replacing arm) leaves the queue, so the entries behind it
-move up.
+released once it has waited :data:`BOOT_WAKE_MAX_HOLD_SECS`. Once the restore has
+ended the readings are not read: the rest drains :data:`BOOT_WAKE_DRAIN_GAP_SECS`
+apart, so past the bound entry *k* goes by the bound plus *k* drain gaps. Nothing is
+dropped: a held entry only waits. A waiter that is cancelled (a user turn, a stop, a
+replacing arm) leaves the queue, so the entries behind it move up. A waiter behind a
+head that has not moved by the bound plus :data:`BOOT_STUCK_HEAD_SECS` drops that
+head, which then has no live waiter, so no waiter waits past the bound for it.
 """
 
 from __future__ import annotations
@@ -64,10 +68,15 @@ BOOT_LOAD_PER_CPU_BUSY = 1.0
 BOOT_WAKE_LOADED_GAP_SECS = 60.0
 #: Longest the entry at the head waits, whatever the readings.
 BOOT_WAKE_MAX_HOLD_SECS = 300.0
-#: How long the restore lasts from its opening; past it the readings are ignored.
+#: Longest the restore lasts from its opening; past it the readings are ignored.
 BOOT_RESTORE_BOUND_SECS = 900.0
-#: Gap between releases once the restore bound has passed.
+#: How long the restore stays open after the boot's own entries have left the queue,
+#: so the messages the last chats it woke send to idle chats still take turns.
+BOOT_RESTORE_GRACE_SECS = 60.0
+#: Gap between releases once the restore has ended.
 BOOT_WAKE_DRAIN_GAP_SECS = 2.0
+#: How long past the bound a waiter waits for a head that does not move.
+BOOT_STUCK_HEAD_SECS = 2 * BOOT_WAKE_DRAIN_GAP_SECS
 #: How often the entry at the head of the queue re-reads the host while it waits.
 POSTURE_POLL_SECS = 1.0
 
@@ -133,35 +142,57 @@ class BootPacer:
         #: When the restore opened (or, never opened, when the first entry came).
         self._opened_at: float | None = None
         self._moved: asyncio.Event | None = None
+        #: The boot's own entries still queued (``queue(boot=True)``).
+        self._boot: set[str] = set()
+        #: Whether the loop service has queued every boot entry (``boot_queued``).
+        self._boot_known = False
+        #: When the last boot entry left the queue; ``None`` while none has.
+        self._boot_left_at: float | None = None
 
     def open_restore(self) -> None:
         """Open the restore now; a second call keeps the first opening."""
         if self._opened_at is None:
             self._opened_at = self._clock()
 
+    def boot_queued(self) -> None:
+        """The boot has queued its own entries: the restore ends once they are gone."""
+        self._boot_known = True
+
+    def _ended(self) -> bool:
+        """Past the bound, or the boot's own entries gone and the grace over."""
+        if self._opened_at is None:
+            return False
+        now = self._clock()
+        if now - self._opened_at >= BOOT_RESTORE_BOUND_SECS:
+            return True
+        if not self._boot_known or self._boot:
+            return False
+        left = self._boot_left_at
+        return left is None or now - left >= BOOT_RESTORE_GRACE_SECS
+
     def restoring(self) -> bool:
         """Whether a start that is not queued yet should take a turn here now.
 
-        True while the restore is open and within its bound; False before it opens
-        and once the bound has passed.
+        True from the restore's opening until it ends (the module docstring);
+        False before it opens and after.
         """
-        return (
-            self._opened_at is not None
-            and self._clock() - self._opened_at < BOOT_RESTORE_BOUND_SECS
-        )
+        return self._opened_at is not None and not self._ended()
 
-    def queue(self, loop_ids: Iterable[str], *, first: bool = False) -> None:
+    def queue(self, loop_ids: Iterable[str], *, first: bool = False, boot: bool = False) -> None:
         """Append *loop_ids* to the queue, in order.
 
         With *first* they go ahead of every entry not queued *first*, behind the
         ones that were: conductors' own wakes before the rest, each group in the
-        order it came. An id already queued keeps its place.
+        order it came. An id already queued keeps its place. With *boot* they are
+        the boot's own entries, which keep the restore open while they wait.
         """
         if self._opened_at is None:
             self._opened_at = self._clock()
         for loop_id in loop_ids:
             if loop_id in self._order:
                 continue
+            if boot:
+                self._boot.add(loop_id)
             if first:
                 # Never ahead of the head: it may be mid-release.
                 at = next(
@@ -184,6 +215,9 @@ class BootPacer:
     def forget(self, loop_id: str) -> None:
         """Drop *loop_id* without releasing it; the entries behind it move up."""
         self._first.discard(loop_id)
+        if loop_id in self._boot:
+            self._boot.discard(loop_id)
+            self._boot_left_at = self._clock()
         if loop_id in self._order:
             self._order.remove(loop_id)
             self._wake_waiters()
@@ -193,22 +227,23 @@ class BootPacer:
             self._moved.set()
             self._moved = None
 
-    async def _head_changed(self) -> None:
+    async def _head_changed(self) -> bool:
+        """Wait for the queue to move; False when the bound plus a margin passed first."""
         if self._moved is None:
             self._moved = asyncio.Event()
-        await self._moved.wait()
-
-    def _past_bound(self) -> bool:
-        return (
-            self._opened_at is not None
-            and self._clock() - self._opened_at >= BOOT_RESTORE_BOUND_SECS
-        )
+        opened = self._clock() if self._opened_at is None else self._opened_at
+        left = max(0.0, opened + BOOT_RESTORE_BOUND_SECS - self._clock())
+        try:
+            await asyncio.wait_for(self._moved.wait(), left + BOOT_STUCK_HEAD_SECS)
+        except asyncio.TimeoutError:
+            return False
+        return True
 
     async def _ready(self) -> float:
         """Seconds the head still waits, or 0 when it may go now."""
-        if self._past_bound():
-            # The bound: readings no longer hold anything back.
-            self._last_posture, self._last_load = "past the restore bound", None
+        if self._ended():
+            # The restore is over: the readings hold nothing back.
+            self._last_posture, self._last_load = "restore over", None
             if self._released_at is None:
                 return 0.0
             return BOOT_WAKE_DRAIN_GAP_SECS - (self._clock() - self._released_at)
@@ -240,7 +275,10 @@ class BootPacer:
             while loop_id in self._order:
                 if self._order[0] != loop_id:
                     head = False
-                    await self._head_changed()
+                    stuck = self._order[0]
+                    if not await self._head_changed() and self._order[:1] == [stuck]:
+                        # Past the bound and unmoved: nothing waits on it to release.
+                        self.forget(stuck)
                     continue
                 if not head:
                     head = True
@@ -263,7 +301,7 @@ class BootPacer:
         finally:
             self.forget(loop_id)
 
-    async def take_turn(self, entry_id: str, *, first: bool = False) -> None:
+    async def take_turn(self, entry_id: str, *, first: bool = False, boot: bool = False) -> None:
         """Queue *entry_id* (unless it is queued already) and wait for its release."""
-        self.queue([entry_id], first=first)
+        self.queue([entry_id], first=first, boot=boot)
         await self.wait_turn(entry_id)

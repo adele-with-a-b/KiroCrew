@@ -1182,6 +1182,7 @@ async def send_to_target(
 
     # How many older broadcast notes this delivery replaced; only the queue arm can.
     replaced = 0
+    held_for_restore = False
     if steered or requeued or pending_steer:
         # No arm starts a turn: a steer runs inside one that is already going, a
         # requeued steer waits for the next like any queued message, and a held
@@ -1201,9 +1202,12 @@ async def send_to_target(
         # the same (`server.py` passes `_run_chat` directly).
         # Imported here, not at module level, so the facade serves no new name.
         from kiro_crew import crew_pause
+        from kiro_crew.dashboard import boot_hold
         from kiro_crew.dashboard.slot_queue_repository import MAX_LIVE_QUEUE_ENTRIES
 
-        will_wait = slot.running or crew_pause.holds_slot(slot)
+        # The delivery below holds on the same test, with no await between the two.
+        held_for_restore = boot_hold.holds(state, slot)
+        will_wait = slot.running or crew_pause.holds_slot(slot) or held_for_restore
         # A broadcast that will wait replaces the caller's older unread broadcast
         # entries here instead of stacking behind them (``broadcast_supersede``).
         superseded = (
@@ -1320,6 +1324,9 @@ async def send_to_target(
     if held_for_person and not started:
         # The default would have cut in, and a person driving that turn kept it out.
         result["heldForPerson"] = True
+    if held_for_restore and not started:
+        # Not a busy target: an idle one whose start waits its turn in the restore.
+        result["heldForRestore"] = True
     if replaced:
         result["replaced"] = replaced
     if carried:
@@ -1806,7 +1813,13 @@ async def broadcast_to_targets(
                 **({"steerRefusal": sent["steerRefusal"]} if sent.get("steerRefusal") else {}),
                 **{
                     k: sent[k]
-                    for k in ("steerDefault", "heldForPerson", "replaced", "carried")
+                    for k in (
+                        "steerDefault",
+                        "heldForPerson",
+                        "heldForRestore",
+                        "replaced",
+                        "carried",
+                    )
                     if k in sent
                 },
             }

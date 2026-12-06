@@ -128,9 +128,10 @@ async def _timer(self: AutoNudgeService, loop: NudgeLoop, delay: float | None = 
         await self._boot_pacer.wait_turn(loop.id)
         await sleep_until_cycle(self, loop, loop.idle_secs if delay is None else delay)
         # A countdown that ends while the restore is still open joins the tail: a
-        # loop that was not due at boot still starts a session. Once per timer.
+        # loop that was not due at boot still starts a session. Once per timer; a
+        # conductor's (a work-ledger loop) goes ahead of the rest, as at boot.
         if not had_boot_turn and _joins_the_boot_tail(self, loop):
-            await self._boot_pacer.take_turn(loop.id)
+            await self._boot_pacer.take_turn(loop.id, first=bool(self._observes_work_ledger(loop)))
     except asyncio.CancelledError:
         return
     if shutdown_event.is_set():

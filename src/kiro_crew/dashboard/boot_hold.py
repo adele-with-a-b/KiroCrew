@@ -1,23 +1,30 @@
 """Hold a peer's message to a cold chat during the restore, and deliver it at its turn.
 
-On the boot this was built for, 14 of 18 first turns were started by a conductor's
-``session_send`` to an idle worker, unpaced, beside the gateway's own paced wakes.
-So while the process's restore is open (``kiro_crew.boot_restore``), a peer's
-message (a ``session_send``, a broadcast row) to an idle chat that has no live
-session does not start the chat's turn. It is queued on the chat, as a message to
-a busy chat is, and the chat takes ONE turn on the boot pacer
-(``chat:<slot key>``). When the turn is released the queue's head starts, through
-the same drain an idle chat's queued message takes (``_deliver_idle``).
+A conductor's messages to idle workers start most of a restore's sessions. So while
+the process's restore is open (``kiro_crew.boot_restore``), a peer's message (a
+``session_send``, a broadcast row, a steer's queued fallback, a note proven at slot
+restore) to an idle chat that has no live session does not start the chat's turn.
+It is queued on the chat, as a message to a busy chat is, and the chat takes ONE
+turn on the boot pacer (``chat:<slot key>``). When the turn is released the queue's
+head starts, through the same drain an idle chat's queued message takes.
 
-* Never lost: the queue entry is the message's record from the moment it is held,
-  written to disk like every queued message (``enqueue_or_run_prompt``) and covered
-  by the sender's receipt; a release that cannot start it leaves it queued for the
-  next drain.
-* Never doubled: the queue is the one owner of the entry. A turn the chat starts
+:func:`holds` is the one test of whether a message is held: the delivery
+(``session_deliver._deliver_peer``) queues on it, and ``session_send`` reads it with
+no await between, so a held note keeps the queue cap and a broadcast's replacement
+of its older unread note, and its sender is told it is held.
+
+* Delivered once: the queue is the one owner of the entry. A turn the chat starts
   meanwhile (the person typing, which never waits here) drains it at its end, and
   the release then finds the chat running and starts nothing.
-* Bounded: the pacer's own bound (``BOOT_RESTORE_BOUND_SECS``) ends the readings,
-  after which the rest drain two seconds apart.
+* Some wait for a person instead, as any queued message does: a note whose chat
+  was closed or replaced while held stays a card in that chat, and its sender is
+  not told; after a restart, a note with no sender receipt (a steer's queued
+  fallback) comes back as a card; and nothing starts while memory preparation has
+  failed. An entry past ``MAX_DURABLE_QUEUE_ENTRIES`` is not written to disk, so a
+  restart before it runs drops it, with a warning in the gateway log.
+* Bounded: the release waits out memory preparation, then queues and waits in one
+  call (``take_turn``), so no entry is queued with no waiter, and no waiter waits
+  past the pacer's bound (``boot_pacer``).
 
 A chat with a live session takes the message at once: no session starts.
 """
@@ -78,12 +85,13 @@ def release_at_turn(state: "DashboardState", slot: "_ChatSlot") -> None:
     One turn per chat: a second message held while the first waits rides the same
     turn, and the drain at its turn's end takes it.
     """
-    pacer = boot_restore.pacer()
-    if pacer.queued(entry_id(slot)):
-        return
-    pacer.queue([entry_id(slot)], first=_conducts(slot))
-    task = asyncio.ensure_future(_release(state, slot, pacer))
+    name = "boot-hold:" + entry_id(slot)
     background = getattr(state, "_background_tasks", None)
+    if any(task.get_name() == name and not task.done() for task in background or ()):
+        return
+    # The pacer of this restore: a released one is not looked up again at the
+    # release, which would build an empty one.
+    task = asyncio.create_task(_release(state, slot, boot_restore.pacer()), name=name)
     if background is not None:
         background.add(task)
         task.add_done_callback(background.discard)
@@ -95,10 +103,18 @@ async def _release(state: "DashboardState", slot: "_ChatSlot", pacer: "BootPacer
         _start_next_queued_turn,
         idle_slot_admits_drain,
     )
+    from kiro_crew.memory_startup import wait_for_memory_preparation
 
-    # The pacer the turn was queued on: a released one is not looked up again,
-    # which would build an empty one.
-    await pacer.wait_turn(entry_id(slot))
+    try:
+        # Released before memory is prepared, the turn would park and start with
+        # every other parked chat when preparation ends.
+        await wait_for_memory_preparation(
+            lambda: getattr(state, "memory_startup_task", None), bounded=False
+        )
+    except Exception:  # noqa: BLE001 - nothing starts; the note stays queued
+        logger.warning("boot hold: %s keeps its note: memory is not ready", slot.key)
+        return
+    await pacer.take_turn(entry_id(slot), first=_conducts(slot))
     try:
         async with slot._lock:
             if _gateway_shutdown_requested(state) or not slot._queue:

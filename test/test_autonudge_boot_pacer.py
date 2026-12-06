@@ -26,7 +26,7 @@ from kiro_crew.autonudge_service.boot_pacer import (
     BOOT_WAKE_TIGHT_GAP_SECS,
     BootPacer,
 )
-from kiro_crew.testing.wait import await_until
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS, await_until
 
 #: The bound the suite's conftest sets to 0 for every other test.
 RESTORE_BOUND = 900.0
@@ -35,7 +35,9 @@ RESTORE_BOUND = 900.0
 @pytest.fixture(autouse=True)
 def _restore_bound(monkeypatch):
     """These tests are about the restore: its bound is the real one."""
-    monkeypatch.setattr(boot_pacer, "BOOT_RESTORE_BOUND_SECS", RESTORE_BOUND)
+    monkeypatch.setattr(
+        boot_pacer, "BOOT_RESTORE_BOUND_SECS", RESTORE_BOUND
+    )  # flake-ok: the restore's bound is the subject here, set back to its real value
 
 
 class _Clock:
@@ -253,6 +255,21 @@ def test_the_restore_is_open_for_its_bound_from_its_first_opening(clock):
     assert pacer.restoring()
     clock.now = RESTORE_BOUND
     assert not pacer.restoring(), "a second opening does not extend it"
+
+
+def test_a_waiter_behind_a_head_that_never_moves_gives_up_on_it_past_the_bound(clock, monkeypatch):
+    """Every waiter, not only the head, is bounded: a head no one waits on is dropped."""
+    monkeypatch.setattr(boot_pacer, "BOOT_STUCK_HEAD_SECS", 0.0, raising=False)
+    pacer = _pacer(clock, [(0.0, "ample")])
+    pacer.open_restore()
+    pacer.queue(["nobody"])
+    clock.now = RESTORE_BOUND
+
+    async def _drive() -> None:
+        await asyncio.wait_for(pacer.take_turn("b"), FALLBACK_TIMEOUT_SECS)
+
+    asyncio.run(_drive())
+    assert pacer.waiting() == [], "the stuck head and the waiter behind it are both gone"
 
 
 @pytest.mark.parametrize(

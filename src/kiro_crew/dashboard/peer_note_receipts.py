@@ -589,6 +589,22 @@ async def deliver_restored(state: Any) -> None:
     if not keys:
         return
     state.push_slots_update()
+    from kiro_crew.dashboard import boot_hold
+
+    # During the boot restore an idle target with no live session takes its turn on
+    # the boot pacer, as a held note does (``boot_hold``), instead of starting now.
+    paced = [
+        key
+        for key in keys
+        if (slot := state._slots.get(key)) is not None
+        and slot.executor != "remote"
+        and boot_hold.holds(state, slot)
+    ]
+    for key in paced:
+        boot_hold.release_at_turn(state, state._slots[key])
+    keys = [key for key in keys if key not in paced]
+    if not keys:
+        return
     from kiro_crew.dashboard.chat_runner import _drain_parked_queues
     from kiro_crew.memory_startup import memory_startup_preparing
 

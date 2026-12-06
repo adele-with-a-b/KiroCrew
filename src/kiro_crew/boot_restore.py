@@ -8,9 +8,11 @@ start a gateway start causes take turns in ONE queue: the loops due at boot
 (``dashboard.restart_resume``) and each memory consolidation pass
 (``history_consolidation_pass``). A message a person typed never waits here.
 
-The instance is built on first use, by whichever of them comes first: the
-dashboard's resume runs before the loop service starts. ``AutoNudgeService.stop``
-releases it, so a later start in the same process (a test's second service) is a
+The gateway opens the restore (:func:`open_restore`) before the dashboard serves,
+so a peer's message sent before the loop service starts is held too; the loop
+service's start then queues the loops due at boot and says so (``boot_queued``),
+which lets the restore end once they are gone. ``AutoNudgeService.stop`` releases
+the instance, so a later start in the same process (a test's second service) is a
 new restore with a pacer of its own.
 """
 
@@ -29,6 +31,11 @@ def pacer() -> BootPacer:
     return _PACER
 
 
+def open_restore() -> None:
+    """Open the process's restore; the gateway calls it before the dashboard serves."""
+    pacer().open_restore()
+
+
 def restoring_pacer() -> BootPacer | None:
     """The process's pacer while its restore is open, else ``None``. Builds nothing."""
     current = _PACER
@@ -42,10 +49,12 @@ def release_pacer(current: BootPacer | None = None) -> None:
         _PACER = None
 
 
-async def take_turn_while_restoring(entry_id: str, *, first: bool = False) -> bool:
+async def take_turn_while_restoring(
+    entry_id: str, *, first: bool = False, boot: bool = False
+) -> bool:
     """Wait *entry_id*'s turn when the restore is open; True when it waited a turn."""
     current = restoring_pacer()
     if current is None:
         return False
-    await current.take_turn(entry_id, first=first)
+    await current.take_turn(entry_id, first=first, boot=boot)
     return True

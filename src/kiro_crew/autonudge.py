@@ -60,8 +60,7 @@ from kiro_crew import irq  # noqa: F401 -- read off this module by callers and t
 from kiro_crew import platform_compat  # noqa: F401 -- re-exported
 from kiro_crew import probes  # noqa: F401 -- re-exported
 from kiro_crew import shutdown_event  # noqa: F401 -- re-exported
-from kiro_crew import autonudge_stop_log, validation  # noqa: F401 -- re-exported
-from kiro_crew import boot_restore
+from kiro_crew import autonudge_stop_log, boot_restore, validation  # noqa: F401 -- re-exported
 from kiro_crew.atomic_write import (  # noqa: F401 -- read off this module by callers and tests
     fsync_dir,
     replace_with_retry,
@@ -956,8 +955,9 @@ class AutoNudgeService:
             # pacer, as fast as the host allows (``boot_pacer``), so the sessions
             # they wake cold-start in turn instead of together. The process's one:
             # the dashboard's boot resume may have queued on it already, and a
-            # peer's message to a cold chat takes its turn on it too. This start
-            # opens the restore those starts are paced in.
+            # peer's message to a cold chat takes its turn on it too. The gateway
+            # opened the restore before the dashboard served; a service started
+            # alone opens it here.
             self._boot_pacer = boot_restore.pacer()
             self._boot_pacer.open_restore()
             # Queued after the loop below, sorted: conductors' replays first, then
@@ -1014,7 +1014,10 @@ class AutoNudgeService:
                 self._boot_pacer.queue(
                     [due.id for due in boot_due if bool(self._observes_work_ledger(due)) is first],
                     first=first,
+                    boot=True,
                 )
+            # Every loop due at boot is queued: the restore ends once they are gone.
+            self._boot_pacer.boot_queued()
             global _INSTANCE
             _INSTANCE = self
         # The crew-log bus subscriptions that pull a work-ledger loop forward when its
@@ -1067,7 +1070,8 @@ class AutoNudgeService:
                 continue
             self._cancel_timer(loop_id)
         self._timers.clear()
-        # The next start is a new process's restore, with a pacer of its own.
+        # A later start in this process (a test's second service) builds a pacer of
+        # its own and opens its own restore.
         boot_restore.release_pacer(self._boot_pacer)
         if preserve_admitted:
             return
