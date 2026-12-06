@@ -33,9 +33,9 @@ RESTORE_BOUND = 900.0
 
 
 @pytest.fixture(autouse=True)
-def _restore_bound(monkeypatch):
+def _restore_bound(_floor_monkeypatch):
     """These tests are about the restore: its bound is the real one."""
-    monkeypatch.setattr(
+    _floor_monkeypatch.setattr(
         boot_pacer, "BOOT_RESTORE_BOUND_SECS", RESTORE_BOUND
     )  # flake-ok: the restore's bound is the subject here, set back to its real value
 

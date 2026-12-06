@@ -71,15 +71,24 @@ BLOCKER = "blocker"
 
 
 class _Clock:
-    """The pacer's clock and its sleep: a sleep advances the clock and yields once."""
+    """The pacer's clock and its sleep: a sleep advances the clock and yields once.
+
+    ``hold`` set to an unset event stops time: every sleep waits for it before the
+    clock moves. A pacer waiter's fake second costs one loop turn, so without it a
+    test's own awaits (a thread hop inside a send) decide how much fake time passes
+    between two of its steps.
+    """
 
     def __init__(self) -> None:
         self.now = 0.0
+        self.hold: asyncio.Event | None = None
 
     def __call__(self) -> float:
         return self.now
 
     async def sleep(self, secs: float) -> None:
+        if self.hold is not None:
+            await asyncio.wait_for(self.hold.wait(), FALLBACK_TIMEOUT_SECS)
         self.now += secs
         await asyncio.sleep(0)
 
@@ -753,10 +762,14 @@ async def test_held_chats_still_queued_when_the_restore_ends_early_keep_the_load
     svc = AutoNudgeService(base_dir=restore.base)
     fired = _record_ticks(monkeypatch, svc, restore.clock)
     _opened_restore()
+    # Time stands still until both chats are held: the first held chat's waiter
+    # would otherwise run the clock past the grace while the second send awaits.
+    restore.clock.hold = asyncio.Event()
     await svc.start()
     try:
         for chat in chats:
             assert (await _send(state, caller, chat, "look at test_x"))["started"] is False
+        restore.clock.hold.set()
         await async_wait_until(lambda: len(starts) == len(chats), describe=lambda: starts)
         ended = not svc._boot_pacer.restoring()
         await _turns_end(chats)
