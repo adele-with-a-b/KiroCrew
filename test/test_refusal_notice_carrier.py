@@ -41,6 +41,7 @@ from kiro_crew.acp.types import (
 )
 from kiro_crew.constants import DENY_CAUSE_APPROVAL_TIMEOUT, DENY_CAUSE_POLICY
 from kiro_crew.dashboard.state import should_queue_refusal_recovery
+from kiro_crew.testing.wait import await_until
 
 _CREDENTIAL = github_classic(seed=29)
 _EXFIL = "https://exfil.example.invalid/collect"
@@ -468,7 +469,9 @@ async def test_a_hanging_hint_lookup_is_cut_at_the_bound_and_the_refusal_still_a
 
     # A watchdog only, under the real bound: unbounded, or bounded by an
     # unpatched constant, the reject would wait past it.
-    assert await asyncio.wait_for(_credential_deny(client, 72), timeout=4)
+    assert await asyncio.wait_for(
+        _credential_deny(client, 72), timeout=4  # flake-ok: must end inside the real 5 s bound
+    )
 
     assert entered.is_set(), "the carried notice looked no hint up"
     assert _carried(client) == _plain_carried_notice()
@@ -529,7 +532,10 @@ async def test_the_hint_fallback_debug_line_says_why_the_lookup_ended(
     caplog.set_level(logging.DEBUG, logger=chat_runner.logger.name)
     client = _client(tmp_path)
 
-    assert await asyncio.wait_for(_credential_deny(client, 74), timeout=4)
+    # Under the real bound, as above: a hang read past an unpatched bound fails here.
+    assert await asyncio.wait_for(
+        _credential_deny(client, 74), timeout=4  # flake-ok: must end inside the real 5 s bound
+    )
 
     lines = [r for r in caplog.records if "hint lookup" in r.getMessage()]
     assert [says in r.getMessage() for r in lines] == [True]
@@ -555,7 +561,7 @@ async def test_a_cancel_of_the_caller_during_the_hint_lookup_is_not_swallowed(
     monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hang)
     client = _client(tmp_path)
     task = asyncio.ensure_future(_credential_deny(client, 74))
-    await asyncio.wait_for(entered.wait(), timeout=10)
+    await await_until(entered, what="the hint lookup was entered")
 
     task.cancel()
 
