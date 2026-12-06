@@ -834,7 +834,7 @@ are set from the target's effort dropdown. So is `""` (back to the model's
 default level): on kiro-cli the default only takes once the workspace effort
 file is cleared, which the dropdown does and this tool cannot.
 The change is recorded as a pending pick and applied when the target's next turn
-starts. At that point the same permission check runs again, in the same step
+starts (a model-only pick on a target in a turn: when that turn ends, below). At that point the same permission check runs again, in the same step
 that sets the model and effort. If the target has become channel-linked, mirrored or
 otherwise out of reach, the pick is dropped and the turn runs on its old settings.
 A later call replaces a pick that has not been applied yet. A model the user
@@ -858,10 +858,13 @@ carries `deferred: true`, the turn finishes on the model it started on, and a
 pick that changes only the model is applied when that turn ends, through the
 same permission check, by the same step that lands the picker's mid-turn pick
 (the live session switches in place where its harness allows, and restarts on
-the new model otherwise). Such a pick is committed and saved on the target as
-before the call is answered, as the picker's is, so a gateway restart during
-the turn does not lose it. While another chat on the same session is mid-turn,
-it stays pending like an idle pick. A pick that also sets a reasoning effort
+the new model otherwise). If the target has become channel-linked, mirrored or
+otherwise out of reach by then, the pick is dropped. If another chat on the same
+session is still mid-turn when the turn ends, the pick stays pending until the
+target's next turn start. Until it is applied, the pick lives in memory only: a
+gateway restart before the turn ends drops it and leaves no record, so after a
+restart read the target's model with `session_read_message` to see whether
+your pick took. A pick that also sets a reasoning effort
 waits for the target's next turn start. If the target has sub-agents in flight, the call is
 refused with `target_busy` ("session busy, model not changed") and the target
 keeps its model: the restart a pick may need would end the runtime they run on.
