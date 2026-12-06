@@ -1,8 +1,9 @@
-"""``session_set_model``: a pending model pick on an idle session.
+"""``session_set_model``: a pending model pick, idle or deferred on a busy session.
 
 The verb records the pick; ``apply_pending_model_pick`` commits it at the start
 of the target's next turn after re-running the target gate in the same
-synchronous step. The tests cover the gate at both points, the refusals that
+synchronous step. A pick on a target with a turn in flight is answered
+``deferred`` and lands when that turn ends. The tests cover the gate at both points, the refusals that
 change nothing, and the MCP tool's rendering.
 """
 
@@ -12,7 +13,7 @@ import asyncio
 import inspect
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from chat_test_helpers import _make_state
@@ -668,17 +669,120 @@ def test_the_turn_applies_the_pick_before_it_acquires_a_session():
     assert apply_at < body.index("_requested_model = slot.model")
 
 
-def test_a_busy_target_is_refused_and_gets_no_pick(tmp_path):
+#: A made-up model name: the deferral is about when a pick lands, not which model.
+_PICK = "picked-by-the-test"
+
+
+def test_a_busy_target_gets_a_deferred_pick_and_keeps_its_model(tmp_path):
+    """A turn in flight does not refuse the pick: it is stored and the answer
+    says it is deferred, as the model picker's own answer does."""
     state = _make_state(tmp_path)
     caller = state.get_or_create_slot("chat-1")
     target = _busy(state.get_or_create_slot("chat-2"))
+    before = target.model
+
+    out = _set_model(state, caller, "chat-2", _PICK)
+
+    assert out == {
+        "ok": True,
+        "target": "chat-2",
+        "model": _PICK,
+        "pending": True,
+        "deferred": True,
+    }
+    assert target.model == before, "the turn in flight finishes on its model"
+    assert target._pending_model_pick.model == _PICK
+
+
+def test_a_busy_targets_pick_is_taken_when_its_turn_ends(tmp_path):
+    """The end of the turn the pick arrived in hands it to the picker's own
+    boundary function, which moves the live session without a reset."""
+    state = _make_state(tmp_path)
+    caller = state.get_or_create_slot("chat-1")
+    target = _busy(state.get_or_create_slot("chat-2"))
+    provider = _live_provider("model-the-turn-started-on")
+    provider.supports_effort.return_value = False
+    provider.client = MagicMock()
+    provider.client.set_model = AsyncMock()
+    state.sessions.get_provider = MagicMock(return_value=provider)
+    _set_model(state, caller, "chat-2", _PICK)
+    gen = target._model_pick_gen
+
+    async def _turn_ends() -> None:
+        target.task = None
+        await sc.defer_pending_model_pick(state, target)
+        await sc.apply_deferred_model_switch(state, target)
+
+    asyncio.run(_turn_ends())
+
+    assert target.model == _PICK
+    assert target._model_pick_gen == gen + 1
+    assert target._pending_model_pick is None
+    assert target._deferred_model_switch_key == ""
+    assert target._pending_reset_history_key is None, "landed live, no reset"
+    provider.client.set_model.assert_awaited_once_with(_PICK)
+
+
+def test_an_effort_pick_on_a_busy_target_waits_for_the_next_turn_start(tmp_path):
+    """A live session keeps the level it started with, so a pick that sets an
+    effort is not handed to the live switch at the turn's end; the next turn
+    start commits it, as it does for an idle target."""
+    state = _make_state(tmp_path)
+    caller = state.get_or_create_slot("chat-1")
+    target = _busy(state.get_or_create_slot("chat-2"))
+    asyncio.run(
+        sc.set_model_target(
+            state,
+            caller_session_key=_key(caller),
+            target="chat-2",
+            model=_PICK,
+            reasoning_effort="high",
+        )
+    )
+    target.task = None
+
+    assert asyncio.run(sc.defer_pending_model_pick(state, target)) is False
+    assert target._pending_model_pick is not None
+    assert target._deferred_model_switch_key == ""
+    assert sc.apply_pending_model_pick(state, target) is True
+    assert (target.model, target.reasoning_effort) == (_PICK, "high")
+
+
+def test_the_turn_end_hands_the_pick_over_before_the_deferred_switch():
+    """Source-order pin: ``_end_turn_tail`` commits a waiting pick before the
+    picker's boundary function runs, so that one function lands both."""
+    import kiro_crew.dashboard.chat_turn.queue_cycle as queue_cycle
+
+    source = Path(queue_cycle.__file__).read_text(encoding="utf-8")
+    body = source[source.index("async def _end_turn_tail(") :]
+    hand_over = body.index("await defer_pending_model_pick(state, slot)")
+    assert hand_over < body.index("await apply_deferred_model_switch(state, slot)")
+
+
+def test_an_idle_target_is_not_deferred(tmp_path):
+    """An idle target keeps today's answer: pending, applied at its next turn start."""
+    state = _make_state(tmp_path)
+    caller = state.get_or_create_slot("chat-1")
+    state.get_or_create_slot("chat-2")
+
+    out = _set_model(state, caller, "chat-2", _PICK)
+
+    assert "deferred" not in out
+    assert out["pending"] is True
+
+
+def test_a_busy_remote_crew_target_is_still_refused(tmp_path):
+    """The picker route refuses a relay archive whether or not it is busy, so
+    the tool keeps refusing it too."""
+    state = _make_state(tmp_path)
+    caller = state.get_or_create_slot("chat-1")
+    target = _busy(state.get_or_create_slot("chat-2"))
+    target.executor = "remote"
 
     with pytest.raises(sc.SessionControlError) as exc:
-        _set_model(state, caller, "chat-2", "sonnet")
+        _set_model(state, caller, "chat-2", _PICK)
 
-    assert exc.value.code == "target_busy"
-    assert exc.value.status == 409
-    assert "session busy, model not changed" in exc.value.message
+    assert exc.value.code == "relay_archive_read_only"
     assert target._pending_model_pick is None
 
 
@@ -751,8 +855,9 @@ def test_a_subagent_refusal_names_the_attached_runs(tmp_path, monkeypatch):
     assert exc.value.message.endswith("Still running or queued: r1 (running).")
 
 
-def test_a_turn_starting_during_the_idle_check_is_refused(tmp_path, monkeypatch):
-    """The idle check re-runs after the sub-agent probe's await."""
+def test_a_turn_starting_during_the_sub_agent_check_is_answered_deferred(tmp_path, monkeypatch):
+    """The busy read re-runs after the sub-agent probe's await, so the answer
+    names the turn that started meanwhile."""
     from kiro_crew.dashboard import chat_handlers
 
     state = _make_state(tmp_path)
@@ -765,11 +870,10 @@ def test_a_turn_starting_during_the_idle_check_is_refused(tmp_path, monkeypatch)
 
     monkeypatch.setattr(chat_handlers, "_subagents_attached_response", _turn_starts_meanwhile)
 
-    with pytest.raises(sc.SessionControlError) as exc:
-        _set_model(state, caller, "chat-2", "sonnet")
+    out = _set_model(state, caller, "chat-2", _PICK)
 
-    assert exc.value.code == "target_busy"
-    assert target._pending_model_pick is None
+    assert out["deferred"] is True
+    assert target._pending_model_pick.model == _PICK
 
 
 def test_a_caller_fenced_at_call_time_stays_fenced(tmp_path, monkeypatch):
@@ -954,6 +1058,16 @@ def test_tool_carries_the_verified_key_and_reports_the_model():
     assert post.path == "/api/session-control/set-model"
     assert post.session_key == _VERIFIED
     assert "`chat-2` will switch to `sonnet` when its next turn starts" in out
+
+
+def test_tool_says_a_deferred_pick_lands_when_the_turn_ends():
+    out, _ = _tool(
+        "session_set_model",
+        {"target": "chat-2", "model": _PICK},
+        "POST /api/session-control/set-model",
+        {"ok": True, "target": "chat-2", "model": _PICK, "pending": True, "deferred": True},
+    )
+    assert f"`chat-2` is in a turn: it will switch to `{_PICK}` when that turn ends" in out
 
 
 def test_a_read_shows_the_model_and_the_pending_pick(tmp_path):

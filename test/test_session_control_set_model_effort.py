@@ -280,17 +280,19 @@ def test_an_effort_pick_is_dropped_if_the_target_became_channel_linked(tmp_path)
     assert target.reasoning_effort == ""
 
 
-def test_a_busy_target_is_refused_and_gets_no_effort(tmp_path):
+def test_a_busy_target_defers_the_effort_to_its_next_turn_start(tmp_path):
+    """A turn in flight keeps the level it started with; the level is stored,
+    answered deferred, and committed by the next turn start."""
     state, caller, target = _pair(tmp_path)
     task = MagicMock()
     task.done.return_value = False
     target.task = task
 
-    with pytest.raises(sc.SessionControlError) as exc:
-        _set(state, caller, "chat-2", reasoning_effort="high")
+    out = _set(state, caller, "chat-2", reasoning_effort="high")
 
-    assert exc.value.code == "target_busy"
-    assert target._pending_model_pick is None
+    assert out["deferred"] is True
+    assert target.reasoning_effort == ""
+    assert target._pending_model_pick.reasoning_effort == "high"
 
 
 def test_an_effort_switch_in_flight_refuses_the_pick(tmp_path, monkeypatch):
