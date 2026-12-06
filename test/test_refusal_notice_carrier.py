@@ -659,3 +659,9 @@ def test_the_only_member_is_claude():
     # capture above was recorded against.
     assert ACP_BACKENDS_REJECT_NOTICE == frozenset({ACP_BACKEND_CLAUDE})
     assert ACP_BACKENDS_REJECT_NOTICE <= ACP_BACKENDS_KNOWN
+
+
+def test_the_carrier_set_is_disjoint_from_the_steer_set():
+    # A harness put in both still steers: the carrier set is defined without
+    # every steer member, so no model is told one refusal twice.
+    assert ACP_BACKENDS_REJECT_NOTICE.isdisjoint(ACP_BACKENDS_STEER)

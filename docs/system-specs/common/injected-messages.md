@@ -413,8 +413,9 @@ same one builder, with its own true wording for this channel
 result the model was handed is false where the notice IS that result, so it says
 instead that the call was refused and that the tool surface's
 permission-request-failure prefix is the host's refusal. The steer wins wherever
-there is one (`carries_refusal_notice` requires `supports_refusal_steer` to be
-False), so no model is told twice, and a harness in neither set is answered
+there is one (`ACP_BACKENDS_REJECT_NOTICE` is defined minus `ACP_BACKENDS_STEER`,
+so a harness put in both still steers), so no model is told twice, and a harness
+in neither set is answered
 byte-identically to before.
 
 Both channels are opt-in by positive capability and the carrier's own two

@@ -337,10 +337,10 @@ def carries_refusal_notice(provider: Any) -> bool:
     positive capability, never by harness identity, and disjoint from the steer
     by construction: the set leaves out every ``ACP_BACKENDS_STEER`` member, so
     a steer-capable harness keeps the steer and no model is told the same
-    refusal twice. ``getattr`` because the reject paths also run against minimal
-    test doubles.
+    refusal twice. ``getattr`` and ``is True`` because the reject paths also run
+    against minimal test doubles: a double opts in only by setting it True.
     """
-    return bool(getattr(provider, "reject_notice_carrier", False))
+    return getattr(provider, "reject_notice_carrier", False) is True
 
 
 def carried_request_id(event: Any) -> Any:
