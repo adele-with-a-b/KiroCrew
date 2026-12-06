@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import signal
 import socket
 import sys
@@ -50,6 +51,9 @@ pytestmark = [
 FAKE_ADAPTER = Path(__file__).parent / "fixtures" / "chat_keeper" / "fake_adapter.py"
 SECRET = b"k" * wire.SECRET_BYTES
 INSTANCE = "kept1"
+#: The gateway's nonces come from a fixed seed, not the OS (D6); each attach still
+#: draws its own.
+NONCE_RNG = random.Random(0x6B6565)
 
 
 class _Exited(BaseException):
@@ -77,7 +81,7 @@ class _Gateway:
         kind, payload = self.recv()
         assert kind == wire.K_HELLO
         keeper_nonce = bytes.fromhex(wire.parse_json(payload)["nonce"])
-        gateway_nonce = os.urandom(wire.NONCE_BYTES)
+        gateway_nonce = NONCE_RNG.randbytes(wire.NONCE_BYTES)
         proof = wire.proof(SECRET, wire.ROLE_GATEWAY, INSTANCE, keeper_nonce, gateway_nonce)
         auth = {
             "wire": wire.KEEPER_WIRE_VERSION,
