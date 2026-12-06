@@ -1265,4 +1265,3 @@ class TestTheStoredFieldAtTheTrustBoundary:
     def test_a_brief_that_names_no_item_yields_no_ids(self):
         """The whole-board wake names none, so the store's failure warning names none."""
         assert ledger_wake.wake_brief_item_ids("[work-ledger wake] every item is closed") == []
-

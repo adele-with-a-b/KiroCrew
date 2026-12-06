@@ -117,5 +117,3 @@ def retake(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorState) ->
         loop.id,
     )
     return True
-
-
