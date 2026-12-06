@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         logger,
         model_is_unusable,
     )
+    from kiro_crew.dashboard.chat_turn.app_agent_binding import _provider_backend
     from kiro_crew.dashboard.chat_turn.turn_stats import _emit_recovery_outcome
     from kiro_crew.dashboard.recovery_replays import ConsumePhase, LiveSlot, ReplayFamily
 
@@ -190,6 +191,7 @@ async def _note_cycle_failure(
     loop_id: str,
     expected_generation: int,
     err_meta: object = None,
+    harness_model: str = "",
 ) -> None:
     """Report a cycle that reached a model session and then DIED to its loop.
 
@@ -242,8 +244,10 @@ async def _note_cycle_failure(
     this turn is reported, so any failure here is swallowed.
 
     The charge carries the model-road cause read off the error by the narrow
-    classifier (``model_road_down_cause``, "" for any other death): a loop whose
-    last failed cycle was the road is restarted by a turn on any chat.
+    classifier (``model_road_down_cause``, "" for any other death) and the harness
+    and model the cycle ran on (*harness_model*, from :func:`harness_and_model`): a
+    loop whose last failed cycle was the road is restarted by an ok turn on another
+    chat with the same harness and model.
     """
     if not self_wake:
         return
@@ -272,9 +276,55 @@ async def _note_cycle_failure(
                 loop_id=loop_id,
                 expected_generation=expected_generation,
                 road_cause=model_road_down_cause(exc),
+                harness_model=harness_model,
             )
     except Exception:
         logger.debug("autonudge.notify_cycle_failed failed", exc_info=True)
+
+
+#: Picks that name no model: the slot follows the default, so its pin cannot say
+#: which model a turn ran on.
+_NO_MODEL_PICKS = frozenset({"", "auto", "default"})
+
+
+def harness_and_model(turn: Any) -> str:
+    """The harness and the model *turn* ran on, as ``"harness|model"``, or "".
+
+    The one reader for both ends of the cross-chat restart, so the failed cycle's
+    charge and the ok turn are compared like with like
+    (``timers.notify_cycle_landed``):
+
+    * Harness: the live provider's own capabilities (``_provider_backend``), what the
+      turn really ran on; else the slot's harness pick (``slot.backend``).
+    * Model: the fallback the chat runs on (``_active_fallback_model``, sticky while
+      it does), since a fallback answer counts for the fallback only; else the
+      slot's own pick (``slot.model``); else, for a pick that names no model ("",
+      "auto", "default"), the model the live session resolved to
+      (``slot.served_model``).
+
+    "" when either cannot be read, and then the loop is restarted only by a turn on
+    its own chat or by the timed probe. Never raises.
+    """
+    try:
+        slot = turn.slot
+        harness = ""
+        try:
+            provider = turn.state.sessions.get_provider(turn.session_key)
+        except Exception:
+            provider = None
+        if provider is not None:
+            harness = str(_provider_backend(provider) or "")
+        harness = harness or str(getattr(slot, "backend", "") or "")
+        model = str(getattr(slot, "_active_fallback_model", "") or "")
+        if not model:
+            pick = str(getattr(slot, "model", "") or "")
+            if pick.strip().lower() in _NO_MODEL_PICKS:
+                pick = str(getattr(slot, "served_model", "") or "")
+            model = pick
+        harness, model = harness.strip(), model.strip()
+        return f"{harness}|{model}" if harness and model else ""
+    except Exception:
+        return ""
 
 
 def _terminal_error_meta(exc: BaseException) -> dict[str, object] | None:

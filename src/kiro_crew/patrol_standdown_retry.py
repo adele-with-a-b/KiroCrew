@@ -28,13 +28,13 @@ probation: its streak is set one short of the stand-down threshold, so ONE faile
 cycle stops it again instead of five. A turn that lands clears the streak
 (``notify_cycle_landed``) and the wait starts over at the base.
 
-An outage stops every conductor's patrol at once, and the model road is one for the
-whole gateway, so one restarted patrol is the probe for all of them: at most ONE
-restart per wait for the whole gateway, of the due patrol that has been stood down
-longest. The gateway's wait doubles with each probe the same way, and ends when the
-probe's own turn lands or no patrol is left waiting. A probe that lands proves the
-road is back, and its landed turn restarts every loop the road stopped
-(``notify_cycle_landed``).
+An outage stops many conductors' patrols at once, so one restarted patrol is the probe
+for all of them: at most ONE restart per wait for the whole gateway, of the due patrol
+that has been stood down longest. The gateway's wait doubles with each probe the same
+way, and ends when any turn lands on the probe's slot (which clears its streak) or no
+patrol is left waiting. A probe whose turn ends ok also restarts every loop the road
+stopped on the same harness and model (``notify_cycle_landed``); a patrol on another
+harness or model waits for its own turn as the next probe.
 
 The waits live in memory. After a gateway restart a patrol read back stood down
 waits the base again, which is the slow direction.

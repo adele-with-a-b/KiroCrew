@@ -57,6 +57,7 @@ if TYPE_CHECKING:
         _should_suppress_requeue,
         _terminal_error_meta,
         _turn_retry_outcomes,
+        harness_and_model,
     )
     from kiro_crew.dashboard.chat_turn.turn_entry import _session_stop_generation, _stop_pressed
     from kiro_crew.dashboard.chat_turn.turn_ledgers import _prompt_hooks_ran, _queue_recovery
@@ -535,6 +536,7 @@ async def _on_acp_error_card(turn: _ChatTurn, exc) -> None:
             self_wake=turn._wake_cycle is not None,
             loop_id=_wake_id,
             expected_generation=_wake_gen,
+            harness_model=harness_and_model(turn),
         )
         # This branch ENDS the retry cycle: the error is terminal and
         # nothing is re-queued. Refresh the transient-5xx budget now so the
@@ -886,6 +888,7 @@ async def _on_error(turn: _ChatTurn, exc) -> None:
         loop_id=_wake_id,
         expected_generation=_wake_gen,
         err_meta=_err_meta,
+        harness_model=harness_and_model(turn),
     )
     if not (isinstance(exc, MemoryStartupUnavailable) and not _memory_preparation_admitted):
         await state.sessions.record_failure(session_key)

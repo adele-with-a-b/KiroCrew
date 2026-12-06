@@ -315,15 +315,25 @@ person stopped reaches the same hook with `succeeded=False` and restarts nothing
 The charge of a failed cycle also records why it died when that was the model road
 (`failed_cycle_road_cause`: signed out, credentials refused or credentials
 unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
-other death), replaced by each charge and cleared with the streaks. The road is one
-for every chat, so a turn that ends `ok` on ANY chat also restarts every loop on
-another slot stood down for one of the two reasons whose recorded cause is the
-road, an agent-armed loop included, through the same writer with the stop and the
-cause read again under the lock. Such a restart is on probation: its streak is set
-one short of the threshold, so one failed cycle stops it again. A loop whose last
-failed cycle was not the road still restarts only on a turn on its own slot. The
-cause is a stored field; a store without it loads with no cause, and an older
-build drops it.
+other death), and beside it the harness and model the cycle ran on
+(`failed_cycle_harness_model`, `recovery.harness_and_model`: the live provider's
+harness, else the slot's harness pick; the fallback model the chat runs on, else
+the slot's model pick, else, for a pick that names no model ("", `auto`,
+`default`), the model the live session resolved to; "" when either cannot be read).
+Both are replaced by each charge and cleared only by a turn on the slot that ends
+`ok` (a stopped turn clears the streaks and keeps them) and on every revival. A
+turn that ends `ok` on another chat restarts every loop stood down for
+`consecutive_failures` whose recorded cause is the road and whose recorded harness
+and model equal that turn's own (read the same way), an agent-armed loop included,
+through the same writer with the stop, the cause and the harness and model read
+again under the lock. Such a restart is on probation: its streak is set one short
+of the threshold, so one failed cycle stops it again. "" on either side, another
+harness or another model restarts nothing from another chat; neither does a cause
+left from an earlier cycle on a loop stopped for `session_start_failures`. Two
+models that share one sign-in are restarted separately, each by its own first ok
+turn or by the timed probe below. A loop whose last failed cycle was not the road
+still restarts only on a turn on its own slot. Both are stored fields; a store
+without them loads with none, and an older build drops them.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
@@ -347,13 +357,14 @@ stand-down is first seen, each stand-down after a restart doubles the wait up to
 `RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
 one short of the threshold that stopped it, so one failed cycle stops it again
 instead of five. A turn that lands clears the streak and the wait starts over at
-the base. The road is one for the whole gateway, so one restarted patrol is the
+the base. An outage stops many patrols at once, so one restarted patrol is the
 probe for all of them: at most ONE restart per wait for the whole gateway, of the
 due patrol stood down longest (first seen down; a probe that stands down again goes
 behind the others). The gateway's wait doubles with each probe from the same base to
-the same cap, and ends when the probe's own turn lands or no patrol is left
-waiting; a probe whose turn lands restarts every road-down loop through the hook
-above. The schedule is in memory: after a gateway restart a patrol read back
+the same cap, and ends when any turn lands on the probe's slot (an `ok` one or not,
+since either clears its streak) or no patrol is left waiting; a probe whose turn
+ends `ok` restarts, through the hook above, every road-down loop on its own harness
+and model. The schedule is in memory: after a gateway restart a patrol read back
 stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.

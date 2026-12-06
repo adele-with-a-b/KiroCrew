@@ -42,7 +42,11 @@ from kiro_crew.autonudge import (
     NudgeLoop,
 )
 from kiro_crew.autonudge_service import firing, subject_reads
-from kiro_crew.autonudge_service.model import CYCLE_CAP_REASON, RUNTIME_BUDGET_REASON
+from kiro_crew.autonudge_service.model import (
+    CYCLE_CAP_REASON,
+    RUNTIME_BUDGET_REASON,
+    NudgeAdmissionRefused,
+)
 from kiro_crew.dashboard import patrol_hand_back
 from kiro_crew.monitoring.models import MonitorState
 from kiro_crew.testing.wait import await_until
@@ -309,9 +313,9 @@ def _patrol_on(loop_id: str, slot_key: str) -> NudgeLoop:
 
 @pytest.mark.asyncio
 async def test_one_probe_per_wait_for_the_whole_gateway(svc, _nosleep, monkeypatch):
-    """Every conductor's patrol stood down in the same outage. The model road is one
-    for the whole gateway, so one restarted patrol is its probe: one restart per wait
-    for the gateway, the patrol stood down longest first, and the wait doubles."""
+    """Every conductor's patrol stood down in the same outage, so one restarted patrol
+    is the probe for all of them: one restart per wait for the gateway, the patrol
+    stood down longest first, and the wait doubles."""
     await svc.start()
     _open_items(monkeypatch)
     armed = _record_arms(svc, monkeypatch)
@@ -336,6 +340,104 @@ async def test_one_probe_per_wait_for_the_whole_gateway(svc, _nosleep, monkeypat
         assert await _pass(svc, clock) == [expected]
 
     assert armed == ["patrol-b", "patrol-a", "patrol-c"]
+    await _stop_and_drain(svc)
+
+
+_TWO = [("patrol-a", "chat-1-801"), ("patrol-b", "chat-1-802")]
+
+
+async def _two_down(svc: AutoNudgeService, monkeypatch) -> tuple[list[str], float]:
+    """Two default patrols stood down a beat apart, patrol-a first; the clock at which
+    both have waited out their base."""
+    await svc.start()
+    armed = _record_arms(svc, monkeypatch)
+    for i, (loop_id, slot_key) in enumerate(_TWO):
+        svc._loops[loop_id] = _patrol_on(loop_id, slot_key)
+        assert await _pass(svc, T0 + i * 60) == []
+    return armed, T0 + 60 + BASE
+
+
+@pytest.mark.asyncio
+async def test_the_probes_landed_turn_ends_the_gateways_wait(svc, _nosleep, monkeypatch):
+    """The probe's own turn lands: the road is back for it, so the next patrol is
+    restarted on the next beat, and the gateway's wait starts over at the base
+    doubling (the probe is dropped where its entry is, not left to run out)."""
+    _open_items(monkeypatch)
+    armed, clock = await _two_down(svc, monkeypatch)
+    assert await _pass(svc, clock) == ["patrol-a"]
+    svc.notify_cycle_landed("chat-1-801", succeeded=True)
+    await _settle(svc)
+
+    assert await _pass(svc, clock + 60) == ["patrol-b"]
+    probe = retry._PROBES[svc]
+    assert (probe.loop_id, probe.restarts, probe.due) == ("patrol-b", 1, clock + 60 + 1800)
+    assert armed == ["patrol-a", "patrol-b"]
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_with_no_patrol_waiting_starts_its_probes_over(svc, _nosleep, monkeypatch):
+    """The probe's patrol is removed and no other waits: the probe goes with the
+    schedule, so a patrol that stands down later waits only its own base and is the
+    first probe of a new outage."""
+    _open_items(monkeypatch)
+    await svc.start()
+    armed = _record_arms(svc, monkeypatch)
+    svc._loops["patrol-a"] = _patrol_on("patrol-a", "chat-1-801")
+    await _pass(svc, T0)
+    assert await _pass(svc, T0 + BASE) == ["patrol-a"]
+    svc.remove_sync("patrol-a")
+    await _settle(svc)
+    assert await _pass(svc, T0 + BASE + 60) == []
+
+    later = T0 + BASE + 120
+    svc._loops["patrol-b"] = _patrol_on("patrol-b", "chat-1-802")
+    assert await _pass(svc, later) == []
+    assert await _pass(svc, later + BASE) == ["patrol-b"], "before the old probe's wait ran out"
+    assert retry._PROBES[svc].restarts == 1
+    assert armed == ["patrol-a", "patrol-b"]
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.parametrize("outcome", ["refused", "write-failed", "declined"])
+@pytest.mark.asyncio
+async def test_a_restart_that_did_not_happen_still_spends_the_wait(
+    svc, _nosleep, monkeypatch, outcome
+):
+    """The oldest patrol's restart is refused, its write fails, or the service declines
+    it: that was the gateway's probe for this wait, so the next patrol is not tried in
+    the same pass."""
+    _open_items(monkeypatch)
+    armed, clock = await _two_down(svc, monkeypatch)
+    real_update = svc.update
+
+    async def _update(loop_id: str, **kwargs: Any) -> NudgeLoop | None:
+        if loop_id != "patrol-a":
+            return await real_update(loop_id, **kwargs)
+        if outcome == "refused":
+            raise NudgeAdmissionRefused("the service is shutting down")
+        if outcome == "write-failed":
+            raise OSError("the store did not take the write")
+        return None
+
+    monkeypatch.setattr(svc, "update", _update)
+
+    assert await _pass(svc, clock) == []
+    assert svc._loops["patrol-b"].active is False
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_patrol_with_no_open_item_hands_the_probe_to_the_next(svc, _nosleep, monkeypatch):
+    """The oldest patrol's ledger has nothing open, so it is not restarted, and the next
+    due patrol is the probe in the same pass."""
+    armed, clock = await _two_down(svc, monkeypatch)
+    monkeypatch.setattr(firing, "_ledger_has_open_items", lambda slot_key: slot_key != "chat-1-801")
+
+    assert await _pass(svc, clock) == ["patrol-b"]
+    assert svc._loops["patrol-a"].active is False
+    assert armed == ["patrol-b"]
     await _stop_and_drain(svc)
 
 

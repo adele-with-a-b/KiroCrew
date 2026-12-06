@@ -390,7 +390,13 @@ class _RecordingSvc:
         self.road_causes: list[str] = []
 
     async def notify_cycle_failed(
-        self, slot_key: str, *, loop_id: str, expected_generation: int, road_cause: str = ""
+        self,
+        slot_key: str,
+        *,
+        loop_id: str,
+        expected_generation: int,
+        road_cause: str = "",
+        harness_model: str = "",
     ) -> None:
         self.charged.append((slot_key, loop_id, expected_generation))
         self.road_causes.append(road_cause)

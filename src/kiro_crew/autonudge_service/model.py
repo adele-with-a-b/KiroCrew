@@ -118,10 +118,11 @@ _CONSECUTIVE_FAILURE_STANDDOWN_AFTER = 5
 #: there kept failing, so a turn that completed there is the evidence the cause is
 #: gone: the same evidence that clears the two streaks restarts the loop
 #: (``timers.notify_cycle_landed``). Without it an outage that fails every model call
-#: stops every loop and nothing starts them once the calls work again. When the last
-#: failed cycle was the model road (``NudgeLoop.failed_cycle_road_cause``), which
-#: every chat shares, a turn that completed on ANY chat is that evidence, and the
-#: restart is on probation. No other stop is in here: a person's pause, a finished
+#: stops every loop and nothing starts them once the calls work again. When a loop
+#: stood down for failed cycles and the last one was the model road
+#: (``NudgeLoop.failed_cycle_road_cause``), a turn that ended ok on another chat with
+#: the same harness and model (``NudgeLoop.failed_cycle_harness_model``) is that
+#: evidence too, and the restart is on probation. No other stop is in here: a person's pause, a finished
 #: subject, the stop file and a spent bound each say something a completed turn does
 #: not answer.
 FAILURE_STANDDOWN_REASONS = frozenset({SESSION_START_FAILURE_REASON, CONSECUTIVE_FAILURE_REASON})
@@ -575,9 +576,15 @@ class NudgeLoop:
     # Why the LAST charged failed cycle died when that was the model road (a
     # ``credential_errors.MODEL_ROAD_*`` word, read off the error by
     # ``llm_helpers.model_road_down_cause``), else "". Written with the charge,
-    # cleared with the streak and on every revival. A loop stood down with it set is
-    # restarted by a turn that completes on any chat, not only its own.
+    # cleared by a turn on the slot that ended ok and on every revival. A loop stood
+    # down for failed cycles with it set is also restarted by an ok turn on another
+    # chat with the same harness and model (``failed_cycle_harness_model``).
     failed_cycle_road_cause: str = ""
+    # The harness and model the LAST charged failed cycle ran on, as
+    # ``"harness|model"`` (``recovery.harness_and_model``), "" when either could not
+    # be read. Written, rolled back and cleared with ``failed_cycle_road_cause``; ""
+    # means no turn on another chat restarts the loop.
+    failed_cycle_harness_model: str = ""
     # Absolute wall-clock deadline for the next fire (0 = unset: the next arm
     # starts a fresh full countdown). User turns cancel the timer TASK but never touch
     # this, so the schedule survives an active conversation. Cleared on every delivered
