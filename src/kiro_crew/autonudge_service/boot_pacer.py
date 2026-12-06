@@ -267,4 +267,3 @@ class BootPacer:
         """Queue *entry_id* (unless it is queued already) and wait for its release."""
         self.queue([entry_id], first=first)
         await self.wait_turn(entry_id)
-

@@ -359,9 +359,7 @@ async def resume_after_restart(state: DashboardState) -> None:
             await boot_restore.take_turn_while_restoring(f"resume:{name}")
 
         # crew_mode: a Crew Mode worker stays with its conductor, as the button leaves it.
-        status, body = start_resume_all(
-            state, {"app": ""}, crew_mode=True, only=names, pace=_pace
-        )
+        status, body = start_resume_all(state, {"app": ""}, crew_mode=True, only=names, pace=_pace)
         logger.info(
             "Resume after restart: %d chat(s) recorded, %s started (status %d)",
             len(names),

@@ -127,7 +127,9 @@ async def _persist_boot(base, *, workers: int, conductors: int) -> None:
     for n in range(workers):
         await first.add(f"chat-worker-{n}", "carry on", idle_secs=600)
     for n in range(conductors):
-        await first.add(f"chat-conductor-{n}", "patrol the fleet", idle_secs=3600, watch="work-ledger")
+        await first.add(
+            f"chat-conductor-{n}", "patrol the fleet", idle_secs=3600, watch="work-ledger"
+        )
     first.stop()
     path = base / "autonudge.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -179,9 +181,7 @@ async def test_a_restore_of_twelve_chats_starts_them_ten_seconds_apart_conductor
 
 
 @pytest.mark.asyncio
-async def test_a_late_first_wake_queues_behind_the_restore_and_keeps_its_loop(
-    restore, monkeypatch
-):
+async def test_a_late_first_wake_queues_behind_the_restore_and_keeps_its_loop(restore, monkeypatch):
     """A loop not due at boot whose countdown ends during the restore starts a
     session too: it takes its turn at the back. A person's turn that cancels it
     while it waits leaves the loop armed, and it still fires, once."""

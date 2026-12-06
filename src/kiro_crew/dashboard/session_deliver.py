@@ -613,6 +613,8 @@ async def _deliver_peer(
     # During the restore a message that would start a cold session is queued, and
     # the chat takes its turn on the boot pacer (``boot_hold``).
     held = boot_hold.holds(state, slot)
+    # Named only when it holds: every other delivery calls as it did.
+    hold_kw: dict[str, Any] = {"hold": True} if held else {}
     # The turn this starts, now or at its drain, links to the sender's (tracing/steps.py).
     with trace_steps.sending(origin.sender) as sender_meta:
         started = slot.enqueue_or_run_prompt(
@@ -622,8 +624,7 @@ async def _deliver_peer(
             extra_meta={**(queue_meta or {}), **sender_meta} or queue_meta,
             relay_meta=relay_meta,
             at_head=origin.at_head,
-            # Named only when it holds: every other delivery calls as it did.
-            **({"hold": True} if held else {}),
+            **hold_kw,
         )
     if held and not started:
         boot_hold.release_at_turn(state, slot)

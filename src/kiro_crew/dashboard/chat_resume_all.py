@@ -442,8 +442,10 @@ async def _run_in_background(
 
     A tab waiting on the run is never left pending.
     """
+    # Named only when given: the owner's press calls as it did.
+    pace_kw: dict[str, Any] = {"pace": pace} if pace is not None else {}
     try:
-        await _resume_candidates(state, candidates, claims, outcome, pace)
+        await _resume_candidates(state, candidates, claims, outcome, **pace_kw)
     except asyncio.CancelledError:
         outcome["cancelled"] = True
         raise
