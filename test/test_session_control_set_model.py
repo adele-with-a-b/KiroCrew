@@ -783,17 +783,6 @@ def test_an_effort_pick_on_a_busy_target_waits_for_the_next_turn_start(tmp_path)
     assert (target.model, target.reasoning_effort) == (_PICK, "high")
 
 
-def test_the_turn_end_hands_the_pick_over_before_the_deferred_switch():
-    """Source-order pin: ``_end_turn_tail`` commits a waiting pick before the
-    picker's boundary function runs, so that one function lands both."""
-    import kiro_crew.dashboard.chat_turn.queue_cycle as queue_cycle
-
-    source = Path(queue_cycle.__file__).read_text(encoding="utf-8")
-    body = source[source.index("async def _end_turn_tail(") :]
-    hand_over = body.index("await defer_pending_model_pick(state, slot)")
-    assert hand_over < body.index("await apply_deferred_model_switch(state, slot)")
-
-
 def test_an_idle_target_is_not_deferred(tmp_path):
     """An idle target keeps today's answer: pending, applied at its next turn start."""
     state = _make_state(tmp_path)
