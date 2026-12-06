@@ -45,11 +45,12 @@ read that raised, a resolve that raised, or a check that outran
 records NOTHING, so the name is a conductor for no new decision and the next pass asks
 again.
 
-The same start pass converts existing conductor sessions on load: a live root that
-runs a conductor but carries no Crew Mode stamp gets one (and its metadata line), and
-every closed root found in saved session metadata is recorded as a known root
+The same start pass learns existing conductor sessions on load: every closed root
+found in saved session metadata is recorded as a known root
 (``crew_mode.note_roots``), so its workers stay out of the person's lists and History.
-Nothing is deleted, filed or moved by that pass.
+It writes no stamp: a live root that runs a conductor but carries no Crew Mode stamp
+is Crew Mode by its template alone (:func:`on_start`). Nothing is deleted, filed or
+moved by that pass.
 """
 
 from __future__ import annotations
