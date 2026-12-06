@@ -74,6 +74,7 @@ from kiro_crew.dashboard.session_directive_apply_outcome import (
     _deliver_refusal_to_crewmate,
     _DirectiveDenied,
     _has_user_surface,
+    _refusal_leads_next_prompt,
     _surface_arm_refusal,
 )
 from kiro_crew.dashboard.session_directive_apply_slot import (
@@ -263,10 +264,12 @@ async def apply_session_directive_outcome(
         # one. The consumer is the only layer that knows the authoritative
         # session, so the check belongs HERE.
         _audit(session_key, kind, "denied")
-        return DirectiveOutcome(
+        refusal = (
             f"Error: {kind} only works from a dashboard chat session "
             f"(this turn is {session_key!r}). Nothing was changed."
         )
+        _refusal_leads_next_prompt(slot, session_key, kind, refusal)
+        return DirectiveOutcome(refusal)
     if kind in _USER_SURFACE_DIRECTIVES and slot is None:
         # set_project mutates the SLOT (its project and session CWD). A
         # slot-less caller — a channel transport's TurnDriver — holds no slot
@@ -308,6 +311,7 @@ async def apply_session_directive_outcome(
             prefix=USER_ORIGIN_REFUSAL_NOTICE_PREFIX,
             session_key=session_key,
         )
+        _refusal_leads_next_prompt(slot, session_key, kind, reason)
         return DirectiveOutcome(reason)
     # SELF-ARM PROVENANCE: which turns count as "the session's own" for the
     # crew/member rule. Two producers, each named explicitly: a turn a HUMAN
@@ -477,6 +481,7 @@ async def apply_session_directive_outcome(
             reason,
         )
         surface_loop_failure(reason, getattr(exc, "notice_prefix", ""))
+        _refusal_leads_next_prompt(slot, session_key, kind, reason)
         return DirectiveOutcome(reason)
     except Exception as exc:  # never propagate into the turn loop
         logger.warning("apply_session_directive(%s) failed", kind, exc_info=True)
@@ -559,12 +564,14 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     from kiro_crew.dashboard.session_directive_apply_outcome import (  # noqa: F401
         ARM_REFUSAL_NOTICE_KIND,
         ARM_SUCCESS_NOTICE_PREFIX,
+        AUTOMATION_NOTICE_PREFIX,
         QUIET_END_OUTCOME_PREFIX,
         REFUSAL_SELF_WAKE_META_KEY,
         REFUSAL_WAKE_LOOP_ID_META_KEY,
         TERMINAL_DIRECTIVES,
         _describe_interval,
         _describe_next_wake,
+        _is_bot_session,
         _surface_arm_success,
     )
     from kiro_crew.dashboard.session_directive_apply_slot import (  # noqa: F401

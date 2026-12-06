@@ -2426,7 +2426,20 @@ against sweep completeness, and are torn down at `close_all`.
   `Automation loop stop applied: <outcome>`
   (`session_directive_apply.STOP_OUTCOME_NOTICE_PREFIX`), because the stop tool
   answers only "requested" and the agent could not otherwise tell a stopped loop
-  from a running one. `test_monitor_outcome_reaches_agent.py` pins all of it. That inject row is model-only machinery: the Bot chat hides it
+  from a running one. Every other chat is never woken for it, and its agent reads a
+  directive refused at apply (by its applier or by a dispatcher gate, any kind) as one
+  line at the start of its next prompt, `[Automation notice] <kind>: <reason>`
+  (`session_directive_apply_outcome._refusal_leads_next_prompt`). The line goes on the
+  slot's next-prompt list (`_pending_subagent_failures`), the road the restart notice
+  takes, so prompt assembly opens the next prompt with it whoever sends that prompt: a
+  person, a peer's note or the loop's wake. It holds the directive's kind and the
+  refusal the gateway wrote, redacted as the row is, and no argument of the call. One
+  line per refusal, on the asking slot alone, and a line already waiting is not added
+  again, so the list holds each distinct refusal once until a prompt reads it; a Bot's
+  chat and a Bot's worker never get it, since their queued turn carries the refusal. A failure (an `Error:` return or a
+  raise) and an applied directive add no line. The list lives in memory only, so a
+  gateway restart loses a line no prompt has read yet; the `notice` row stays.
+  `test_monitor_outcome_reaches_agent.py` pins all of it. That inject row is model-only machinery: the Bot chat hides it
   via `MACHINERY_ROLES` and every other surface suppresses it too
   (the app-sdk registry's `automation_notice_inject` draws nothing), so the raw
   `[Automation notice] …` text never appears as a row beside the refusal's own

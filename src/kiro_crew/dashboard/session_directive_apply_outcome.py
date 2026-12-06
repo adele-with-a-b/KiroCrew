@@ -128,6 +128,9 @@ USER_ORIGIN_REFUSAL_NOTICE_PREFIX = "⚠️ NOT applied: "
 # session that cannot read notices: the stop tool only says "requested", so without it
 # that agent cannot tell a stopped loop from one that is still running.
 STOP_OUTCOME_NOTICE_PREFIX = "Automation loop stop applied: "
+# Opens every directive outcome the agent itself reads: the queued turn of a Bot's
+# chat or worker, and the line a refusal puts at the start of any other chat's next prompt.
+AUTOMATION_NOTICE_PREFIX = "[Automation notice] "
 
 # Live-only queue-entry meta keys that carry the ORIGINATING wake's provenance
 # across the re-routed refusal into the crewmate's successor turn. The refusal
@@ -233,7 +236,9 @@ def _deliver_refusal_to_crewmate(
     with ``AUTOMATION_NOTICE_KIND`` so it drains as an ``inject`` row (never a
     ``user`` row shown as the person's own bubble) that the crewmate's next turn
     carries, and the crewmate can call ``monitor_stop`` + ``monitor_start``
-    itself. Every other session keeps the ``notice`` row as its only surface.
+    itself. Every other session keeps the ``notice`` row and is never woken for it;
+    its agent reads a refusal at the start of its next prompt
+    (:func:`_refusal_leads_next_prompt`).
 
     When the refused directive was itself delivered by the loop's own wake, the
     originating ``producer_is_self_wake`` / ``producer_wake_loop_id`` are stamped
@@ -251,10 +256,8 @@ def _deliver_refusal_to_crewmate(
     stepping in.
     """
     from kiro_crew.dashboard.chat_utils import AUTOMATION_NOTICE_KIND
-    from kiro_crew.members import is_crewmate_worker_session, is_member_session_key
 
-    key = session_key or getattr(slot, "key", "") or ""
-    if not (is_member_session_key(key) or is_crewmate_worker_session(key)):
+    if not _is_bot_session(slot, session_key):
         return
     append = getattr(slot, "queue_append", None)
     if not callable(append):
@@ -268,7 +271,49 @@ def _deliver_refusal_to_crewmate(
         meta = {REFUSAL_SELF_WAKE_META_KEY: True}
         if producer_wake_loop_id:
             meta[REFUSAL_WAKE_LOOP_ID_META_KEY] = producer_wake_loop_id
-    append(f"[Automation notice] {text}", kind=AUTOMATION_NOTICE_KIND, meta=meta)
+    append(f"{AUTOMATION_NOTICE_PREFIX}{text}", kind=AUTOMATION_NOTICE_KIND, meta=meta)
+
+
+def _is_bot_session(slot: Any, session_key: str) -> bool:
+    """Whether the session is a Bot's chat or a Bot's worker: the two whose agent reads
+    a directive's outcome as a queued turn (:func:`_deliver_refusal_to_crewmate`)."""
+    from kiro_crew.members import is_crewmate_worker_session, is_member_session_key
+
+    key = session_key or getattr(slot, "key", "") or ""
+    return is_member_session_key(key) or is_crewmate_worker_session(key)
+
+
+def _refusal_leads_next_prompt(slot: Any, session_key: str, kind: str, reason: str) -> None:
+    """Put ``[Automation notice] <kind>: <reason>`` at the start of the chat's next prompt.
+
+    The tool answered "requested", and a ``notice`` row reaches the person only, so
+    without this the agent of any chat but a Bot's goes on as if a refused directive
+    had landed. The line rides the slot's next-prompt list, the road the restart
+    notice takes (``prompt_assembly`` drains it): no turn is started, and whoever
+    sends the next prompt, a person or the loop's wake, it opens with the line. One
+    line per refusal, on the slot the dispatcher was handed and no other; a line
+    already waiting is not added again, as the restart notice is not, so the list
+    holds each distinct refusal once until a prompt reads it. The list lives in
+    memory, so a restart loses an unread line; the ``notice`` row stays. A Bot's
+    chat and a Bot's worker are left out: they read it as their queued turn.
+
+    Gateway words only: the directive's kind and the refusal its applier or gate
+    wrote, redacted as the ``notice`` row is. Best-effort, like that row.
+    """
+    if slot is None or _is_bot_session(slot, session_key):
+        return
+    pending = getattr(slot, "_pending_subagent_failures", None)
+    if not isinstance(pending, list):
+        return
+    try:
+        from kiro_crew.security import redact_credentials, redact_exfiltration_urls
+
+        text, _ = redact_exfiltration_urls(f"{AUTOMATION_NOTICE_PREFIX}{kind}: {reason}")
+        text, _ = redact_credentials(text)
+        if text not in pending:
+            pending.append(text)
+    except Exception:
+        logger.debug("next-prompt refusal line for %s could not be queued", kind, exc_info=True)
 
 
 def _surface_arm_success(state: Any, slot: Any, summary: str) -> None:
