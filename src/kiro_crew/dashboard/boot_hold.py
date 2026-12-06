@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from kiro_crew import boot_restore
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from kiro_crew.autonudge_service.boot_pacer import BootPacer
     from kiro_crew.dashboard.state import DashboardState, _ChatSlot
 
 logger = logging.getLogger(__name__)
@@ -81,21 +82,23 @@ def release_at_turn(state: "DashboardState", slot: "_ChatSlot") -> None:
     if pacer.queued(entry_id(slot)):
         return
     pacer.queue([entry_id(slot)], first=_conducts(slot))
-    task = asyncio.ensure_future(_release(state, slot))
+    task = asyncio.ensure_future(_release(state, slot, pacer))
     background = getattr(state, "_background_tasks", None)
     if background is not None:
         background.add(task)
         task.add_done_callback(background.discard)
 
 
-async def _release(state: "DashboardState", slot: "_ChatSlot") -> None:
+async def _release(state: "DashboardState", slot: "_ChatSlot", pacer: "BootPacer") -> None:
     from kiro_crew.dashboard.chat_runner import (
         _gateway_shutdown_requested,
         _start_next_queued_turn,
         idle_slot_admits_drain,
     )
 
-    await boot_restore.pacer().wait_turn(entry_id(slot))
+    # The pacer the turn was queued on: a released one is not looked up again,
+    # which would build an empty one.
+    await pacer.wait_turn(entry_id(slot))
     try:
         async with slot._lock:
             if _gateway_shutdown_requested(state) or not slot._queue:
