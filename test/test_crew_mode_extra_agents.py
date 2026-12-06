@@ -44,6 +44,7 @@ from aiohttp import web
 
 from kiro_crew import conductor_step, crew_mode
 from kiro_crew.dashboard import crew_mode_migration as _mig
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 #: The agent the operator runs conductor mode on beside the configured conductor.
 LEAD = "my-lead"
@@ -652,7 +653,7 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     # ``K15-parked-pool-wait`` shape the Determinism contract rules out, and the wait
     # is over the moment the line above released the stub.
     for _ in parked:
-        assert ended.acquire(timeout=stub_ceiling_secs), "the stub's thread is still running"
+        assert ended.acquire(timeout=FALLBACK_TIMEOUT_SECS), "the stub's thread is still running"
     assert calls == [LEAD]
     assert not overran.is_set(), "the pass waited out the stub's ceiling: no bound held"
 
