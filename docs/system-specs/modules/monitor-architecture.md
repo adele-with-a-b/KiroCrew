@@ -357,7 +357,9 @@ another pick is restarted by its own first ok turn or by the timed probe below,
 and an ok turn that ran on a fallback restarts nothing. A loop whose last failed
 cycle was not the road still restarts only on a turn on its own slot. Both are
 stored fields; a store without them, or with a value that is not a string or is
-longer than 256 characters, loads with none, and an older build drops them.
+longer than 256 characters, loads with none, and an older build drops them. They
+live in the store only: no `/api/autonudge` row, plain or structured, and no
+`autonudge_state` frame carries them.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
