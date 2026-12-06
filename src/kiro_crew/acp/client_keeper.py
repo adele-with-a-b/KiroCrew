@@ -652,7 +652,8 @@ async def _restore_kept_token(client: AcpClient, kept: str) -> None:
     confinement mode, ``client_lifecycle.reclaim``): a kept turn has no turn start,
     so this claim is the one that carries the confinement guard for it. Every later
     turn publishes and claims the same token (``session_identity_token``). Any
-    failure retracts the mapping, forgets the claim and puts the fresh token back.
+    failure or cancel puts the fresh token back, forgets the claim and retracts the
+    mapping once the publish has settled.
     """
     from kiro_crew.mcp_gateway.claim import forget_agent_binding, send_claim
     from kiro_crew.mcp_gateway.runtime_confinement import confinement_mode
@@ -660,11 +661,15 @@ async def _restore_kept_token(client: AcpClient, kept: str) -> None:
 
     fresh = client._stub_session_token
     client._stub_session_token = kept
+    publish = asyncio.ensure_future(
+        asyncio.to_thread(publish_session_token, kept, client._session_key or "")
+    )
     try:
-        await asyncio.to_thread(publish_session_token, kept, client._session_key or "")
+        # Shielded: a cancel does not stop the thread, so its write may still land.
+        await asyncio.shield(publish)
         if client._mcp_gateway_socket and client._process is not None:
-            # A plain send: an agent binding to send again after it lives only in
-            # the gateway that made it, so this one has none for the kept token.
+            # No agent binding is re-sent: the old gateway held it in memory, so
+            # this gateway has none for the kept token.
             await send_claim(
                 client._mcp_gateway_socket,
                 client._process.pid,
@@ -677,9 +682,13 @@ async def _restore_kept_token(client: AcpClient, kept: str) -> None:
             )
     except BaseException:
         client._stub_session_token = fresh
-        # Not offloaded: a cancelled adopt would never run an awaited retract.
-        retract_session_token(kept)
         forget_agent_binding(kept)
+        # Not awaited, as a cancelled adopt would never run it; and only once the
+        # publish has settled, so the retract always comes after its write.
+        if publish.done():
+            retract_session_token(kept)
+        else:
+            publish.add_done_callback(lambda _settled: retract_session_token(kept))
         raise
 
 

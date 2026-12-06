@@ -16,6 +16,7 @@ import dataclasses
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -281,6 +282,47 @@ async def test_an_adopt_that_fails_after_the_publish_retracts_the_kept_token(
     assert process.resumed == 0
     # The start's retry loads the session in a fresh process, as for any refusal.
     assert client._resume_session_id == SID and client._session_id is None
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_publish_retracts_the_kept_token_after_its_write(
+    events, monkeypatch
+) -> None:
+    # A cancel does not stop the publish's thread: the retract must wait for its write.
+    loop = asyncio.get_running_loop()
+    mapping: set[str] = set()
+    gate = threading.Event()
+    entered, written, retracted = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    def _publish(token: str, key: str) -> None:
+        loop.call_soon_threadsafe(entered.set)
+        gate.wait()
+        mapping.add(token)
+        events.append(("publish", token, key))
+        loop.call_soon_threadsafe(written.set)
+
+    def _retract(token: str) -> None:
+        mapping.discard(token)
+        events.append(("retract", token))
+        retracted.set()
+
+    monkeypatch.setattr(session_token_sig, "publish_session_token", _publish)
+    monkeypatch.setattr(session_token_sig, "retract_session_token", _retract)
+    client = _Client(_Process(TOKEN, events), events)
+    adopt = asyncio.ensure_future(client_keeper.adopt_session(client))  # type: ignore[arg-type]
+    try:
+        await await_until(entered, what="the publish's thread")
+        adopt.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await adopt
+    finally:
+        gate.set()
+    await await_until(written, what="the publish's write")
+    await await_until(retracted, what="the retract")
+
+    assert TOKEN not in mapping, "the kept token's mapping outlived the cancelled adopt"
+    assert client._stub_session_token == FRESH
+    assert _claims(events) == []
 
 
 @pytest.mark.asyncio
@@ -571,7 +613,11 @@ async def test_a_real_keeper_hands_the_token_back_beside_its_proof_and_nowhere_e
             assert TOKEN.encode() not in (folder / name).read_bytes(), name
         argv, env = _argv_and_env(record.keeper_pid)
         assert "--kirocrew-chat-keeper" in argv, "the keeper's argv was read"
-        assert TOKEN not in "\0".join(argv) and TOKEN.encode() not in env
+        # This launcher's environment has no token, so one here came from the
+        # bootstrap. A real keeper starts with the adapter's, which carries it.
+        assert (
+            TOKEN not in "\0".join(argv) and TOKEN.encode() not in env
+        ), "the bootstrap put the token in the keeper's argv or added it to its environment"
         second.request_terminate()
         await await_until(asyncio.ensure_future(second.wait()), what="the keeper's exit")
     finally:
