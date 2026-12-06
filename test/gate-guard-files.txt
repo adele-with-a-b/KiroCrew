@@ -39,6 +39,7 @@ test/test_autonudge_handlers_cov80.py
 test/test_aws_control_backup_composition_contract_patch_guards.py
 test/test_aws_control_backup_composition_contract.py
 test/test_backend_bindings.py
+test/test_backend_cards.py
 test/test_backup_sidecar_facade.py
 test/test_beacon.py
 test/test_blocked_links.py
