@@ -759,6 +759,12 @@ class TestEveryHostDenyCallSiteIsWired:
         ), "the refusal-recovery gate moved or multiplied -- guard is stale"
         window = src.split(gate, 1)[1][:2400]
         assert "user_stopped=_stop_pressed(turn)" in window[:600]
+        # The told-once sum is the one helper the carrier tests also read, so a
+        # term dropped from it turns them red; an inline sum here would not.
+        assert (
+            "notices_sent=_refusal_notices_told(turn, _refusal_notices, _refusal_notices_settled)"
+            in window[:600]
+        )
         assert "_stop_reason" not in window[:400], "the gate must not take the wire stop reason"
         after_await = window.split("await _credential_tool_hint_for(", 1)[1]
         assert "if _stop_pressed(turn)" in after_await.split("_queue_recovery(", 1)[0]

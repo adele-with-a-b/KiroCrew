@@ -295,17 +295,17 @@ async def _hook_block(client, request_id, reasons, notices) -> None:
 
 
 def _turn_gate(client, reasons, notices) -> bool:
-    """The stop hook's own gate, fed through the stop hook's own carried read."""
+    """The stop hook's own gate, fed through the one sum the stop hook reads."""
     from types import SimpleNamespace
 
-    from kiro_crew.dashboard.chat_turn.turn_spec_hooks import _carried_notices_delivered
+    from kiro_crew.dashboard.chat_turn.turn_spec_hooks import _refusal_notices_told
 
     turn = SimpleNamespace(client=client, _refusal_notices=notices)
     return should_queue_refusal_recovery(
         reasons,
         False,
         user_stopped=False,
-        notices_sent=len(notices) + _carried_notices_delivered(turn),
+        notices_sent=_refusal_notices_told(turn, notices, 0),
         notices_pending=len(notices),
     )
 
@@ -370,23 +370,231 @@ async def test_a_notice_build_that_raises_still_sends_the_plain_reject(tmp_path,
     }
 
 
+#: A command a built-in rule refuses as an AWS credential read.
+_IMDS_READ = "curl http://169.254.169.254/latest/meta-data/"
+
+
+def _credential_reason() -> str:
+    from kiro_crew import security
+
+    reason = security.is_sensitive_bash_command(_IMDS_READ)
+    assert reason
+    return reason
+
+
+async def _credential_deny(client, request_id: int) -> bool:
+    """A policy refusal on a credential rule, through the real chokepoint and reject."""
+    from kiro_crew.dashboard.chat_turn.deny_chokepoints import _steer_policy_notice
+
+    told = await _steer_policy_notice(
+        client, "bash", _credential_reason(), [], request_id=request_id
+    )
+    await client.reject_tool(request_id)
+    return told
+
+
+def _plain_carried_notice() -> str:
+    """The carried notice with the plain reason and no host hint."""
+    from kiro_crew.deny_notice import build_refusal_steer_notice
+
+    return build_refusal_steer_notice(
+        "bash", _credential_reason(), cause=DENY_CAUSE_POLICY, carried=True
+    )
+
+
+def _hint_text() -> str:
+    """The host's credential-tool hint, the sentence a plain notice lacks."""
+    from kiro_crew.deny_guidance import credential_tool_hint
+
+    hint = credential_tool_hint([{"server_id": "acme-creds"}])
+    assert "`aws_access`" in hint
+    assert hint not in _plain_carried_notice()
+    return hint
+
+
 @pytest.mark.asyncio
-async def test_the_carrier_path_runs_no_credential_hint_lookup(tmp_path, monkeypatch):
+async def test_a_carried_credential_refusal_carries_the_host_credential_hint(tmp_path, monkeypatch):
+    # The dashboard path runs in chat_runner's composed namespace, so that is
+    # where its hint lookup is looked up.
+    import kiro_crew.dashboard.chat_runner as chat_runner
+    from kiro_crew.deny_notice import build_refusal_steer_notice
+
+    hint = _hint_text()
+    looked_up: list[tuple[str, str, str]] = []
+
+    async def _hint(reason, cause, title=""):
+        looked_up.append((reason, cause, title))
+        return hint
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hint)
+    client = _client(tmp_path)
+
+    assert await _credential_deny(client, 64)
+
+    assert looked_up == [(_credential_reason(), DENY_CAUSE_POLICY, "bash")]
+    notice = _carried(client)
+    assert _NOTICE_LEAD in notice
+    assert hint in notice
+    assert notice == build_refusal_steer_notice(
+        "bash",
+        _credential_reason(),
+        cause=DENY_CAUSE_POLICY,
+        credential_tool_hint=hint,
+        carried=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_hint_lookup_is_cut_at_the_bound_and_the_refusal_still_answered_once(
+    tmp_path, monkeypatch
+):
+    import asyncio
+
+    import kiro_crew.dashboard.chat_runner as chat_runner
+
+    entered = asyncio.Event()
+
+    async def _hang(reason, cause, title=""):
+        entered.set()
+        await asyncio.get_running_loop().create_future()  # never finishes
+        return _hint_text()
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hang)
+    # The bound is read off the runner's namespace, where the chokepoint runs.
+    monkeypatch.setattr(
+        chat_runner, "_CARRIED_HINT_BOUND_SECS", 0.01, raising=False  # flake-ok: lookup never ends
+    )
+    client = _client(tmp_path)
+
+    # A watchdog only, under the real bound: unbounded, or bounded by an
+    # unpatched constant, the reject would wait past it.
+    assert await asyncio.wait_for(_credential_deny(client, 72), timeout=4)
+
+    assert entered.is_set(), "the carried notice looked no hint up"
+    assert _carried(client) == _plain_carried_notice()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["raises", "cancels itself"])
+async def test_a_failing_hint_lookup_still_answers_once_with_the_plain_reason(
+    tmp_path, monkeypatch, fault
+):
+    import asyncio
+
     import kiro_crew.dashboard.chat_runner as chat_runner
 
     looked_up: list[str] = []
 
     async def _hint(reason, cause, title=""):
         looked_up.append(reason)
-        return ""
+        if fault == "raises":
+            raise RuntimeError("package manager gone")
+        # The lookup's OWN cancel, not the caller's: `except Exception` misses it.
+        raise asyncio.CancelledError
 
     monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hint)
     client = _client(tmp_path)
 
-    await _hook_block(client, 64, [], [])
+    assert await _credential_deny(client, 73)
 
-    assert "error" in _one_answer(client)
-    assert looked_up == []
+    assert looked_up, "the carried notice looked no hint up"
+    assert _carried(client) == _plain_carried_notice()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fault", "says"),
+    [("hangs", "passed its"), ("raises", "raised"), ("cancels itself", "cancelled itself")],
+)
+async def test_the_hint_fallback_debug_line_says_why_the_lookup_ended(
+    tmp_path, monkeypatch, caplog, fault, says
+):
+    import asyncio
+    import logging
+
+    import kiro_crew.dashboard.chat_runner as chat_runner
+
+    async def _hint(reason, cause, title=""):
+        if fault == "hangs":
+            await asyncio.get_running_loop().create_future()  # never finishes
+        if fault == "raises":
+            raise RuntimeError("package manager gone")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hint)
+    if fault == "hangs":
+        monkeypatch.setattr(
+            chat_runner, "_CARRIED_HINT_BOUND_SECS", 0.01, raising=False  # flake-ok: never ends
+        )
+    caplog.set_level(logging.DEBUG, logger=chat_runner.logger.name)
+    client = _client(tmp_path)
+
+    assert await asyncio.wait_for(_credential_deny(client, 74), timeout=4)
+
+    lines = [r for r in caplog.records if "hint lookup" in r.getMessage()]
+    assert [says in r.getMessage() for r in lines] == [True]
+    # Only a raise has an exception to carry.
+    assert (lines[0].exc_info is not None) == (fault == "raises")
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_of_the_caller_during_the_hint_lookup_is_not_swallowed(
+    tmp_path, monkeypatch
+):
+    import asyncio
+
+    import kiro_crew.dashboard.chat_runner as chat_runner
+
+    entered = asyncio.Event()
+
+    async def _hang(reason, cause, title=""):
+        entered.set()
+        await asyncio.get_running_loop().create_future()
+        return ""
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hang)
+    client = _client(tmp_path)
+    task = asyncio.ensure_future(_credential_deny(client, 74))
+    await asyncio.wait_for(entered.wait(), timeout=10)
+
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_the_kiro_steer_keeps_its_unbounded_lookup_and_its_text(tmp_path, monkeypatch):
+    import kiro_crew.dashboard.chat_runner as chat_runner
+    from kiro_crew import security
+    from kiro_crew.dashboard.chat_turn.deny_chokepoints import _steer_policy_notice
+    from kiro_crew.deny_notice import build_refusal_steer_notice
+
+    hint = _hint_text()
+
+    async def _hint(reason, cause, title=""):
+        return hint
+
+    async def _no_bounded_lookup(*_a, **_k):
+        raise AssertionError("the steer path took the carrier's bounded lookup")
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hint)
+    monkeypatch.setattr(
+        chat_runner, "_carried_credential_tool_hint", _no_bounded_lookup, raising=False
+    )
+    client = _client(tmp_path, ACP_BACKEND_KIRO)
+    steered = _steer_recorder(client, monkeypatch)
+    reason = security.is_sensitive_bash_command(_IMDS_READ)
+    notices: list[str] = []
+
+    assert await _steer_policy_notice(client, "bash", reason, notices, request_id=75)
+
+    assert steered == [
+        build_refusal_steer_notice(
+            "bash", reason, cause=DENY_CAUSE_POLICY, credential_tool_hint=hint
+        )
+    ]
+    assert notices == steered
 
 
 # ── a held notice never outlives its request (F3) ──

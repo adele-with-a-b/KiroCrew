@@ -425,8 +425,13 @@ unanswered, and the transport's `reject_tool` — the one site that knows the wi
 shape — takes it and writes exactly one answer for that request id. Anything that
 goes wrong building or holding it falls through to today's plain rejection: the
 dashboard's `_steer_policy_notice` and the leaf `steer_refusal_notice` both keep
-the build inside a try, so every caller's own reject still runs, and the carrier
-path runs no credential-hint lookup (it shells out unbounded). Only the send is
+the build inside a try, so every caller's own reject still runs. The dashboard
+carrier looks the credential-tool hint up under a bound
+(`deny_chokepoints._CARRIED_HINT_BOUND_SECS`, the steer's own 5 s), because the
+lookup shells out and the request it delays is unanswered: a refusal on a
+credential rule names the credential tool as the steer does, and a lookup that
+runs past the bound, raises or is cancelled on its own gives the plain reason and
+no hint. A cancel of the caller still propagates, as on the steer path. Only the send is
 not covered: an answer write that raises leaves no answer and no fallback, as
 the plain `_send_response` reject does, because a retry could answer one request
 twice. The carrier applies only from the adapter release it was measured on
@@ -439,7 +444,10 @@ process drops it, so a reused id never carries an earlier request's notice.
 A carried notice counts as delivered for `should_queue_refusal_recovery` only
 for the turn whose refusal it explains: the chokepoint hands the transport the
 turn's own notice list as its owner, and the stop hook takes the deliveries held
-for that list alone (`take_carried_notice_count(owner)`). A host refusal that
+for that list alone (`take_carried_notice_count(owner)`). One helper owns the
+gate's told-once sum, pending plus settled plus carried
+(`turn_spec_hooks._refusal_notices_told`), and the carrier tests read the same
+helper, so a dropped term turns them red. A host refusal that
 adds no refusal reason (an approval timeout, a host cascade, the batch guard or
 floor inside `approve_tool`, a headless, Slack or driver path) is never counted
 for the turn, so it cannot stand in for a reason whose own carry failed; that

@@ -63,6 +63,41 @@ def _redacted_hook_block(event: Any, pre_hook_results: Any) -> tuple[str, str]:
 #: reporting margin, and applied inside the helper so every caller inherits it.
 _STEER_NOTICE_BOUND_SECS = STEER_NOTICE_BOUND_SECS
 
+#: Upper bound on the credential-tool hint lookup for a notice CARRIED on the
+#: rejection. The lookup shells out to the edition's package manager, and on a
+#: carrier the request it would delay is still unanswered, so the reject waits no
+#: longer than a steering harness's notice write may. Past it the notice goes out
+#: with the plain reason and no hint.
+_CARRIED_HINT_BOUND_SECS = STEER_NOTICE_BOUND_SECS
+
+
+async def _carried_credential_tool_hint(reason: str, cause: str, title: str) -> str:
+    """The credential-tool hint for a carried notice, or ``""`` past the bound.
+
+    A timeout and a raise both read as no hint. So does the lookup's OWN cancel,
+    which ``except Exception`` would let through to skip the caller's reject; a
+    cancel of the CALLER grew its ``cancelling()`` count and still propagates, as
+    in ``transport_framing``'s drain wait, so a Stop or a deadline is not lost.
+    """
+    current = asyncio.current_task()
+    cancels_before = current.cancelling() if current is not None else 0
+    try:
+        return await asyncio.wait_for(
+            _credential_tool_hint_for(reason, cause, title), timeout=_CARRIED_HINT_BOUND_SECS
+        )
+    except TimeoutError:
+        logger.debug(
+            "carried credential-tool hint lookup passed its %ss bound; no hint",
+            _CARRIED_HINT_BOUND_SECS,
+        )
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancels_before:
+            raise
+        logger.debug("carried credential-tool hint lookup cancelled itself; no hint")
+    except Exception:
+        logger.debug("carried credential-tool hint lookup raised; no hint", exc_info=True)
+    return ""
+
 
 async def _steer_repeat_loop_notice(client: Any, notice: str) -> bool:
     """Steer a repeat-loop notice into the running turn, best-effort and bounded.
@@ -136,14 +171,16 @@ async def _steer_policy_notice(
     try:
         # Inside the try: every caller's own reject runs after this returns, so a
         # lookup or build that raises must read as "no notice", never skip it.
-        # The carrier skips the hint lookup: it shells out with no bound, and the
-        # request it would delay waits unanswered on this host.
+        # The carrier's lookup is bounded: the request it delays waits unanswered
+        # on this host.
         notice = build_refusal_steer_notice(
             title,
             reason,
             cause=cause,
             credential_tool_hint=(
-                "" if carried else await _credential_tool_hint_for(reason, cause, title)
+                await _carried_credential_tool_hint(reason, cause, title)
+                if carried
+                else await _credential_tool_hint_for(reason, cause, title)
             ),
             carried=carried,
         )
