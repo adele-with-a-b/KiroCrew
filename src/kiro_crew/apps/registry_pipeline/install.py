@@ -689,12 +689,13 @@ async def install_from_registry(
     if startup_refusal is not None:
         return startup_refusal
 
-    # Validate minKiroCrewVersion if declared
+    # Validate minKiroCrewVersion and minAppSdkLevel if declared
     min_version = (manifest or {}).get("minKiroCrewVersion", "")
-    if min_version:
+    min_level = (manifest or {}).get("minAppSdkLevel")
+    if min_version or min_level is not None:
         from kiro_crew.apps.version import check_min_version
 
-        ver_err = check_min_version(min_version)
+        ver_err = check_min_version(min_version, min_sdk_level=min_level)
         if ver_err:
             return {
                 "ok": False,

@@ -82,6 +82,8 @@ BROWSER_ONLY_KEYS = frozenset(
         "author",
         "license",
         "minKiroCrewVersion",
+        # A floor the install compares with this build's level; it runs nothing.
+        "minAppSdkLevel",
         "signer",
         "signature",
         "tags",
