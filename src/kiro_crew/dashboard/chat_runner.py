@@ -434,6 +434,7 @@ from kiro_crew.dashboard.state import (  # noqa: F401
     _log_task_exception,
     append_and_surface,
     build_infra_retry_prompt,
+    build_refusal_steer_notice,
     build_stale_recovery_prompt,
     context_entry_expired,
 )

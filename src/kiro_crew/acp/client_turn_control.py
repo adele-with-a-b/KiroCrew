@@ -9,9 +9,10 @@ class binds it by name, so it reads and writes the session's own state on the in
 and a patch of the method on the class or on an instance reaches every caller.
 
 Instance fields written: ``_active_run_id``, ``_cancel_grace_secs``, ``_cancel_ts``,
-``_cancelled``, ``_last_activity``, ``_orphan_steers``, ``_orphan_steers_process``,
-``_permission_options``, ``_start_stopped``, ``_steer_answers``, ``_steer_turn``,
-``_steering_waiter_map``, ``_steers_awaiting_echo``, ``_turn_permission_denied``.
+``_cancelled``, ``_carried_notices``, ``_last_activity``, ``_orphan_steers``,
+``_orphan_steers_process``, ``_permission_options``, ``_start_stopped``, ``_steer_answers``,
+``_steer_turn``, ``_steering_waiter_map``, ``_steers_awaiting_echo``,
+``_turn_permission_denied``.
 
 Instance fields read: ``_active_tool_calls``, ``_agent``, ``_background_launches``,
 ``_batch_window``, ``_last_stop_reason``, ``_permission_gate_events``, ``_process``,
@@ -488,6 +489,9 @@ async def cancel_session(self: AcpClient, grace_secs: float = 0.0) -> None:
     # A cancelled turn's approved mediated-secret calls must not run later on
     # their delivered grants: revoke them first, whatever happens to the cancel.
     mediated_request_capability.invalidate_session(getattr(self, "_session_key", "") or "")
+    # And a deny notice held for one of its requests answers none: the cancel
+    # settles them, and a reused id must read as a new request's.
+    self._carried_notices = {}
     # Before the session check: a start stopped before its session exists is
     # stopped too, and ensure_ready then takes no retry and sends no prompt.
     self._start_stopped = True

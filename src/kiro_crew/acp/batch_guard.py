@@ -1534,7 +1534,7 @@ async def screen_approval(transport: Any, event: Any) -> str | None:
         )
     if reason is None:
         return None
-    from kiro_crew.deny_notice import steer_refusal_notice
+    from kiro_crew.deny_notice import carried_request_id, steer_refusal_notice
 
     try:
         await steer_refusal_notice(
@@ -1542,6 +1542,10 @@ async def screen_approval(transport: Any, event: Any) -> str | None:
             str(getattr(event, "title", "") or ""),
             reason,
             cause=cause_for(reason),
+            # The id the notice is ANSWERED with on a carrier harness, where the
+            # caller's own reject puts it on the wire in place of the steer. None
+            # for a native sub-agent's request, which keeps the plain reject.
+            request_id=carried_request_id(event),
         )
     except asyncio.CancelledError:
         # A cancel here skips the caller's reject, and an unanswered permission

@@ -821,6 +821,17 @@ class LLMProvider(ABC):
         return False
 
     @property
+    def reject_notice_carrier(self) -> bool:
+        """True when a deny notice can ride this provider's REJECTION to the model,
+        as the refused call's own tool result (``ACP_BACKENDS_REJECT_NOTICE``).
+
+        The other same-turn channel for a provider with no refusal steer. Default
+        False, granted by opt-in: a provider that does not forward it keeps
+        today's bare rejection unchanged.
+        """
+        return False
+
+    @property
     def supports_steer_retract(self) -> bool:
         """True when a steer the turn has not read yet can be taken back with
         :meth:`clear_pending_steers`. Default False, granted by opt-in."""

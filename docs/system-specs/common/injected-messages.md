@@ -382,10 +382,12 @@ one remains foreground work unless the same sentence delivers the content after 
 colon.
 
 **A tool deny is explained IN-BAND first, and the injection above is the
-fallback.** ACP's permission response carries only `outcome`/`optionId`, so the
-host cannot attach a reason to a rejection — kiro-cli hands the model the fixed
-tool result `"User denied tool execution"`, which reads as the person having
-clicked No. `chat_turn.deny_chokepoints._steer_policy_notice` therefore steers
+fallback.** ACP's permission response carries only `outcome`/`optionId`, and
+whether a harness reads anything else off a rejection is per harness (see the
+carrier below), so by default the host cannot attach a reason to one — kiro-cli
+hands the model the fixed tool result `"User denied tool execution"`, which reads
+as the person having clicked No.
+`chat_turn.deny_chokepoints._steer_policy_notice` therefore steers
 `state.build_refusal_steer_notice`'s body into the turn **before** answering the
 permission request. Holding the unanswered request is what makes that race-free:
 the turn is provably in flight, so the notice is queued and folded in at the next
@@ -398,6 +400,58 @@ approval answer cancels the turn and drops what was injected into it.
 A policy notice, and the fallback recovery prompt, say that none of the refused call
 ran, a chained shell command's earlier steps included: in `git add && git commit &&
 git push` refused for the push, the commit did not land either.
+
+**A harness with no steer may CARRY the same notice on its rejection, where it
+becomes the refused call's own tool result.** `ACP_BACKENDS_REJECT_NOTICE`
+(`reject_notice_carrier`, first and only member claude) answers a Crew refusal
+with a JSON-RPC error whose `message` is the built, redacted notice
+(`JSONRPC_REFUSAL_NOTICE`, −32000) instead of `optionId: reject`; the adapter
+turns that into the call's result, so the model reads the real reason in the
+same turn and the tool never runs — the answer names no allow option. It is the
+same one builder, with its own true wording for this channel
+(`build_refusal_steer_notice(carried=True)`): the sentence about the generic
+result the model was handed is false where the notice IS that result, so it says
+instead that the call was refused and that the tool surface's
+permission-request-failure prefix is the host's refusal. The steer wins wherever
+there is one (`ACP_BACKENDS_REJECT_NOTICE` is defined minus `ACP_BACKENDS_STEER`,
+so a harness put in both still steers), so no model is told twice, and a harness
+in neither set is answered
+byte-identically to before.
+
+Both channels are opt-in by positive capability and the carrier's own two
+orderings are load-bearing: the notice is handed to the transport
+(`deny_notice.keep_carried_refusal_notice`) while the request is still
+unanswered, and the transport's `reject_tool` — the one site that knows the wire
+shape — takes it and writes exactly one answer for that request id. Anything that
+goes wrong building or holding it falls through to today's plain rejection: the
+dashboard's `_steer_policy_notice` and the leaf `steer_refusal_notice` both keep
+the build inside a try, so every caller's own reject still runs, and the carrier
+path runs no credential-hint lookup (it shells out unbounded). Only the send is
+not covered: an answer write that raises leaves no answer and no fallback, as
+the plain `_send_response` reject does, because a retry could answer one request
+twice. The carrier applies only from the adapter release it was measured on
+(`CLAUDE_ACP_REFUSAL_NOTICE_MIN_VERSION`, 0.109.0, read off `agentInfo.version`);
+an older or unreported version, and a native sub-agent's request
+(`native_child_call`), keep the plain rejection. A held notice never outlives
+its request: an answer by `approve_tool`, a `cancel_session`, or a new adapter
+process drops it, so a reused id never carries an earlier request's notice.
+
+A carried notice counts as delivered for `should_queue_refusal_recovery` only
+for the turn whose refusal it explains: the chokepoint hands the transport the
+turn's own notice list as its owner, and the stop hook takes the deliveries held
+for that list alone (`take_carried_notice_count(owner)`). A host refusal that
+adds no refusal reason (an approval timeout, a host cascade, the batch guard or
+floor inside `approve_tool`, a headless, Slack or driver path) is never counted
+for the turn, so it cannot stand in for a reason whose own carry failed; that
+reason, and any notice that never reached the wire, still gets the fallback.
+
+**A person's No is unchanged on every harness.** It passes through no deny
+chokepoint, so nothing is ever held for it, and its answer stays the advertised
+`optionId: reject` with their typed words where the harness takes them — which
+is why a harness's generic "the user refused" remains the TRUE attribution
+there. A host auto-decline (the approval timeout and its kin) does pass a
+chokepoint, so on a carrier it now reads as nobody having answered rather than
+as the person's no.
 
 `should_queue_refusal_recovery` then suppresses the extra turn only when every
 refusal got a notice AND a `steering_consumed` echo accounted for all of them. An

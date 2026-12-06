@@ -66,6 +66,7 @@ from kiro_crew.acp.types import (
     ACP_BACKEND_STRANDS,
     ACP_BACKENDS_ADVERTISED_MODEL_SELECTION,
     ACP_BACKENDS_MEMBER_CAPABILITIES,
+    ACP_BACKENDS_REJECT_NOTICE,
     ACP_BACKENDS_SEED_LOCAL_SETTINGS,
     ACP_BACKENDS_SENT_IMAGE_RECORD,
     ACP_BACKENDS_SESSION_MCP_ARRAY,
@@ -738,6 +739,12 @@ class AcpClient:
         self._orphan_steers: set[int] = set()
         self._orphan_steers_process: Any = None
         self._turn_permission_denied = False
+        # Deny notices held for the request each answers (with the turn list that
+        # owns it and the process it was held on), and the owners of the ones
+        # DELIVERED since the last read (``take_carried_notice_count``), which is
+        # what tells a turn's refusal-recovery gate its refusals were explained.
+        self._carried_notices: dict[str, tuple[str, Any, Any]] = {}
+        self._carried_delivered: list[Any] = []
         # Serializes whole read turns on this client's single stdout StreamReader.
         # An asyncio StreamReader permits exactly ONE waiting reader; the shared
         # `_bg` session is streamed by ~8 callers and the per-session Semaphore(1)
@@ -1450,6 +1457,10 @@ class AcpClient:
         return batch_guard.take_refusal(self, request_id, store=batch_guard.FLOOR_REFUSALS)
 
     _note_pi_gate_denied = _client_permissions._note_pi_gate_denied
+    # Beside reject_tool: the one site that writes the carried answer.
+    carry_refusal_notice = _client_permissions.carry_refusal_notice
+    take_carried_notice = _client_permissions.take_carried_notice
+    take_carried_notice_count = _client_permissions.take_carried_notice_count
     reject_tool = _client_permissions.reject_tool
     _handle_permission = _client_permissions._handle_permission
     _refuse_identity_drift = _client_permissions._refuse_identity_drift
@@ -1746,6 +1757,28 @@ class AcpClient:
         notice is about.
         """
         return self.backend in ACP_BACKENDS_STEER
+
+    @property
+    def reject_notice_carrier(self) -> bool:
+        """True when this session's REJECTION can carry the deny notice to the model.
+
+        ``ACP_BACKENDS_REJECT_NOTICE``: the notice rides the permission answer and
+        becomes the refused call's own tool result, which is the only same-turn
+        channel a harness without ``_session/steer`` has. Read by
+        ``deny_notice.carries_refusal_notice``; the set leaves out every steer
+        member, so a harness put in both would still steer. Only from the
+        adapter release the carrier was measured on: an older or unreported
+        version keeps the plain rejection.
+        """
+        # circular import: client_claude_session imports client_permissions as it loads.
+        from kiro_crew.acp.client_claude_session import (
+            CLAUDE_ACP_REFUSAL_NOTICE_MIN_VERSION,
+            _adapter_version_at_least,
+        )
+
+        return self.backend in ACP_BACKENDS_REJECT_NOTICE and _adapter_version_at_least(
+            self.agent_version, CLAUDE_ACP_REFUSAL_NOTICE_MIN_VERSION
+        )
 
     @property
     def steer_held_behind_tool(self) -> bool:

@@ -1329,6 +1329,28 @@ class AcpProvider(LLMProvider):
         """True when the inner client can steer a deny notice into a refused turn."""
         return bool(getattr(self._client, "supports_refusal_steer", False))
 
+    @property
+    def reject_notice_carrier(self) -> bool:
+        """True when the inner client's rejection carries the deny notice to the model."""
+        return bool(getattr(self._client, "reject_notice_carrier", False))
+
+    def carry_refusal_notice(self, request_id: str | int, notice: str, owner: Any = None) -> bool:
+        """Hand the inner client the notice its rejection of *request_id* carries.
+
+        Forwarded, like ``take_batch_refusal``, so the notice is held on the
+        transport whose ``reject_tool`` writes the answer -- a copy kept on this
+        wrapper would never be sent. False when the inner client holds none.
+        """
+        carry = getattr(self._client, "carry_refusal_notice", None)
+        if carry is None:
+            return False
+        return carry(request_id, notice, owner) is not False
+
+    def take_carried_notice_count(self, owner: Any) -> int:
+        """The inner client's count of *owner*'s carried notices DELIVERED since the last read."""
+        take = getattr(self._client, "take_carried_notice_count", None)
+        return int(take(owner)) if take is not None else 0
+
     async def discard_unanswered_prompt(self) -> bool:
         """The inner client's rewind of an unanswered prompt; False when it has none.
 

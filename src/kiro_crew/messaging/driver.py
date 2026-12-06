@@ -1709,6 +1709,7 @@ class TurnDriver:
                 str(getattr(event, "title", "") or ""),
                 _redact(reason),
                 cause=cause,
+                request_id=getattr(event, "request_id", None),
                 bound_secs=STEER_NOTICE_BOUND_SECS,
             )
         except asyncio.CancelledError:

@@ -8,6 +8,12 @@ running turn before the rejection goes back on the wire
 (:func:`steer_refusal_notice`), which is what makes it race-free: while the
 ``session/request_permission`` is unanswered the turn is provably in flight.
 
+A harness with no steer channel may instead read the notice off the REJECTION
+itself (``reject_notice_carrier``, first member claude): there the same built
+notice is handed to the transport (:func:`keep_carried_refusal_notice`) and
+becomes the refused call's own tool result, so the model still learns why inside
+the same turn, and the notice says so in its own words.
+
 A leaf on purpose. The dashboard chat runner, the native Slack handler and the
 channel-neutral ``messaging.TurnDriver`` all steer the same notice, and the
 messaging package may not import the dashboard (``test_messaging_import_purity``),
@@ -231,6 +237,7 @@ def build_refusal_steer_notice(
     *,
     cause: str = DENY_CAUSE_POLICY,
     credential_tool_hint: str = "",
+    carried: bool = False,
 ) -> str:
     """Body of the in-band deny notice steered into the RUNNING turn.
 
@@ -260,6 +267,13 @@ def build_refusal_steer_notice(
     An unknown cause degrades to the policy wording rather than raising: a wrong
     noun is recoverable, and losing the notice would hand the model back
     kiro-cli's "user denied" with nothing to correct it.
+
+    *carried* words the notice for a harness that carries it AS the refused call's
+    own result (``ACP_BACKENDS_REJECT_NOTICE``): there the sentence about the
+    generic tool result the model was handed is false, because this text IS that
+    result, so it gives way to what the model reads instead. The invariant half —
+    the fixed ``[Kiro Crew host notice]`` lead, that this was not a user action,
+    and deciding inside this turn — is the same text either way.
 
     Returns "" when there is nothing to say, so a caller can treat the empty
     string as "no notice was sent" and fall back to the recovery continuation.
@@ -291,16 +305,82 @@ def build_refusal_steer_notice(
     # cause, and only one of them IS a policy. Naming the ACTOR is also what the
     # notice exists to do — the model has just been told the user denied this, and
     # every sentence after this one is spent correcting that.
+    # The attribution sentence differs by channel and nothing else does: steered,
+    # the notice CORRECTS a generic result the model already holds; carried, the
+    # notice IS that result and the model read a "permission request failed"
+    # prefix in front of it, so claiming a wrong result it never saw would be the
+    # one false sentence in a notice whose whole job is to be believed.
+    attribution = (
+        "The call was refused, and this notice is what you were handed as its "
+        "result — your tool surface prefixes it with a permission-request failure, "
+        "which is this host's refusal and not a fault of yours."
+        if carried
+        else "The tool result you were handed for it is generic and wrong about "
+        'who denied it — on kiro-cli it reads "User denied tool execution".'
+    )
     return (
         f"[Kiro Crew host notice] The tool call you just made {clause}. "
         "This was NOT a user action — the user did not "
-        "cancel, reject, or interrupt anything. The tool result you were handed for "
-        "it is generic and wrong about who denied it — on kiro-cli it reads "
-        '"User denied tool execution".\n\n'
+        f"cancel, reject, or interrupt anything. {attribution}\n\n"
         f"Blocked: {what}\n\n"
         "Do not apologise for a cancellation and do not ask the user whether to "
         f"retry. Decide and continue in this same turn: {guidance}{tail}"
     )
+
+
+def carries_refusal_notice(provider: Any) -> bool:
+    """True when this provider's REJECTION itself carries the notice to the model.
+
+    The second delivery channel beside the steer, for a harness that has no
+    mid-turn steer but reads a reason off the permission answer
+    (``reject_notice_carrier``, ``ACP_BACKENDS_REJECT_NOTICE``). Opt-in by
+    positive capability, never by harness identity, and disjoint from the steer
+    by construction: the set leaves out every ``ACP_BACKENDS_STEER`` member, so
+    a steer-capable harness keeps the steer and no model is told the same
+    refusal twice. ``getattr`` and ``is True`` because the reject paths also run
+    against minimal test doubles: a double opts in only by setting it True.
+    """
+    return getattr(provider, "reject_notice_carrier", False) is True
+
+
+def carried_request_id(event: Any) -> Any:
+    """The id a carried notice for *event* answers; None for a native sub-agent's
+    request (``native_child_call``), whose error answer was never measured, so it
+    keeps the plain rejection."""
+    return (
+        None if getattr(event, "native_child_call", False) else getattr(event, "request_id", None)
+    )
+
+
+def keep_carried_refusal_notice(
+    provider: Any, request_id: Any, notice: str, owner: Any = None
+) -> bool:
+    """Hand *notice* to *provider* as the answer it owes *request_id*.
+
+    The transport's own ``carry_refusal_notice`` holds it until its
+    ``reject_tool`` writes the answer, which is the single site that knows the
+    wire shape. Mirrors :func:`kiro_crew.acp.batch_guard.take_client_refusal` in
+    the other direction, so the one place that asks a transport to carry a notice
+    is here: a provider wrapping a transport forwards the method, and a transport
+    without it has no carrier, which is reported False. *owner* is the turn's own
+    notice list, passed only by a caller that has one (``carry_refusal_notice``).
+
+    FAIL SAFE: False for an empty notice, a transport that cannot hold one, or
+    any failure holding it — the caller's own ``reject_tool`` then answers
+    exactly as it does today. Nothing here can approve a call or leave a
+    request unanswered; that is true of this function, and each caller keeps
+    its own build inside a try for the same reason.
+    """
+    if not notice:
+        return False
+    carry = getattr(provider, "carry_refusal_notice", None)
+    if carry is None:
+        return False
+    try:
+        return carry(request_id, notice, owner) is not False
+    except Exception:
+        logger.debug("carrying the refusal notice failed; the reject still runs", exc_info=True)
+        return False
 
 
 async def steer_refusal_notice(
@@ -309,6 +389,7 @@ async def steer_refusal_notice(
     reason: str,
     *,
     cause: str,
+    request_id: Any = None,
     bound_secs: float = STEER_NOTICE_BOUND_SECS,
 ) -> str:
     """Steer a deny notice into the RUNNING turn, best-effort and bounded.
@@ -326,6 +407,12 @@ async def steer_refusal_notice(
     the reject paths also run against minimal test doubles. *title* is redacted
     here (it is provider-authored text); *reason* is the caller's own wording.
 
+    With *request_id* given and no steer channel, a harness that carries the
+    notice on its REJECTION (:func:`carries_refusal_notice`) is handed the
+    carried wording to answer that request with, instead of the steer. Nothing is
+    sent here on that path: the caller's own ``reject_tool`` writes the one
+    answer, so a refusal still has exactly one.
+
     Returns the notice that was written, or ``""`` when nothing was sent: no
     capability, nothing to say, a steer failure, or the bound expiring. Every
     ``Exception`` is swallowed at debug — the caller's reject must still run —
@@ -334,15 +421,18 @@ async def steer_refusal_notice(
     """
     # The capability probe lives in ``steer_notice_into_refused_turn`` alone,
     # so the gate has one spelling; building first only costs a redaction pass.
+    carried = request_id is not None and carries_refusal_notice(provider)
     try:
         title_safe, _ = redact_exfiltration_urls(title or "")
         title_safe, _ = redact_credentials(title_safe)
-        notice = build_refusal_steer_notice(title_safe, reason, cause=cause)
+        notice = build_refusal_steer_notice(title_safe, reason, cause=cause, carried=carried)
     except Exception:
         logger.debug("deny-cause steer notice failed; the reject still runs", exc_info=True)
         return ""
     if not notice:
         return ""
+    if carried:
+        return notice if keep_carried_refusal_notice(provider, request_id, notice) else ""
     sent = await steer_notice_into_refused_turn(provider, notice, bound_secs=bound_secs)
     return notice if sent else ""
 

@@ -484,6 +484,10 @@ X_FEATURE_SETS: dict[str, frozenset[str] | None] = {
     # capabilities, and session/status answers open for the session it holds
     # (acp_frames/claude/chat-keeper-adopt-live.jsonl).
     "ACP_BACKENDS_CHAT_KEEPER": None,
+    # claude-agent-acp 0.109.0: an error answer to session/request_permission whose
+    # message becomes the refused call's own tool result
+    # (acp_frames/claude/refusal-notice-carrier-live.jsonl).
+    "ACP_BACKENDS_REJECT_NOTICE": None,
 }
 
 # Coverage is opt-out: every ``ACP_BACKENDS_*`` set is in X_FEATURE_SETS, here, or

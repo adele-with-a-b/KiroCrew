@@ -9,14 +9,16 @@ Each function here whose first parameter is ``self`` is an ``AcpClient`` method:
 class binds it by name, so it reads and writes the session's own state on the instance,
 and a patch of the method on the class or on an instance reaches every caller.
 
-Instance fields written: ``_drain_mode_reports``, ``_mcp_notifications``,
-``_mcp_report_frame_floor``, ``_mimocode_governed_stop``, ``_permission_gate_events``,
-``_permission_options``, ``_pi_gate_asked_ids``, ``_pi_gate_denied_ids``,
-``_pi_gate_request_tool``, ``_routing_answer_floor``, ``_turn_permission_denied``.
+Instance fields written: ``_carried_delivered``, ``_drain_mode_reports``,
+``_mcp_notifications``, ``_mcp_report_frame_floor``, ``_mimocode_governed_stop``,
+``_permission_gate_events``, ``_permission_options``, ``_pi_gate_asked_ids``,
+``_pi_gate_denied_ids``, ``_pi_gate_request_tool``, ``_routing_answer_floor``,
+``_turn_permission_denied``.
 
-Instance fields read: ``_acp_config_options``, ``_agent``,
+Instance fields read: ``_acp_config_options``, ``_agent``, ``_carried_notices``,
 ``_copilot_ambiguous_mcp_calls``, ``_deepseek_gate_nonce``,
-``_deepseek_read_only_issue``, ``_pi_gate_nonce``, ``_session_id``, ``_session_key``,
+``_deepseek_read_only_issue``, ``_pi_gate_nonce``, ``_process``, ``_session_id``,
+``_session_key``,
 ``_side_read_only``, ``_spec_denied_tools``, ``_spec_shell_allowlist``,
 ``_spec_write_allowlist``, ``_spec_write_cwd``, ``_tool_call_diff_path``,
 ``_tool_call_harness_tool_name``, ``_tool_call_identity_unreadable``,
@@ -52,6 +54,7 @@ from kiro_crew.acp._dispatch import (
     offered_allow_id,
     unclassified_call_refused,
 )
+from kiro_crew.acp._dispatch_parts.tool_call_provenance import liveness_key
 from kiro_crew.acp.harness import pi as pi_mod
 from kiro_crew.acp.harness.copilot import COPILOT_IDENTITY_OVERFLOW
 from kiro_crew.acp.harness_tool_names import HARNESS_UNASKED_TOOL_IDS, mimocode_actor_asks_nothing
@@ -61,6 +64,7 @@ from kiro_crew.acp.types import (
     ACP_BACKEND_MIMOCODE,
     ACP_BACKENDS_SESSION_MCP_ARRAY,
     JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_REFUSAL_NOTICE,
     OPTION_ALLOW_ALWAYS,
     OPTION_ALLOW_ONCE,
     OUTCOME_CANCELLED,
@@ -264,6 +268,8 @@ async def approve_tool(
     # other client: an unrecorded id is refused.
     gate_events = getattr(self, "_permission_gate_events", None)
     gate_event = gate_events.pop(request_id, None) if gate_events is not None else None
+    # A notice held for this id answers no later request: this call writes its answer.
+    self.take_carried_notice(request_id)
     # Taken first, before any await: it records the session's cancellation
     # generation, so a turn Stop at any point after this leaves no grant behind.
     capability = mediated_request_capability.ApprovalMint(
@@ -517,12 +523,73 @@ def _note_pi_gate_denied(self: AcpClient, request_id: str | int) -> None:
         self._pi_gate_denied_ids.add(tool_call_id)
 
 
+def carry_refusal_notice(
+    self: AcpClient, request_id: str | int, notice: str, owner: Any = None
+) -> bool:
+    """Hold *notice* as the answer this session owes *request_id*.
+
+    Written by the deny chokepoints through
+    :func:`~kiro_crew.deny_notice.keep_carried_refusal_notice` while the request
+    is still unanswered, and taken by :func:`reject_tool`, the one site that
+    knows the wire shape. False when this session carries no notice
+    (``reject_notice_carrier``), so a caller cannot park model-bound text on a
+    transport that would never send it, and for a native sub-agent's request
+    (``native_child_call``), whose error answer was never measured.
+
+    *owner* is the turn's own refusal-notice list when the caller has one: only
+    a delivery held for that list is counted for that turn.
+    """
+    if not self.reject_notice_carrier or not notice:
+        return False
+    event = (getattr(self, "_permission_gate_events", None) or {}).get(request_id)
+    if getattr(event, "native_child_call", False):
+        return False
+    kept = self._carried_notices
+    while len(kept) >= batch_guard.MAX_KEPT_REFUSALS:
+        kept.pop(next(iter(kept)))
+    kept[liveness_key(str(request_id))] = (notice, owner, self._process)
+    return True
+
+
+def take_carried_notice(self: AcpClient, request_id: str | int) -> tuple[str, Any] | None:
+    """The notice held for *request_id* and its owner, taken once. None when none
+    is held, or when it was held on another adapter process: a reused id there
+    is another request, which must never read this one's notice. Read through
+    ``getattr``: every rejection passes here, also on an instance built without
+    ``__init__``."""
+    held = getattr(self, "_carried_notices", None) or {}
+    kept = held.pop(liveness_key(str(request_id)), None)
+    if kept is None or kept[2] is not getattr(self, "_process", None):
+        return None
+    return kept[0], kept[1]
+
+
+def take_carried_notice_count(self: AcpClient, owner: Any) -> int:
+    """How many notices held for *owner* this session DELIVERED since the last read.
+
+    Counted in :func:`reject_tool`, after the answer is written, so a carried
+    notice that failed to reach the wire is never counted as told. Only *owner*'s
+    deliveries are counted and taken: a host refusal's, or another surface's on
+    this transport, never reads as one of this turn's refusals explained.
+    """
+    delivered = getattr(self, "_carried_delivered", [])
+    self._carried_delivered = [kept for kept in delivered if kept is not owner]
+    return len(delivered) - len(self._carried_delivered)
+
+
 async def reject_tool(self: AcpClient, request_id: str | int, reason: str = "") -> None:
     """Reject a pending session/request_permission.
 
     *reason* is what the person typed with the rejection; on KAS it rides the
     one-time Deny as ``_meta.kiro.rejectionReason`` (see
     ``AcpSessionHandle.reject_tool``). Every other backend sends none.
+
+    A Crew refusal on a CARRIER harness (``reject_notice_carrier``, measured on
+    claude-agent-acp) answers with a JSON-RPC ERROR whose message is the deny
+    notice a chokepoint handed over, and the adapter makes that message the
+    refused call's own tool result. The tool does not run — the answer names no
+    allow option — and only a refusal a chokepoint explained carries one, so a
+    person's No still answers exactly as below and reads as theirs.
 
     Prefers a clean ``selected`` reject using the reject optionId the agent
     advertised (claude-agent-acp offers ``reject`` → behavior:"deny",
@@ -543,6 +610,21 @@ async def reject_tool(self: AcpClient, request_id: str | int, reason: str = "") 
     # Read by the concurrent-prompt steer settle: this denial may end the turn
     # before a steer sent into it is read.
     self._turn_permission_denied = True
+    # A notice a deny chokepoint parked on this session is what the model reads
+    # as this call's own result, so it is answered INSTEAD of the option-shaped
+    # reject -- never as well as it, because the request gets exactly one answer.
+    # Nothing here can approve: the error answer names no option at all, and a
+    # harness that is not a carrier, or a request nothing was parked for, falls
+    # straight through to the answer this site has always written.
+    carried = self.take_carried_notice(request_id)
+    if carried and self.reject_notice_carrier:
+        await self._send_error(request_id, JSONRPC_REFUSAL_NOTICE, carried[0])
+        # Counted only here, after the write: a notice that never reached the
+        # wire must leave its refusal to the recovery continuation instead.
+        if carried[1] is not None:
+            delivered = [*getattr(self, "_carried_delivered", []), carried[1]]
+            self._carried_delivered = delivered[-batch_guard.MAX_KEPT_REFUSALS :]
+        return
     reject_id = recorded.get("reject") if recorded else None
     if reject_id:
         response: dict[str, Any] = {"outcome": {"outcome": OUTCOME_SELECTED, "optionId": reject_id}}

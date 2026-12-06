@@ -93,6 +93,7 @@ from kiro_crew.acp_backends import (  # noqa: F401 - re-exported for existing im
     ACP_BACKENDS_PERMISSION_KIND_FROM_TOOL_CALL,
     ACP_BACKENDS_POD_HOME_REMAP,
     ACP_BACKENDS_PRUNE_UNSTARTABLE_MCP,
+    ACP_BACKENDS_REJECT_NOTICE,
     ACP_BACKENDS_REPORT_USAGE,
     ACP_BACKENDS_RESUME_WITHOUT_LOAD,
     ACP_BACKENDS_SEED_LOCAL_SETTINGS,
@@ -386,6 +387,13 @@ MODEL_CONFIG_ID = "model"
 
 #: JSON-RPC 2.0 reserved error code for an unrecognized method.
 JSONRPC_METHOD_NOT_FOUND = -32601
+
+#: The code on the error answer that CARRIES a host deny notice as the refused
+#: call's result (``ACP_BACKENDS_REJECT_NOTICE``). In the JSON-RPC
+#: implementation-defined server range, deliberately NOT a reserved code: the
+#: notice is this host's verdict on a well-formed request, not a protocol fault,
+#: and a reserved code invites the harness to read it as one.
+JSONRPC_REFUSAL_NOTICE = -32000
 
 # kiro-cli exposes its task/TODO list as an ordinary tool call whose real name
 # arrives in `_meta.kiro.toolName` (the visible `title` is a prose sentence like

@@ -125,6 +125,9 @@ with no row here.
      - driver-internal (whether a member's own webview can be mounted)
    * - ``ACP_BACKENDS_STEER``
      - pre-session registry query (whether ``_session/steer`` exists)
+   * - ``ACP_BACKENDS_REJECT_NOTICE``
+     - driver-internal (whether the host's deny notice can ride the permission
+       rejection as the refused call's own result)
    * - ``ACP_BACKENDS_STEERING_REQUEST``
      - pre-session registry query (whether a user steer travels on an awaited
        request instead: the ``_session/steering`` request of codex-acp and
@@ -1616,6 +1619,7 @@ from kiro_crew.agent_sdk.backends_turns import (  # noqa: E402,F401 - re-exporte
     ACP_BACKENDS_PLAN_CHECKLIST,
     ACP_BACKENDS_RAW_SDK_TASKS,
     ACP_BACKENDS_READ_PATH_ARG,
+    ACP_BACKENDS_REJECT_NOTICE,
     ACP_BACKENDS_REPORT_USAGE,
     ACP_BACKENDS_SENT_IMAGE_RECORD,
     ACP_BACKENDS_STEER,
