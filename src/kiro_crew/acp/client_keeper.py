@@ -684,7 +684,8 @@ async def _restore_kept_token(client: AcpClient, kept: str) -> None:
         client._stub_session_token = fresh
         forget_agent_binding(kept)
         # Not awaited, as a cancelled adopt would never run it; and only once the
-        # publish has settled, so the retract always comes after its write.
+        # publish has settled, so outside a loop shutdown the retract comes after its
+        # write.
         if publish.done():
             retract_session_token(kept)
         else:

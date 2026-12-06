@@ -1486,6 +1486,9 @@ captured live in `test/fixtures/acp_frames/claude/chat-keeper-adopt-live.jsonl`
   `_keep_session_head(adopted=True)`, say) tears the client down as any start failure
   does: the kept token's published mapping and the daemon's binding for it stay in
   place.
+- **A loop shutdown can put the retract before the publish's write.** If the event
+  loop shuts down while the publish thread runs, the retract can still land before the
+  write; the leftover is the chat's own token, at process exit.
 - **The inherited-mode pin is skipped on an adopt.** With
   `KIROCREW_CC_PIN_INHERITED_MODE` or `agent.claude_guards` on,
   `_pin_claude_starting_mode` returns early
