@@ -312,6 +312,54 @@ writer every other resume uses, with the stop read again under the lock, so it
 keeps the record, its watch and its counts, starts a fresh streak and arms one
 countdown at the loop's interval; no bind or `monitor_start` is needed. A turn the
 person stopped reaches the same hook with `succeeded=False` and restarts nothing.
+The charge of a failed cycle also records why it died when that was the model road
+(`failed_cycle_road_cause`: signed out, credentials refused or credentials
+unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
+other death), and beside it the loop's chat's road as configured
+(`failed_cycle_harness_model`, `recovery.road_as_configured`: the harness a session
+start of the slot would resolve now, through `members.select_provider_backend`, so a
+slot that follows the default harness reads the default's name; and the slot's own
+model pick, `slot.model`, which a person, an agent's `session_create`, the engine's
+promotion of a pinned slot or a restore can write, where a slot with no pick of its
+own ("", `auto`, `default`) reads the one word `default`; "" when the harness
+cannot be read). The key itself reads nothing transient: neither the model Crew's
+fallback walk moved the session to nor the model the session reports serving, so
+which attempt of a failed cycle failed last does not matter. Both are replaced by each charge, cleared
+on every revival, and cleared by a turn on the slot that ends `ok` while a streak
+counts. A stopped turn clears the streaks and keeps them; an `ok` turn after that
+finds no streak and leaves them, and the next charge replaces them. A turn that
+ends `ok` on another chat restarts every loop stood down for
+`consecutive_failures` whose recorded cause is the road and whose recorded harness
+and model pick equal that chat's own (read the same way), an agent-armed loop
+included, through the same writer with the stop, the cause and the harness and
+model pick read again under the lock. That turn counts only if its own pick
+answered it (`recovery.answered_by_its_pick`, given the slot and the turn): a turn
+that ends while Crew's sticky throttle fallback serves its chat, that a refusal
+fallback replays, that the engine moved onto another model or promoted, on a slot
+the engine promoted earlier in its session, on a session that withheld the pin,
+with a pick made during it still waiting, on a client whose backend substituted
+another model for the one it asked for, or on a slot that routes each turn to a model
+Jev names (`jev_route`), restarts nothing from another chat. No one fact at the
+landing names the model that answered, so this list is the rule, and a writer of
+another answering model outside it is a known gap. Three are known: a substitute
+the claude client adopted while it started the session (`_adopted_substitute_model`:
+it is never cleared and is also set when the served pin was adopted, so reading it
+would keep a chat on "no" after any later pick); a slot on `auto` while the Jev
+routing preview is on, which routes the person's turns without `jev_route` (whether
+the preview is on is a keystone read the turn keeps off the event loop), so for an
+owner who turns that preview on, every chat with no model pick is a gap; and the
+routing record (`dashboard/routing_record.py`), which names the model an outside
+router handed the turn to and is off by default. Such a restart is on probation: its streak is set one short of the
+threshold, so one failed cycle stops it again. "" on either side, another harness
+or another pick restarts nothing from another chat; neither does a cause left from
+an earlier cycle on a loop stopped for `session_start_failures`. A chat with
+another pick is restarted by its own first ok turn or by the timed probe below,
+and an ok turn that ran on a fallback restarts nothing. A loop whose last failed
+cycle was not the road still restarts only on a turn on its own slot. Both are
+stored fields; a store without them, or with a value that is not a string or is
+longer than 256 characters, loads with none, and an older build drops them. They
+live in the store only: no `/api/autonudge` row, plain or structured, and no
+`autonudge_state` frame carries them.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
@@ -335,7 +383,15 @@ stand-down is first seen, each stand-down after a restart doubles the wait up to
 `RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
 one short of the threshold that stopped it, so one failed cycle stops it again
 instead of five. A turn that lands clears the streak and the wait starts over at
-the base. The schedule is in memory: after a gateway restart a patrol read back
+the base. An outage stops many patrols at once, so one restarted patrol is the
+probe for all of them: at most ONE restart per wait for the whole gateway, of the
+due patrol stood down longest (first seen down; a probe that stands down again goes
+behind the others). The gateway's wait after the first probe is twice the base
+(1800 s) and doubles with each probe after it up to the same cap. It ends when any
+turn lands on the probe's slot (an `ok` one or not, since either clears its streak)
+or no patrol is left waiting; a probe whose turn ends `ok`, answered by its own
+pick, restarts, through the hook above, every road-down loop on its own harness and
+model pick. The schedule is in memory: after a gateway restart a patrol read back
 stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.

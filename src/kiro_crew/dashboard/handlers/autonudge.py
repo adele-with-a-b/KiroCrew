@@ -229,6 +229,10 @@ def _serialize(loop: Any) -> dict[str, Any]:
     # which is the watched subject's discussion by another name. No surface renders
     # it, so no reader is worse off without it.
     payload.pop("judge_pr_seen", None)
+    # The failed-cycle restart's keys: only the restart reads them, from the store,
+    # and no surface renders them, so no row carries them.
+    payload.pop("failed_cycle_road_cause", None)
+    payload.pop("failed_cycle_harness_model", None)
     for key, value in payload.items():
         payload[key] = _project_field(key, value)
     if loop.monitor is None:
@@ -339,6 +343,12 @@ _MONITOR_WITHHELD_LEGACY_FIELDS = frozenset(
         "judge_last_verdict",
         "judge_wake_pending",
         "judge_recent_verdicts",
+        # The failed-cycle restart's own keys: why the last failed cycle died and
+        # the chat's harness and model pick then. Bookkeeping for the restart, read
+        # only from the store, and a structured monitor never writes them. Dropped
+        # from every projection, as ``_serialize`` does.
+        "failed_cycle_road_cause",
+        "failed_cycle_harness_model",
     }
 )
 

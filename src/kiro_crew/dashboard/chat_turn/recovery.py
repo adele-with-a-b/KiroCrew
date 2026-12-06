@@ -37,7 +37,7 @@ from kiro_crew.dashboard.slot_queue_repository import (
     put_owner_entries_first,
 )
 from kiro_crew.dashboard.state import SUBAGENT_SYNTHESIS_PROMPT
-from kiro_crew.llm_helpers import acp_error_is_throttle
+from kiro_crew.llm_helpers import acp_error_is_throttle, model_road_down_cause
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.chat_runner import (
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         logger,
         model_is_unusable,
     )
+    from kiro_crew.dashboard.chat_turn.model_fallback import _slot_backend_allocation_kwargs
     from kiro_crew.dashboard.chat_turn.turn_stats import _emit_recovery_outcome
     from kiro_crew.dashboard.recovery_replays import ConsumePhase, LiveSlot, ReplayFamily
 
@@ -190,6 +191,7 @@ async def _note_cycle_failure(
     loop_id: str,
     expected_generation: int,
     err_meta: object = None,
+    harness_model: str = "",
 ) -> None:
     """Report a cycle that reached a model session and then DIED to its loop.
 
@@ -240,6 +242,13 @@ async def _note_cycle_failure(
     the sync turn-lifecycle hooks that reassign a deadline cannot await and keep
     their detached write. Best-effort: a monitoring convenience never changes how
     this turn is reported, so any failure here is swallowed.
+
+    The charge carries the model-road cause read off the error by the narrow
+    classifier (``model_road_down_cause``, "" for any other death) and the loop's
+    chat's road as configured, its harness and its own model pick (*harness_model*,
+    from :func:`road_as_configured`): a loop whose last failed cycle was the road is
+    restarted by an ok turn on another chat with the same harness and model pick
+    that its own pick answered.
     """
     if not self_wake:
         return
@@ -264,10 +273,130 @@ async def _note_cycle_failure(
         svc = _autonudge_failed_get()
         if svc is not None:
             await svc.notify_cycle_failed(
-                slot_key, loop_id=loop_id, expected_generation=expected_generation
+                slot_key,
+                loop_id=loop_id,
+                expected_generation=expected_generation,
+                road_cause=model_road_down_cause(exc),
+                harness_model=harness_model,
             )
     except Exception:
         logger.debug("autonudge.notify_cycle_failed failed", exc_info=True)
+
+
+#: The pick word of a slot with no model pick of its own: every such slot runs on
+#: the default pick, so they share one road.
+DEFAULT_PICK = "default"
+#: Picks that name no model of the slot's own ("" follows the default; "auto" and
+#: "default" name the default pick).
+_NO_MODEL_PICKS = frozenset({"", "auto", "default"})
+
+
+def _configured_harness(session_key: str, backend_override: str | None = None) -> str:
+    """The harness a start of *session_key* would resolve, stored spelling, or "".
+
+    Resolved the way a session start resolves it: the one selection gate
+    (``members.select_provider_backend``), asked with *backend_override* (the
+    harness the start passes, see :func:`road_as_configured`), else the session's
+    own recorded pick, else its Bot's pin, else the member route or the configured
+    default. A session that follows the default harness reads the default's name.
+    """
+    from kiro_crew.acp_backends import backend_to_stored
+    from kiro_crew.crewmate_harness import crewmate_backend_pin
+    from kiro_crew.members import select_provider_backend, session_backend_pick
+
+    try:
+        cfg = KiroCrewConfig.load()
+        pick = (
+            backend_override if backend_override is not None else session_backend_pick(session_key)
+        )
+        backend = select_provider_backend(
+            session_key,
+            cfg.agent.member_acp_backend,
+            cfg.agent.acp_backend,
+            backend_override=pick,
+            crew_backend=crewmate_backend_pin(cfg, session_key) if pick is None else None,
+        )
+    except Exception:  # noqa: BLE001 - an unreadable harness is no harness
+        logger.debug("Reading %s's harness failed", session_key, exc_info=True)
+        return ""
+    return str(backend_to_stored(backend) or "")
+
+
+def answered_by_its_pick(slot: Any, turn: Any) -> bool:
+    """Whether the slot's own pick answered *turn*: the one test of the ok turn's side.
+
+    No when any other model may have answered it: Crew's sticky throttle fallback
+    serves the chat (``_active_fallback_model``), Crew's refusal fallback replays
+    it (``_refusal_fallback_primary``), the engine moved the turn (a hop on
+    ``turn._engine_fallback_walk``, or a promotion it made in this turn), the
+    engine promoted the slot earlier in its session (``_engine_promoted_model``),
+    the session withheld the pin and runs its default (``model_withheld``), or a
+    pick made during the turn waits for its end (``_deferred_model_switch_key``:
+    ``slot.model`` then names the new pick, not the one that answered), the backend
+    substituted another model for the one the session asked for (the tier
+    advisory's ``_last_substitution_model`` on the turn's client), or the slot
+    routes each of its turns to a model Jev names (``jev_route``). No as well
+    when the slot or the turn cannot be read. Never raises.
+
+    This list is the rule: no one fact at the landing names the model that
+    answered (on a session handle ``served_model`` keeps the requested id under a
+    substitution and an engine hop; on a per-chat client it names the substitute;
+    on both it spells the id as the backend does), so a writer outside the list is
+    a known gap.
+    """
+    from kiro_crew.wrapper_chain import wrapper_chain
+
+    try:
+        walk = getattr(turn, "_engine_fallback_walk", None)
+        return not (
+            walk is None
+            or bool(getattr(slot, "jev_route", False))
+            or any(
+                isinstance(sub := getattr(node, "_last_substitution_model", None), str) and sub
+                for node in wrapper_chain(getattr(turn, "client", None))
+            )
+            or bool(getattr(slot, "_active_fallback_model", ""))
+            or bool(getattr(slot, "_refusal_fallback_primary", ""))
+            or bool(getattr(slot, "_engine_promoted_model", ""))
+            or getattr(slot, "model_withheld", None) is True
+            or bool(getattr(slot, "_deferred_model_switch_key", ""))
+            or bool(walk.hops)
+            or bool(walk.promoted_to)
+        )
+    except Exception:  # noqa: BLE001 - an unreadable turn was not shown to be its pick's
+        return False
+
+
+def road_as_configured(slot: Any) -> str:
+    """The chat's road as configured, ``"harness|pick"``, or "" for no key.
+
+    The one reader for both ends of the cross-chat restart: the failed cycle's
+    charge reads the loop's slot, and the ok turn reads its own, the same way
+    (``timers.notify_cycle_landed`` compares the two). The key reads nothing transient:
+
+    * Harness: :func:`_configured_harness`, the harness a session start would
+      resolve now: with the slot's own harness pick (``slot.backend``) handed over
+      the way the start hands it (``_slot_backend_allocation_kwargs``).
+    * Pick: the slot's own model pick (``slot.model``: a person's pick, a model an
+      agent started the chat with, or the model the engine promoted a pinned slot
+      to); a slot with no pick of its own ("", "auto", "default") reads
+      :data:`DEFAULT_PICK`. Which model Crew's fallback walk moved the session to
+      is never read, so which attempt of a failed cycle failed last does not matter.
+
+    The ok turn's side is read only when :func:`answered_by_its_pick` says its own
+    pick answered it; the charge reads it with no such test. Never raises.
+    """
+    try:
+        harness = _configured_harness(
+            effective_session_key(slot),
+            _slot_backend_allocation_kwargs(slot).get("backend_override"),
+        )
+        pick = str(getattr(slot, "model", "") or "").strip()
+        if pick.lower() in _NO_MODEL_PICKS:
+            pick = DEFAULT_PICK
+        return f"{harness}|{pick}" if harness else ""
+    except Exception:
+        return ""
 
 
 def _terminal_error_meta(exc: BaseException) -> dict[str, object] | None:

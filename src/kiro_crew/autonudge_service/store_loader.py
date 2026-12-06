@@ -822,6 +822,21 @@ def _load(self: AutoNudgeService) -> None:
             loop.consecutive_failed_cycles = int(failed_num)
             if count_repaired or created_repaired or failed_repaired:
                 self._store_dirty = True
+            # The road cause and its harness and model pick restart a stood-down loop
+            # from another chat's turn, so only a short string can be one; anything
+            # else is read as none.
+            if (
+                not isinstance(loop.failed_cycle_road_cause, str)
+                or len(loop.failed_cycle_road_cause) > 256
+            ):
+                loop.failed_cycle_road_cause = ""
+                self._store_dirty = True
+            if (
+                not isinstance(loop.failed_cycle_harness_model, str)
+                or len(loop.failed_cycle_harness_model) > 256
+            ):
+                loop.failed_cycle_harness_model = ""
+                self._store_dirty = True
             # The BOUNDS are limits the user typed, never repaired to a number nobody
             # chose (0 would remove a cost limit). A lossless integer form (``"24"``,
             # ``24.0``) is kept as that int. Any other value cannot be honoured: an
