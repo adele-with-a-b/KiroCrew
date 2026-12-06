@@ -27,7 +27,11 @@ from kiro_crew.constants import (
     DENY_CAUSE_SURFACE_POLICY,
     DENY_CAUSE_UNREADABLE_IDENTITY,
 )
-from kiro_crew.deny_notice import steer_refusal_notice, unreadable_identity_clause
+from kiro_crew.deny_notice import (
+    carried_request_id,
+    steer_refusal_notice,
+    unreadable_identity_clause,
+)
 from kiro_crew.executors import run_in_tool_gate_pool
 from kiro_crew.hooks import (
     _EDIT_TOOL_KIND,
@@ -243,7 +247,7 @@ async def _steer_host_deny(
             title,
             safe_reason,
             cause=cause,
-            request_id=getattr(event, "request_id", None),
+            request_id=carried_request_id(event),
         )
     except asyncio.CancelledError:
         reject = asyncio.ensure_future(provider.reject_tool(event.request_id))

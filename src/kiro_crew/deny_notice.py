@@ -344,7 +344,18 @@ def carries_refusal_notice(provider: Any) -> bool:
     )
 
 
-def keep_carried_refusal_notice(provider: Any, request_id: Any, notice: str) -> bool:
+def carried_request_id(event: Any) -> Any:
+    """The id a carried notice for *event* answers; None for a native sub-agent's
+    request (``native_child_call``), whose error answer was never measured, so it
+    keeps the plain rejection."""
+    return (
+        None if getattr(event, "native_child_call", False) else getattr(event, "request_id", None)
+    )
+
+
+def keep_carried_refusal_notice(
+    provider: Any, request_id: Any, notice: str, owner: Any = None
+) -> bool:
     """Hand *notice* to *provider* as the answer it owes *request_id*.
 
     The transport's own ``carry_refusal_notice`` holds it until its
@@ -352,12 +363,14 @@ def keep_carried_refusal_notice(provider: Any, request_id: Any, notice: str) -> 
     wire shape. Mirrors :func:`kiro_crew.acp.batch_guard.take_client_refusal` in
     the other direction, so the one place that asks a transport to carry a notice
     is here: a provider wrapping a transport forwards the method, and a transport
-    without it has no carrier, which is reported False.
+    without it has no carrier, which is reported False. *owner* is the turn's own
+    notice list, passed only by a caller that has one (``carry_refusal_notice``).
 
     FAIL SAFE: False for an empty notice, a transport that cannot hold one, or
     any failure holding it — the caller's own ``reject_tool`` then answers
     exactly as it does today. Nothing here can approve a call or leave a
-    request unanswered.
+    request unanswered; that is true of this function, and each caller keeps
+    its own build inside a try for the same reason.
     """
     if not notice:
         return False
@@ -365,7 +378,7 @@ def keep_carried_refusal_notice(provider: Any, request_id: Any, notice: str) -> 
     if carry is None:
         return False
     try:
-        return carry(request_id, notice) is not False
+        return carry(request_id, notice, owner) is not False
     except Exception:
         logger.debug("carrying the refusal notice failed; the reject still runs", exc_info=True)
         return False

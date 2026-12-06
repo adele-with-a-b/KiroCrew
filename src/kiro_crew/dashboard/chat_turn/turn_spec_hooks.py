@@ -524,7 +524,8 @@ def _carried_notices_delivered(turn: Any) -> int:
     A carrier harness (``ACP_BACKENDS_REJECT_NOTICE``) answers a Crew refusal
     with the notice as the refused call's own result, so those refusals were
     explained in-band and need no recovery continuation. The session counts the
-    deliveries and this read takes them. Zero for a session that carries none,
+    deliveries held for this turn's notice list, and this read takes them. Zero
+    for a session that carries none,
     and for a test double without the method, so no caller's behaviour changes
     off the carrier path.
     """
@@ -532,7 +533,9 @@ def _carried_notices_delivered(turn: Any) -> int:
     if take is None:
         return 0
     try:
-        return int(take())
+        # This turn's own list: a host refusal's delivery, or another surface's on
+        # the same transport, is held for another owner and never counted here.
+        return int(take(turn._refusal_notices))
     except Exception:
         logger.debug("reading the carried-notice count failed", exc_info=True)
         return 0
@@ -1374,8 +1377,8 @@ async def _turn_stop_hook(turn: _ChatTurn) -> None:
         # Three ways one refusal can already have been explained to the model:
         # a notice still pending its steering echo, one the echo settled, and
         # one DELIVERED on a carrier harness as the refused call's own result.
-        # The carried count is taken by this read, so a later turn cannot see
-        # this turn's deliveries, and a notice that never reached the wire is
+        # The carried count is only this turn's (held for its own notice list)
+        # and taken by this read, and a notice that never reached the wire is
         # not counted at all -- its refusal still gets the continuation below.
         notices_sent=(
             len(_refusal_notices) + _refusal_notices_settled + _carried_notices_delivered(turn)

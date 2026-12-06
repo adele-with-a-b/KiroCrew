@@ -488,6 +488,9 @@ async def cancel_session(self: AcpClient, grace_secs: float = 0.0) -> None:
     # A cancelled turn's approved mediated-secret calls must not run later on
     # their delivered grants: revoke them first, whatever happens to the cancel.
     mediated_request_capability.invalidate_session(getattr(self, "_session_key", "") or "")
+    # And a deny notice held for one of its requests answers none: the cancel
+    # settles them, and a reused id must read as a new request's.
+    self._carried_notices = {}
     # Before the session check: a start stopped before its session exists is
     # stopped too, and ensure_ready then takes no retry and sends no prompt.
     self._start_stopped = True

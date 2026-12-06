@@ -422,12 +422,27 @@ orderings are load-bearing: the notice is handed to the transport
 (`deny_notice.keep_carried_refusal_notice`) while the request is still
 unanswered, and the transport's `reject_tool` — the one site that knows the wire
 shape — takes it and writes exactly one answer for that request id. Anything that
-goes wrong building, holding or taking it falls through to today's plain
-rejection: never an allow, never an unanswered request. A carried notice counts
-as delivered for `should_queue_refusal_recovery` (the session counts its
-deliveries, `take_carried_notice_count`), so the fallback continuation does not
-tell the model a second time; a notice that failed to reach the wire is not
-counted, so its refusal still gets the fallback.
+goes wrong building or holding it falls through to today's plain rejection: the
+dashboard's `_steer_policy_notice` and the leaf `steer_refusal_notice` both keep
+the build inside a try, so every caller's own reject still runs, and the carrier
+path runs no credential-hint lookup (it shells out unbounded). Only the send is
+not covered: an answer write that raises leaves no answer and no fallback, as
+the plain `_send_response` reject does, because a retry could answer one request
+twice. The carrier applies only from the adapter release it was measured on
+(`CLAUDE_ACP_REFUSAL_NOTICE_MIN_VERSION`, 0.109.0, read off `agentInfo.version`);
+an older or unreported version, and a native sub-agent's request
+(`native_child_call`), keep the plain rejection. A held notice never outlives
+its request: an answer by `approve_tool`, a `cancel_session`, or a new adapter
+process drops it, so a reused id never carries an earlier request's notice.
+
+A carried notice counts as delivered for `should_queue_refusal_recovery` only
+for the turn whose refusal it explains: the chokepoint hands the transport the
+turn's own notice list as its owner, and the stop hook takes the deliveries held
+for that list alone (`take_carried_notice_count(owner)`). A host refusal that
+adds no refusal reason (an approval timeout, a host cascade, the batch guard or
+floor inside `approve_tool`, a headless, Slack or driver path) is never counted
+for the turn, so it cannot stand in for a reason whose own carry failed; that
+reason, and any notice that never reached the wire, still gets the fallback.
 
 **A person's No is unchanged on every harness.** It passes through no deny
 chokepoint, so nothing is ever held for it, and its answer stays the advertised

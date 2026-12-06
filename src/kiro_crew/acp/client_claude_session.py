@@ -263,6 +263,12 @@ CLAUDE_ACP_STEERING_MIN_VERSION = (0, 65, 0)
 #: caller queues (``kiro_crew.steer_refusal.AGENT_TURN``).
 CLAUDE_ACP_AGENT_TURN_FOLD_MIN_VERSION = (0, 109, 0)
 
+#: The oldest claude-agent-acp shown to make a JSON-RPC error answer to a
+#: permission request the refused call's own result (``ACP_BACKENDS_REJECT_NOTICE``),
+#: on one live capture of 0.109.0. Below it, or with no version, the rejection
+#: carries no notice and is answered with the plain rejection.
+CLAUDE_ACP_REFUSAL_NOTICE_MIN_VERSION = (0, 109, 0)
+
 #: The oldest claude-agent-acp whose ``session/fork`` honours a fork point
 #: (``_meta.jetbrains.air.fork.messageId``). Older ones advertise
 #: ``sessionCapabilities.fork`` too but copy the whole session, so below it, or

@@ -125,24 +125,35 @@ async def _steer_policy_notice(
     answer that request with, and the caller's own reject sends it. A carried
     notice joins no pending list — it is delivered with the answer, so no
     ``steering_consumed`` echo can ever settle it — and the transport counts the
-    delivery for the recovery gate (``take_carried_notice_count``). Without a
+    delivery for *notices*, the list that owns it (``take_carried_notice_count``),
+    so only a turn's own refusals read as explained to its recovery gate. Without a
     request id the carrier path cannot run, so a site that does not pass one
     behaves exactly as before.
     """
     carried = request_id is not None and carries_refusal_notice(client)
     if not carried and not getattr(client, "supports_refusal_steer", False):
         return False
-    notice = build_refusal_steer_notice(
-        title,
-        reason,
-        cause=cause,
-        credential_tool_hint=await _credential_tool_hint_for(reason, cause, title),
-        carried=carried,
-    )
+    try:
+        # Inside the try: every caller's own reject runs after this returns, so a
+        # lookup or build that raises must read as "no notice", never skip it.
+        # The carrier skips the hint lookup: it shells out with no bound, and the
+        # request it would delay waits unanswered on this host.
+        notice = build_refusal_steer_notice(
+            title,
+            reason,
+            cause=cause,
+            credential_tool_hint=(
+                "" if carried else await _credential_tool_hint_for(reason, cause, title)
+            ),
+            carried=carried,
+        )
+    except Exception:
+        logger.debug("policy-notice build failed; the plain reject still runs", exc_info=True)
+        return False
     if not notice:
         return False
     if carried:
-        if not keep_carried_refusal_notice(client, request_id, notice):
+        if not keep_carried_refusal_notice(client, request_id, notice, notices):
             return False
         _append_blocked_row(slot, state, cause, notice)
         return True
@@ -167,15 +178,15 @@ async def _steer_policy_notice(
 
 
 def _append_blocked_row(slot: Any, state: Any, cause: str, notice: str) -> None:
-    """Show the person the notice the model was given, on the blocked-tool card.
+    """Show the person the notice for the model, rendered by the shared blocked-tool card.
 
-    Display-only, and appended ONLY once the notice is on its way to the model —
-    written into the steer, or held as the answer a carrier harness's rejection
-    sends. Nothing is queued and no turn is dispatched (the agent already has the
-    reason), which is why the marker's own copy does not claim a recovery.
-    Appending it for a notice the model never received would assert an
-    explanation that was not given. Best-effort for the same reason as the
-    delivery itself.
+    Display-only, and appended ONLY once the notice is written into the steer, or
+    HELD as the answer a carrier harness's rejection is about to send: a held
+    notice is not yet on the wire, and a send that then fails leaves this row
+    naming an explanation the model never got, which the steer row, appended
+    only after the steer is written, cannot do. Nothing is queued and no turn is dispatched (the agent already has
+    the reason), which is why the marker's own copy does not claim a recovery.
+    Best-effort for the same reason as the delivery itself.
     """
     if slot is None:
         return

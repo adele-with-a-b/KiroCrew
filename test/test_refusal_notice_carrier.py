@@ -17,7 +17,6 @@ that goes wrong falls back to today's plain rejection.
 
 from __future__ import annotations
 
-import ast
 import json
 import pathlib
 from typing import Any
@@ -68,6 +67,8 @@ def _client(tmp_path, backend: str = ACP_BACKEND_CLAUDE):
     from kiro_crew.acp.client import AcpClient
 
     client = AcpClient(work_dir=tmp_path, acp_backend=backend)
+    # The release the live capture was taken on: the carrier's own floor.
+    client._agent_version = "0.109.0"
     process = MagicMock()
     process.stdin = MagicMock()
     process.returncode = None
@@ -268,51 +269,181 @@ async def test_a_hook_deny_on_claude_carries_the_notice_and_leaves_nothing_pendi
     # left pending it would never settle and would cost a second billed turn.
     assert notices == []
     assert reasons and reasons[0][0] == "bash"
-    assert client.take_carried_notice_count() == 1
+    assert client.take_carried_notice_count(notices) == 1
     # Taken by the read: one turn's deliveries must not be read as another's.
-    assert client.take_carried_notice_count() == 0
+    assert client.take_carried_notice_count(notices) == 0
 
 
-def test_a_carried_notice_counts_as_delivered_for_the_recovery_gate():
-    # One refusal, explained by its own answer: the fallback continuation would
-    # tell the model the same thing a second time, in a second billed turn.
-    assert (
-        should_queue_refusal_recovery(
-            [("bash", "blocked by a PreToolUse policy hook")],
-            False,
-            user_stopped=False,
-            notices_sent=1,
-            notices_pending=0,
-        )
-        is False
+def _hook_event(request_id: int) -> AcpEvent:
+    return AcpEvent(
+        kind=EVENT_PERMISSION_REQUEST, request_id=request_id, title="bash", tool_kind="execute"
     )
 
 
-def test_the_recovery_gate_reads_the_sessions_carried_count():
-    # The gate's inputs are counts, so the wiring is what makes the test above
-    # true of the product: the call site must add the session's carried
-    # deliveries to notices_sent.
-    source = (
-        pathlib.Path(__file__).resolve().parents[1]
-        / "src"
-        / "kiro_crew"
-        / "dashboard"
-        / "chat_turn"
-        / "turn_spec_hooks.py"
-    ).read_text()
-    tree = ast.parse(source)
-    gate_calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and getattr(node.func, "id", "") == "should_queue_refusal_recovery"
-    ]
-    assert gate_calls, "the refusal-recovery gate is not called here any more"
-    for call in gate_calls:
-        sent = [kw.value for kw in call.keywords if kw.arg == "notices_sent"]
-        assert sent, "notices_sent is no longer passed by keyword"
-        assert "_carried_notices_delivered" in ast.unparse(sent[0])
-    assert "take_carried_notice_count" in source
+async def _hook_block(client, request_id, reasons, notices) -> None:
+    from kiro_crew.dashboard.chat_runner import _reject_hook_blocked
+
+    await _reject_hook_blocked(
+        client,
+        _Slot(),
+        _hook_event(request_id),
+        session_key="s",
+        pre_hook_results=["BLOCKED: unsafe shell pattern"],
+        refusal_reasons=reasons,
+        refusal_notices=notices,
+    )
+
+
+def _turn_gate(client, reasons, notices) -> bool:
+    """The stop hook's own gate, fed through the stop hook's own carried read."""
+    from types import SimpleNamespace
+
+    from kiro_crew.dashboard.chat_turn.turn_spec_hooks import _carried_notices_delivered
+
+    turn = SimpleNamespace(client=client, _refusal_notices=notices)
+    return should_queue_refusal_recovery(
+        reasons,
+        False,
+        user_stopped=False,
+        notices_sent=len(notices) + _carried_notices_delivered(turn),
+        notices_pending=len(notices),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_carried_hook_block_is_told_once_and_queues_no_continuation(tmp_path):
+    client = _client(tmp_path)
+    reasons: list[tuple[str, str]] = []
+    notices: list[str] = []
+
+    await _hook_block(client, 60, reasons, notices)
+
+    assert "error" in _one_answer(client)
+    assert _turn_gate(client, reasons, notices) is False
+
+
+@pytest.mark.asyncio
+async def test_a_host_carry_never_stands_in_for_a_turn_refusal_whose_carry_failed(
+    tmp_path, monkeypatch
+):
+    from kiro_crew.dashboard.chat_turn.deny_chokepoints import _steer_policy_notice
+
+    client = _client(tmp_path)
+    reasons: list[tuple[str, str]] = []
+    notices: list[str] = []
+    # A host auto-decline (an approval that timed out) carries on a THROWAWAY
+    # list and adds no refusal reason, as permission_prompt's host path does.
+    assert await _steer_policy_notice(
+        client, "bash", "the approval prompt expired", [], request_id=61
+    )
+    await client.reject_tool(61)
+    # Then the turn's own hook block, whose carry fails: it is not told.
+    monkeypatch.setattr(client, "carry_refusal_notice", lambda *_a, **_k: False)
+    await _hook_block(client, 62, reasons, notices)
+
+    assert len(reasons) == 1
+    assert "error" not in client._captured[1]
+    # The one turn refusal was never explained, so its continuation is owed.
+    assert _turn_gate(client, reasons, notices) is True
+
+
+# ── a failed build still answers (F1), and the hint lookup (F6) ──
+
+
+@pytest.mark.asyncio
+async def test_a_notice_build_that_raises_still_sends_the_plain_reject(tmp_path, monkeypatch):
+    # The dashboard path runs in chat_runner's composed namespace, so that is
+    # where its builder is looked up -- not deny_notice's, as the batch guard's is.
+    import kiro_crew.dashboard.chat_runner as chat_runner
+
+    def _raise(*_a, **_k):
+        raise RuntimeError("notice builder gone")
+
+    monkeypatch.setattr(chat_runner, "build_refusal_steer_notice", _raise)
+    client = _client(tmp_path)
+    client._permission_options[63] = {"reject": "reject"}
+
+    await _hook_block(client, 63, [], [])
+
+    assert _one_answer(client)["result"] == {
+        "outcome": {"outcome": "selected", "optionId": "reject"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_carrier_path_runs_no_credential_hint_lookup(tmp_path, monkeypatch):
+    import kiro_crew.dashboard.chat_runner as chat_runner
+
+    looked_up: list[str] = []
+
+    async def _hint(reason, cause, title=""):
+        looked_up.append(reason)
+        return ""
+
+    monkeypatch.setattr(chat_runner, "_credential_tool_hint_for", _hint)
+    client = _client(tmp_path)
+
+    await _hook_block(client, 64, [], [])
+
+    assert "error" in _one_answer(client)
+    assert looked_up == []
+
+
+# ── a held notice never outlives its request (F3) ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended_by", ["process", "cancel", "answer"])
+async def test_a_persons_no_on_a_reused_id_carries_nothing(tmp_path, ended_by):
+    client = _client(tmp_path)
+    assert client.carry_refusal_notice(65, f"{_NOTICE_LEAD} held for the first request")
+    if ended_by == "process":
+        client._process = MagicMock()
+    elif ended_by == "cancel":
+        await client.cancel_session()
+    else:
+        # Answered by another path first: that answer must not carry it either.
+        client._permission_options[65] = {"reject": "reject"}
+        await client.approve_tool(65)
+    client._permission_options[65] = {"reject": "reject"}
+
+    await client.reject_tool(65)
+
+    assert client._captured, "the person's No was not answered"
+    assert all("error" not in frame for frame in client._captured), client._captured
+    assert client._captured[-1]["result"] == {
+        "outcome": {"outcome": "selected", "optionId": "reject"}
+    }
+
+
+# ── the adapter version floor (F4) and a sub-agent's request (F5) ──
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("version", "carries"), [("0.109.0", True), ("0.110.2", True), ("0.108.9", False), ("", False)]
+)
+async def test_only_the_measured_adapter_release_or_later_carries(tmp_path, version, carries):
+    client = _client(tmp_path)
+    client._agent_version = version
+    client._permission_options[66] = {"reject": "reject"}
+
+    await _hook_block(client, 66, [], [])
+
+    assert ("error" in _one_answer(client)) is carries
+
+
+@pytest.mark.asyncio
+async def test_a_native_sub_agents_request_keeps_the_plain_reject(tmp_path):
+    client = _client(tmp_path)
+    event = _hook_event(67)
+    event.native_child_call = True
+    client._permission_gate_events[67] = event
+    client._permission_options[67] = {"reject": "reject"}
+
+    await _hook_block(client, 67, [], [])
+
+    assert "error" not in _one_answer(client)
 
 
 # ── an expired approval (T4) ──
