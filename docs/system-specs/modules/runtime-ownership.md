@@ -1011,7 +1011,10 @@ A detach:
    sequence number of its line (`_keeper_seq`), so `ack` is the line before the
    oldest frame still in the buffer, or the last line consumed when the buffer is
    empty;
-3. marks the process detached and closes the socket. From then on a write that any
+3. marks the process detached, shuts its write side (`write_eof`) and waits up to
+   `DETACH_DRAIN_SECS` (2 s) for the keeper to close its end, then aborts the
+   socket; a transport that cannot half-close is closed whole (see "The gateway's
+   half of it" below). From then on a write that any
    unwinding task attempts (a `session/cancel`, a permission answer, a prompt) is
    dropped locally and never reaches the adapter. `_kill_process` and `shutdown`
    return without touching the process or the settings seed. Nothing kills the
@@ -1150,7 +1153,14 @@ an old keeper and a new gateway can still talk: the ACP wire is the contract, an
   attachment to hand on its last frames, then gets its welcome. Not recovered: a
   line the gateway never wrote, and the old attachment's frames when the adapter
   does not take its stdin within those 2 s. With the ack handed on, an orderly exit
-  replays nothing the old gateway consumed. After a crash, delivery is still
+  replays nothing the old gateway consumed, when three things hold: the keeper was
+  started on this build or later, the detach ends inside its `DETACH_DRAIN_SECS`
+  bound, and the detach runs at all. `close_all` detaches 8 chats at a time under
+  one 5 s cap for the whole exit; a chat still waiting for its turn when the cap is
+  hit is cancelled before its detach runs, so no ack is sent, and the next gateway
+  replays its lines from the last ack it had. A keeper started on an earlier build
+  that is busy past the 2 s bound loses the frames its reader buffered, the detach
+  and its ack among them, at its next failed write. After a crash, delivery is still
   at-least-once from the last ack the gateway sent, as above. An `exit` frame the
   keeper writes to a gateway that has gone is not delivered again: the keeper ends
   after writing it.

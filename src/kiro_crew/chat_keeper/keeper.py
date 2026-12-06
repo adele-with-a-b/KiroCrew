@@ -230,8 +230,10 @@ class _AttachmentProtocol(asyncio.StreamReaderProtocol):
     """An attachment's reader that hands on every byte the gateway wrote, however it ends.
 
     asyncio's socket transport ends a connection on its first failed write, an abort
-    or a read error: it stops reading, and the error it reports makes
-    ``StreamReader.read`` raise before returning what was already buffered. The keeper
+    or a read error: it stops reading. A failed write or a read error reports an error
+    that makes ``StreamReader.read`` raise before returning what was already buffered;
+    an abort reports none, and what it loses is the bytes still queued in the kernel,
+    unread. The keeper
     writes to gateways that may be gone (a detach, a stop, a crash), so here the end of
     a connection is the end of its input: before the transport closes the socket,
     what the socket still holds is read into the reader, then EOF follows the buffered
