@@ -1007,9 +1007,7 @@ class TestAnOwedWakeIsDurable:
                 service.stop()
 
     @pytest.mark.asyncio
-    async def test_an_owed_wake_whose_item_reported_again_is_dropped_loudly(
-        self, tmp_path, caplog
-    ):
+    async def test_an_owed_wake_whose_item_reported_again_is_dropped_loudly(self, tmp_path, caplog):
         """The item is still OPEN, but its worker has reported another status since:
         the report the wake is news of was overtaken, which the one item read shows.
         The drop names the item at WARNING, because an open item's news is going."""
@@ -1254,9 +1252,9 @@ class TestTheClosedTestTakesPositiveEvidenceOnly:
     def test_an_open_item_moved_on_only_when_its_status_differs(self):
         item_id = _seed_board()
         assert probe_work_ledger.items_moved_on(CONDUCTOR, [item_id], {item_id: "done"}) is None
-        assert probe_work_ledger.items_moved_on(
-            CONDUCTOR, [item_id], {item_id: "blocked"}
-        ) == [item_id]
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, [item_id], {item_id: "blocked"}) == [
+            item_id
+        ]
 
     def test_the_statuses_of_a_brief_are_read_back_by_the_module_that_wrote_them(self):
         assert ledger_wake.wake_brief_statuses(
