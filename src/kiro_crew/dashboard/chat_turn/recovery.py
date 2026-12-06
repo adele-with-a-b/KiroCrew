@@ -339,9 +339,10 @@ def answered_by_its_pick(slot: Any, turn: Any) -> bool:
     when the slot or the turn cannot be read. Never raises.
 
     This list is the rule: no one fact at the landing names the model that
-    answered (the session's ``served_model`` keeps the requested id under a
-    substitution and an engine hop, and spells it as the backend does), so a
-    writer outside the list is a known gap.
+    answered (on a session handle ``served_model`` keeps the requested id under a
+    substitution and an engine hop; on a per-chat client it names the substitute;
+    on both it spells the id as the backend does), so a writer outside the list is
+    a known gap.
     """
     from kiro_crew.wrapper_chain import wrapper_chain
 

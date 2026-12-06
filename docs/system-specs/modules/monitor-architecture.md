@@ -341,7 +341,15 @@ with a pick made during it still waiting, on a client whose backend substituted
 another model for the one it asked for, or on a slot that routes each turn to a model
 Jev names (`jev_route`), restarts nothing from another chat. No one fact at the
 landing names the model that answered, so this list is the rule, and a writer of
-another answering model outside it is a known gap. Such a restart is on probation: its streak is set one short of the
+another answering model outside it is a known gap. Three are known: a substitute
+the claude client adopted while it started the session (`_adopted_substitute_model`:
+it is never cleared and is also set when the served pin was adopted, so reading it
+would keep a chat on "no" after any later pick); a slot on `auto` while the Jev
+routing preview is on, which routes the person's turns without `jev_route` (whether
+the preview is on is a keystone read the turn keeps off the event loop), so for an
+owner who turns that preview on, every chat with no model pick is a gap; and the
+routing record (`dashboard/routing_record.py`), which names the model an outside
+router handed the turn to and is off by default. Such a restart is on probation: its streak is set one short of the
 threshold, so one failed cycle stops it again. "" on either side, another harness
 or another pick restarts nothing from another chat; neither does a cause left from
 an earlier cycle on a loop stopped for `session_start_failures`. A chat with
