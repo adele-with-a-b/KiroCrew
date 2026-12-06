@@ -69,6 +69,9 @@ class _Process:
         self.held = False
         return True
 
+    def take_session_token(self) -> str:
+        return ""
+
     def ack(self, seq: int) -> bool:
         self.acked.append(seq)
         return True

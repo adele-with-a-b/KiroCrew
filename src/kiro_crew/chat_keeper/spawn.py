@@ -156,6 +156,10 @@ class KeeperSpawn:
     #: The launching client's process instance, kept in the record for the adopter.
     process_instance: str = ""  # pid-owner-ok: keeper launch id
     secret: bytes = field(default_factory=lambda: os.urandom(wire.SECRET_BYTES), repr=False)
+    #: The chat's identity token, the one its MCP servers carry in their env. It
+    #: rides the bootstrap line beside the secret, and the keeper hands it back to
+    #: the gateway that adopts the chat; never the record, a log or argv.
+    session_token: str = field(default="", repr=False)
     #: :func:`launch_state`, set by ``launch()`` before :meth:`finish` records it.
     launch: dict[str, Any] = field(default_factory=dict)
     _inner: list[str] = field(default_factory=list, repr=False)
@@ -187,7 +191,12 @@ class KeeperSpawn:
         failed-spawn cleanup then runs as for any spawn that failed.
         """
         boot = json.dumps(
-            {"secret": self.secret.hex(), "session_key": self.session_key, "argv": self._inner}
+            {
+                "secret": self.secret.hex(),
+                "session_key": self.session_key,
+                "session_token": wire.session_token(self.session_token),
+                "argv": self._inner,
+            }
         )
         try:
             launcher.stdin.write(boot.encode("utf-8") + b"\n")

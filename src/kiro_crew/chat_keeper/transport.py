@@ -361,9 +361,12 @@ class KeeperProcess:
         *,
         held: bool,
         stdout_limit: int,
+        session_token: str = "",
     ) -> None:
         self.record = record
         self.state = state
+        # The welcome's token, kept off ``state``; :meth:`take_session_token` hands it once.
+        self._session_token = session_token
         self.pid = record.keeper_pid
         # Set only by the keeper's exit frame (or a lost connection): an adapter that
         # exited while no gateway was attached is reported after the journal.
@@ -451,6 +454,11 @@ class KeeperProcess:
         """Tell the keeper it may drop every line up to *seq*."""
         return seq > 0 and self._send(wire.seq_frame(wire.K_ACK, seq))
 
+    def take_session_token(self) -> str:
+        """The chat's identity token the keeper sent in its welcome, once; then ""."""
+        token, self._session_token = self._session_token, ""
+        return token
+
     def resume(self) -> bool:
         """End the held delivery an adopting attach started with."""
         if not self.held:
@@ -526,7 +534,7 @@ def _recv_frame(
 
 def _handshake(
     record: KeeperRecord, secret: bytes, hold: bool, deadline: float
-) -> tuple[socket.socket, AttachState, list[tuple[int, bytes]], bytes]:
+) -> tuple[socket.socket, AttachState, list[tuple[int, bytes]], bytes, str]:
     """Connect, verify the peer, and run the mutual proof; blocking, run off-loop.
 
     Every blocking step is bounded by *deadline* (``time.monotonic``), fixed by the
@@ -594,12 +602,15 @@ def _handshake(
             raise KeeperAttachError("session", "the keeper serves another chat")
         if state.keeper_pid != record.keeper_pid:
             raise KeeperAttachError("peer", "the keeper names another pid")
+        # Read outside ``from_json``: a missing or malformed token is no token, never
+        # a refused attach. Only an adopt (a held attach) has a use for it.
+        token = wire.session_token(welcome.get("session_token")) if hold else ""
         # Checked last: past the deadline the caller has given up on this socket.
         _bound(sock, deadline)
         sock.settimeout(None)
         sock.setblocking(False)
         rest = bytes(decoder._buf)  # noqa: SLF001 - bytes the decoder holds
-        return sock, state, list(queue), rest
+        return sock, state, list(queue), rest, token
     except BaseException:
         sock.close()
         raise
@@ -617,14 +628,16 @@ async def attach(
     loop = asyncio.get_running_loop()
     deadline = time.monotonic() + timeout
     try:
-        sock, state, leftover, rest = await asyncio.wait_for(
+        sock, state, leftover, rest, token = await asyncio.wait_for(
             asyncio.to_thread(_handshake, record, secret, hold, deadline), timeout + 1.0
         )
     except (asyncio.TimeoutError, socket.timeout) as exc:
         raise KeeperAttachError("timeout") from exc
     except (OSError, wire.WireError) as exc:
         raise KeeperAttachError("handshake", type(exc).__name__) from exc
-    process = KeeperProcess(record, state, loop, held=hold, stdout_limit=stdout_limit)
+    process = KeeperProcess(
+        record, state, loop, held=hold, stdout_limit=stdout_limit, session_token=token
+    )
     protocol = _KeeperProtocol(process, leftover, rest)
     process._protocol = protocol
     try:

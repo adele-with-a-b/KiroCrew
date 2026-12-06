@@ -257,6 +257,38 @@ async def test_a_later_claim_without_the_flag_does_not_clear_it(daemon, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "refused"), [("strict", True), ("standard", False)])
+async def test_a_kept_chats_adopt_claim_confines_its_runtime(daemon, monkeypatch, mode, refused):
+    # A kept turn has no turn start, so the adopt's own claim must carry the tier.
+    from types import SimpleNamespace
+
+    from kiro_crew.acp import client_keeper
+
+    monkeypatch.setattr(sandbox, "_governance_sandbox_floor", lambda: None)
+    monkeypatch.setattr("kiro_crew.session_token_sig.publish_session_token", lambda *_a: None)
+    kept_chat = SimpleNamespace(
+        _stub_session_token=OTHER_TOKEN,
+        _session_key="dashboard:strict",
+        _mcp_gateway_socket=str(daemon.sock),
+        _process=SimpleNamespace(pid=RUNTIME_PID),
+        _channel_id=None,
+        _spawn_work_dir="/work/kept",
+        _acp_backend="kas",
+        _sandbox_mode=mode,
+    )
+    await client_keeper._restore_kept_token(kept_chat, TOKEN)  # type: ignore[arg-type]
+    assert kept_chat._stub_session_token == TOKEN and TOKEN in gw._TOKEN_BINDINGS
+    _not_the_owner(monkeypatch)
+
+    _r, _w, reply = await daemon.send(_register(TOKEN))
+
+    if refused:
+        _assert_refused(reply, daemon)
+    else:
+        assert reply["type"] == "registered", reply
+
+
+@pytest.mark.asyncio
 async def test_a_stub_registered_before_the_confining_claim_is_dropped(daemon, monkeypatch) -> None:
     reader, writer, reply = await daemon.send(_register())
     assert reply["type"] == "registered", reply
