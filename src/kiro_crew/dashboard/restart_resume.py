@@ -346,10 +346,25 @@ async def resume_after_restart(state: DashboardState) -> None:
         names |= cut_by_update
         if not names:
             return
+        from kiro_crew import boot_restore
         from kiro_crew.dashboard.chat_resume_all import start_resume_all
 
+        # Each resumed chat starts a session: it takes its turn on the restore's
+        # boot pacer, the one the loops due at boot and a peer's message to a cold
+        # chat wait on (``kiro_crew.boot_restore``). The gateway opened the restore
+        # before the dashboard served; a dashboard started alone opens it here. Each
+        # is one of the boot's own entries from when the run names it, so one still
+        # waiting for a permit keeps the restore open.
+        boot_restore.pacer().open_restore()
+
         # crew_mode: a Crew Mode worker stays with its conductor, as the button leaves it.
-        status, body = start_resume_all(state, {"app": ""}, crew_mode=True, only=names)
+        status, body = start_resume_all(
+            state,
+            {"app": ""},
+            crew_mode=True,
+            only=names,
+            pacer=boot_restore.restoring_pacer(),
+        )
         logger.info(
             "Resume after restart: %d chat(s) recorded, %s started (status %d)",
             len(names),

@@ -547,6 +547,62 @@ class TestRunFreezesBootHeap:
         assert freezes == [(0, 1, False)]
 
 
+@pytest.mark.asyncio
+async def test_the_restore_is_open_before_the_dashboard_serves_and_ends_with_nothing(
+    monkeypatch,
+):
+    """The process's restore opens before the dashboard serves, so a peer's message to a
+    cold chat sent before the loop service starts is held; with no loop service (here
+    none starts) the restore ends once the boot is in, as KIROCREW_AUTONUDGE=0 does."""
+    import kiro_crew
+    from kiro_crew import boot_restore
+    from kiro_crew.autonudge_service import boot_pacer
+
+    monkeypatch.setattr(
+        boot_pacer, "BOOT_RESTORE_BOUND_SECS", 900.0
+    )  # flake-ok: the restore's bound is the subject here, set back to its real value
+    orch = _make_orchestrator()
+    open_when_served: list[bool] = []
+
+    async def _dashboard() -> None:
+        open_when_served.append(boot_restore.restoring_pacer() is not None)
+
+    for name in ("_init_services", "_start_embeddings", "_auto_migrate_memory"):
+        setattr(orch, name, AsyncMock())
+    for name in ("_init_cron", "_init_heartbeat", "_init_autonudge", "_check_for_updates"):
+        setattr(orch, name, AsyncMock())
+    orch._init_mcp_discovery = MagicMock()
+    orch._init_subagents = MagicMock()
+    orch._init_task_runner = MagicMock()
+    orch._init_dashboard = _dashboard
+    orch._init_api_server = AsyncMock()
+    orch._shutdown = AsyncMock()
+    # A spy, not the real freeze: freezing would park this worker's whole heap.
+    monkeypatch.setattr(gc, "freeze", lambda: None)
+    was_enabled = gc.isenabled()
+    kiro_crew.shutdown_event.set()
+    loop = asyncio.get_running_loop()
+    try:
+        with (
+            patch.object(loop, "add_signal_handler"),
+            patch("kiro_crew.slack.events.init_socket_mode"),
+            patch("kiro_crew.slack.interactions.init"),
+            patch("kiro_crew.slack.events.SeenCache"),
+            patch("kiro_crew.session.cleanup_orphaned_sessions"),
+            patch("kiro_crew.dashboard.handlers._bg_mcp_probe", new_callable=AsyncMock),
+            patch("os._exit"),
+            patch("kiro_crew.platform_compat.raise_nofile_soft_limit"),
+        ):
+            # flake-ok: run() returns because the shutdown event is set before it starts
+            await orch.run()
+    finally:
+        kiro_crew.shutdown_event.clear()
+        if was_enabled:
+            gc.enable()
+    assert open_when_served == [True], "the restore was not open when the dashboard served"
+    assert boot_restore.restoring_pacer() is None, "nothing to restore, yet still open"
+
+
 class TestRunGcWarmFreeze:
     """``KIROCREW_GC_WARM_FREEZE``: off changes nothing; on, gen-2 threshold 100 and one warm freeze."""
 

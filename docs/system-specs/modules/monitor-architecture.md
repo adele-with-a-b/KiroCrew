@@ -1707,33 +1707,116 @@ can run sooner: a head that newly needs a re-sync ends its sleep early (see
 
 When the gateway starts, every loop whose deadline passed while the gateway was
 down, and every work-ledger loop's boot replay (a tick at delay zero), is queued
-in boot order on one `BootPacer` (`autonudge_service/boot_pacer.py`), so the
-sessions they wake cold-start one at a time instead of together. Each loop's
-timer waits its turn there ahead of its own countdown, because the countdown can
-end early on a subject read. The gap after each release follows the memory
-`decision_posture` of a fresh `resource_status.probe`, never the advisory
-`unknown` reported while a container limit is out of view (memory, not disk: a woken
-session costs memory, and waiting frees no disk): `BOOT_WAKE_GAP_SECS` (2 s)
-while the host is `ample`, so two dozen loops are all released within about a
-minute; up to `BOOT_WAKE_TIGHT_GAP_SECS` (30 s) while it is `tight` or
-unreadable, released sooner once it recovers; and no release from a `critical`
-reading until the host reads `ample` again. Whatever the posture, the loop at the
-head is released once it has waited `BOOT_WAKE_MAX_HOLD_SECS` (300 s), so a host
-that stays critical slows the boot wakes down but never stops them. Each loop
+on the process's one `BootPacer` (`autonudge_service/boot_pacer.py`, held by
+`kiro_crew.boot_restore`), so the sessions they wake cold-start one at a time
+instead of together. The gateway opens the restore on it once per process,
+before the dashboard serves (`service_boot.run`, `boot_restore.open_restore`).
+`AutoNudgeService.start` queues the loops due at boot as the boot's own entries,
+the conductors' replays (work-ledger loops) ahead of the rest, each group the
+loop that fired last first, and then says it has (`BootPacer.boot_queued`; the
+gateway says so too after the loop service's start, so `KIROCREW_AUTONUDGE=0`
+ends a restore with nothing to restore). Each loop's timer waits its turn there
+ahead of its own countdown, because the countdown can end early on a subject
+read. The gap
+after each release follows two readings. Memory, the `decision_posture` of a
+fresh `resource_status.probe`, never the advisory `unknown` reported while a
+container limit is out of view (memory, not disk: a woken session costs memory,
+and waiting frees no disk): `BOOT_WAKE_GAP_SECS` (10 s) while the host is
+`ample`, time for one harness and its MCP servers to settle before the next;
+up to `BOOT_WAKE_TIGHT_GAP_SECS` (30 s) while it is `tight` or unreadable,
+released sooner once it recovers; and no release from a `critical` reading until
+the host reads `ample` again. And load, the 1-minute load average per CPU: at or
+over `BOOT_LOAD_PER_CPU_BUSY` (1.0) the gap is at least
+`BOOT_WAKE_LOADED_GAP_SECS` (60 s); where the platform has no load average,
+memory alone decides. Whatever the readings, the entry at the head is released
+once it has waited `BOOT_WAKE_MAX_HOLD_SECS` (300 s), so a host that stays
+critical slows the boot starts down but never stops them. The restore is open
+from the gateway's opening until the loop service's start says it has queued the
+loops due at boot, also on a boot with nothing to restore: a peer's message to a
+cold chat in that window is held. It ends when its work is done: once the boot's
+own entries (the loops due at boot, and the resumed chats, each from when the
+resume names it) have left and `BOOT_RESTORE_GRACE_SECS` (60 s) has passed since
+the last did, so the messages the last chats it woke send still take turns. A
+boot with none ends it at the loop service's start, and only from then is a start
+or message not paced, as before the pacer. `BOOT_RESTORE_BOUND_SECS` (900 s)
+after the opening ends it whatever is left. The end stops only new holds: an
+entry still queued when the restore ends early keeps waiting on the readings
+until the bound. Past the bound the readings are not read, and every entry still
+queued goes `BOOT_WAKE_DRAIN_GAP_SECS` (2 s) after the one before it. A waiter
+behind a head that has not moved by the bound plus `BOOT_STUCK_HEAD_SECS` (4 s)
+drops that head from the queue, so every waiter gives up on such a head 4 s after
+the bound or after it began waiting, whichever is later, for each such head. A dropped head is released, not lost: its own waiter, if it has
+one, returns as if released and goes on with its start. Each loop
 still ticks once; only its start moves, and a held loop only waits. A conductor's
 replay is paced because each one can wake a conductor that dispatches workers: a
 restart that replayed every conductor at once started some 30 sessions and their
-MCP servers together and stalled an 8-core host. A timer cancelled while it waits
+MCP servers together and stalled an 8-core host.
+
+The same pacer takes every other start of a session the restore brings, each
+only while the restore is open (`BootPacer.restoring`):
+
+* A loop whose countdown ends during the restore and that has not taken a turn on
+  this timer (not due at boot, or re-armed after a turn) takes one turn at the
+  back before its tick, a conductor's (a work-ledger loop) ahead of the rest
+  (`firing._joins_the_boot_tail`), unless the tick runs now whatever the host (a
+  Fire now, a pushed tick, an owed wake: the exemptions the memory hold reads
+  below), only settles an inactive loop, or is a structured monitor's.
+* A peer's message (a `session_send`, a broadcast row, a steer's queued
+  fallback) to an idle chat with no live session does not start the chat's turn
+  (`dashboard/boot_hold.py`, at `session_deliver._deliver_peer`). It is queued on
+  the chat, written to disk as every queued message is, and the chat takes one
+  turn on the pacer (`chat:<slot key>`, a Crew Mode root's ahead of the rest);
+  at its release the queue's head starts through the drain an idle chat's queued
+  message takes. `boot_hold.holds` is the one test: `session_send` reads it as a
+  send that waits, so a held note obeys the live queue cap (`queue_full`) and a
+  broadcast replaces its sender's older unread note, and the reply says
+  `heldForRestore` (the tool reply: it starts on the message at its turn), not
+  the busy reply. A chat a crew pause holds too is not told `heldForRestore`: its
+  pause, not its turn, decides when it starts. The release first waits out memory
+  preparation, a wait outside the pacer's bound, then queues and waits in one
+  call, so no entry is queued with no waiter. The queue is the message's
+  one owner, so a turn the chat runs meanwhile drains it and the release then
+  starts nothing: it runs once. Some held notes wait for a person instead, as any
+  queued message does: one whose chat was closed or replaced while held stays a
+  card in that chat, and its sender is not told; after a restart, one with no
+  sender receipt (a steer's queued fallback) comes back as a card; nothing starts
+  while memory preparation has failed. An entry past `MAX_DURABLE_QUEUE_ENTRIES`
+  (32) is not written to disk, so a restart before it runs drops it, with a
+  warning in the gateway log. A message the person types never waits here.
+* A peer's note proven at slot restore (`peer_note_receipts.deliver_restored`)
+  whose target is idle with no live session takes the same turn
+  (`boot_hold.release_at_turn`) instead of starting at once. One whose target is
+  already running takes no turn: it is chosen, and runs at that turn's end. One
+  whose chat a person closed is not proven (the close drops its receipt): it
+  comes back as a card when the chat is opened again, and takes no turn.
+* A memory consolidation pass waits its turn before its one-pass gate
+  (`history_consolidation_pass._consolidate`, `consolidation:<key>`).
+* The boot's resume of the chats a planned restart cut (`restart_resume`) takes
+  each chat's turn under its permit, before its dispatch (`resume:<name>`). Every
+  candidate is one of the boot's own entries from the moment the resume names it
+  (`start_resume_all`, `BootPacer.expect`) until its turn is released or it leaves
+  unpaced (failed or cancelled; no candidate is refused before its turn, so what
+  would read as a refusal there is a failure), so one still waiting for a permit or for
+  memory preparation keeps the restore open. Past the bound it starts unpaced,
+  under the resume's own `RESUME_ALL_MAX_RUNNING` bound.
+
+Not paced: a conductor's own start of an idle worker through the dashboard's chat
+route (an agent's `POST /api/chat`), which takes the road a person's typed message
+takes (`chat_send`), so only its steer fallback is held; cron, app and resource
+idle deliveries; and sub-agent results.
+
+A timer cancelled while it waits
 (a user turn, a stop, a replacing arm) leaves the queue, so the loops behind it
-move up. Its re-arm does not come back through the pacer, and an ordinary re-arm
-would go to the hours-long deadline and lose a conductor's replay, so a loop
-whose replay has not ticked yet is listed in `AutoNudgeService._boot_replays` and
-`_arm_from_deadline` re-arms it at delay zero instead, whichever path re-arms it
-(a turn's end, a settings update, a reconciler rescue); the first tick that
-starts drops it. An overdue loop re-armed after a
-turn is overdue again and fires on the overdue beat. A host short of memory
-otherwise starts every woken session and its MCP servers in the same few seconds
-and crash-loops.
+move up. Its re-arm does not keep that place. An ordinary re-arm would go to the
+hours-long deadline and lose a conductor's replay, so a loop whose replay has not
+ticked yet is listed in `AutoNudgeService._boot_replays` and `_arm_from_deadline`
+re-arms it at delay zero instead, whichever path re-arms it (a turn's end, a
+settings update, a reconciler rescue); the first tick that starts drops it. That
+re-arm is a pushed tick (`_pushed_ticks`), so it fires without a turn. An overdue
+loop re-armed after a turn is overdue again: its countdown ends at once and, while
+the restore is open, it takes a turn at the back (`_joins_the_boot_tail`) before
+it fires. A host short of memory otherwise starts every woken session and its MCP
+servers in the same few seconds and crash-loops.
 
 After boot, every prompt loop's tick first asks `resource_status.admission_check`
 (`autonudge_service/memory_hold.py`), the check scheduled cron firings and

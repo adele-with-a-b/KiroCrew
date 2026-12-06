@@ -1400,6 +1400,7 @@ class _ChatSlot:
         relay_meta: dict[str, Any] | None = None,
         gateway_prompt_kind: str = "",
         at_head: bool = False,
+        hold: bool = False,
     ) -> bool:
         """Queue *prompt* if busy, otherwise start an agent turn.
 
@@ -1432,6 +1433,10 @@ class _ChatSlot:
         head is behind the owner's waiting entries (``after_owner_front``).
         Ignored on the run arm.
 
+        *hold* queues *prompt* on an idle slot too: a peer's message held for the
+        restore's boot pacer (``dashboard.boot_hold``), whose caller starts the
+        queue at the slot's turn.
+
         Concurrency: the check (``self.running``) and mutation (``self.task = ...``)
         run synchronously on the asyncio event loop with no ``await`` between them,
         so two concurrent callers targeting the same slot cannot both observe
@@ -1447,7 +1452,7 @@ class _ChatSlot:
         # whether the slot is idle or busy.
         if gateway_prompt_kind and gateway_prompt_kind not in GATEWAY_PROMPT_INJECT_KINDS:
             raise ValueError(f"unknown gateway prompt kind: {gateway_prompt_kind!r}")
-        if self.running or crew_pause.holds_slot(self):
+        if self.running or hold or crew_pause.holds_slot(self):
             # circular import: session_control imports this module at module level.
             from kiro_crew.dashboard.chat_delivery import start_queue_persist
             from kiro_crew.dashboard.session_control import containment_meta
