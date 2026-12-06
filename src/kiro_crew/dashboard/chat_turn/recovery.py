@@ -37,7 +37,7 @@ from kiro_crew.dashboard.slot_queue_repository import (
     put_owner_entries_first,
 )
 from kiro_crew.dashboard.state import SUBAGENT_SYNTHESIS_PROMPT
-from kiro_crew.llm_helpers import acp_error_is_throttle
+from kiro_crew.llm_helpers import acp_error_is_throttle, model_road_down_cause
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.chat_runner import (
@@ -240,6 +240,10 @@ async def _note_cycle_failure(
     the sync turn-lifecycle hooks that reassign a deadline cannot await and keep
     their detached write. Best-effort: a monitoring convenience never changes how
     this turn is reported, so any failure here is swallowed.
+
+    The charge carries the model-road cause read off the error by the narrow
+    classifier (``model_road_down_cause``, "" for any other death): a loop whose
+    last failed cycle was the road is restarted by a turn on any chat.
     """
     if not self_wake:
         return
@@ -264,7 +268,10 @@ async def _note_cycle_failure(
         svc = _autonudge_failed_get()
         if svc is not None:
             await svc.notify_cycle_failed(
-                slot_key, loop_id=loop_id, expected_generation=expected_generation
+                slot_key,
+                loop_id=loop_id,
+                expected_generation=expected_generation,
+                road_cause=model_road_down_cause(exc),
             )
     except Exception:
         logger.debug("autonudge.notify_cycle_failed failed", exc_info=True)

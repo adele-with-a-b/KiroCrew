@@ -3,8 +3,9 @@
 In an outage every model call fails, so every loop reaches one of the two failure
 stand-downs (``consecutive_failures``, ``session_start_failures``) and stops. The
 evidence that clears the streaks, a turn that completed on the slot, restarts a loop
-already stopped for them. Every other stop stays: a person's pause, a finished
-subject, the loop's own stop file, a spent bound.
+already stopped for them. When the loop's last failed cycle was the model road, a
+turn that completed on any chat restarts it, on probation. Every other stop stays:
+a person's pause, a finished subject, the loop's own stop file, a spent bound.
 
 Nothing here waits on time: the timer's idle wait is collapsed, the revival's one
 arm is recorded instead of run, and the detached revival is awaited by its task.
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,7 @@ from kiro_crew.autonudge import (
 from kiro_crew.autonudge_service import subject_reads
 from kiro_crew.autonudge_service.model import (
     _REPLACEABLE_LOOP_STOP_REASONS,
+    CYCLE_CAP_REASON,
     FAILURE_STANDDOWN_REASONS,
 )
 from kiro_crew.dashboard.chat_turn import stop_recovery
@@ -436,6 +439,238 @@ async def test_a_loop_cleared_before_the_revival_runs_is_left_gone(svc, _nosleep
     assert armed == []
     assert not svc._inflight_adds
     await _stop_and_drain(svc)
+
+
+# ── the model road: a turn on another chat proves it is back ─────────────────
+#
+# A loop's own chat may never get a turn of its own after an outage (a conductor
+# whose only turns were its loop's wakes). When the loop's failures were the model
+# road, which every chat shares, a turn that ended ok on ANY chat proves the road
+# is back. The cause is read off the failed cycle's own error at the charge.
+
+OTHER = "chat-1-772"
+ROAD = "credentials_unavailable"
+
+
+async def _road_down(svc: AutoNudgeService, *, road_cause: str = ROAD, **kwargs) -> NudgeLoop:
+    """A loop whose fifth failed cycle was charged with *road_cause*, then stood down."""
+    loop = await _armed(svc, **kwargs)
+    svc._loops[loop.id].consecutive_failed_cycles = 4
+    await svc.notify_cycle_failed(
+        SLOT,
+        loop_id=loop.id,
+        expected_generation=loop.config_generation,
+        road_cause=road_cause,
+    )
+    await svc._timer(svc._loops[loop.id])
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    return stopped
+
+
+@pytest.mark.parametrize("armed_by", [{}, {"self_armed": True}], ids=["person", "agent"])
+@pytest.mark.asyncio
+async def test_a_road_down_stand_down_restarts_when_a_turn_lands_on_another_slot(
+    svc, _nosleep, monkeypatch, armed_by
+):
+    """The outage ends and a person writes in another chat: that turn ends ok, so the
+    loop the road stopped runs again, on probation, whoever armed it."""
+    loop = await _road_down(svc, **armed_by)
+    assert loop.failed_cycle_road_cause == ROAD
+    generation = loop.config_generation
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True)
+    await _settle(svc)
+
+    resumed = svc._loops[loop.id]
+    assert (resumed.active, resumed.stopped_reason) == (True, "")
+    assert resumed.config_generation == generation + 1
+    assert resumed.failed_cycle_road_cause == ""
+    assert armed == [loop.id], "the revival arms exactly one countdown"
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_from_another_slot_is_on_probation(svc, _nosleep, monkeypatch):
+    """The road may have come back for one chat only: one failed cycle stops the
+    restarted loop again instead of five."""
+    loop = await _road_down(svc)
+    _record_arms(svc, monkeypatch)
+    svc.notify_cycle_landed(OTHER, succeeded=True)
+    await _settle(svc)
+    resumed = svc._loops[loop.id]
+    assert (resumed.consecutive_failed_cycles, resumed.consecutive_start_failures) == (4, 0)
+
+    await svc.notify_cycle_failed(
+        SLOT, loop_id=loop.id, expected_generation=resumed.config_generation, road_cause=ROAD
+    )
+    await svc._timer(resumed)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_chat_broken_by_itself_stays_down_when_another_slot_lands(
+    svc, _nosleep, monkeypatch
+):
+    """Failures that were not the model road say nothing another chat can answer: only
+    a turn on the loop's own chat restarts it, as before."""
+    loop = await _road_down(svc, road_cause="")
+    assert loop.failed_cycle_road_cause == ""
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True)
+    await _settle(svc)
+    assert svc._loops[loop.id].active is False
+    assert armed == []
+
+    svc.notify_cycle_landed(SLOT, succeeded=True)
+    await _settle(svc)
+    assert svc._loops[loop.id].active is True
+    assert armed == [loop.id]
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_road_cause_charged_before_the_last_failure_does_not_count(
+    svc, _nosleep, monkeypatch
+):
+    """The cause is the failed cycle's own: a road failure earlier in the streak and a
+    failure of the chat's own at the stand-down reads as the chat's own."""
+    loop = await _armed(svc)
+    svc._loops[loop.id].consecutive_failed_cycles = 3
+    for cause in (ROAD, ""):
+        await svc.notify_cycle_failed(
+            SLOT, loop_id=loop.id, expected_generation=loop.config_generation, road_cause=cause
+        )
+    await svc._timer(svc._loops[loop.id])
+    assert svc._loops[loop.id].stopped_reason == CONSECUTIVE_FAILURE_REASON
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True)
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is False
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_turn_on_another_slot_restarts_nothing(svc, _nosleep, monkeypatch):
+    """A turn the person stopped, or one whose outcome is unknown, proves nothing
+    about the road."""
+    loop = await _road_down(svc)
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=False)
+    svc.notify_cycle_landed(OTHER)
+    await _settle(svc)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    assert stopped.failed_cycle_road_cause == ROAD
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.parametrize(
+    "stood_down,stop",
+    [
+        (True, {"active": False}),
+        (False, {"active": False}),
+        (False, {"active": False, "stopped_reason": CYCLE_CAP_REASON}),
+        (False, {"active": False, "stopped_reason": MONITOR_TERMINAL_REASON}),
+    ],
+    ids=["pause-over-stand-down", "person-pause", "spent-bound", "finished-subject"],
+)
+@pytest.mark.asyncio
+async def test_a_person_paused_loop_is_not_restarted_by_another_slots_turn(
+    svc, _nosleep, monkeypatch, stood_down, stop
+):
+    """A cycle died on the road, then a person paused the loop, a bound was spent or
+    its subject finished: each is a stop the road coming back does not answer."""
+    if stood_down:
+        loop = await _road_down(svc)
+    else:
+        loop = await _armed(svc)
+        await svc.notify_cycle_failed(
+            SLOT, loop_id=loop.id, expected_generation=loop.config_generation, road_cause=ROAD
+        )
+    assert svc._loops[loop.id].failed_cycle_road_cause == ROAD
+    await svc.update(loop.id, **stop)
+    held = svc._loops[loop.id].stopped_reason
+    assert held != CONSECUTIVE_FAILURE_REASON
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True)
+    await _settle(svc)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, held)
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_the_road_cause_survives_a_store_reload(svc, store_dir, _nosleep, monkeypatch):
+    """An outage that spans a gateway restart ends the same way: the cause is read
+    back from the store, and a turn on another chat restarts the loop."""
+    loop = await _road_down(svc)
+    await svc._persist_locked()
+    await _stop_and_drain(svc)
+    _an._INSTANCE = None
+
+    reloaded = AutoNudgeService(base_dir=store_dir)
+    armed = _record_arms(reloaded, monkeypatch)
+    await reloaded.start()
+    try:
+        assert reloaded._loops[loop.id].failed_cycle_road_cause == ROAD
+        reloaded.notify_cycle_landed(OTHER, succeeded=True)
+        await _settle(reloaded)
+        assert reloaded._loops[loop.id].active is True
+        assert armed == [loop.id]
+    finally:
+        await _stop_and_drain(reloaded)
+
+
+@pytest.mark.parametrize(
+    "stored", [None, 7, ["signed_out"]], ids=["no-field", "a-number", "a-list"]
+)
+@pytest.mark.asyncio
+async def test_a_store_without_a_readable_cause_loads_with_none(
+    svc, store_dir, _nosleep, monkeypatch, stored
+):
+    """A store an older build wrote has no cause, and a damaged one is no cause: the
+    loop loads, and only its own chat's turn restarts it."""
+    loop = await _road_down(svc)
+    await svc._persist_locked()
+    await _stop_and_drain(svc)
+    _an._INSTANCE = None
+    path = store_dir / "autonudge.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for row in data["loops"]:
+        if stored is None:
+            row.pop("failed_cycle_road_cause", None)
+        else:
+            row["failed_cycle_road_cause"] = stored
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    reloaded = AutoNudgeService(base_dir=store_dir)
+    armed = _record_arms(reloaded, monkeypatch)
+    await reloaded.start()
+    try:
+        read_back = reloaded._loops[loop.id]
+        assert read_back.stopped_reason == CONSECUTIVE_FAILURE_REASON
+        assert read_back.failed_cycle_road_cause == ""
+        reloaded.notify_cycle_landed(OTHER, succeeded=True)
+        await _settle(reloaded)
+        assert reloaded._loops[loop.id].active is False
+        assert armed == []
+    finally:
+        await _stop_and_drain(reloaded)
 
 
 def test_the_turn_end_passes_whether_the_turn_ended_ok():

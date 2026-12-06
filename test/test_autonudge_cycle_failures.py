@@ -387,11 +387,13 @@ class _RecordingSvc:
 
     def __init__(self) -> None:
         self.charged: list[tuple[str, str, int]] = []
+        self.road_causes: list[str] = []
 
     async def notify_cycle_failed(
-        self, slot_key: str, *, loop_id: str, expected_generation: int
+        self, slot_key: str, *, loop_id: str, expected_generation: int, road_cause: str = ""
     ) -> None:
         self.charged.append((slot_key, loop_id, expected_generation))
+        self.road_causes.append(road_cause)
 
     def stop(self) -> None:
         return None
@@ -416,6 +418,79 @@ async def test_the_gate_charges_a_self_wake_dispatched_death(monkeypatch):
     )
 
     assert svc.charged == [(SLOT, LOOP_ID, 4)]
+
+
+#: A proxy's 5xx that names a credential helper failure, and the same 5xx without it.
+#: Made-up names, framed as ``test_work_ledger_model_road`` frames them.
+_UNMINTED_FRAME = {
+    "code": -32603,
+    "message": (
+        "Internal error: API Error: 502 proxy.example.test: CredentialRetrievalError: "
+        "Error when retrieving credentials from custom-process: helper exited with status 1"
+    ),
+}
+_PLAIN_5XX_FRAME = {
+    "code": -32603,
+    "message": "Internal error: API Error: 502 proxy.example.test: upstream reset",
+}
+
+
+def _acp_error(frame: dict) -> BaseException:
+    from kiro_crew.acp.client import AcpError
+    from kiro_crew.acp.transport_errors import _raise_acp_error
+
+    try:
+        _raise_acp_error(frame)
+    except AcpError as exc:
+        return exc
+    raise AssertionError("_raise_acp_error did not raise")
+
+
+@pytest.mark.parametrize(
+    "exc,cause",
+    [
+        (lambda: _acp_error(_UNMINTED_FRAME), "credentials_unavailable"),
+        (lambda: _acp_error(_PLAIN_5XX_FRAME), ""),
+        (lambda: RuntimeError("backend 503 after retries"), ""),
+    ],
+    ids=["model-road", "plain-5xx", "plain-error"],
+)
+@pytest.mark.asyncio
+async def test_the_charge_records_the_road_cause_from_the_frame(monkeypatch, exc, cause):
+    """The charge carries why the cycle died when that is the model road, read by the
+    narrow classifier off the error's own frame; any other death carries no cause."""
+    from kiro_crew.dashboard import chat_runner
+
+    svc = _RecordingSvc()
+    monkeypatch.setattr(_an, "_INSTANCE", svc, raising=False)
+
+    await chat_runner._note_cycle_failure(
+        SLOT, exc(), self_wake=True, loop_id=LOOP_ID, expected_generation=4
+    )
+
+    assert svc.charged == [(SLOT, LOOP_ID, 4)]
+    assert svc.road_causes == [cause]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_rolls_the_road_cause_back(svc, _nosleep):
+    """The cause is published with the count it belongs to: a write the store refused
+    takes both back to what the store last accepted."""
+    loop = await _armed(svc)
+    await svc.notify_cycle_failed(
+        SLOT, loop_id=loop.id, expected_generation=loop.config_generation, road_cause="signed_out"
+    )
+
+    async def _boom(payload=None, **_kwargs):
+        raise OSError("disk full")
+
+    svc._write_monitor_snapshot_locked = _boom  # type: ignore[method-assign]
+    with pytest.raises(OSError):
+        await _fail(svc, loop)
+
+    held = svc._loops[loop.id]
+    assert (held.consecutive_failed_cycles, held.failed_cycle_road_cause) == (1, "signed_out")
+    await _stop_and_drain(svc)
 
 
 @pytest.mark.asyncio

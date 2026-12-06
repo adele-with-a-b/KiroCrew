@@ -312,6 +312,18 @@ writer every other resume uses, with the stop read again under the lock, so it
 keeps the record, its watch and its counts, starts a fresh streak and arms one
 countdown at the loop's interval; no bind or `monitor_start` is needed. A turn the
 person stopped reaches the same hook with `succeeded=False` and restarts nothing.
+The charge of a failed cycle also records why it died when that was the model road
+(`failed_cycle_road_cause`: signed out, credentials refused or credentials
+unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
+other death), replaced by each charge and cleared with the streaks. The road is one
+for every chat, so a turn that ends `ok` on ANY chat also restarts every loop on
+another slot stood down for one of the two reasons whose recorded cause is the
+road, an agent-armed loop included, through the same writer with the stop and the
+cause read again under the lock. Such a restart is on probation: its streak is set
+one short of the threshold, so one failed cycle stops it again. A loop whose last
+failed cycle was not the road still restarts only on a turn on its own slot. The
+cause is a stored field; a store without it loads with no cause, and an older
+build drops it.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
@@ -335,7 +347,13 @@ stand-down is first seen, each stand-down after a restart doubles the wait up to
 `RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
 one short of the threshold that stopped it, so one failed cycle stops it again
 instead of five. A turn that lands clears the streak and the wait starts over at
-the base. The schedule is in memory: after a gateway restart a patrol read back
+the base. The road is one for the whole gateway, so one restarted patrol is the
+probe for all of them: at most ONE restart per wait for the whole gateway, of the
+due patrol stood down longest (first seen down; a probe that stands down again goes
+behind the others). The gateway's wait doubles with each probe from the same base to
+the same cap, and ends when the probe's own turn lands or no patrol is left
+waiting; a probe whose turn lands restarts every road-down loop through the hook
+above. The schedule is in memory: after a gateway restart a patrol read back
 stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.

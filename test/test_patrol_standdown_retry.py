@@ -296,6 +296,49 @@ async def test_an_outage_that_lasts_costs_one_restart_per_doubling_wait(svc, _no
     await _stop_and_drain(svc)
 
 
+def _patrol_on(loop_id: str, slot_key: str) -> NudgeLoop:
+    """The default patrol of another conductor's chat, stood down the same way."""
+    monitor = MonitorState(
+        kind=conductor_patrol.PATROL_WATCH,
+        target=slot_key,
+        objective="review_ready",
+        created_ts=1_000.0,
+    )
+    return _patrol(id=loop_id, slot_key=slot_key, monitor=monitor)
+
+
+@pytest.mark.asyncio
+async def test_one_probe_per_wait_for_the_whole_gateway(svc, _nosleep, monkeypatch):
+    """Every conductor's patrol stood down in the same outage. The model road is one
+    for the whole gateway, so one restarted patrol is its probe: one restart per wait
+    for the gateway, the patrol stood down longest first, and the wait doubles."""
+    await svc.start()
+    _open_items(monkeypatch)
+    armed = _record_arms(svc, monkeypatch)
+    beat = 60
+    # The order the beats see them stand down, which is not the order of their ids.
+    seen = [("patrol-b", "chat-1-802"), ("patrol-a", "chat-1-801"), ("patrol-c", "chat-1-803")]
+    for i, (loop_id, slot_key) in enumerate(seen):
+        svc._loops[loop_id] = _patrol_on(loop_id, slot_key)
+        assert await _pass(svc, T0 + i * beat) == []
+
+    clock = T0 + 2 * beat + BASE  # all three have waited out their own base
+    assert await _pass(svc, clock) == ["patrol-b"]
+    # The probe fails its one cycle on probation: it stood down last, so it waits
+    # behind the two that have been down longer.
+    await _fail_one_cycle(svc, "patrol-b")
+    assert await _pass(svc, clock + beat) == []
+
+    for wait, expected in ((1800, "patrol-a"), (3600, "patrol-c")):
+        for now in range(int(clock) + 2 * beat, int(clock) + wait, beat):
+            assert await _pass(svc, now) == [], f"a second restart {now - clock}s in"
+        clock += wait
+        assert await _pass(svc, clock) == [expected]
+
+    assert armed == ["patrol-b", "patrol-a", "patrol-c"]
+    await _stop_and_drain(svc)
+
+
 @pytest.mark.asyncio
 async def test_no_open_item_restarts_nothing_and_counts_no_restart(svc, _nosleep, monkeypatch):
     """A conductor with nothing open has nothing for a patrol to read. It is looked at

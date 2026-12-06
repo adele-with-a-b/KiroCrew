@@ -1108,6 +1108,7 @@ async def _update_unserialized(
                         # about a PAST run, and a revival starts a fresh one.
                         loop.consecutive_start_failures = 0
                         loop.consecutive_failed_cycles = 0
+                        loop.failed_cycle_road_cause = ""
                         # The user's resume resets only the counter behind a SPENT
                         # bound: a spent cap zeroes ``cycle_count``, a spent time
                         # budget re-anchors ``created_ts`` (the budget clock), or

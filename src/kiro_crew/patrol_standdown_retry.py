@@ -28,6 +28,14 @@ probation: its streak is set one short of the stand-down threshold, so ONE faile
 cycle stops it again instead of five. A turn that lands clears the streak
 (``notify_cycle_landed``) and the wait starts over at the base.
 
+An outage stops every conductor's patrol at once, and the model road is one for the
+whole gateway, so one restarted patrol is the probe for all of them: at most ONE
+restart per wait for the whole gateway, of the due patrol that has been stood down
+longest. The gateway's wait doubles with each probe the same way, and ends when the
+probe's own turn lands or no patrol is left waiting. A probe that lands proves the
+road is back, and its landed turn restarts every loop the road stopped
+(``notify_cycle_landed``).
+
 The waits live in memory. After a gateway restart a patrol read back stood down
 waits the base again, which is the slow direction.
 """
@@ -41,14 +49,8 @@ import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew.autonudge_service.model import (
-    _CONSECUTIVE_FAILURE_STANDDOWN_AFTER,
-    _START_FAILURE_STANDDOWN_AFTER,
-    SESSION_START_FAILURE_REASON,
-    NudgeAdmissionRefused,
-    NudgeLoop,
-)
-from kiro_crew.autonudge_service.timers import _stood_down_for_failures
+from kiro_crew.autonudge_service.model import NudgeAdmissionRefused, NudgeLoop
+from kiro_crew.autonudge_service.timers import _stood_down_for_failures, put_on_probation
 
 if TYPE_CHECKING:
     from kiro_crew.autonudge import AutoNudgeService
@@ -75,11 +77,27 @@ class _Retry:
     #: Set while the patrol runs after a restart, so the stand-down that follows is
     #: seen as a new one and its wait is counted from that moment.
     running: bool = False
+    #: The clock reading when this stand-down was first seen: the oldest goes first.
+    seen: float = 0.0
+
+
+@dataclass
+class _Probe:
+    """The gateway's one restart per wait, across every patrol."""
+
+    #: The patrol last restarted as the probe.
+    loop_id: str
+    #: Probes made since the gateway last had no patrol waiting or a probe landed.
+    restarts: int
+    #: The clock reading before which no patrol is restarted.
+    due: float
 
 
 #: ``service -> {loop id -> _Retry}``. Keyed weakly so a service a test dropped takes
 #: its schedule with it; never persisted (module docstring).
 _SCHEDULES: "weakref.WeakKeyDictionary[Any, dict[str, _Retry]]" = weakref.WeakKeyDictionary()
+#: ``service -> the gateway's probe``, kept and dropped beside the schedule.
+_PROBES: "weakref.WeakKeyDictionary[Any, _Probe]" = weakref.WeakKeyDictionary()
 #: ``service -> the pass still running``, so one slow ledger read cannot stack passes.
 _RUNNING: "weakref.WeakKeyDictionary[Any, asyncio.Task[list[str]]]" = weakref.WeakKeyDictionary()
 
@@ -103,15 +121,17 @@ def _schedule(svc: AutoNudgeService) -> dict[str, _Retry]:
 
 
 def due_patrols(svc: AutoNudgeService, now: float) -> list[NudgeLoop]:
-    """The stood-down default patrols whose wait has run out at *now*.
+    """The stood-down default patrols whose wait has run out at *now*, oldest first.
 
     Synchronous and cheap: the reconciler calls it on every beat. It also keeps the
     schedule: a patrol first seen stood down starts its base wait, and an entry is
     dropped once its loop is gone, is stopped for anything else (a person's pause
     included), or is running with no failure streak, which is what a landed turn
-    leaves.
+    leaves. While the gateway's probe wait runs, nothing is due; the probe is dropped
+    once its own turn landed or no patrol is left in the schedule.
     """
     schedule = _schedule(svc)
+    probe = _PROBES.get(svc)
     for loop_id in list(schedule):
         loop = svc._loops.get(loop_id)
         if loop is None:
@@ -119,6 +139,11 @@ def due_patrols(svc: AutoNudgeService, now: float) -> list[NudgeLoop]:
         elif loop.active:
             if not (loop.consecutive_failed_cycles or loop.consecutive_start_failures):
                 del schedule[loop_id]
+                if probe is not None and probe.loop_id == loop_id:
+                    # The probe's turn landed: the road is back, and the next outage
+                    # starts its probes over at the base.
+                    _PROBES.pop(svc, None)
+                    probe = None
             else:
                 schedule[loop_id].running = True
         elif not _is_stood_down_default_patrol(loop):
@@ -129,14 +154,21 @@ def due_patrols(svc: AutoNudgeService, now: float) -> list[NudgeLoop]:
             continue
         entry = schedule.get(loop.id)
         if entry is None:
-            schedule[loop.id] = _Retry(restarts=0, due=now + retry_wait_secs(0))
+            schedule[loop.id] = _Retry(restarts=0, due=now + retry_wait_secs(0), seen=now)
         elif entry.running:
             # Stood down again after a restart: the doubled wait starts now, however
-            # long the restarted patrol ran quiet before its one failed cycle.
+            # long the restarted patrol ran quiet before its one failed cycle, and it
+            # goes behind every patrol that has been down longer.
             entry.running = False
             entry.due = now + retry_wait_secs(entry.restarts)
+            entry.seen = now
         elif now >= entry.due:
             due.append(loop)
+    if not schedule:
+        _PROBES.pop(svc, None)
+    elif probe is not None and now < probe.due:
+        return []  # the gateway's probe wait runs: no patrol is due, however long down
+    due.sort(key=lambda loop: (schedule[loop.id].seen, loop.id))
     return due
 
 
@@ -156,16 +188,19 @@ async def _has_open_items(slot_key: str) -> bool | None:
 
 
 async def retry_stood_down_patrols(svc: AutoNudgeService, *, now: float | None = None) -> list[str]:
-    """Restart each stood-down default patrol whose wait has run out; answer their ids.
+    """Restart the due default patrol stood down longest, as the gateway's probe.
 
-    *now* is the schedule's clock reading (``time.monotonic()`` when omitted), passed
-    in by tests. A patrol with no open item is left stopped and looked at again a base
-    wait later, with no restart counted. A restart that the service declines (a pause
-    that got to the lock first, a shutdown) counts as one and is not repeated before
-    the next wait.
+    Answers the ids restarted: at most one. *now* is the schedule's clock reading
+    (``time.monotonic()`` when omitted), passed in by tests. A patrol with no open
+    item is left stopped and looked at again a base wait later, with no restart
+    counted, and the next due patrol is tried in its place. A restart that the
+    service declines (a pause that got to the lock first, a shutdown) counts as the
+    probe and is not repeated before the next wait.
     """
     clock = time.monotonic() if now is None else now
     restarted: list[str] = []
+    # Each attempt ends the pass, so this is the due patrol stood down longest that
+    # has open items and is still stood down after the ledger read.
     for loop in due_patrols(svc, clock):
         entry = _schedule(svc).get(loop.id)
         if entry is None:
@@ -181,14 +216,18 @@ async def retry_stood_down_patrols(svc: AutoNudgeService, *, now: float | None =
         stood_down_for = loop.stopped_reason
         entry.restarts += 1
         entry.due = clock + retry_wait_secs(entry.restarts)
+        probe = _PROBES.get(svc)
+        probes = (probe.restarts if probe is not None else 0) + 1
+        wait = retry_wait_secs(probes)
+        _PROBES[svc] = _Probe(loop_id=loop.id, restarts=probes, due=clock + wait)
         try:
             resumed = await svc.update(
                 loop.id, active=True, precondition=_is_stood_down_default_patrol
             )
         except NudgeAdmissionRefused as exc:
             logger.debug("AutoNudge: default patrol %s not restarted: %s", loop.id, exc)
-            continue
-        except Exception:  # noqa: BLE001 - one patrol's failed write must not end the pass
+            break
+        except Exception:  # noqa: BLE001 - a failed write ends the pass, never the beat
             logger.warning(
                 "AutoNudge: default patrol %s could not be restarted after its %s "
                 "stand-down; it stays stopped until the next retry",
@@ -196,31 +235,26 @@ async def retry_stood_down_patrols(svc: AutoNudgeService, *, now: float | None =
                 stood_down_for,
                 exc_info=True,
             )
-            continue
+            break
         if resumed is None or not resumed.active:
-            continue
+            break
         # Probation: the revival cleared both streaks, which would buy five more
-        # failing turns in an outage that has not ended. One short of the threshold
-        # that stopped it, so one failed cycle stops it again and a landed turn
-        # clears it. Lock-free with a detached write, as ``notify_cycle_start_failed``
-        # records its own streak: a lost write only costs extra failing turns.
-        if stood_down_for == SESSION_START_FAILURE_REASON:
-            resumed.consecutive_start_failures = _START_FAILURE_STANDDOWN_AFTER - 1
-        else:
-            resumed.consecutive_failed_cycles = _CONSECUTIVE_FAILURE_STANDDOWN_AFTER - 1
+        # failing turns in an outage that has not ended.
+        put_on_probation(resumed, stood_down_for)
         svc._persist_soon()
         entry.running = True
         restarted.append(loop.id)
         logger.warning(
             "AutoNudge: default patrol %s on slot %s restarted after its %s stand-down "
-            "(restart %d, open ledger items); one failed cycle stands it down again, "
-            "and the next restart waits %ds",
+            "(restart %d, open ledger items) as the gateway's probe; one failed cycle "
+            "stands it down again, and the gateway's next restart waits %ds",
             loop.id,
             loop.slot_key,
             stood_down_for,
             entry.restarts,
-            retry_wait_secs(entry.restarts),
+            wait,
         )
+        break
     return restarted
 
 

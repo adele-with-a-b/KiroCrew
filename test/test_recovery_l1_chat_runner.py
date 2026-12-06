@@ -1094,7 +1094,7 @@ class _RecordingNudgeSvc:
         self.charges: list[tuple[str, str, int]] = []
 
     async def notify_cycle_failed(
-        self, slot_key: str, *, loop_id: str, expected_generation: int
+        self, slot_key: str, *, loop_id: str, expected_generation: int, road_cause: str = ""
     ) -> None:
         self.charges.append((slot_key, loop_id, expected_generation))
 
