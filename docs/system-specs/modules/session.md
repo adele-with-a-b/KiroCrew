@@ -2442,8 +2442,13 @@ against sweep completeness, and are torn down at `close_all`.
   `RefusalLine` member, a closed set of fixed sentences declared in
   `session_directive_apply_outcome`; a refusal with no sentence of its own takes
   `GENERIC`. Nothing from the call, a file, a path or an exception's text reaches the
-  line; `test_every_refusal_line_is_a_declared_constant` walks every refusal site for
-  it. The tool card and the `notice` row keep the refusal's full text. One line per
+  line. `test_every_refusal_line_is_a_declared_constant` checks how that sentence is
+  given in the five applier files (`session_directive_apply`, its `_monitor`, `_slot`
+  and `_outcome` modules, and `patrol_hand_back`): each call to a refusal constructor
+  it lists names a `RefusalLine` member or a parameter typed as one, and each
+  class-level `line` is a member. It does not see a refusal written as a returned
+  `Error:` text, or a file outside those five. The tool card keeps the refusal's full
+  text, and so does the `notice` row a refused loop directive writes. One line per
   kind and sentence, on the asking slot alone, and a line already waiting is not
   added again, so retries that differ only in a number add one line. A Bot's chat and
   a Bot's worker never get it: a refused loop directive reaches them as the queued
