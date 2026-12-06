@@ -338,18 +338,44 @@ that ends while Crew's sticky throttle fallback serves its chat, that a refusal
 fallback replays, that the engine moved onto another model or promoted, on a slot
 the engine promoted earlier in its session, on a session that withheld the pin,
 with a pick made during it still waiting, on a client whose backend substituted
-another model for the one it asked for, or on a slot that routes each turn to a model
-Jev names (`jev_route`), restarts nothing from another chat. No one fact at the
-landing names the model that answered, so this list is the rule, and a writer of
-another answering model outside it is a known gap. Three are known: a substitute
-the claude client adopted while it started the session (`_adopted_substitute_model`:
-it is never cleared and is also set when the served pin was adopted, so reading it
-would keep a chat on "no" after any later pick); a slot on `auto` while the Jev
-routing preview is on, which routes the person's turns without `jev_route` (whether
-the preview is on is a keystone read the turn keeps off the event loop), so for an
-owner who turns that preview on, every chat with no model pick is a gap; and the
-routing record (`dashboard/routing_record.py`), which names the model an outside
-router handed the turn to and is off by default. Such a restart is on probation: its streak is set one short of the
+another model for the one it asked for, on a provider that reports serving a model
+that is none of the spellings a switch to the slot's own pick can record (the pick
+is first translated to the id the backend's `set_model` takes, by the model picker's
+own `_wire_model_id`, and the spellings are the provider's `recorded_model_spellings`
+of that id, as the picker's reset check folds it; the agent SDK does the read,
+`agent_sdk.served_model_pick.reports_another_model`, given the turn's client, the
+pick and the picker's translation, so `recovery` never imports the provider layer;
+a slot with no pick of its own, a pick the backend has no id for, or a provider
+that reports no model, is not judged by it), on a slot that routes each turn to a model Jev names (`jev_route`), or
+on a session the routing preview has latched a pre-route model on
+(`route_baseline_latch` on the turn's pick-epoch host), restarts nothing from
+another chat. The served-model clause is the one that names a substitute the claude
+client adopted while it started the session: that re-issue clears
+`_last_substitution_model`, and the client then reports the substitute it runs.
+`_adopted_substitute_model` is not read for it, because it is never cleared and is
+also set when the served pin was adopted, so reading it would keep a chat on "no"
+after any later pick. A session on its pin reads its pin. A pin from the picker's
+list is a registry key: a claude session runs that key's provider id, and a kiro or
+KAS handle's `served_model` is the spelling `set_model` recorded for the key's
+kiro-cli id, a fold of the translated id (`resolve_wire_model_id`), not the id
+itself; either is among the spellings the translated id can record. A chat a kept
+keeper brought back reads the same: the keeper folds each model switch into the
+session answer it caches, and the adoption records that answer's
+`currentModelId`. A handle no pin reached reports the model its session names,
+which can be a profile-form id, and then reads "no": an accepted cost, which only
+slows a restart, and not held as the contract. The latch clause is the one that
+names a slot on `auto` the preview routes, which carries no `jev_route`. The
+routing hook writes the latch once the preview's keystone read has said yes, and it
+holds until the next explicit pick or a new session (turning the preview off does
+not clear it), so such a chat reads "no" for that long, a turn the router left on
+its baseline included. No one fact at the landing names the model that answered, so
+this list is the rule, and a writer of another answering model outside it is a
+known gap. Two are known: the routing record (`dashboard/routing_record.py`), which
+names the model an outside router handed the turn to and is off by default; and a
+claude chat on the shared runtime (the `chat_runtime_sharing` preview with the
+claude switch under it, off by default), where a model push's error answer goes
+through the session handle (`raise_answer_error`) and nothing records a
+substitute. Such a restart is on probation: its streak is set one short of the
 threshold, so one failed cycle stops it again. "" on either side, another harness
 or another pick restarts nothing from another chat; neither does a cause left from
 an earlier cycle on a loop stopped for `session_start_failures`. A chat with
