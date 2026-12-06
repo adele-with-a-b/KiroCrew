@@ -834,7 +834,7 @@ are set from the target's effort dropdown. So is `""` (back to the model's
 default level): on kiro-cli the default only takes once the workspace effort
 file is cleared, which the dropdown does and this tool cannot.
 The change is recorded as a pending pick and applied when the target's next turn
-starts. At that point the same permission check runs again, in the same step
+starts (a model-only pick on a target in a turn: when that turn ends, below). At that point the same permission check runs again, in the same step
 that sets the model and effort. If the target has become channel-linked, mirrored or
 otherwise out of reach, the pick is dropped and the turn runs on its old settings.
 A later call replaces a pick that has not been applied yet. A model the user
@@ -853,12 +853,23 @@ The tool takes no `mode` and no `agent`. A mode switch could turn on Autopilot
 or an auto-approve mode for another session, and an agent switch changes the
 memory store the session reads.
 
-Only an idle session takes a pick. If the target has a turn or sub-agents in
-flight, the call is refused with `target_busy` ("session busy, model not
-changed") and the target keeps its model. A sub-agent refusal names each
-running or queued sub-agent by id and state, and says when some could not be
-checked. The tool never stops anything itself. To force the change, call
-`session_stop`, then retry once the target is idle.
+A target in a turn takes the pick too, as the model picker does: the answer
+carries `deferred: true`, the turn finishes on the model it started on, and a
+pick that changes only the model is applied when that turn ends, through the
+same permission check, by the same step that lands the picker's mid-turn pick
+(the live session switches in place where its harness allows, and restarts on
+the new model otherwise). If the target has become channel-linked, mirrored or
+otherwise out of reach by then, the pick is dropped. If another chat on the same
+session is still mid-turn when the turn ends, the pick stays pending until the
+target's next turn start. Until it is applied, the pick lives in memory only: a
+gateway restart before the turn ends drops it and leaves no record, so after a
+restart read the target's model with `session_read_message` to see whether
+your pick took. A pick that also sets a reasoning effort
+waits for the target's next turn start. If the target has sub-agents in flight, the call is
+refused with `target_busy` ("session busy, model not changed") and the target
+keeps its model: the restart a pick may need would end the runtime they run on.
+That refusal names each running or queued sub-agent by id and state, and says
+when some could not be checked. The tool never stops anything itself.
 
 Also refused: `auto` and `Auto (decision model)` (`model_owner_only`), because with the Jev
 preview on a slot on `auto` hands each turn's model to Jev routing, which only the
@@ -1344,7 +1355,7 @@ gateway-issued key counts. Refusals you should expect, by code:
 | `linked_session_target` / `mirrored_target` | A channel-linked or channel-mirrored session is out of scope — reaching it would cross into a thread other people read |
 | `session_control_disabled` | `agent.session_control` is off in config |
 | `create_rate_limited` | Per-caller creation budget spent — a fork spends the same budget |
-| `target_busy` | Model change and reload: the target has a turn, queued messages (reload) or sub-agents in flight, so nothing was changed |
+| `target_busy` | Model change: the target has sub-agents in flight, or a model or effort change of its own is in the middle of being applied; a turn in flight is not refused (the pick is answered `deferred`). Reload: the target has a turn, queued messages or sub-agents in flight. Either way, nothing was changed |
 | `target_changed_during_reload` | Reload: the target left your reach while its process was being reset. The process was reset; no reload notice was written |
 | `reload_failed` | Reload: the teardown failed before the target's process was removed. Nothing was torn down |
 | `invalid_broadcast_mode` | A `mode` given to `session_broadcast` must be `queue` or `steer`. Leave it out for the per-target default |
