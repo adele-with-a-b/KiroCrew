@@ -9,14 +9,16 @@ Each function here whose first parameter is ``self`` is an ``AcpClient`` method:
 class binds it by name, so it reads and writes the session's own state on the instance,
 and a patch of the method on the class or on an instance reaches every caller.
 
-Instance fields written: ``_drain_mode_reports``, ``_mcp_notifications``,
-``_mcp_report_frame_floor``, ``_mimocode_governed_stop``, ``_permission_gate_events``,
-``_permission_options``, ``_pi_gate_asked_ids``, ``_pi_gate_denied_ids``,
-``_pi_gate_request_tool``, ``_routing_answer_floor``, ``_turn_permission_denied``.
+Instance fields written: ``_carried_delivered``, ``_drain_mode_reports``,
+``_mcp_notifications``, ``_mcp_report_frame_floor``, ``_mimocode_governed_stop``,
+``_permission_gate_events``, ``_permission_options``, ``_pi_gate_asked_ids``,
+``_pi_gate_denied_ids``, ``_pi_gate_request_tool``, ``_routing_answer_floor``,
+``_turn_permission_denied``.
 
-Instance fields read: ``_acp_config_options``, ``_agent``,
+Instance fields read: ``_acp_config_options``, ``_agent``, ``_carried_notices``,
 ``_copilot_ambiguous_mcp_calls``, ``_deepseek_gate_nonce``,
-``_deepseek_read_only_issue``, ``_pi_gate_nonce``, ``_session_id``, ``_session_key``,
+``_deepseek_read_only_issue``, ``_pi_gate_nonce``, ``_process``, ``_session_id``,
+``_session_key``,
 ``_side_read_only``, ``_spec_denied_tools``, ``_spec_shell_allowlist``,
 ``_spec_write_allowlist``, ``_spec_write_cwd``, ``_tool_call_diff_path``,
 ``_tool_call_harness_tool_name``, ``_tool_call_identity_unreadable``,

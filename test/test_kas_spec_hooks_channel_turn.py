@@ -123,7 +123,7 @@ def wire(monkeypatch) -> SimpleNamespace:
     async def _no_refusal(_event):
         return None
 
-    async def _steer(_provider, _title, reason, *, cause, bound_secs):
+    async def _steer(_provider, _title, reason, *, cause, bound_secs, request_id=None):
         seen.steers.append((reason, cause))
         return ""
 

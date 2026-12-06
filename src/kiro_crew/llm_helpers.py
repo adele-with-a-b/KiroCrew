@@ -287,6 +287,7 @@ if TYPE_CHECKING:  # names it serves from outside the family, from their homes
         is_credential_retrieval_failure,
     )
     from kiro_crew.deny_notice import (  # noqa: F401
+        carried_request_id,
         steer_refusal_notice,
         unreadable_identity_clause,
     )
