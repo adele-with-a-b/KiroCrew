@@ -316,13 +316,14 @@ The charge of a failed cycle also records why it died when that was the model ro
 (`failed_cycle_road_cause`: signed out, credentials refused or credentials
 unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
 other death), and beside it the loop's chat's road as configured
-(`failed_cycle_harness_model`, `recovery.road_as_configured`: the harness the slot
-runs on, resolved the way a session start resolves it through
-`members.select_provider_backend`, so a slot that follows the default harness reads
-the default's name; and the slot's own model pick, where a slot with no pick of its
+(`failed_cycle_harness_model`, `recovery.road_as_configured`: the harness a session
+start of the slot would resolve now, through `members.select_provider_backend`, so a
+slot that follows the default harness reads the default's name; and the slot's own
+model pick, `slot.model`, which a person, an agent's `session_create`, the engine's
+promotion of a pinned slot or a restore can write, where a slot with no pick of its
 own ("", `auto`, `default`) reads the one word `default`; "" when the harness
-cannot be read). Nothing transient is read: neither the model a fallback walk moved
-the session to nor the model the session reports serving, so which attempt of a
+cannot be read). Nothing transient is read: neither the model Crew's fallback walk
+moved the session to nor the model the session reports serving, so which attempt of a
 failed cycle failed last does not matter. Both are replaced by each charge, cleared
 on every revival, and cleared by a turn on the slot that ends `ok` while a streak
 counts. A stopped turn clears the streaks and keeps them; an `ok` turn after that
@@ -332,9 +333,11 @@ ends `ok` on another chat restarts every loop stood down for
 and model pick equal that chat's own (read the same way), an agent-armed loop
 included, through the same writer with the stop, the cause and the harness and
 model pick read again under the lock. That turn counts only if its own pick
-answered it: a turn that ends while a fallback serves its chat (the sticky
-throttle fallback, or a refusal fallback's replay) restarts nothing from another
-chat. Such a restart is on probation: its streak is set one short of the
+answered it (`recovery.answered_by_its_pick`, given the slot and the turn): a turn
+that ends while Crew's sticky throttle fallback serves its chat, that a refusal
+fallback replays, that the engine moved onto another model or promoted, on a slot
+the engine promoted earlier in its session, on a session that withheld the pin, or
+with a pick made during it still waiting, restarts nothing from another chat. Such a restart is on probation: its streak is set one short of the
 threshold, so one failed cycle stops it again. "" on either side, another harness
 or another pick restarts nothing from another chat; neither does a cause left from
 an earlier cycle on a loop stopped for `session_start_failures`. A chat with

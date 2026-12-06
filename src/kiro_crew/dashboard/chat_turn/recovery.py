@@ -292,7 +292,7 @@ _NO_MODEL_PICKS = frozenset({"", "auto", "default"})
 
 
 def _configured_harness(session_key: str, backend_override: str | None = None) -> str:
-    """The harness *session_key* runs on, in its stored spelling, or "" unreadable.
+    """The harness a start of *session_key* would resolve, stored spelling, or "".
 
     Resolved the way a session start resolves it: the one selection gate
     (``members.select_provider_backend``), asked with *backend_override* (the
@@ -322,31 +322,55 @@ def _configured_harness(session_key: str, backend_override: str | None = None) -
     return str(backend_to_stored(backend) or "")
 
 
-def road_as_configured(slot: Any, *, answered_by_its_pick: bool = False) -> str:
+def answered_by_its_pick(slot: Any, turn: Any) -> bool:
+    """Whether the slot's own pick answered *turn*: the one test of the ok turn's side.
+
+    No when any other model may have answered it: Crew's sticky throttle fallback
+    serves the chat (``_active_fallback_model``), Crew's refusal fallback replays
+    it (``_refusal_fallback_primary``), the engine moved the turn (a hop on
+    ``turn._engine_fallback_walk``, or a promotion it made in this turn), the
+    engine promoted the slot earlier in its session (``_engine_promoted_model``),
+    the session withheld the pin and runs its default (``model_withheld``), or a
+    pick made during the turn waits for its end (``_deferred_model_switch_key``:
+    ``slot.model`` then names the new pick, not the one that answered). No as well
+    when the slot or the turn cannot be read. Never raises.
+    """
+    try:
+        walk = getattr(turn, "_engine_fallback_walk", None)
+        return not (
+            walk is None
+            or bool(getattr(slot, "_active_fallback_model", ""))
+            or bool(getattr(slot, "_refusal_fallback_primary", ""))
+            or bool(getattr(slot, "_engine_promoted_model", ""))
+            or getattr(slot, "model_withheld", None) is True
+            or bool(getattr(slot, "_deferred_model_switch_key", ""))
+            or bool(walk.hops)
+            or bool(walk.promoted_to)
+        )
+    except Exception:  # noqa: BLE001 - an unreadable turn was not shown to be its pick's
+        return False
+
+
+def road_as_configured(slot: Any) -> str:
     """The chat's road as configured, ``"harness|pick"``, or "" for no key.
 
     The one reader for both ends of the cross-chat restart: the failed cycle's
     charge reads the loop's slot, and the ok turn reads its own, the same way
     (``timers.notify_cycle_landed`` compares the two). Nothing transient is read:
 
-    * Harness: :func:`_configured_harness`, as a session start resolves it: with the
-      slot's own harness pick (``slot.backend``) handed over the way the start hands
-      it (``_slot_backend_allocation_kwargs``).
-    * Pick: the slot's own model pick (``slot.model``, which holds only a person's
-      pick); a slot with no pick of its own ("", "auto", "default") reads
-      :data:`DEFAULT_PICK`. Which model a fallback walk moved the session to is
-      never read, so which attempt of a failed cycle failed last does not matter.
+    * Harness: :func:`_configured_harness`, the harness a session start would
+      resolve now: with the slot's own harness pick (``slot.backend``) handed over
+      the way the start hands it (``_slot_backend_allocation_kwargs``).
+    * Pick: the slot's own model pick (``slot.model``: a person's pick, a model an
+      agent started the chat with, or the model the engine promoted a pinned slot
+      to); a slot with no pick of its own ("", "auto", "default") reads
+      :data:`DEFAULT_PICK`. Which model Crew's fallback walk moved the session to
+      is never read, so which attempt of a failed cycle failed last does not matter.
 
-    With *answered_by_its_pick* (the ok turn) a turn that ended while a fallback
-    served the chat (the sticky throttle fallback, or a refusal fallback's
-    replay) reads "": its own pick did not answer it. Never raises.
+    The ok turn's side is read only when :func:`answered_by_its_pick` says its own
+    pick answered it; the charge reads it with no such test. Never raises.
     """
     try:
-        if answered_by_its_pick and bool(
-            getattr(slot, "_active_fallback_model", "")
-            or getattr(slot, "_refusal_fallback_primary", "")
-        ):
-            return ""
         harness = _configured_harness(
             effective_session_key(slot),
             _slot_backend_allocation_kwargs(slot).get("backend_override"),

@@ -710,12 +710,64 @@ def test_the_turn_end_passes_whether_the_turn_ended_ok():
     assert passed == {
         "succeeded": "_landed_ok",
         "harness_model": (
-            "road_as_configured(slot, answered_by_its_pick=True) if _landed_ok else ''"
+            "road_as_configured(slot) if _landed_ok and answered_by_its_pick(slot, turn) else ''"
         ),
     }
     assert "_landed_ok = _turn_outcome(_stop_reason) == 'ok'" in {
         ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Assign)
     }
+
+
+class _NoSignIn:
+    """The prerequisite service a turn's error arms may latch; nothing here signs out."""
+
+    def mark_signed_out(self) -> None:
+        return None
+
+
+def _charge_errors():
+    from kiro_crew.acp.transport_errors import AcpError
+
+    return [AcpError("bad request", transient=False), RuntimeError("boom")]
+
+
+@pytest.mark.parametrize(
+    "error_at", [0, 1], ids=["charge-at-the-acp-error-card", "charge-at-the-generic-error"]
+)
+@pytest.mark.asyncio
+async def test_the_charge_reads_the_road_with_no_answered_rule(monkeypatch, error_at):
+    """Each of the two charge sites hands the failed cycle's charge the chat's road as
+    configured even when another model was answering (here a slot the engine promoted
+    mid-turn): the answered rule is the landing's alone, and the charge read with it
+    would record no key, so no ok turn could ever restart the loop from another chat."""
+    from turn_harness import Do, Raise, TurnScript, run_turn
+
+    from kiro_crew import runtime_death
+
+    charged: list[str] = []
+
+    async def _charge(_key, _exc, **kwargs):
+        charged.append(kwargs.get("harness_model"))
+
+    def _setup(ctx) -> None:
+        ctx.state.kiro_prerequisite_service = _NoSignIn()
+
+    def _promoted(ctx) -> None:
+        ctx.slot._engine_promoted_model = "model-x"
+
+    monkeypatch.setattr(chat_runner, "_note_cycle_failure", _charge)
+    runtime_death._reset_for_tests()
+    try:
+        await run_turn(
+            TurnScript(events=[Do(_promoted), Raise(_charge_errors()[error_at])], setup=_setup)
+        )
+    finally:
+        runtime_death._reset_for_tests()
+
+    assert charged, "the turn's error arm charged no failed cycle"
+    harness, _, pick = charged[-1].partition("|")
+    assert harness and pick == "default"
+    assert set(charged) == {charged[-1]}
 
 
 # ── the key: the ok turn's chat must be on the stopped loop's harness and model pick ──
@@ -925,11 +977,7 @@ async def test_the_key_is_the_chats_road_as_configured(
 
     loop = await _road_down(svc, harness_model=chat_runner.road_as_configured(charging))
     armed = _record_arms(svc, monkeypatch)
-    svc.notify_cycle_landed(
-        OTHER,
-        succeeded=True,
-        harness_model=chat_runner.road_as_configured(landing, answered_by_its_pick=True),
-    )
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=_landing_key(landing, _Turn()))
     await _settle(svc)
 
     assert svc._loops[loop.id].active is restarts
@@ -939,3 +987,115 @@ async def test_the_key_is_the_chats_road_as_configured(
 
 def test_a_slot_that_cannot_be_read_has_no_key():
     assert chat_runner.road_as_configured(object()) == ""
+    assert chat_runner.answered_by_its_pick(object(), object()) is False
+
+
+class _Turn:
+    """The turn the landing hands the predicate: the engine's walk of that turn."""
+
+    def __init__(self) -> None:
+        from kiro_crew.acp.engine_fallback import EngineFallbackWalk
+
+        self._engine_fallback_walk = EngineFallbackWalk()
+
+
+def _landing_key(slot, turn) -> str:
+    """The ok turn's side, read as the landing reads it (stop_recovery's one call)."""
+    return (
+        chat_runner.road_as_configured(slot) if chat_runner.answered_by_its_pick(slot, turn) else ""
+    )
+
+
+def _engine_notice(slot, session, turn, to: str, *, promoted: bool) -> None:
+    """One notice of the ENGINE's own fallback, taken by the turn's own handler."""
+    from kiro_crew.acp.engine_fallback import ModelFallbackNotice
+    from kiro_crew.dashboard.engine_fallback import record_engine_fallback
+
+    notice = ModelFallbackNotice(session.served_model, to, "unavailable", promoted=promoted)
+    session.served_model = to
+    record_engine_fallback(None, slot, session, turn._engine_fallback_walk, notice)
+
+
+async def _engine_hop(slot, session, turn) -> None:
+    _engine_notice(slot, session, turn, "model-x", promoted=False)
+    assert turn._engine_fallback_walk.hops and slot.model == "model-p"
+
+
+async def _engine_promoted_earlier(slot, session, turn) -> None:
+    # The promotion lands on an earlier turn; this ok turn's own walk is empty.
+    _engine_notice(slot, session, _Turn(), "model-x", promoted=True)
+    assert slot._engine_promoted_model == "model-x" and slot.model == ""
+    assert not turn._engine_fallback_walk.hops and turn._engine_fallback_walk.promoted_to is None
+
+
+async def _engine_promoted_the_pin(slot, session, turn) -> None:
+    # A pinned slot follows the promotion: the pin is now the charge's pick.
+    _engine_notice(slot, session, turn, "model-x", promoted=True)
+    assert slot.model == "model-x" and not turn._engine_fallback_walk.hops
+
+
+async def _refusal_replay(slot, session, turn) -> None:
+    assert await chat_runner._refusal_fallback_swap(slot, session, "model-r") == "model-p"
+    assert slot._refusal_fallback_primary == "model-p" and slot.model == "model-p"
+
+
+async def _pin_withheld(slot, session, turn) -> None:
+    # The session advertised no such model: it runs its default under the pin.
+    slot.record_model_withheld(True)
+    assert slot.model_withheld is True and slot.model == "model-p"
+
+
+async def _picked_during_the_turn(slot, session, turn) -> None:
+    # As the picker does mid-turn: the pin moves now, the session at the turn's end.
+    slot.model = "model-p"
+    slot._deferred_model_switch_key = OTHER
+
+
+async def _its_own_pick(slot, session, turn) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    "charged,landed,answered,restarts",
+    [
+        ("model-p", "model-p", _its_own_pick, True),
+        ("model-p", "model-p", _engine_hop, False),
+        ("", "", _engine_promoted_earlier, False),
+        ("model-x", "model-p", _engine_promoted_the_pin, False),
+        ("model-p", "model-p", _refusal_replay, False),
+        ("model-p", "model-p", _pin_withheld, False),
+        ("model-p", "model-q", _picked_during_the_turn, False),
+    ],
+    ids=[
+        "g-its-own-pick-answered",
+        "h-the-engine-moved-the-turn",
+        "i-the-engine-promoted-the-slot",
+        "j-the-engine-promoted-the-pin-in-this-turn",
+        "k-the-refusal-fallback-replayed-it",
+        "l-the-session-withheld-the-pin",
+        "m-a-pick-made-during-the-turn",
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_ok_turn_another_model_answered_restarts_nothing(
+    svc, _nosleep, monkeypatch, tmp_path, charged, landed, answered, restarts
+):
+    """The ok turn counts only if its own pick answered it, whichever way another
+    model came to answer it: the engine's hop, the engine's promotion of the slot
+    (now or earlier in its session), or Crew's refusal fallback. Each is left on a
+    real slot and turn by the turn's own handler; the key would match without it."""
+    charging = _slot(tmp_path, monkeypatch, SLOT, model=charged, backend="")
+    landing = _slot(tmp_path, monkeypatch, OTHER, model=landed, backend="")
+    session = _Session(landed or _SERVED_DEFAULT)
+    turn = _Turn()
+    await answered(landing, session, turn)
+    assert chat_runner.road_as_configured(landing) == chat_runner.road_as_configured(charging)
+
+    loop = await _road_down(svc, harness_model=chat_runner.road_as_configured(charging))
+    armed = _record_arms(svc, monkeypatch)
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=_landing_key(landing, turn))
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is restarts
+    assert armed == ([loop.id] if restarts else [])
+    await _stop_and_drain(svc)

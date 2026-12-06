@@ -1002,9 +1002,10 @@ def notify_cycle_landed(
     stand-down (:func:`_resume_after_standdown`); unknown reads as not succeeded,
     since a loop restarted on no evidence spends five more turns failing. It also
     proves the model road works for its chat's road as configured (*harness_model*,
-    ``recovery.road_as_configured``: its harness and its own model pick, "" when a
-    fallback answered the turn), so it restarts, on probation, every loop on another
-    slot that stood down for failed cycles whose last one was the model road
+    ``recovery.road_as_configured``: its harness and its own model pick, "" when
+    ``recovery.answered_by_its_pick`` says another model may have answered the
+    turn, a fallback of Crew's or the engine's), so it restarts, on probation,
+    every loop on another slot that stood down for failed cycles whose last one was the model road
     (``failed_cycle_road_cause``) on that same harness and model pick
     (``failed_cycle_harness_model``). "" on either side restarts nothing from
     another slot. A loop whose failures were its own still waits for a turn on its
