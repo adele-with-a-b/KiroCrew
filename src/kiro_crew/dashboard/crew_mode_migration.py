@@ -24,6 +24,17 @@ a move is irreversible, because the agent switch locks the root it lands on, so 
 half-written agent file at a restart must never cost the person the chat they run
 Crew Mode in.
 
+That setting is only as good as the config read it came from, and the two readings of
+an empty one -- the person emptied it, or the file did not parse -- are the same empty
+tuple to every reader. So a pass whose read failed (``config.json`` or
+``config.local.json`` present but unparseable, or a discarded ``agent`` section) moves
+NO root and records nothing at all, and is asked again on the next pass
+(:func:`_config_unread`). At a boot there is no previous snapshot to keep, so a torn
+``config.json`` is adopted as DEFAULTS and without that hold-off the exemption would
+read as "no name is named". It holds the ordinary roots back too: under a torn config
+they stay on the conductor they run, instead of moving onto the default conductor and
+back after the repair.
+
 Each pass checks which of those names can run Crew Mode at all, with the check a
 configured name meets (:func:`check_extra_agents`, :func:`_usable`), and records the
 answer in memory for ``crew_mode.conductor_agents``. A check answers one of three
@@ -78,17 +89,28 @@ UNDECIDED: Final[dict[str, str]] = {
 #:
 #: The number comes from what that costs on the author's own macOS host, measured
 #: against a throwaway data home: 591 ms for the very first check of a process (its
-#: imports and the first rescan of a cold home) and 0.4 to 2.7 ms for each one after
+#: imports and the first rescan of a cold home) and 0.2 to 2.7 ms for each one after
 #: it. The bound is roughly eight times the cold call and three orders of magnitude
-#: above a warm one, so only a read that is STUCK rather than slow trips it. What those
-#: runs did not time is a check that RESOLVES: a data home only carries agent specs
-#: once a gateway boot has written them, and they answered ``agent_not_found``. A
-#: successful resolve adds one in-memory lookup in the snapshot the load already built
-#: and skips the rescan, so it is the cheaper of the two paths timed, not a third one.
+#: above a warm one. Every one of those runs answered ``agent_not_found``: a throwaway
+#: data home carries no agent spec until a gateway boot has written one, so what they
+#: did not time is a check that RESOLVES. That path is not a lookup in an already-built
+#: snapshot either -- off the loop with a cold snapshot it scans the agents folder
+#: itself (``loader_snapshots._materialized_kiro_agent``'s lazy build), on a home that
+#: does hold specs. Nothing here says how long that takes.
 #:
-#: The thread the check runs on is not killed when the wait ends; it finishes unheard
-#: and the next pass asks again.
+#: The thread the check runs on is not killed when the wait ends: it keeps reading, and
+#: nothing records its answer. The name is held in :data:`_in_flight` until it returns,
+#: so a pass every :data:`RETRY_SECS` cannot park a second read of the same name behind
+#: the first in the shared default executor; the next pass after it returns asks again.
 CHECK_TIMEOUT_SECS: Final[float] = 5.0
+
+#: The ``agent.crew_mode_extra_agents`` names whose :func:`_usable` read is on a worker
+#: thread right now. A wait that ended on :data:`CHECK_TIMEOUT_SECS` cannot interrupt a
+#: blocking read, so without this each pass would park another thread for a name whose
+#: read is stuck, and after a few minutes every ``asyncio.to_thread`` in the gateway
+#: would queue behind them. The name is dropped by the thread itself when the read
+#: ends, heard or not (:func:`_check`).
+_in_flight: set[str] = set()
 
 #: Root slot keys still owed a move onto the configured conductor: every root not on
 #: it when a migration starts, so a cancel before a root is visited still leaves it
@@ -176,6 +198,51 @@ def write_applied(agent: str) -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps({"applied": agent}) + "\n", mode=0o600)
+
+
+#: Set once a pass has held off because the config read behind the settings failed, so
+#: the retry loop's pass every :data:`RETRY_SECS` does not repeat the warning. A pass
+#: that reads the settings clears it, so a later tear is reported again. Bounded the
+#: way :data:`_unreadable_logged` bounds the state file's warning.
+_degraded_logged = False
+
+
+def _config_unread() -> bool:
+    """Whether this pass must hold off because the config read failed, logged once.
+
+    ``crew_mode.config_read_degraded`` asks THIS read's own flags -- a ``config.json``
+    or ``config.local.json`` present but unparseable, a discarded ``agent`` section --
+    and never the degradation the loader keeps for the life of the process, so a
+    repaired file lets the next pass run with no restart.
+
+    Why a pass holds off at all: every rule below reads those settings. A
+    ``config.json`` that does not parse at a boot, where there is no previous snapshot
+    to keep, is adopted as DEFAULTS (``config.live._keep_last_valid``), so
+    ``agent.crew_mode_extra_agents`` reads empty, :func:`_exempt` exempts nothing, and
+    the one root that setting protects is moved onto the default conductor and locked
+    there. That is the loss the exemption exists to prevent, with ``config.json`` in
+    place of the agent file. An emptied setting and a failed read are the same empty
+    tuple to every reader here, so the only way to tell them apart is to ask whether
+    the read worked. The cost of holding off is one pass of delay for every root, the
+    ordinary ones included: they stay on the conductor they run until the file reads
+    again, instead of moving to the default conductor and back after the repair.
+    """
+    global _degraded_logged
+    from kiro_crew import crew_mode
+
+    if not crew_mode.config_read_degraded():
+        _degraded_logged = False
+        return False
+    if not _degraded_logged:
+        _degraded_logged = True
+        logger.warning(
+            "crew mode: the config could not be read, so agent.crew_mode_agent and "
+            "agent.crew_mode_extra_agents are unknown; Crew Mode chats stay on the "
+            "agents they run and nothing is recorded until it can be read (checked "
+            "again every %.0fs)",
+            RETRY_SECS,
+        )
+    return True
 
 
 def _exempt(state: Any) -> set[str]:
@@ -289,6 +356,31 @@ def _usable(target: str) -> str:
     return "" if bindings.requested_resolved else "agent_not_found"
 
 
+def _check(name: str) -> str:
+    """:func:`_usable` for *name*, dropping its in-flight mark when the read ends. BLOCKING.
+
+    The drop belongs to the thread, not to the waiter: a wait that ended on
+    :data:`CHECK_TIMEOUT_SECS` leaves this call reading, and the mark must stand until
+    it really returns (:data:`_in_flight`). The set is written only here and in
+    :func:`check_extra_agents`, one name at a time, and ``discard`` cannot fail.
+    """
+    try:
+        return _usable(name)
+    finally:
+        _in_flight.discard(name)
+
+
+def _abandoned(check: "asyncio.Future[str]") -> None:
+    """Read the outcome of a check the pass stopped waiting for.
+
+    Nobody holds its result or its failure once :data:`CHECK_TIMEOUT_SECS` has passed,
+    and an exception no one retrieves is reported by the loop at shutdown. The
+    in-flight mark is dropped by the read itself (:func:`_check`), not here.
+    """
+    if not check.cancelled():
+        check.exception()
+
+
 async def check_extra_agents(cfg: Any = None) -> None:
     """Record which ``agent.crew_mode_extra_agents`` names can run Crew Mode.
 
@@ -309,9 +401,11 @@ async def check_extra_agents(cfg: Any = None) -> None:
     keeps a stuck read off the boot path, where this is awaited before the gateway
     accepts a request; it is logged at warning level because a check that slow is a
     fault of the host, not of the setting, and the chats of that boot carry no stamp
-    until a later pass answers. The migration's own exemption does not rest on any of
-    this: a root on a name the setting carries stays where it is in all three states
-    (:func:`_exempt`).
+    until a later pass answers. Such a read is still running when the wait ends, so
+    every pass skips that name until it returns (:data:`_in_flight`): a read that is
+    stuck costs one worker thread, not one more on every pass. The migration's own
+    exemption does not rest on any of this: a root on a name the setting carries stays
+    where it is in all three states (:func:`_exempt`).
 
     *cfg* is the config to read the setting from, for a caller that holds one before
     the live config watcher is armed: the gateway awaits this once before it accepts a
@@ -324,13 +418,23 @@ async def check_extra_agents(cfg: Any = None) -> None:
 
     verdicts: dict[str, bool] = {}
     for name in crew_mode.extra_agents_to_check(cfg):
-        try:
-            # The thread outlives a timeout: nothing can interrupt a blocking read,
-            # so the wait ends and that call finishes with nobody listening.
-            why = await asyncio.wait_for(
-                asyncio.to_thread(_usable, name), timeout=CHECK_TIMEOUT_SECS
+        if name in _in_flight:
+            logger.debug(
+                "crew mode: an earlier pass's usability check for "
+                "agent.crew_mode_extra_agents name %r is still reading; this pass "
+                "parks none and records nothing for it",
+                name,
             )
-        except asyncio.TimeoutError:
+            continue
+        _in_flight.add(name)
+        # ``wait``, not ``wait_for``: the thread outlives the wait either way, because
+        # nothing can interrupt a blocking read, and ``wait`` ends without cancelling
+        # the task that still owns that thread. The mark is dropped by the read itself
+        # (:func:`_check`), so the next pass skips the name until it has returned.
+        check = asyncio.ensure_future(asyncio.to_thread(_check, name))
+        answered, _unheard = await asyncio.wait({check}, timeout=CHECK_TIMEOUT_SECS)
+        if not answered:
+            check.add_done_callback(_abandoned)
             logger.warning(
                 "crew mode: the usability check for agent.crew_mode_extra_agents name "
                 "%r did not answer within %.0fs; it runs no Crew Mode until a later "
@@ -339,6 +443,8 @@ async def check_extra_agents(cfg: Any = None) -> None:
                 CHECK_TIMEOUT_SECS,
             )
             continue
+        try:
+            why = check.result()
         except Exception:
             logger.debug("crew mode: extra agent %r not checked", name, exc_info=True)
             continue
@@ -411,10 +517,18 @@ async def migrate(
     skips those (*retry_failed* False). Returns ``{"moved": [...], "pending":
     [...]}``. The recorded name is advanced only when every live root is on
     *target*, so a restart before then migrates the rest.
+
+    A pass whose config read failed moves no root and records nothing, and leaves both
+    sets as it found them (:func:`_config_unread`).
     """
     from kiro_crew import crew_mode
 
     async with _migration_lock():
+        if _config_unread():
+            # The names this pass would act on are not the person's (:func:`_config_unread`):
+            # no root moves, no verdict is recorded, nothing is owed that was not owed
+            # before. The retry loop asks again.
+            return {"moved": [], "pending": sorted(_pending)}
         target = target or crew_mode.crew_mode_agent()
         roots = _roots(state)
         if retry_failed:
@@ -519,9 +633,11 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
     """Migrate when the configured conductor differs from the one last applied.
 
     Deferred (``None``, nothing read or written) until :func:`_slots_restored`; the
-    retry loop asks again. Every pass checks the configured extras first
-    (:func:`check_extra_agents`), on either side of that gate, whatever this one then
-    decides about the configured name.
+    retry loop asks again. Deferred the same way, ahead of every other gate, while the
+    config read the settings came from failed (:func:`_config_unread`): those names
+    are then the shipped defaults, not the person's. Every pass checks the configured
+    extras first (:func:`check_extra_agents`), on either side of the restore gate,
+    whatever this one then decides about the configured name.
 
     ``None`` when there was nothing to do. A first start (nothing recorded) records
     the current name and moves nothing. A configured name that is not a usable
@@ -533,14 +649,21 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
 
     global _unreadable_logged
 
-    # Ahead of the restore gate on purpose. A root on a usable extra is exempt from
-    # every move below (:func:`_roots`), so its verdict must be current before
-    # anything reads a root's agent -- but the verdict is about a NAME, not about the
-    # slot table, and a chat created while the restore still runs is stamped from it
-    # (``crew_mode.stamp_for_switch``). The gate is there so a pass never records the
-    # applied conductor against a half-built slot set; a name check behind it leaves
-    # every chat born in that window unstamped, a root only while the setting still
-    # names its agent.
+    if _config_unread():
+        # Ahead of every other gate, including the name checks: a read that failed
+        # reads both settings as empty, so this pass would check no name, DROP the
+        # verdicts a read that worked earned (``crew_mode.note_extra_agents`` forgets
+        # a name the setting does not list), and see every root as owed a move onto
+        # the default conductor.
+        return None
+    # Ahead of the restore gate on purpose. A usable extra is a CONDUCTOR
+    # (``crew_mode.conductor_agents``), so a chat created while the restore still runs
+    # is stamped from that verdict (``crew_mode.stamp_for_switch``); a name check
+    # behind the gate would leave every chat born in that window unstamped, a root
+    # only while the setting still names its agent. The gate itself is there for the
+    # other half: so a pass never records the applied conductor against a half-built
+    # slot set. The migration's exemption needs none of this -- it reads the SETTING
+    # (:func:`_exempt`), in every state a verdict can be in.
     await check_extra_agents()
     if not _slots_restored(state):
         return None

@@ -2641,7 +2641,16 @@ loop. That same check answers for each `agent.crew_mode_extra_agents` name
 snapshot warmed counts as a conductor without a config edit. A check of such a
 name that got no answer -- a config read that raised, a resolve that raised, a
 wait that outran the bound -- records no verdict at all, so one unreadable read
-cannot promote a name, and the next pass asks again.
+cannot promote a name, and the next pass asks again. The thread behind a wait
+that outran the bound keeps reading, so that name is skipped until it returns
+(`crew_mode_migration._in_flight`) instead of being parked again every pass.
+Those are the name's verdicts; the migration's own moves answer to the read as a
+whole, and a pass whose read found `config.json` or `config.local.json`
+unparseable, or discarded the `agent` section, moves no conductor mode root and
+records no applied conductor at all -- it asks THAT read's own flags
+(`_base_unreadable`, `_overlay_unreadable`, `_read_degraded_sections`), never
+the process-wide `degraded_sections`, so the pass after a repair proceeds with no
+restart (`crew_mode.config_read_degraded`).
 
 The eager-spawn pre-warm path mirrors the **self-heal** step (rescan →
 re-register-from-source) only (so the speculative session bakes in the app's own

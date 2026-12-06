@@ -1103,7 +1103,12 @@ agent, or whose stamp, is an `agent.crew_mode_extra_agents` name is the one root
 pass moves and the one that holds neither the recorded name nor the pending and failed
 sets back (`_exempt`, `_roots`): that setting says the chat runs conductor mode on its
 own agent, and the exemption reads the setting rather than a usability verdict,
-because a move cannot be undone (the root it lands on is locked). Each pass still
+because a move cannot be undone (the root it lands on is locked). A pass whose own
+config read failed -- `config.json` or `config.local.json` present but unparseable, or
+the `agent` section discarded on THAT read -- moves no root and records no applied
+conductor at all, because an emptied setting and a setting that did not read are the
+same empty list here; it says so once, is asked again on the next pass, and needs no
+restart (`crew_mode.config_read_degraded`, `crew_mode_migration._config_unread`). Each pass still
 resolves the extras first (`check_extra_agents`), which is what decides whether the
 name is a CONDUCTOR -- usable, a definite no, or undecided and recorded as nothing,
 each wait bounded by `CHECK_TIMEOUT_SECS`. That resolve sits AHEAD of the

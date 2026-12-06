@@ -148,6 +148,18 @@ _configured: str = DEFAULT_CREW_MODE_AGENT
 #: snapshot first, this as the fallback.
 _configured_extras: tuple[str, ...] = ()
 
+#: Whether the read :data:`_configured` and :data:`_configured_extras` came from could
+#: read the settings at all (:func:`remember`, :func:`config_read_degraded`). Kept
+#: beside the names because the two readings of an empty setting -- the person emptied
+#: it, or the file did not parse -- are the same tuple here, and one of them must never
+#: cost a person the chat they lead their crew from.
+_configured_degraded: bool = False
+
+#: ``config.resolution.DEGRADED_WHOLE_CONFIG``, the marker a load carries for a whole
+#: config FILE it could not read. Spelled here because this module is a leaf, as
+#: :data:`MATE_SLOT_MODE` is (``test_crew_mode_extra_agents`` pins the two equal).
+DEGRADED_WHOLE_CONFIG_MARKER: Final[str] = "*"
+
 
 def _live_cfg() -> Any:
     """The live config watcher's snapshot, or ``None`` when it is not armed. No I/O."""
@@ -239,11 +251,34 @@ def crew_mode_agent(cfg: Any = None) -> str:
     return _unusable.get(name, name)
 
 
+def _degraded_of(cfg: Any) -> bool:
+    """Whether the load that built *cfg* could not read the Crew Mode settings.
+
+    True when that load found ``config.json`` or ``config.local.json`` present but
+    unparseable (every base setting here is then a DEFAULT, not the person's), or
+    discarded the ``agent`` section, or a whole file, for THIS read.
+
+    It asks that read's own flags and never ``degraded_sections``, which keeps every
+    earlier read's failure for the life of the process (``memory_shadow_trace`` and
+    ``connected_computers.flag.local_switch`` read the same three flags for the same
+    reason, and ``config.live._keep_last_valid`` says on ``torn_now`` what keying on
+    the remembered one costs: a repaired file would never be acted on again without a
+    restart). A config object with no read provenance -- a reader's own stand-in,
+    ``_read_degraded_sections`` ``None`` -- carries no failure and reports none.
+    """
+    if getattr(cfg, "_base_unreadable", False) or getattr(cfg, "_overlay_unreadable", False):
+        return True
+    sections = getattr(cfg, "_read_degraded_sections", None) or ()
+    return bool({DEGRADED_WHOLE_CONFIG_MARKER, "agent"} & set(sections))
+
+
 def remember(cfg: Any) -> None:
-    """Record *cfg*'s Crew Mode agent names for readers that cannot load config."""
-    global _configured, _configured_extras
+    """Record *cfg*'s Crew Mode agent names, and whether its read failed, for readers
+    that cannot load config."""
+    global _configured, _configured_extras, _configured_degraded
     _configured = _agent_of(cfg)
     _configured_extras = _extras_of(cfg)
+    _configured_degraded = _degraded_of(cfg)
 
 
 def configured_extra_agents(cfg: Any = None) -> tuple[str, ...]:
@@ -260,6 +295,32 @@ def configured_extra_agents(cfg: Any = None) -> tuple[str, ...]:
     if live_cfg is not None:
         return _extras_of(live_cfg)
     return _configured_extras
+
+
+def config_read_degraded(cfg: Any = None) -> bool:
+    """Whether the config read the names above came from failed (:func:`_degraded_of`).
+
+    Read by the same ladder as the names themselves: from *cfg* when given (and
+    remembered), otherwise from the live config watcher's snapshot, else the last read
+    remembered. So the answer always describes the read whose names a caller just got,
+    including the gateway's own boot pass, which holds a config before the watcher is
+    armed.
+
+    What it is for: an unparseable ``config.json`` with no previous snapshot is adopted
+    as DEFAULTS (``config.live._keep_last_valid``), so
+    :func:`configured_extra_agents` reads empty whether the person emptied the setting
+    or the file is torn. The migration must not read the second as the first -- it
+    moves a root onto the configured conductor and the switch locks it there -- so it
+    moves nothing and records nothing while this is True
+    (``crew_mode_migration.reconcile``), and asks again next pass. No I/O.
+    """
+    if cfg is not None:
+        remember(cfg)
+        return _configured_degraded
+    live_cfg = _live_cfg()
+    if live_cfg is not None:
+        return _degraded_of(live_cfg)
+    return _configured_degraded
 
 
 #: ``{configured extra: whether it can run Crew Mode}``, as the migration's usability

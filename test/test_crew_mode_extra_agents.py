@@ -11,7 +11,14 @@ The setting names agent templates that run conductor mode as well as
   later is picked up on a later pass without a config edit;
 * a check answers one of three ways, and only a definite no is recorded as a no: a
   check that got no answer (a config read that raised, a resolve that raised, one that
-  outran its bound) records nothing, so the name decides nothing and is asked again;
+  outran its bound) records nothing, so the name decides nothing and is asked again,
+  while a half-written agent SPEC is a definite no through the real scan, not one of
+  those three;
+* a name whose check outran the bound is still reading, so no later pass parks a
+  second read for it, and the read itself forgets that mark when it ends;
+* a pass whose CONFIG read failed moves no root and records nothing at all, says so
+  once, and the pass after the file reads again migrates with no restart -- while an
+  emptied setting on a read that WORKED still moves the root it named;
 * the verdict a stamp needs does not wait for the dashboard's slot restore, and the
   pass the gateway runs before it accepts a request reads the config it is handed, so
   a chat born in either window is stamped and a name that is no template still is not;
@@ -27,6 +34,7 @@ The setting names agent templates that run conductor mode as well as
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from types import SimpleNamespace
@@ -66,6 +74,10 @@ def _clean(_floor_monkeypatch, tmp_path):
     _floor_monkeypatch.setattr(_mig, "_lock", None)
     _floor_monkeypatch.setattr(_mig, "_usable", lambda name: "")
     _floor_monkeypatch.setattr(_mig, "_unreadable_logged", False, raising=False)
+    # ``raising=False`` on both: prove.py runs these tests against the base's module,
+    # which carries neither the in-flight set nor the hold-off's warning flag.
+    _floor_monkeypatch.setattr(_mig, "_in_flight", set(), raising=False)
+    _floor_monkeypatch.setattr(_mig, "_degraded_logged", False, raising=False)
     yield
 
 
@@ -238,6 +250,29 @@ def _write_config(sections: dict[str, Any]) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(sections), encoding="utf-8")
+
+
+def _write_broken_config() -> None:
+    """``config.json`` caught mid-write: the file is there and holds no JSON document."""
+    from kiro_crew.config import config_path
+
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"agent": {"crew_mode_agent": "better-cond', encoding="utf-8")
+
+
+def _boot_read() -> Any:
+    """The config read a gateway boot makes, remembered as its pre-accept pass does.
+
+    The real loader, so the flags the hold-off leans on are the ones a real boot sets
+    and not a stand-in's. The floor leaves ``crew_mode._live_cfg`` answering ``None``,
+    which is the boot's own shape: the live watcher is armed later.
+    """
+    from kiro_crew.config.loader import KiroCrewConfig
+
+    cfg = KiroCrewConfig.load()
+    crew_mode.remember(cfg)
+    return cfg
 
 
 def test_the_config_reads_the_key_as_trimmed_names_in_order_once_each():
@@ -450,11 +485,18 @@ async def test_a_resolve_that_raised_is_undecided_while_a_missing_template_is_a_
     """The two answers that look alike from outside and must not be stored alike: a
     resolve that raised learned nothing, a resolve that answered "no such template"
     learned the answer. Both leave the name out of conductor mode and both are asked
-    again; only the second is recorded."""
+    again; only the second is recorded.
+
+    A raise here is a failure the resolver did not foresee. A half-written agent SPEC
+    is not one: the agents-folder scan skips a file it cannot parse and
+    ``refresh_materialized_agents`` raises nothing, so that case takes the second
+    branch -- ``agent_not_found``, recorded as a definite no
+    (``test_a_half_written_agent_spec_is_recorded_as_a_no_and_moves_no_root``).
+    """
     from kiro_crew.config import KiroCrewConfig, loader_agents
 
     def _raises(*a: Any, **k: Any) -> Any:
-        raise RuntimeError("the agent file is half-written")
+        raise RuntimeError("the resolver fell over")
 
     monkeypatch.setattr(_mig, "_usable", _REAL_USABLE)
     monkeypatch.setattr(KiroCrewConfig, "load", classmethod(lambda cls: SimpleNamespace(agents={})))
@@ -526,6 +568,81 @@ async def test_a_check_that_does_not_answer_in_time_records_no_verdict(monkeypat
     said = [r for r in caplog.records if r.name == _mig.logger.name]
     assert [r.levelname for r in said] == ["WARNING"]
     assert "did not answer within" in said[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatch):
+    """A read that outran the bound is still reading, and nothing can interrupt it.
+
+    Without a guard the pass every ``RETRY_SECS`` parks one more thread for that same
+    name in the shared default executor, so a read that is truly stuck -- the case the
+    bound exists for -- ends with every ``asyncio.to_thread`` in the gateway queued
+    behind those threads. No clock: the bound is zero, so the first pass stops waiting
+    on its first poll while the stub still holds its thread.
+    """
+    import threading
+
+    #: The stub's own ceiling, so a guard that never let a thread go ends in a FAILED
+    #: assertion rather than a worker that hangs (flake class 6).
+    stub_ceiling_secs = 10.0
+    released = threading.Event()
+    finished = threading.Event()
+    overran = threading.Event()
+    calls: list[str] = []
+
+    def _stuck(name: str) -> str:
+        calls.append(name)
+        if not released.wait(timeout=stub_ceiling_secs):
+            overran.set()
+        finished.set()
+        return ""
+
+    _extras(monkeypatch, LEAD)
+    monkeypatch.setattr(_mig, "CHECK_TIMEOUT_SECS", 0, raising=False)
+    monkeypatch.setattr(_mig, "_usable", _stuck)
+
+    try:
+        await _mig.check_extra_agents()
+
+        assert calls == [LEAD]  # one read parked
+        assert LEAD in _mig._in_flight
+
+        await _mig.check_extra_agents()  # the next pass, with that read still running
+
+        assert calls == [LEAD]  # and no second thread for the same name
+        assert LEAD not in crew_mode._extra_usable  # nothing recorded by either pass
+        assert crew_mode.extra_agents_to_check() == (LEAD,)  # still owed an answer
+    finally:
+        released.set()
+
+    # No thread of this test's is left running when it ends.
+    assert await asyncio.to_thread(finished.wait, stub_ceiling_secs)
+    assert not overran.is_set(), "the pass waited out the stub's ceiling: no bound held"
+
+
+def test_a_check_that_has_finished_forgets_its_in_flight_mark(monkeypatch):
+    """The read itself drops the mark, whether it answered or raised.
+
+    It cannot be the waiter's to drop: the waiter has given up by then (the case
+    above), and a mark nobody clears would leave the name unchecked for the life of
+    the gateway -- a name that is no template yet must be asked again on every pass.
+    """
+    monkeypatch.setattr(_mig, "_usable", lambda name: "")
+    _mig._in_flight.add(LEAD)
+
+    assert _mig._check(LEAD) == ""
+    assert LEAD not in _mig._in_flight
+
+    def _raises(name: str) -> str:
+        raise RuntimeError("the resolver fell over")
+
+    monkeypatch.setattr(_mig, "_usable", _raises)
+    _mig._in_flight.add(LEAD)
+
+    with pytest.raises(RuntimeError):
+        _mig._check(LEAD)
+
+    assert LEAD not in _mig._in_flight
 
 
 @pytest.mark.asyncio
@@ -628,9 +745,11 @@ async def test_a_root_on_a_configured_extra_is_never_migrated(switch, monkeypatc
 
 @pytest.mark.asyncio
 async def test_a_root_on_an_extra_whose_check_got_no_answer_is_never_migrated(switch, monkeypatch):
-    """The restart that costs the chat if the exemption reads a verdict: the agent file
-    is half-written at the one moment a migration is owed, so the check gets no answer
-    and the root would be switched onto the configured conductor and locked there."""
+    """The restart that costs the chat if the exemption reads a verdict: the config read
+    the check needs fails at the one moment a migration is owed, so the check gets no
+    answer and the root would be switched onto the configured conductor and locked
+    there. (A half-written agent SPEC answers differently -- a recorded no -- and the
+    root stays put for the same reason, by the setting.)"""
     _mig.write_applied(CONFIGURED)
     monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
     _extras(monkeypatch, LEAD)
@@ -658,6 +777,18 @@ async def test_a_root_stamped_on_a_configured_extra_is_never_migrated_either(swi
     this one: it sits on a conductor, so it IS a root, and its stamp names an agent the
     setting carries, so the move the changed ``agent.crew_mode_agent`` would otherwise
     owe it is refused. Reading the agent alone would move it.
+
+    Who writes that pair: not the two live writers -- ``slot_create.py`` and
+    ``chat_api/agent_switch.py`` stamp the agent the slot is being put on, so they
+    leave the stamp empty or equal to it. A RESTORE does. The stamp is copied from the
+    saved metadata line with no re-check (``slot_persistence/metadata_codec.py``
+    ``_read_crew_mode_agent``) while the agent comes from the recorded selection, which
+    can disagree with the agent on that same line and wins when it does
+    (``slot_persistence/restore_inputs.py`` ``_restored_agent_name``, which logs
+    "saved agent %r disagrees with its recorded selection %r"); and a fresh slot linked
+    to a closed chat takes that chat's stamp beside an agent from the run's own record
+    (``dashboard/workflow_inject.py`` ``_seed_line_binding``). A move is irreversible,
+    so the pair is read as the person's own conductor mode chat wherever it comes from.
     """
     _mig.write_applied(CONFIGURED)
     monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
@@ -708,6 +839,221 @@ async def test_an_exempt_root_leaves_the_pending_and_failed_sets(switch, monkeyp
     assert _mig._failed == {}
     assert _mig.read_applied() == "better-conductor"
     assert await _mig.reconcile(state, retry_failed=False) is None
+
+
+# ── a config read that failed decides nothing ─────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_config_read_that_failed_moves_no_root_and_records_nothing(
+    switch, monkeypatch, caplog
+):
+    """The boot that would cost the person their lead chat, with ``config.json`` in
+    place of the agent file.
+
+    The file does not parse and there is no previous snapshot to keep, so the load is
+    adopted as DEFAULTS (``config/live._keep_last_valid``): the setting reads empty,
+    which is byte for byte what an emptied setting reads as, and the conductor reads
+    as the shipped default while the name last applied is the person's -- so a
+    migration is owed and the exemption protects nobody. Without the hold-off the lead
+    root is switched onto the default conductor and LOCKED there, the one loss the
+    whole exemption exists to prevent. The ordinary root is held back as well, which
+    is the deliberate cost: it stays where it is instead of moving to the default
+    conductor and back after the repair.
+    """
+    _mig.write_applied("better-conductor")  # what the last config that read applied
+    _write_broken_config()
+    cfg = _boot_read()
+
+    assert cfg._base_unreadable is True  # the real loader's flag for THIS read
+    assert crew_mode.configured_extra_agents() == ()  # the setting went with it
+    assert crew_mode.configured_crew_mode_agent() == CONFIGURED  # and so did the name
+    assert crew_mode.config_read_degraded() is True
+
+    asked: list[str] = []
+    monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    plain = _slot("r", agent="better-conductor")
+    state = _State(lead, plain)
+
+    with caplog.at_level(logging.WARNING, logger=_mig.logger.name):
+        first = await _mig.reconcile(state)
+        second = await _mig.reconcile(state)
+
+    assert (first, second) == (None, None)
+    assert switch.calls == []
+    assert (lead.agent, lead.crew_mode_agent) == (LEAD, LEAD)
+    assert plain.agent == "better-conductor"
+    assert _mig.read_applied() == "better-conductor"  # nothing recorded over it
+    assert asked == []  # no name checked, so no verdict recorded either
+    assert crew_mode._extra_usable == {}
+    # One warning while it holds off, not one on every pass of the retry loop.
+    said = [r for r in caplog.records if r.name == _mig.logger.name]
+    assert [r.levelname for r in said] == ["WARNING"]
+    assert "the config could not be read" in said[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_the_pass_after_the_file_reads_again_migrates_with_no_restart(switch, monkeypatch):
+    """The hold-off is decided from THIS read's own flags, so the next pass after the
+    repair does what the setting says, in the same process.
+
+    Keying on the degradation the loader keeps for the life of the process would hold
+    every later pass off until a restart instead -- ``config/live._keep_last_valid``
+    gives that reason on ``torn_now``.
+    """
+    _mig.write_applied("better-conductor")
+    _write_broken_config()
+    _boot_read()
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    plain = _slot("r", agent="better-conductor")
+    state = _State(lead, plain)
+
+    assert await _mig.reconcile(state) is None  # held off while the file is torn
+
+    # The person repairs the file, naming a new conductor and the extra it had named
+    # all along; the watcher re-reads it in this same process.
+    _write_config(
+        {"agent": {"crew_mode_agent": "newest-conductor", "crew_mode_extra_agents": [LEAD]}}
+    )
+    cfg = _boot_read()
+
+    assert cfg._base_unreadable is False
+    assert crew_mode.config_read_degraded() is False
+
+    out = await _mig.reconcile(state)
+
+    assert out == {"moved": ["r"], "pending": []}
+    assert switch.calls == [("r", "newest-conductor")]
+    assert plain.agent == "newest-conductor"  # the ordinary root moves now
+    assert (lead.agent, lead.crew_mode_agent) == (LEAD, LEAD)  # the named one still does not
+    assert _mig.read_applied() == "newest-conductor"
+
+
+@pytest.mark.asyncio
+async def test_an_emptied_setting_on_a_config_that_reads_still_moves_the_root(switch, monkeypatch):
+    """The other half of the rule: a read that WORKED is obeyed, emptied or not.
+
+    A person who removes a name from ``agent.crew_mode_extra_agents`` gets that root
+    migrated like any other, at the next pass and with no restart. The hold-off must
+    not become "never move a root on a name once seen".
+    """
+    _mig.write_applied(CONFIGURED)
+    _write_config({"agent": {"crew_mode_agent": "better-conductor", "crew_mode_extra_agents": []}})
+    cfg = _boot_read()
+
+    assert cfg._base_unreadable is False
+    assert crew_mode.config_read_degraded() is False
+    assert crew_mode.configured_extra_agents() == ()
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    state = _State(lead)
+    assert crew_mode.slot_is_crew_mode_root(lead)  # its own stamp makes it a root
+
+    out = await _mig.reconcile(state)
+
+    assert out == {"moved": ["lead"], "pending": []}
+    assert lead.agent == "better-conductor"
+    assert switch.calls == [("lead", "better-conductor")]
+    assert _mig.read_applied() == "better-conductor"
+
+
+@pytest.mark.asyncio
+async def test_a_half_written_agent_spec_is_recorded_as_a_no_and_moves_no_root(switch, monkeypatch):
+    """What a half-written agent SPEC really does, driven through the real scan.
+
+    The docs and two docstrings here modelled it as "no answer". It is not: the
+    agents-folder scan skips a file it cannot parse (``config/loader_snapshots.py``,
+    the ``(ValueError, OSError)`` skip) and ``refresh_materialized_agents`` raises
+    nothing, so a fresh process answers ``agent_not_found`` -- a definite NO, recorded
+    as ``False``. What that costs is nothing: a recorded no is asked again on every
+    pass, and the exemption reads the SETTING, so the root on that name is not moved
+    even though the migration it owes runs in the same pass. The good spec beside it
+    is the control: the same scan resolves that one.
+    """
+    from kiro_crew.config.paths import kiro_agents_dir
+
+    agents = kiro_agents_dir()
+    agents.mkdir(parents=True, exist_ok=True)
+    # Truncated mid-write: present, and no JSON document.
+    (agents / f"{LEAD}.json").write_text(
+        '{"name": "my-lead", "description": "half', encoding="utf-8"
+    )
+    (agents / "better-conductor.json").write_text(
+        json.dumps({"name": "better-conductor", "description": "the new conductor"}),
+        encoding="utf-8",
+    )
+    _write_config(
+        {"agent": {"crew_mode_agent": "better-conductor", "crew_mode_extra_agents": [LEAD]}}
+    )
+    _boot_read()
+    monkeypatch.setattr(_mig, "_usable", _REAL_USABLE)  # the autouse fixture stubbed it
+    _mig.write_applied(CONFIGURED)
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    plain = _slot("r")
+    state = _State(lead, plain)
+
+    out = await _mig.reconcile(state)
+
+    assert crew_mode._extra_usable[LEAD] is False  # recorded, and recorded as a NO
+    assert crew_mode.extra_agents_to_check() == (LEAD,)  # asked again next pass
+    assert LEAD not in crew_mode.conductor_agents()
+    assert out == {"moved": ["r"], "pending": []}
+    assert (lead.agent, lead.crew_mode_agent) == (LEAD, LEAD)  # not moved
+    assert switch.calls == [("r", "better-conductor")]
+    assert _mig.read_applied() == "better-conductor"
+
+
+def test_the_hold_off_asks_this_reads_own_flags_and_not_the_process_memory(monkeypatch):
+    """Which signal the rule is built on, pinned against the two it must not be.
+
+    ``degraded_sections`` carries the loader's process-wide memory, which outlives the
+    tear by design, and a config object a reader built by hand carries no read
+    provenance at all (``_read_degraded_sections`` ``None``) and must not read as
+    torn. What counts is this read's own three flags, the same ones
+    ``memory_shadow_trace`` and ``connected_computers.flag.local_switch`` ask.
+    """
+    from kiro_crew.config.resolution import DEGRADED_WHOLE_CONFIG
+
+    assert crew_mode.DEGRADED_WHOLE_CONFIG_MARKER == DEGRADED_WHOLE_CONFIG
+
+    hand_built = SimpleNamespace(agent=SimpleNamespace(crew_mode_extra_agents=[LEAD]))
+    assert crew_mode.config_read_degraded(hand_built) is False
+    assert crew_mode.configured_extra_agents() == (LEAD,)
+
+    remembered_only = SimpleNamespace(
+        agent=SimpleNamespace(crew_mode_extra_agents=[LEAD]),
+        _read_degraded_sections=frozenset(),
+        _base_unreadable=False,
+        _overlay_unreadable=False,
+        degraded_sections=frozenset({DEGRADED_WHOLE_CONFIG, "agent"}),
+    )
+    assert crew_mode.config_read_degraded(remembered_only) is False
+
+    torn_reads: tuple[dict[str, Any], ...] = (
+        {"_base_unreadable": True},
+        {"_overlay_unreadable": True},
+        {"_read_degraded_sections": frozenset({"agent"})},
+        {"_read_degraded_sections": frozenset({DEGRADED_WHOLE_CONFIG})},
+    )
+    for flags in torn_reads:
+        fields: dict[str, Any] = {
+            "agent": SimpleNamespace(crew_mode_extra_agents=[LEAD]),
+            "_read_degraded_sections": frozenset(),
+            "_base_unreadable": False,
+            "_overlay_unreadable": False,
+            "degraded_sections": frozenset(),
+        }
+        fields.update(flags)
+        assert crew_mode.config_read_degraded(SimpleNamespace(**fields)) is True, flags
+    # A section this rule does not read leaves it alone.
+    other = SimpleNamespace(
+        agent=SimpleNamespace(crew_mode_extra_agents=[LEAD]),
+        _read_degraded_sections=frozenset({"memory"}),
+        _base_unreadable=False,
+        _overlay_unreadable=False,
+        degraded_sections=frozenset({"memory"}),
+    )
+    assert crew_mode.config_read_degraded(other) is False
 
 
 # ── what an extra inherits unchanged ──────────────────────────────────────
