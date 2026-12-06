@@ -1005,10 +1005,10 @@ class MonitorState:
     #:
     #: Written with the awaited snapshot write, like ``poll_in_flight``. Cleared where
     #: a CLAIMED wake is confirmed delivered -- in the write that charges the cycle --
-    #: when every item it names has moved on (closed, or reported another status), or
-    #: when its store write failed; it goes with this state when the loop is retargeted
-    #: or removed. A refusal, a cancel, a pause or a death leaves it owed, and age never
-    #: clears it. A crash between the delivery and that write REPEATS the wake text
+    #: or never set when its store write failed; it goes with this state when the loop
+    #: is retargeted or removed. Nothing else clears it: a refusal, a cancel, a pause or
+    #: a death leaves it owed, and neither its age nor what its items did since (closed,
+    #: reported again) drops it. A crash between the delivery and that write REPEATS the wake text
     #: once (``owed_wake`` in ``firing._settle_fire_cycle``).
     #:
     #: STRUCTURAL ONLY, like every brief: item ids and statuses, never ledger prose

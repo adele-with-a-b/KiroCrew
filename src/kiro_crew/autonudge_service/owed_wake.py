@@ -1,4 +1,4 @@
-"""The owed work-ledger wake: stored until it is delivered, or until its news moved on.
+"""The owed work-ledger wake: stored until it is delivered.
 
 A work-ledger wake is raised by a tick and carried to delivery on an in-memory
 claim. That claim is released by every cancel (``timers._cancel_timer``) and by the
@@ -6,13 +6,17 @@ process ending, while the item's wake token is already spent in the rate file --
 a wake raised while the conductor's owner was mid-turn was LOST the moment the owner
 typed again or the service restarted, and no later probe raised it a second time.
 
-This module is the durable half of that claim: one store, one drop rule. The gate
+This module is the durable half of that claim: one store and its re-take. The gate
 owns when they are called (:func:`store`, before the fire it is about to request;
 :func:`retake`, before it fires a stored one), and ``firing`` owns the place a
 stored wake is discharged -- where a claimed wake is confirmed DELIVERED, in the
-write that charges the cycle. Age alone never drops one: the work-ledger probe
-dedupes on its seen token with no clock, so nothing re-raises a charged report
-later, and a stored wake is the only copy of that news however old it is.
+write that charges the cycle. Nothing else drops one but a retarget or a removal of
+its loop, which take the watch state with them: not its age and not what its items
+did since. The work-ledger probe dedupes on its seen token with no clock, so nothing
+re-raises a charged report later, and a stored wake is the only copy of that news.
+So a delivered wake can name an item that has closed or reported again since; the
+turn it buys reads the ledger before it acts, as the wake's own footer tells it
+(``ledger_wake.WAKE_READ_POINTER``).
 
 Kept out of ``gate`` because the gate is the file every monitor change contends
 for, and the lock-step it needs here is two functions with one caller each.
@@ -20,7 +24,6 @@ for, and the lock-step it needs here is two functions with one caller each.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -40,9 +43,8 @@ def is_owed(loop: "NudgeLoop") -> bool:
     """Whether *loop*'s watch state holds a work-ledger wake no turn has delivered.
 
     In the STORE rather than in the claim set, which is what makes it readable after
-    a cancelled timer and after a restart. Whether it is still DELIVERABLE is
-    :func:`retake`'s question, not this one: that test reads the ledger, and both
-    callers here (the turn-end retry, the memory hold) answer on the event loop.
+    a cancelled timer and after a restart. An owed wake is always delivered, so this
+    is also whether the next tick fires it (:func:`retake`).
     """
     monitor = loop.monitor
     return monitor is not None and monitor.kind == probes.WORK_LEDGER and bool(monitor.owed_wake)
@@ -88,8 +90,8 @@ async def store(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorStat
         )
 
 
-async def retake(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorState) -> bool:
-    """Re-take the claim from a stored wake and say the tick must fire, or drop it.
+def retake(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorState) -> bool:
+    """Re-take the claim from a stored wake and say the tick must fire it.
 
     True: the claim holds the stored text again and the caller fires WITHOUT
     observing, for the reason ``floor_fire_pending`` fires unobserved and one more:
@@ -98,38 +100,15 @@ async def retake(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorSta
     empties the claim set and a cancelled timer drops its entry, while the stored
     field survives both; it is the same text, so re-taking is idempotent. Delivery
     clears the field in the write that charges the cycle, so a refusal leaves it
-    owed and the next tick comes back here -- ended by delivery or by the news
-    moving on (:func:`_still_open_if_moved_on`), never by age or a fresh observation.
+    owed and the next tick comes back here. Nothing here tests the wake's items:
+    it is delivered whole whatever they did since it was stored.
 
-    False: every item the wake names has moved on, so it is DROPPED, claim and
-    field together; the caller observes as on any tick. The clear rides the
-    debounced write, since losing it only means the next tick drops the same wake
-    again. A drop that names an item still OPEN is logged at WARNING with its ids.
+    False: nothing is owed after all, and the caller goes on as on any tick.
 
     When a floor debt is owed as well it is left standing and costs one more turn
     on a later tick, the cheap way round: the news goes first.
     """
-    still_open = await _still_open_if_moved_on(monitor)
-    if still_open is not None:
-        monitor_owed_at = monitor.owed_wake_at
-        monitor.owed_wake = ""
-        monitor.owed_wake_at = 0.0
-        svc._pending_monitor_wake.pop(loop.id, None)
-        svc._persist_soon()
-        if still_open:
-            logger.warning(
-                "AutoNudge: dropped loop %s's owed work-ledger wake, owed since %s -- "
-                "items %s are still open but each reported another status since",
-                loop.id,
-                monitor_owed_at,
-                still_open,
-            )
-        else:
-            logger.info(
-                "AutoNudge: dropped loop %s's owed work-ledger wake -- every item it "
-                "named has closed",
-                loop.id,
-            )
+    if not monitor.owed_wake:
         return False
     svc._pending_monitor_wake.setdefault(loop.id, monitor.owed_wake)
     logger.info(
@@ -140,39 +119,3 @@ async def retake(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorSta
     return True
 
 
-async def _still_open_if_moved_on(monitor: MonitorState) -> list[str] | None:
-    """``None`` while the stored wake is still news; else the named items still open.
-
-    The ONE drop rule, and it takes positive evidence that the news moved on: every
-    item the wake names is CLOSED, or reports another status than the one its
-    report brief carried (``probes.work_ledger.items_moved_on``, one item read
-    each). Age is not a reason: ``owed_wake_at`` is kept for the log only.
-
-    A brief naming no item at all, an item that cannot be read, and a read that
-    raises all answer ``None``, so doubt DELIVERS. Dropping news is the loss no
-    amount of waiting recovers; one surplus turn is.
-    """
-    from kiro_crew import ledger_wake
-
-    item_ids = ledger_wake.wake_brief_item_ids(monitor.owed_wake)
-    if not item_ids:
-        return None
-    statuses = ledger_wake.wake_brief_statuses(monitor.owed_wake)
-    conductor_key = monitor.target
-    return await asyncio.get_running_loop().run_in_executor(
-        None, lambda: _items_moved_on(conductor_key, item_ids, statuses)
-    )
-
-
-def _items_moved_on(
-    conductor_key: str, item_ids: list[str], statuses: dict[str, str | None]
-) -> list[str] | None:
-    """:func:`_still_open_if_moved_on`'s read. Blocking: called off the event loop.
-
-    Read through the work-ledger probe, the store's in-process seam for watches,
-    deferred for the reason ``probes.build`` defers it: the ledger subsystem belongs
-    off every gateway's import path.
-    """
-    from kiro_crew.probes.work_ledger import items_moved_on
-
-    return items_moved_on(conductor_key, item_ids, statuses)

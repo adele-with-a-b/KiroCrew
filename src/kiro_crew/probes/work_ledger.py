@@ -982,48 +982,6 @@ def has_open_items(conductor_key: str) -> bool:
         return False
 
 
-def items_moved_on(
-    conductor_key: str, item_ids: list[str], statuses: dict[str, str | None]
-) -> list[str] | None:
-    """Whether every one of *item_ids* has MOVED ON on *conductor_key*'s board.
-
-    What the gate asks before it DROPS an owed wake it is holding. An item has
-    moved on when it is CLOSED, or -- for an id in *statuses*, the status its
-    report brief carried -- when its current reported status is another one: the
-    report the wake is news of has been overtaken by a later one. Both answers come
-    from the one item read; nothing else is read.
-
-    ``None`` unless every item has moved on, so the wake is delivered. Otherwise
-    the ids among them that are still OPEN (moved on by status only), which the
-    caller names when it drops the wake: an empty list means every one closed.
-
-    Positive evidence only, in the opposite direction to :func:`has_open_items`:
-    an empty list, an item that is absent, and a read that raises all answer
-    ``None``, so doubt DELIVERS the wake rather than discarding it. Dropping news
-    is the loss that cannot be recovered by waiting; one surplus turn can.
-
-    Read-only; blocking file reads, so call it off the event loop.
-    """
-    if not item_ids:
-        return None
-    still_open: list[str] = []
-    try:
-        for item_id in item_ids:
-            item = work_ledger.read_work_item(conductor_key, item_id)
-            if item is None:
-                return None
-            if item.is_terminal:
-                continue
-            if item_id in statuses and item.status != statuses[item_id]:
-                still_open.append(item_id)
-                continue
-            return None
-    except Exception:  # noqa: BLE001 - a read fault must leave the wake deliverable
-        logger.debug("work-ledger probe: item-state read failed for %s", conductor_key)
-        return None
-    return still_open
-
-
 class SeatFacts(NamedTuple):
     """What the patrol's ``[seats]`` line says, as the store counts seats."""
 

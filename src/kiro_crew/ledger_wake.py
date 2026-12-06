@@ -799,7 +799,7 @@ def wake_brief(*, item_id: str, status: str) -> str:
     carries the worker's report), so the wake's job is to name WHICH item moved and
     how, not to restate what the tool returns whole.
     """
-    return f"[work-ledger wake] item={item_id} status={status or _UNSET_STATUS}"
+    return f"[work-ledger wake] item={item_id} status={status or '(unset)'}"
 
 
 def stall_brief(*, item_id: str, status: str | None) -> str:
@@ -1018,38 +1018,11 @@ def wake_brief_item_ids(briefs: str) -> list[str]:
     place that knows how an item is named in one is the place that reads it back. A
     second spelling at the caller would drift the moment a brief gains a field.
 
-    An owed wake is dropped when every item it names has moved on, and this answers
-    which those are. A brief that names no item (the whole-board "every item is
-    closed" wake) answers an empty list, which that rule must read as "no evidence",
-    never as "every named item has moved on".
+    The owed-wake store names these in its warning when its write fails. A brief
+    that names no item (the whole-board "every item is closed" wake, a host-posture
+    brief) answers an empty list.
     """
     seen: dict[str, None] = {}
     for match in _BRIEF_ITEM_RE.finditer(briefs or ""):
         seen.setdefault(match.group(1), None)
     return list(seen)
-
-
-#: A report brief, as :func:`wake_brief` spells it: ``item=<id> status=<status>``.
-#: ``\b`` keeps ``last_status=`` (a silence brief's) out: that names the status the
-#: worker last had, not a report this wake is news of.
-_BRIEF_STATUS_RE = re.compile(r"\bitem=([A-Za-z0-9_-]+) status=(\S+)")
-_UNSET_STATUS = "(unset)"
-
-
-def wake_brief_statuses(briefs: str) -> dict[str, str | None]:
-    """The reported status each REPORT brief in *briefs* carries, by item id.
-
-    Only :func:`wake_brief`'s shape; ``(unset)`` reads back as ``None``, the value
-    it was written from. An item named by two report briefs with different statuses
-    is left out, so a status comparison can never drop it: which of the two is the
-    news is not something the text says.
-    """
-    found: dict[str, str | None] = {}
-    conflicted: set[str] = set()
-    for match in _BRIEF_STATUS_RE.finditer(briefs or ""):
-        item_id, raw = match.group(1), match.group(2)
-        status = None if raw == _UNSET_STATUS else raw
-        if item_id in found and found[item_id] != status:
-            conflicted.add(item_id)
-        found.setdefault(item_id, status)
-    return {item_id: s for item_id, s in found.items() if item_id not in conflicted}

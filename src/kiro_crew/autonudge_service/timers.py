@@ -1018,8 +1018,7 @@ def notify_turn_complete(
         # the timer and took the claim with it (``_cancel_timer``), so this hook saw
         # nothing owed and armed toward the deadline -- hours away on a conductor's
         # patrol. The gate re-takes the claim from the stored text on the tick this
-        # arms, and applies the drop rule there, which is why nothing is re-taken
-        # here: this hook decides WHEN, never whether.
+        # arms, which is why nothing is re-taken here: this hook decides WHEN.
         logger.debug(
             "AutoNudge: loop %s has a wake owed and its turn just ended -- "
             "retrying the delivery now rather than at its deadline",

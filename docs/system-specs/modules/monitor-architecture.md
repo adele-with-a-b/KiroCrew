@@ -597,14 +597,13 @@ refused fire that left it owed granted that credit for this very retry). It is
 discharged where a claimed wake is confirmed DELIVERED, in the write that charges
 the cycle, so a refusal, a cancel, a person's pause and a death all leave it owed:
 a loop paused while it owes a wake delivers that wake on the first tick after it
-is resumed. It is also cleared when its store write fails (logged at WARNING with
+is resumed. It is never stored when its store write fails (logged at WARNING with
 the item ids), and it goes with the watch state when the loop is retargeted or
-removed. Age never drops it (`owed_wake_at` is kept for the log only): the only
-other drop is positive evidence that the news moved on, every item it names either
-closed or reporting another status than its brief carried
-(`probes.work_ledger.items_moved_on`, one item read each; an unreadable item or a
-brief naming none delivers), logged at WARNING with the ids of any item still open.
-Two windows are not covered. A restart after the probe charged the item's token
+removed. Nothing else drops it: not its age (`owed_wake_at` is kept for the log
+only), and not what its items did since it was stored. So a delivered wake can
+name an item that has since closed or reported again; its reader reads the ledger
+before acting, as the wake's own footer says ("Otherwise read the ledger before
+acting", `ledger_wake.WAKE_READ_POINTER`). Two windows are not covered. A restart after the probe charged the item's token
 and before the store write lands loses the wake (`poll_in_flight` then buys a plain
 turn with no briefs). A crash after the turn was dispatched and before the
 charging write lands delivers the wake TWICE: at the next start for the default
