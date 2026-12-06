@@ -339,8 +339,10 @@ class _Host:
             raise cli_doctor.gateway_lock.LockProbeError("probe could not answer")
         return SimpleNamespace(pid=self.gateway_pid)
 
-    def _model_pins(self, project_dir=None, provider="acp"):
-        self.calls.append(("_agent_spec_model_problems", (), {"project_dir": project_dir}))
+    def _model_pins(self, project_dir=None, provider="acp", backend=None):
+        self.calls.append(
+            ("_agent_spec_model_problems", (), {"project_dir": project_dir, "backend": backend})
+        )
         return self.pins
 
     def _relay_engine_version(self, cli):
@@ -572,8 +574,10 @@ def test_a_ready_host_prints_every_section_in_order_and_passes(host, capsys) -> 
     args, _ = host.called("_doctor_discord")
     assert args[0] is host.cfg and args[1] == {} and args[2] == 8765
     args, _ = host.called("_agent_spec_model_problems")
+    # The spec pins are judged on the harness the specs run on.
     assert host.called("_agent_spec_model_problems")[1] == {
-        "project_dir": str(host.tmp / "checkout")
+        "project_dir": str(host.tmp / "checkout"),
+        "backend": host.cfg.agent.acp_backend,
     }
     # One issues list threads through every section that reports into it.
     lists = {id(_issues_arg(n, a)) for n, a, _k in host.calls if n in _TAKES_ISSUES}

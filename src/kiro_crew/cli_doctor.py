@@ -893,13 +893,16 @@ def _doctor(
     # cannot serve kills every session and subagent using that agent seconds
     # after startup, and nothing else reports it before something spawns: the
     # entitlement guards all sit behind session init, while kiro-cli reads this
-    # field when the child starts.
+    # field when the child starts. Judged on agent.acp_backend: a harness with its
+    # own model ids (claude, codex, ...) takes the pin as written.
     #
     # The project dir is threaded through because a project spec SHADOWS a
     # user-level agent of the same name — scanning only the global scope would
     # miss the very spec a session in this project actually runs, and report a
     # clean bill of health for it.
-    _bad_pins = _agent_spec_model_problems(project_dir=proj or None, provider=cfg.agent.provider)
+    _bad_pins = _agent_spec_model_problems(
+        project_dir=proj or None, provider=cfg.agent.provider, backend=cfg.agent.acp_backend
+    )
     if _bad_pins is None:
         print("  model pins:  ⚠️  could not check (agent specs unreadable)")
         issues.append("agent model pins unchecked")

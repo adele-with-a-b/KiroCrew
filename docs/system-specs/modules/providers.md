@@ -2212,7 +2212,11 @@ catalog on a backend in kiro-cli's `acp` namespace, they also refuse a pin
 registry does not know are allowed with no live catalog because they may be
 valid regional or newly released ids; empty and `auto` continue to defer. Doctor
 applies the same correction audit to every discoverable user- and project-scoped
-spec.
+spec, judged on `agent.acp_backend` (`cli_doctor_parts/model_section.py`,
+`_agent_spec_model_problems`). On a harness with its own model ids (claude,
+codex, ...: `crewmate_harness.kiro_spelling_applies` is false) a spec's `model`
+is taken as written, so the audit reports nothing there, the rule the crew editor
+and `kirocrew agent create`/`update --model` apply.
 
 ## MCP Server Registration
 

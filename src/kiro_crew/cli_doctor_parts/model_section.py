@@ -356,6 +356,7 @@ def _agent_spec_model_problems(
     agents_dir: Path | None = None,
     project_dir: str | Path | None = None,
     provider: str = "acp",
+    backend: str | None = None,
 ) -> list[tuple[str, str, str]] | None:
     """Agent specs whose ``model`` names a model kiro-cli does not serve.
 
@@ -370,6 +371,12 @@ def _agent_spec_model_problems(
     spec SHADOWS a user-level agent of the same name, so a global-only scan can
     miss the exact spec a session in that project runs.
 
+    *backend* is the harness the specs run on (``agent.acp_backend``). One with its
+    own model ids (claude, codex, ...) takes a spec's ``model`` as written, so it
+    has no kiro-cli spelling to correct and nothing is reported; ``None`` keeps
+    the audit. The same rule as the crew editor's and ``agent update --model``'s checks
+    (:func:`kiro_crew.crewmate_harness.kiro_spelling_applies`).
+
     Read through the hardened spec reader rather than opening files here, so a
     spec symlinked at something sensitive is refused the same way every other
     consumer refuses it.
@@ -383,6 +390,10 @@ def _agent_spec_model_problems(
     # The retained claude_code seam accepts its own registered wire ids. The
     # correction below is specifically an ACP/kiro-cli spelling audit.
     if is_claude_code(provider):
+        return []
+    from kiro_crew.crewmate_harness import kiro_spelling_applies
+
+    if not kiro_spelling_applies(backend):
         return []
 
     problems: list[tuple[str, str, str]] = []
