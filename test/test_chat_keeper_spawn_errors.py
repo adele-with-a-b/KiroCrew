@@ -32,6 +32,8 @@ pytestmark = pytest.mark.skipif(not chat_keeper.supported(), reason="the chat ke
 
 SESSION_KEY = "dashboard:spawn-errors"
 ADAPTER_ARGV = ["adapter", "--flag"]
+#: Made up, in the one shape ``wire.session_token`` keeps (64 lowercase hex digits).
+SESSION_TOKEN = "ab" * 32
 
 
 class _Stdin:
@@ -86,13 +88,14 @@ class _Launcher:
         return json.loads(bytes(self.stdin.data))
 
 
-def _spawn(home: Path) -> KeeperSpawn:
+def _spawn(home: Path, session_token: str = "") -> KeeperSpawn:
     keeper_spawn = KeeperSpawn(
         session_key=SESSION_KEY,
         backend="claude",
         adopt_secs=60,
         stdout_limit=1024 * 1024,
         home=home,
+        session_token=session_token,
     )
     keeper_spawn.wrap(list(ADAPTER_ARGV))
     return keeper_spawn
@@ -174,7 +177,7 @@ async def test_a_keeper_that_did_not_come_up_fails_the_launch(
 async def test_the_secret_and_the_adapter_argv_ride_the_bootstrap_not_the_command_line(
     short_sock_dir: Path,
 ) -> None:
-    keeper_spawn = _spawn(short_sock_dir)
+    keeper_spawn = _spawn(short_sock_dir, session_token=SESSION_TOKEN)
     command_line = keeper_spawn.wrap(list(ADAPTER_ARGV))
     started = _Launcher(_ready(ready=False, error="stop here"))
     with pytest.raises(KeeperStartError):
@@ -183,10 +186,12 @@ async def test_the_secret_and_the_adapter_argv_ride_the_bootstrap_not_the_comman
     assert boot == {
         "secret": keeper_spawn.secret.hex(),
         "session_key": SESSION_KEY,
+        "session_token": SESSION_TOKEN,
         "argv": ADAPTER_ARGV,
     }
     assert started.stdin.closed
     assert keeper_spawn.secret.hex() not in " ".join(command_line)
+    assert SESSION_TOKEN not in " ".join(command_line)
     assert "--flag" not in command_line
 
 
