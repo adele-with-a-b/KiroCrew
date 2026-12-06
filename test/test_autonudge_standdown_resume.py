@@ -41,6 +41,7 @@ from kiro_crew.autonudge_service.model import (
 from kiro_crew.dashboard import chat_runner
 from kiro_crew.dashboard.chat_turn import stop_recovery
 from kiro_crew.monitoring.models import MonitorState
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 SLOT = "chat-1-771"
 
@@ -993,10 +994,12 @@ def test_a_slot_that_cannot_be_read_has_no_key():
 class _Turn:
     """The turn the landing hands the predicate: the engine's walk of that turn."""
 
-    def __init__(self) -> None:
+    def __init__(self, work_dir=None) -> None:
         from kiro_crew.acp.engine_fallback import EngineFallbackWalk
 
         self._engine_fallback_walk = EngineFallbackWalk()
+        self.client = None
+        self.work_dir = work_dir
 
 
 def _landing_key(slot, turn) -> str:
@@ -1046,9 +1049,60 @@ async def _pin_withheld(slot, session, turn) -> None:
 
 
 async def _picked_during_the_turn(slot, session, turn) -> None:
-    # As the picker does mid-turn: the pin moves now, the session at the turn's end.
+    # Set by hand, as the picker's deferred branch writes it mid-turn
+    # (chat_api/slot_model.py): the pin moves now, the session at the turn's end.
     slot.model = "model-p"
     slot._deferred_model_switch_key = OTHER
+
+
+async def _answered_through(turn, error) -> None:
+    """The turn's client answers one request, with *error* on its response frame."""
+    from unittest.mock import MagicMock
+
+    from kiro_crew.acp.client import AcpClient
+
+    client = AcpClient(work_dir=turn.work_dir)
+    msg = MagicMock()
+    msg.is_response_for.return_value = True
+    msg.error = error
+    msg.result = {"sessionId": "s-1"}
+    msg.method = None
+    msg.id = 7
+
+    async def _one_message(timeout=0.0):
+        return msg
+
+    client._read_message = _one_message
+    assert await client._wait_for_response(7, timeout=FALLBACK_TIMEOUT_SECS) == {"sessionId": "s-1"}
+    turn.client = client
+
+
+async def _backend_substituted(slot, session, turn) -> None:
+    # The backend's tier policy put the session on another model than its pin.
+    advisory = {
+        "code": -32603,
+        "message": "Internal error",
+        "data": {"details": 'Model "model-p" is restricted. Using model-s instead.'},
+    }
+    await _answered_through(turn, advisory)
+    assert turn.client._last_substitution_model == "model-s" and slot.model == "model-p"
+
+
+async def _a_clean_answer(slot, session, turn) -> None:
+    # The same client, with no advisory on its answer.
+    await _answered_through(turn, None)
+    assert turn.client._last_substitution_model is None
+
+
+async def _routed_while_pinned(slot, session, turn) -> None:
+    # Set by hand: a pinned slot that still carries the routing flag routes every turn.
+    slot.jev_route = True
+    assert slot.model == "model-p"
+
+
+async def _routed_by_its_auto_pick(slot, session, turn) -> None:
+    # Set by hand, as the "Auto (decision model)" pick writes it (model "auto").
+    slot.jev_route = True
 
 
 async def _its_own_pick(slot, session, turn) -> None:
@@ -1065,6 +1119,11 @@ async def _its_own_pick(slot, session, turn) -> None:
         ("model-p", "model-p", _refusal_replay, False),
         ("model-p", "model-p", _pin_withheld, False),
         ("model-p", "model-q", _picked_during_the_turn, False),
+        ("model-p", "model-p", _backend_substituted, False),
+        ("model-p", "model-p", _routed_while_pinned, False),
+        ("", "auto", _routed_by_its_auto_pick, False),
+        ("model-p", "model-p", _a_clean_answer, True),
+        ("", "auto", _its_own_pick, True),
     ],
     ids=[
         "g-its-own-pick-answered",
@@ -1074,6 +1133,11 @@ async def _its_own_pick(slot, session, turn) -> None:
         "k-the-refusal-fallback-replayed-it",
         "l-the-session-withheld-the-pin",
         "m-a-pick-made-during-the-turn",
+        "n-the-backend-substituted-another-model",
+        "o-a-pinned-slot-that-routes-each-turn",
+        "p-a-slot-on-the-routing-pick",
+        "q-a-real-client-with-no-substitution",
+        "r-a-slot-on-auto-that-does-not-route",
     ],
 )
 @pytest.mark.asyncio
@@ -1082,12 +1146,15 @@ async def test_an_ok_turn_another_model_answered_restarts_nothing(
 ):
     """The ok turn counts only if its own pick answered it, whichever way another
     model came to answer it: the engine's hop, the engine's promotion of the slot
-    (now or earlier in its session), or Crew's refusal fallback. Each is left on a
-    real slot and turn by the turn's own handler; the key would match without it."""
+    (now or earlier in its session), Crew's refusal fallback, a withheld pin, a pick
+    made during the turn, the backend's tier substitution, or per-turn routing. Each
+    state sits on a real slot and turn, left by its writer or, where its case says
+    so, set by hand; the key would match without it. A real client with a clean
+    answer and a slot on auto that does not route still restart."""
     charging = _slot(tmp_path, monkeypatch, SLOT, model=charged, backend="")
     landing = _slot(tmp_path, monkeypatch, OTHER, model=landed, backend="")
     session = _Session(landed or _SERVED_DEFAULT)
-    turn = _Turn()
+    turn = _Turn(work_dir=tmp_path)
     await answered(landing, session, turn)
     assert chat_runner.road_as_configured(landing) == chat_runner.road_as_configured(charging)
 

@@ -332,13 +332,28 @@ def answered_by_its_pick(slot: Any, turn: Any) -> bool:
     engine promoted the slot earlier in its session (``_engine_promoted_model``),
     the session withheld the pin and runs its default (``model_withheld``), or a
     pick made during the turn waits for its end (``_deferred_model_switch_key``:
-    ``slot.model`` then names the new pick, not the one that answered). No as well
+    ``slot.model`` then names the new pick, not the one that answered), the backend
+    substituted another model for the one the session asked for (the tier
+    advisory's ``_last_substitution_model`` on the turn's client), or the slot
+    routes each of its turns to a model Jev names (``jev_route``). No as well
     when the slot or the turn cannot be read. Never raises.
+
+    This list is the rule: no one fact at the landing names the model that
+    answered (the session's ``served_model`` keeps the requested id under a
+    substitution and an engine hop, and spells it as the backend does), so a
+    writer outside the list is a known gap.
     """
+    from kiro_crew.wrapper_chain import wrapper_chain
+
     try:
         walk = getattr(turn, "_engine_fallback_walk", None)
         return not (
             walk is None
+            or bool(getattr(slot, "jev_route", False))
+            or any(
+                isinstance(sub := getattr(node, "_last_substitution_model", None), str) and sub
+                for node in wrapper_chain(getattr(turn, "client", None))
+            )
             or bool(getattr(slot, "_active_fallback_model", ""))
             or bool(getattr(slot, "_refusal_fallback_primary", ""))
             or bool(getattr(slot, "_engine_promoted_model", ""))
@@ -356,7 +371,7 @@ def road_as_configured(slot: Any) -> str:
 
     The one reader for both ends of the cross-chat restart: the failed cycle's
     charge reads the loop's slot, and the ok turn reads its own, the same way
-    (``timers.notify_cycle_landed`` compares the two). Nothing transient is read:
+    (``timers.notify_cycle_landed`` compares the two). The key reads nothing transient:
 
     * Harness: :func:`_configured_harness`, the harness a session start would
       resolve now: with the slot's own harness pick (``slot.backend``) handed over

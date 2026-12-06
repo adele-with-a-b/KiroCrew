@@ -322,9 +322,9 @@ slot that follows the default harness reads the default's name; and the slot's o
 model pick, `slot.model`, which a person, an agent's `session_create`, the engine's
 promotion of a pinned slot or a restore can write, where a slot with no pick of its
 own ("", `auto`, `default`) reads the one word `default`; "" when the harness
-cannot be read). Nothing transient is read: neither the model Crew's fallback walk
-moved the session to nor the model the session reports serving, so which attempt of a
-failed cycle failed last does not matter. Both are replaced by each charge, cleared
+cannot be read). The key itself reads nothing transient: neither the model Crew's
+fallback walk moved the session to nor the model the session reports serving, so
+which attempt of a failed cycle failed last does not matter. Both are replaced by each charge, cleared
 on every revival, and cleared by a turn on the slot that ends `ok` while a streak
 counts. A stopped turn clears the streaks and keeps them; an `ok` turn after that
 finds no streak and leaves them, and the next charge replaces them. A turn that
@@ -336,8 +336,12 @@ model pick read again under the lock. That turn counts only if its own pick
 answered it (`recovery.answered_by_its_pick`, given the slot and the turn): a turn
 that ends while Crew's sticky throttle fallback serves its chat, that a refusal
 fallback replays, that the engine moved onto another model or promoted, on a slot
-the engine promoted earlier in its session, on a session that withheld the pin, or
-with a pick made during it still waiting, restarts nothing from another chat. Such a restart is on probation: its streak is set one short of the
+the engine promoted earlier in its session, on a session that withheld the pin,
+with a pick made during it still waiting, on a client whose backend substituted
+another model for the one it asked for, or on a slot that routes each turn to a model
+Jev names (`jev_route`), restarts nothing from another chat. No one fact at the
+landing names the model that answered, so this list is the rule, and a writer of
+another answering model outside it is a known gap. Such a restart is on probation: its streak is set one short of the
 threshold, so one failed cycle stops it again. "" on either side, another harness
 or another pick restarts nothing from another chat; neither does a cause left from
 an earlier cycle on a loop stopped for `session_start_failures`. A chat with
