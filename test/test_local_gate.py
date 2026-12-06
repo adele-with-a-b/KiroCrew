@@ -51,6 +51,8 @@ def gate():
 def _frontend_toolchain_present(gate, _floor_monkeypatch):
     """A plan under test must not depend on whether this host has Node or ran ``npm ci``."""
     _floor_monkeypatch.setattr(gate, "frontend_dependencies_installed", lambda: True, raising=False)
+    # The guard tier has its own tests at the end; every other plan is tested without it.
+    _floor_monkeypatch.setattr(gate, "guard_targets", lambda: [])
     _floor_monkeypatch.setattr(
         importlib.import_module("run_scoped_tests"), "_node_launcher", lambda name: f"/usr/bin/{name}"
     )
@@ -1507,3 +1509,62 @@ def test_a_hook_module_change_selects_the_agent_surface_contract(
         "backend", ["src/kiro_crew/agent_materialization/kiro_hooks.py"]
     )
     assert "test/test_agent_refactor_contracts.py" in targets
+
+
+# ---------------------------------------------------------------------------
+# the guard tier: test/gate-guard-files.txt runs on every non-empty diff
+# ---------------------------------------------------------------------------
+
+_GUARD = "test/test_sections_facade.py"
+
+
+def test_a_diff_the_guard_never_names_still_runs_it(
+    gate, monkeypatch, collect_ignore_helpers
+) -> None:
+    """The reported shape: a new field in ``sections_agent_fields.py`` broke
+    ``test_sections_facade.py``, which spells its owners as ``f"sections_{name}"``."""
+    monkeypatch.setattr(collect_ignore_helpers, "PLATFORM_IGNORED", frozenset())
+    changed = ["src/kiro_crew/config/sections_agent_fields.py"]
+    monkeypatch.setattr(gate, "changed_files", lambda base: changed)
+    _related(monkeypatch, gate, {"backend": ["test/test_config.py"]})
+    monkeypatch.setattr(gate, "guard_targets", lambda: [_GUARD, "test/test_config.py"])
+    plan = gate.build_plan(_args())
+    guards = [cmd for label, cmd, _cwd in plan.commands if label == "backend (guards)"]
+    assert len(guards) == 1 and _GUARD in guards[0]
+    assert "test/test_config.py" not in guards[0], "a related file is not run twice"
+    assert plan.backend_targets == ["test/test_config.py", _GUARD]
+
+
+def test_a_listed_file_this_checkout_lacks_is_left_out_with_a_note(
+    gate, monkeypatch, collect_ignore_helpers
+) -> None:
+    monkeypatch.setattr(collect_ignore_helpers, "PLATFORM_IGNORED", frozenset())
+    monkeypatch.setattr(gate, "changed_files", lambda base: ["docs/README.md"])
+    _related(monkeypatch, gate, {})
+    monkeypatch.setattr(gate, "guard_targets", lambda: [_GUARD, "test/test_no_such_guard.py"])
+    plan = gate.build_plan(_args())
+    assert plan.backend_targets == [_GUARD]
+    assert any("1 listed but absent or not collected here" in note for note in plan.notes)
+
+
+def test_an_unreadable_guard_list_fails_closed(gate, monkeypatch, tmp_path) -> None:
+    fresh = _load_gate()
+    monkeypatch.setattr(fresh, "GUARD_LIST", tmp_path / "missing.txt")
+    monkeypatch.setattr(fresh, "changed_files", lambda base: ["docs/README.md"])
+    _related(monkeypatch, fresh, {})
+    with pytest.raises(fresh.GateCannotSee, match="missing.txt"):
+        fresh.build_plan(_args())
+
+
+def test_the_real_list_is_read(gate) -> None:
+    assert "test/test_gate_guard_files.py" in _load_gate().guard_targets()
+
+
+def test_list_prints_every_backend_file_and_runs_nothing(gate, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(gate, "changed_files", lambda base: ["src/kiro_crew/gateway.py"])
+    _related(monkeypatch, gate, {"backend": ["test/test_gatewayd_diag.py"]})
+    monkeypatch.setattr(gate, "guard_targets", lambda: [_GUARD])
+    monkeypatch.setattr(gate, "base_revision", lambda base: base)
+    monkeypatch.setattr(gate, "gate_env", lambda base: pytest.fail("--list reached the run"))
+    assert gate.main(["--list", "--base", "HEAD"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["test/test_gatewayd_diag.py", _GUARD]
