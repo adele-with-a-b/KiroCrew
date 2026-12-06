@@ -61,7 +61,7 @@ async def set_model_target(
     ``None`` for either means "keep what the target has"; at least one must be
     given. The pick is applied when the target's next turn starts.
 
-    Nothing about the target changes now. The pick is committed by
+    Nothing about an idle target changes now. The pick is committed by
     :func:`apply_pending_model_pick` at the start of the target's next turn,
     which re-runs this same gate and writes ``slot.model`` in one synchronous
     step. Committing here instead would need the live model switch, whose
@@ -71,10 +71,12 @@ async def set_model_target(
 
     A target with a turn in flight takes the pick too, answered ``deferred``,
     as the model picker answers a mid-turn pick: the turn finishes on its
-    model, and the end of that turn hands a model-only pick to the picker's own
-    boundary function (:func:`defer_pending_model_pick`, then
-    :func:`apply_deferred_model_switch`); a pick that sets an effort waits for
-    the next turn start. A target with attached sub-agents is still refused
+    model. A model-only pick is committed and saved at once by
+    :func:`defer_pending_model_pick`, which re-runs the turn-start gate with no
+    live switch, so a restart does not lose it; one that gate holds back is
+    handed over the same way at the turn's end, before the picker's own
+    boundary function :func:`apply_deferred_model_switch` lands it. A pick that
+    sets an effort waits for the next turn start. A target with attached sub-agents is still refused
     with ``target_busy``: the reset a pick may need would tear down the runtime
     they run on. A later pick replaces an earlier one that has not been
     applied yet.
@@ -318,6 +320,12 @@ async def set_model_target(
         outcome="allowed",
         detail={**_pick_audit_fields(model_name, reasoning_effort), "stage": "pending"},
     )
+    if deferred and reasoning_effort is None:
+        # Committed now, as the picker commits a mid-turn pick, and saved, so a
+        # restart before the turn ends cold-starts on it. The commit re-runs the
+        # turn-start gate; a pick that gate holds back waits for the turn's end.
+        await prewarm_enabled_check()
+        await defer_pending_model_pick(state, slot)
     if deferred:
         return {"ok": True, "target": slot_key, **requested, "pending": True, "deferred": True}
     return {"ok": True, "target": slot_key, **requested, "pending": True}
@@ -848,8 +856,9 @@ async def defer_pending_model_pick(state: "DashboardState", slot: "_ChatSlot") -
     runs, and is then left exactly as the picker leaves a mid-turn pick:
     ``slot.model`` names it and ``slot._deferred_model_switch_key`` names the
     session that does not run it yet, so :func:`apply_deferred_model_switch`
-    lands it. Run at the end of the turn the pick arrived in and at a channel
-    turn's end; the caller runs :func:`prewarm_enabled_check` first.
+    lands it. Run when a busy target takes the pick, at the end of the turn the
+    pick arrived in, and at a channel turn's end; the caller runs
+    :func:`prewarm_enabled_check` first.
 
     A pick that sets an effort is left pending for the next turn start: a live
     session keeps the level it started with. Returns True when the pick was

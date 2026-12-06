@@ -858,8 +858,11 @@ carries `deferred: true`, the turn finishes on the model it started on, and a
 pick that changes only the model is applied when that turn ends, through the
 same permission check, by the same step that lands the picker's mid-turn pick
 (the live session switches in place where its harness allows, and restarts on
-the new model otherwise). A pick that also sets a reasoning effort waits for the
-target's next turn start. If the target has sub-agents in flight, the call is
+the new model otherwise). Such a pick is committed and saved on the target as
+before the call is answered, as the picker's is, so a gateway restart during
+the turn does not lose it. While another chat on the same session is mid-turn,
+it stays pending like an idle pick. A pick that also sets a reasoning effort
+waits for the target's next turn start. If the target has sub-agents in flight, the call is
 refused with `target_busy` ("session busy, model not changed") and the target
 keeps its model: the restart a pick may need would end the runtime they run on.
 That refusal names each running or queued sub-agent by id and state, and says
@@ -1349,7 +1352,7 @@ gateway-issued key counts. Refusals you should expect, by code:
 | `linked_session_target` / `mirrored_target` | A channel-linked or channel-mirrored session is out of scope — reaching it would cross into a thread other people read |
 | `session_control_disabled` | `agent.session_control` is off in config |
 | `create_rate_limited` | Per-caller creation budget spent — a fork spends the same budget |
-| `target_busy` | Model change and reload: the target has a turn, queued messages (reload) or sub-agents in flight, so nothing was changed |
+| `target_busy` | Model change: the target has sub-agents in flight, or a model or effort change of its own is in the middle of being applied; a turn in flight is not refused (the pick is answered `deferred`). Reload: the target has a turn, queued messages or sub-agents in flight. Either way, nothing was changed |
 | `target_changed_during_reload` | Reload: the target left your reach while its process was being reset. The process was reset; no reload notice was written |
 | `reload_failed` | Reload: the teardown failed before the target's process was removed. Nothing was torn down |
 | `invalid_broadcast_mode` | A `mode` given to `session_broadcast` must be `queue` or `steer`. Leave it out for the per-target default |
