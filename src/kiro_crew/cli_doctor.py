@@ -148,6 +148,7 @@ from kiro_crew.cli_doctor_parts.mcp_sections import (
 )
 from kiro_crew.cli_doctor_parts.model_section import (
     _agent_spec_model_problems,
+    _agent_spec_pins,
     _doctor_effective_model,
     _format_model_pin_problem,
     _strict_agent_json_specs,
@@ -893,14 +894,29 @@ def _doctor(
     # cannot serve kills every session and subagent using that agent seconds
     # after startup, and nothing else reports it before something spawns: the
     # entitlement guards all sit behind session init, while kiro-cli reads this
-    # field when the child starts.
+    # field when the child starts. It checks kiro-cli spellings, so it runs only on
+    # agent.acp_backend where they apply; on any other engine doctor says the pins
+    # were not checked, an info row and no issue. shortcut: every spec is judged on
+    # agent.acp_backend, so a Bot on another engine is not judged on its own; upgrade
+    # with a per-engine verdict.
     #
     # The project dir is threaded through because a project spec SHADOWS a
     # user-level agent of the same name — scanning only the global scope would
     # miss the very spec a session in this project actually runs, and report a
     # clean bill of health for it.
-    _bad_pins = _agent_spec_model_problems(project_dir=proj or None, provider=cfg.agent.provider)
-    if _bad_pins is None:
+    from kiro_crew.crewmate_harness import harness_label, kiro_spelling_applies
+
+    _backend = cfg.agent.acp_backend
+    if not kiro_spelling_applies(_backend):
+        _pins = _agent_spec_pins(project_dir=proj or None)
+        _pinned = "unknown" if _pins is None else sum(1 for _n, _m in _pins if _m)
+        _on = harness_label(_backend)
+        print(f"  model pins:  ℹ️  not checked on {_on} (specs carrying a pin: {_pinned})")
+    elif (
+        _bad_pins := _agent_spec_model_problems(
+            project_dir=proj or None, provider=cfg.agent.provider, backend=_backend
+        )
+    ) is None:
         print("  model pins:  ⚠️  could not check (agent specs unreadable)")
         issues.append("agent model pins unchecked")
     elif _bad_pins:

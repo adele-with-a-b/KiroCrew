@@ -86,6 +86,7 @@ _BASE_NAMES: dict[str, str] = {
     "_TMPFS_FREE_PCT_WARN": "value:float",
     "_agent": "module:kiro_crew.agent",
     "_agent_spec_model_problems": "own-func",
+    "_agent_spec_pins": "own-func",
     "_agents_dir": "own-func",
     "_aws_auto_refreshes": "own-func",
     "_aws_probe_env": "own-func",
