@@ -1250,6 +1250,7 @@ _BOUND_AS = {"_serialize_loop": "LoopStore.serialize_loop"}
 _OWNER_ORDER = (
     "boot_pacer",
     "model",
+    "owed_wake",
     "memory_hold",
     "subject",
     "store",

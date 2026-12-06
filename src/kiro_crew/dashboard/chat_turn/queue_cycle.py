@@ -854,10 +854,19 @@ async def _end_turn_tail(
             # session is idle now, so the harness's live switch can take it
             # (no teardown, no replay); where it cannot, the helper arms the
             # same deferred reset the consume below spends. Before the
-            # consume for exactly that reason.
+            # consume for exactly that reason. A session_set_model pick that
+            # arrived during this turn is handed to the same helper first.
             # circular import: session_control imports this package's modules at module level.
-            from kiro_crew.dashboard.session_control import apply_deferred_model_switch
+            from kiro_crew.dashboard.session_control import (
+                apply_deferred_model_switch,
+                defer_pending_model_pick,
+                prewarm_enabled_check,
+            )
 
+            if slot._pending_model_pick is not None:
+                # Warms the config the pick's fence re-check reads.
+                await prewarm_enabled_check()
+                await defer_pending_model_pick(state, slot)
             await apply_deferred_model_switch(state, slot)
             # The consume tore down the session for a mid-turn project change or
             # conversation discard; without a respawn the NEXT message pays the

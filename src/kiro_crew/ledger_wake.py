@@ -27,6 +27,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from collections.abc import Iterator
@@ -1004,3 +1005,24 @@ def wake_turn_text(briefs: str) -> str:
     if len(head) > MAX_WAKE_BRIEF_CHARS:
         head = head[:MAX_WAKE_BRIEF_CHARS].rstrip() + "\n(brief list truncated)"
     return f"{head}\n{WAKE_READ_POINTER}"
+
+
+#: The item id in a brief, as every builder above spells it: ``item=<id>``.
+_BRIEF_ITEM_RE = re.compile(r"\bitem=([A-Za-z0-9_-]+)")
+
+
+def wake_brief_item_ids(briefs: str) -> list[str]:
+    """The item ids *briefs* names, in order, without repeats.
+
+    Here because this module is the one that BUILDS every brief line, so the one
+    place that knows how an item is named in one is the place that reads it back. A
+    second spelling at the caller would drift the moment a brief gains a field.
+
+    The owed-wake store names these in its warning when its write fails. A brief
+    that names no item (the whole-board "every item is closed" wake, a host-posture
+    brief) answers an empty list.
+    """
+    seen: dict[str, None] = {}
+    for match in _BRIEF_ITEM_RE.finditer(briefs or ""):
+        seen.setdefault(match.group(1), None)
+    return list(seen)

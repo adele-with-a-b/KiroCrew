@@ -28,6 +28,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Concatenate, Iterator, ParamSpec, TypeVar
 
 from kiro_crew import probes, shutdown_event
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.maintenance import _DurabilityDrain
 from kiro_crew.autonudge_service.model import (
     _CONSECUTIVE_FAILURE_STANDDOWN_AFTER,
@@ -1005,12 +1006,19 @@ def notify_turn_complete(
     if loop.id in self._firing:
         self._rearm_pending.add(loop.id)
         return
-    if loop.id in self._pending_monitor_wake:
+    if loop.id in self._pending_monitor_wake or owed_wake.is_owed(loop):
         # A wake this loop OWES (``_fire_dashboard_nudge`` declined the busy slot),
         # and that turn has just ended: retry now, or the wake waits out a whole
         # interval. Delay zero, not ``_arm_from_deadline``'s overdue beat, which
         # guards a turn that has just finished. The retry runs the ordinary
         # ``_timer`` body, so every bound applies and a busy slot re-owes.
+        #
+        # The STORED wake counts as owed too, and it is why ruling out the claim
+        # alone was not enough: a message the owner typed during that turn cancelled
+        # the timer and took the claim with it (``_cancel_timer``), so this hook saw
+        # nothing owed and armed toward the deadline -- hours away on a conductor's
+        # patrol. The gate re-takes the claim from the stored text on the tick this
+        # arms, which is why nothing is re-taken here: this hook decides WHEN.
         logger.debug(
             "AutoNudge: loop %s has a wake owed and its turn just ended -- "
             "retrying the delivery now rather than at its deadline",
@@ -1124,12 +1132,12 @@ def _cancel_timer(self: AutoNudgeService, loop_id: str, *, drop_claims: bool = T
     # A cancelled CYCLE drops its claim. Without this the id stays in the claim set
     # and the loop's next delivered fire -- a fallback, a floor tick -- inherits it
     # and is charged as a wake as well, counting one delivered turn under two
-    # counters. That trade is deliberate: an undelivered observation is lost rather
-    # than attributed to a turn that did not carry it.
-    # The claim carries the wake's text, so dropping the claim drops the text with
-    # it -- which is the point of keeping them in one value. A cancelled cycle's
-    # briefs must not ride the loop's next fire: they would name items a turn
-    # nobody delivered had observed.
+    # counters.
+    # The CLAIM goes; a work-ledger wake's stored copy (``MonitorState.owed_wake``)
+    # stays, so the briefs a cancelled cycle held are still owed and are delivered
+    # by a later fire. What still holds is the attribution guard: only the gate's
+    # owed branch re-takes them (``owed_wake.retake``) and fires them as a wake, so a
+    # fallback or floor fire never inherits the briefs or is charged as a wake.
     self._pending_monitor_wake.pop(loop_id, None)
     self._pending_floor_tick.discard(loop_id)
 

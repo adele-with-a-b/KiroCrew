@@ -408,13 +408,15 @@ def _session_tools() -> tuple[Tool, ...]:
             name="session_set_model",
             description=(
                 "Change the model and/or reasoning effort another session runs on; "
-                "pass either or both. Only an IDLE session takes the change: if the "
-                "target has a turn or sub-agents in flight the call fails with "
-                "'session busy, model not changed' and nothing changes. To force it, "
-                "stop the target with session_stop first, then retry. The change is "
-                "applied when the target's next turn starts, after the same permission "
-                "check runs again; if the target has become channel-linked or otherwise "
-                "out of reach by then, the change is dropped. A model or effort the "
+                "pass either or both. If the target is in a turn, the turn finishes on "
+                "its model and a model change applies when that turn ends (answered as "
+                "deferred); a target with sub-agents in flight fails with 'session busy, "
+                "model not changed'. Otherwise the change is "
+                "applied when the target's next turn starts. Either way the same permission "
+                "check runs again then; if the target has become channel-linked or otherwise "
+                "out of reach by then, the change is dropped. Until it is applied the pick "
+                "is kept in memory only: a gateway restart drops it with no record, so after "
+                "a restart read the target's model. A model or effort the "
                 "user picks in the meantime wins. The conversation is kept. 'auto', "
                 "'Auto (decision model)' and sessions bound to a remote crew are refused."
             ),
