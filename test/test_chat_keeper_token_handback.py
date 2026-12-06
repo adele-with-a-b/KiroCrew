@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from kiro_crew import chat_keeper, platform_compat, session_token_sig
+from kiro_crew.acp import client as client_mod
 from kiro_crew.acp import client_keeper, client_lifecycle
 from kiro_crew.acp.client_class import AcpClient
 from kiro_crew.chat_keeper import records, wire
@@ -177,9 +178,7 @@ def events(monkeypatch) -> _Events:
     )
     monkeypatch.setattr(claim_mod, "send_claim", _claim)
     monkeypatch.setattr(claim_mod, "forget_agent_binding", lambda t: seen.append(("forget", t)))
-    monkeypatch.setattr(
-        client_lifecycle, "schedule_claim", lambda *a, **kw: seen.append(("turn", a))
-    )
+    monkeypatch.setattr(client_mod, "schedule_claim", lambda *a, **kw: seen.append(("turn", a)))
     return seen
 
 
