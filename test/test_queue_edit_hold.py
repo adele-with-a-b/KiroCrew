@@ -299,7 +299,7 @@ async def test_the_editor_hold_is_refused_on_an_entry_that_is_not_the_persons_ow
         body = await resp.json()
 
     assert resp.status == 404
-    assert body == {"error": "queue item not found"}
+    assert body == {"error": "queue item not found", "code": "queue_entry_not_found"}
     assert not queue_edit_hold.edit_held(slot._queue[0])
 
 
