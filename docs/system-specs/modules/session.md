@@ -6967,10 +6967,12 @@ process. At shutdown, `close_all` detaches those sessions instead of shutting th
 down. A line such a session wrote to its keeper before the gateway went away
 reaches the keeper even when the keeper's own write to that gateway fails: a
 message or an answer to a permission or attachments request is then handed to the
-adapter, and the detach and its ack are taken by the keeper itself. That holds for
-a keeper started on this build or later. A keeper started on an earlier build keeps
-its code through an install and, after a gateway crash, still loses those frames;
-a line the gateway never wrote is not recovered. See
+adapter, unless a next gateway takes the keeper over while the adapter has not
+taken its stdin for 2 s, and the detach and its ack are taken by the keeper itself.
+That holds for a keeper started on this build or later. A keeper started on an
+earlier build keeps its code through an install, and still loses those frames after
+a gateway crash, or when it is busy past the 2 s detach bound; a line the gateway
+never wrote is not recovered. See
 [runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper),
 "What the keeper guarantees about frames already sent".
 

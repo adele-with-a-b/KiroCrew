@@ -1012,13 +1012,14 @@ A detach:
    oldest frame still in the buffer, or the last line consumed when the buffer is
    empty;
 3. marks the process detached, shuts its write side (`write_eof`) and waits up to
-   `DETACH_DRAIN_SECS` (2 s) for the keeper to close its end, then aborts the
-   socket; a transport that cannot half-close is closed whole (see "The gateway's
-   half of it" below). From then on a write that any
-   unwinding task attempts (a `session/cancel`, a permission answer, a prompt) is
-   dropped locally and never reaches the adapter. `_kill_process` and `shutdown`
-   return without touching the process or the settings seed. Nothing kills the
-   process, sends `session/cancel` or deletes the native record.
+   `DETACH_DRAIN_SECS` (2 s) for the keeper to close its end, and aborts the
+   socket if the keeper has not closed by then; a transport that cannot
+   half-close is closed whole (see "The gateway's half of it" below). From then
+   on a write that any unwinding task attempts (a `session/cancel`, a permission
+   answer, a prompt) is dropped locally and never reaches the adapter.
+   `_kill_process` and `shutdown` return without touching the process or the
+   settings seed. Nothing kills the process, sends `session/cancel` or deletes
+   the native record.
 
 To this gateway the detached process then reads as exited with status 0
 (`DETACHED_RETURNCODE`). The turn that was streaming therefore unwinds as at any
@@ -1156,7 +1157,7 @@ an old keeper and a new gateway can still talk: the ACP wire is the contract, an
   replays nothing the old gateway consumed, when three things hold: the keeper was
   started on this build or later, the detach ends inside its `DETACH_DRAIN_SECS`
   bound, and the detach runs at all. `close_all` detaches 8 chats at a time under
-  one 5 s cap for the whole exit; a chat still waiting for its turn when the cap is
+  one 5 s cap on closing every chat; a chat still waiting for its turn when the cap is
   hit is cancelled before its detach runs, so no ack is sent, and the next gateway
   replays its lines from the last ack it had. A keeper started on an earlier build
   that is busy past the 2 s bound loses the frames its reader buffered, the detach
@@ -1175,9 +1176,11 @@ an old keeper and a new gateway can still talk: the ACP wire is the contract, an
   protects whom: a keeper started on this build or later is protected against a
   detach, a stop and a crash by its own reader. A keeper started earlier keeps its
   code through an install, so only the gateway's half covers it: a clean detach and
-  a stop are protected, a gateway crash is not. That lasts until the chat's process
-  starts anew (Reload session, a conversation reset, the chat's close or eviction,
-  or its adapter exiting), which starts a keeper of the running build.
+  a stop are protected while the keeper closes its end within `DETACH_DRAIN_SECS`;
+  a detach it is too busy to finish in that time, and a gateway crash, are not.
+  That lasts until the chat's process starts anew (Reload session, a conversation
+  reset, the chat's close or eviction, or its adapter exiting), which starts a
+  keeper of the running build.
 - **Ids.** The keeper records the highest request id the gateway ever sent and
   returns it in the attach reply. The adopting client starts its counter above that
   id, so no new request can share an id with the old prompt whose answer is still to
