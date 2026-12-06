@@ -580,6 +580,10 @@ pass holds no lease and its key stays in `_running`, so a duplicate trigger for 
 stays a no-op. The gate is released first in the pass's `finally`. Without it each
 idle or ending session would start its own multi-minute pass, and several at once in
 the process serving HTTP and the websocket would starve the event loop.
+While the gateway's boot restore is open, a pass first takes its turn on the
+restore's boot pacer (`kiro_crew.boot_restore`, `consolidation:<key>`), before
+the gate and holding nothing, so its own session starts behind the chats' cold
+starts (monitor-architecture.md, the boot pacer).
 
 For V2, `VectorMemoryStore.apply_consolidation` is the publication boundary.
 The original transcript snapshot determines a stable source span; the caller

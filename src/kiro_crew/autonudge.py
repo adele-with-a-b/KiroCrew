@@ -61,6 +61,7 @@ from kiro_crew import platform_compat  # noqa: F401 -- re-exported
 from kiro_crew import probes  # noqa: F401 -- re-exported
 from kiro_crew import shutdown_event  # noqa: F401 -- re-exported
 from kiro_crew import autonudge_stop_log, validation  # noqa: F401 -- re-exported
+from kiro_crew import boot_restore
 from kiro_crew.atomic_write import (  # noqa: F401 -- read off this module by callers and tests
     fsync_dir,
     replace_with_retry,
@@ -951,10 +952,19 @@ class AutoNudgeService:
                     logger.warning(
                         "AutoNudge: could not persist loaded-state repair", exc_info=True
                     )
-            # Loops due at boot are released one at a time through a fresh pacer,
-            # as fast as the host posture allows (``boot_pacer``), so the sessions
-            # they wake cold-start in turn instead of together.
-            self._boot_pacer = BootPacer()
+            # Loops due at boot are released one at a time through the process's
+            # pacer, as fast as the host allows (``boot_pacer``), so the sessions
+            # they wake cold-start in turn instead of together. The process's one:
+            # the dashboard's boot resume may have queued on it already, and a
+            # peer's message to a cold chat takes its turn on it too. This start
+            # opens the restore those starts are paced in.
+            self._boot_pacer = boot_restore.pacer()
+            self._boot_pacer.open_restore()
+            # Queued after the loop below, sorted: conductors' replays first, then
+            # every other loop due now, each group newest last fire first. The
+            # timers armed below run no line before the next await, so each finds
+            # its place already set.
+            boot_due: list[NudgeLoop] = []
             for loop in self._loops.values():
                 if loop.active:
                     # A work-ledger loop resumes at delay ZERO instead of toward its
@@ -986,7 +996,7 @@ class AutoNudgeService:
                         self._pushed_ticks.add(loop.id)
                         if loop.id in self._timers:
                             self._boot_replays.add(loop.id)
-                            self._boot_pacer.queue([loop.id])
+                            boot_due.append(loop)
                     else:
                         overdue = 0 < loop.next_due_ts <= time.time()
                         self._arm_from_deadline(loop)
@@ -994,7 +1004,17 @@ class AutoNudgeService:
                         # replaces. A user turn that cancels a waiting timer loses
                         # nothing: the re-arm finds the loop overdue again.
                         if overdue and loop.id in self._timers:
-                            self._boot_pacer.queue([loop.id])
+                            boot_due.append(loop)
+            # Conductors' wakes first: each can dispatch workers. A conductor is a
+            # work-ledger loop (``_observes_work_ledger``). In each group the loop
+            # that fired last goes first; one that never fired goes last, in boot
+            # order (the sort is stable).
+            boot_due.sort(key=lambda due: -(due.last_fire_ts or 0.0))
+            for first in (True, False):
+                self._boot_pacer.queue(
+                    [due.id for due in boot_due if bool(self._observes_work_ledger(due)) is first],
+                    first=first,
+                )
             global _INSTANCE
             _INSTANCE = self
         # The crew-log bus subscriptions that pull a work-ledger loop forward when its
@@ -1047,6 +1067,8 @@ class AutoNudgeService:
                 continue
             self._cancel_timer(loop_id)
         self._timers.clear()
+        # The next start is a new process's restore, with a pacer of its own.
+        boot_restore.release_pacer(self._boot_pacer)
         if preserve_admitted:
             return
         self._reconcile_candidates.clear()

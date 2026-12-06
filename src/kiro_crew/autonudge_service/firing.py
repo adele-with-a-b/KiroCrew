@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from kiro_crew import probes, shutdown_event
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.gate import (
     _WAKE_FOLLOWUP_TICKS,
     _delivery_basis,
@@ -93,6 +94,27 @@ async def _tick_update(svc: AutoNudgeService, loop_id: str, **changes: Any) -> N
         _ACTING_TIMER.reset(token)
 
 
+def _joins_the_boot_tail(svc: AutoNudgeService, loop: NudgeLoop) -> bool:
+    """Whether *loop*'s tick, its countdown over, takes a turn on the boot pacer.
+
+    While the restore is open, a scheduled prompt tick does. A tick that runs now
+    whatever the host (a person's Fire now, a worker's push, an owed wake: the
+    exemptions ``memory_hold`` reads), an inactive loop's tick, which only settles
+    it, and a structured monitor's, which runs the typed controller and starts no
+    session, do not.
+    """
+    if not svc._boot_pacer.restoring() or not loop.active:
+        return False
+    if is_structured_monitor_loop(loop):
+        return False
+    return not (
+        loop.id in svc._manual_ticks
+        or loop.id in svc._pushed_ticks
+        or loop.id in svc._pending_monitor_wake
+        or owed_wake.is_owed(loop)
+    )
+
+
 async def _timer(self: AutoNudgeService, loop: NudgeLoop, delay: float | None = None) -> None:
     # A re-armed timer may inherit the detached transaction's owner context and
     # its submission token. This task starts a new callback lifetime, so it must
@@ -102,8 +124,13 @@ async def _timer(self: AutoNudgeService, loop: NudgeLoop, delay: float | None = 
     # A loop due at boot waits its turn ahead of the countdown: the countdown itself
     # can end early on a subject read, which would undo the boot pacing.
     try:
+        had_boot_turn = self._boot_pacer.queued(loop.id)
         await self._boot_pacer.wait_turn(loop.id)
         await sleep_until_cycle(self, loop, loop.idle_secs if delay is None else delay)
+        # A countdown that ends while the restore is still open joins the tail: a
+        # loop that was not due at boot still starts a session. Once per timer.
+        if not had_boot_turn and _joins_the_boot_tail(self, loop):
+            await self._boot_pacer.take_turn(loop.id)
     except asyncio.CancelledError:
         return
     if shutdown_event.is_set():

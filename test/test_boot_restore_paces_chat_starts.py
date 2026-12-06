@@ -1,0 +1,469 @@
+"""A restore starts its chats one at a time, and loses none of them.
+
+After a boot every chat that starts a session starts its harness and MCP servers
+cold. On the boot this was built for, 18 first turns came inside a minute: four
+were the gateway's own paced wakes, and 14 were a conductor's ``session_send`` to
+an idle worker, which nothing paced. The host was unusable for a quarter of an hour.
+
+So while the restore is open every start that would bring up a session cold takes
+its turn on one process pacer (``kiro_crew.boot_restore``):
+
+* the loops due at boot, conductors' first, about ten seconds apart on a calm host;
+* a loop whose first countdown ends during the restore, at the back;
+* a peer's message (a send, a broadcast row) to an idle chat with no live session:
+  held in the chat's queue and started at the chat's turn, once;
+* a memory consolidation pass, and each chat the boot's resume continues.
+
+A message the person types never waits. The restore ends 900 seconds after it
+opened, whatever the host reads; the rest then go two seconds apart.
+
+Every test runs the real start, delivery or pass. The pacer's clock is a fake one
+whose every sleep advances it, set as the pacer's default so the service's own
+pacer gets it; the host readings are injected. No test sleeps to wait for
+anything: each waits on the state it reads, under the lost-run bound.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+from chat_test_helpers import _make_app, drain_background_tasks
+from conductor_wake_helpers import _isolated_home  # noqa: F401
+from test_acp_tool_identity import _stub_state
+from test_chat_resume_all import _drain as _drain_resume
+from test_chat_resume_all import _interrupted, _record
+from test_chat_resume_all import dispatched  # noqa: F401
+from test_history_consolidation_pass_gate import KEYS as CONSOLIDATION_KEYS
+from test_history_consolidation_pass_gate import _consolidator
+
+from kiro_crew.autonudge import AutoNudgeService
+from kiro_crew.autonudge_service import boot_pacer, firing
+from kiro_crew.autonudge_service.boot_pacer import BootPacer
+from kiro_crew.config import KiroCrewConfig
+from kiro_crew.dashboard import chat_runner as cr
+from kiro_crew.dashboard import session_control as sc
+from kiro_crew.dashboard.chat_utils import slot_history_key
+from kiro_crew.testing.wait import async_wait_until
+
+#: The calm gap, the restore's bound and the drain gap after it, as the design names
+#: them. Literals, not the module's names: the pacer before this change has no bound.
+GAP = 10.0
+BOUND = 900.0
+DRAIN = 2.0
+LONGEST_HOLD = 300.0
+#: A calm host: a fifth of a CPU's worth of load per CPU.
+CALM_LOAD = 0.2
+#: The entry no one waits on, which holds everything queued behind it.
+BLOCKER = "blocker"
+
+
+class _Clock:
+    """The pacer's clock and its sleep: a sleep advances the clock and yields once."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, secs: float) -> None:
+        self.now += secs
+        await asyncio.sleep(0)
+
+
+def _reading(value):
+    async def _read():
+        return value
+
+    return _read
+
+
+@pytest.fixture
+def restore(monkeypatch, tmp_path):
+    """The restore's own settings, a calm host, and the fake clock every pacer takes.
+
+    The suite's conftest ends every restore at its first second; these tests are
+    about it, so the bound is the real one again.
+    """
+    clock = _Clock()
+    monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
+    monkeypatch.setitem(BootPacer.__init__.__kwdefaults__, "clock", clock)
+    monkeypatch.setitem(BootPacer.__init__.__kwdefaults__, "sleep", clock.sleep)
+    monkeypatch.setattr(boot_pacer, "BOOT_RESTORE_BOUND_SECS", BOUND, raising=False)
+    monkeypatch.setattr(boot_pacer, "read_host_posture", _reading("ample"))
+    monkeypatch.setattr(boot_pacer, "read_host_load", _reading(CALM_LOAD), raising=False)
+    return SimpleNamespace(clock=clock, base=tmp_path / "autonudge")
+
+
+async def _started_service(base) -> AutoNudgeService:
+    """The gateway's loop service, started: its start opens the restore."""
+    svc = AutoNudgeService(base_dir=base)
+    await svc.start()
+    return svc
+
+
+def _queued(svc: AutoNudgeService, prefix: str) -> list[str]:
+    return [entry for entry in svc._boot_pacer._order if entry.startswith(prefix)]
+
+
+# ── the loops due at boot ──────────────────────────────────────────────────
+
+
+async def _persist_boot(base, *, workers: int, conductors: int) -> None:
+    """Loops as a gateway leaves them: *workers* plain loops, then *conductors* patrols.
+
+    Every worker loop is overdue, and each fired last at its own instant, worker
+    ``n`` at ``1000 + n``. The conductors' patrols watch their work ledger, so a
+    boot replays them at once. Workers first in the store, so the boot's own
+    order is not the order a restore must take.
+    """
+    first = AutoNudgeService(base_dir=base)
+    await first.start()
+    for n in range(workers):
+        await first.add(f"chat-worker-{n}", "carry on", idle_secs=600)
+    for n in range(conductors):
+        await first.add(f"chat-conductor-{n}", "patrol the fleet", idle_secs=3600, watch="work-ledger")
+    first.stop()
+    path = base / "autonudge.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    for loop in raw["loops"]:
+        if loop["slot_key"].startswith("chat-worker-"):
+            n = int(loop["slot_key"].rsplit("-", 1)[1])
+            loop["next_due_ts"] = 1.0  # long past: due at boot
+            loop["last_fire_ts"] = 1000.0 + n
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+
+def _record_ticks(monkeypatch, svc: AutoNudgeService, clock: _Clock) -> list[tuple[str, float]]:
+    """Each tick that starts, with the pacer's clock at its start; no countdown waits."""
+    fired: list[tuple[str, float]] = []
+
+    async def _countdown(_svc, _loop, _secs: float) -> None:
+        return None
+
+    async def _tick(loop) -> None:
+        fired.append((loop.slot_key, clock.now))
+
+    monkeypatch.setattr(firing, "sleep_until_cycle", _countdown)
+    svc._run_timer_callback = _tick  # type: ignore[method-assign]
+    return fired
+
+
+@pytest.mark.asyncio
+async def test_a_restore_of_twelve_chats_starts_them_ten_seconds_apart_conductors_first(
+    restore, monkeypatch
+):
+    """Twelve loops due at boot start one gap apart, never together.
+
+    Conductors go first: each can dispatch workers. Then the rest, the loop that
+    fired last first.
+    """
+    await _persist_boot(restore.base, workers=9, conductors=3)
+    svc = AutoNudgeService(base_dir=restore.base)
+    fired = _record_ticks(monkeypatch, svc, restore.clock)
+    await svc.start()
+    try:
+        await async_wait_until(lambda: len(fired) == 12, describe=lambda: fired)
+    finally:
+        svc.stop()
+    times = [at for _, at in fired]
+    assert times == [n * GAP for n in range(12)], "one start per gap, the first at once"
+    conductors = [f"chat-conductor-{n}" for n in range(3)]
+    workers = [f"chat-worker-{n}" for n in reversed(range(9))]
+    assert [slot for slot, _ in fired] == conductors + workers
+
+
+@pytest.mark.asyncio
+async def test_a_late_first_wake_queues_behind_the_restore_and_keeps_its_loop(
+    restore, monkeypatch
+):
+    """A loop not due at boot whose countdown ends during the restore starts a
+    session too: it takes its turn at the back. A person's turn that cancels it
+    while it waits leaves the loop armed, and it still fires, once."""
+    first = await _started_service(restore.base)
+    await first.add("chat-late", "carry on", idle_secs=3600)
+    first.stop()
+
+    countdown_over = asyncio.Event()
+    fired: list[str] = []
+
+    async def _countdown(_svc, _loop, _secs: float) -> None:
+        await countdown_over.wait()
+
+    async def _tick(loop) -> None:
+        fired.append(loop.slot_key)
+
+    monkeypatch.setattr(firing, "sleep_until_cycle", _countdown)
+    svc = AutoNudgeService(base_dir=restore.base)
+    svc._run_timer_callback = _tick  # type: ignore[method-assign]
+    await svc.start()
+    try:
+        (late,) = svc._loops.values()
+        assert not svc._boot_pacer.queued(late.id), "precondition: not due at boot"
+        svc._boot_pacer.queue([BLOCKER])
+        countdown_over.set()
+        await async_wait_until(lambda: fired or svc._boot_pacer.queued(late.id))
+        assert fired == [], "the late wake did not start beside the restore's queue"
+        # A person types to the chat: the turn cancels the waiting tick.
+        svc.notify_user_input(late.slot_key)
+        assert not svc._boot_pacer.queued(late.id), "a cancelled wait leaves the queue"
+        svc.notify_turn_complete(late.slot_key)
+        assert late.id in svc._timers and late.active, "the loop is armed again"
+        await async_wait_until(lambda: svc._boot_pacer.queued(late.id))
+        assert fired == []
+        svc._boot_pacer.forget(BLOCKER)
+        await async_wait_until(lambda: fired)
+    finally:
+        svc.stop()
+    assert fired == ["chat-late"]
+
+
+# ── a peer's message to a cold chat ─────────────────────────────────────────
+
+
+def _cold_chats(tmp_path, monkeypatch, workers: int):
+    """A dashboard whose chats are idle with no live session, and what each turn runs.
+
+    The registry is the stub state's mock, whose ``has_session`` answers no live
+    session. Turns run through the real ``_run_chat`` on a stub model, which
+    records each prompt. ``starts`` is each turn's start as ``(slot, prompt,
+    clock)``, taken where the turn is created, so no await stands between a
+    release and its record.
+    """
+    from kiro_crew.acp.types import EVENT_COMPLETE, EVENT_TEXT_CHUNK, AcpEvent
+
+    monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+    monkeypatch.setattr(sc, "session_control_enabled", lambda: True)
+    config = KiroCrewConfig()
+    config.dashboard.merge_queued_messages = False
+    monkeypatch.setattr(KiroCrewConfig, "load", lambda *a, **k: config)
+    state = _stub_state(tmp_path)
+    caller = state.get_or_create_slot("chat-conductor")
+    caller._titled = True
+    chats = []
+    for n in range(workers):
+        chat = state.get_or_create_slot(f"chat-w{n}")
+        chat._titled = True
+        chat._created_by = caller.key
+        chats.append(chat)
+    turns: list[str] = []
+
+    async def _stream(message):
+        turns.append(message)
+        yield AcpEvent(kind=EVENT_TEXT_CHUNK, text="ok")
+        yield AcpEvent(kind=EVENT_COMPLETE)
+
+    provider = MagicMock()
+    provider.stream = _stream
+    provider.stream_command = _stream
+    provider.context_usage_pct = MagicMock(return_value=1.0)
+    provider.client = None
+    state.sessions.get_or_create = AsyncMock(return_value=(provider, True, False))
+    return state, caller, chats, turns
+
+
+def _record_starts(monkeypatch, clock: _Clock) -> list[tuple[str, str, float]]:
+    real = cr._run_chat
+    starts: list[tuple[str, str, float]] = []
+
+    def _starting(state, slot, prompt, *args, **kwargs):
+        starts.append((slot.key, prompt, clock.now))
+        return real(state, slot, prompt, *args, **kwargs)
+
+    monkeypatch.setattr(cr, "_run_chat", _starting)
+    return starts
+
+
+async def _turns_end(chats) -> None:
+    """Every turn the chats run, including those their queues start, has ended."""
+    while any(c.task is not None and not c.task.done() for c in chats):
+        for chat in chats:
+            if chat.task is not None and not chat.task.done():
+                await asyncio.shield(chat.task)
+
+
+async def _send(state, caller, chat, message: str) -> dict:
+    """Another chat's ``session_send``: the real route's delivery."""
+    return await sc.send_to_target(
+        state,
+        caller_session_key=slot_history_key(caller),
+        target=chat.key,
+        message=message,
+        steer=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_broadcast_to_idle_chats_during_the_restore_starts_them_spaced_and_loses_none(
+    restore, tmp_path, monkeypatch
+):
+    """A conductor's broadcast to six idle workers starts six cold sessions: one per
+    gap, each with the note, once."""
+    state, caller, chats, turns = _cold_chats(tmp_path, monkeypatch, workers=6)
+    starts = _record_starts(monkeypatch, restore.clock)
+    svc = await _started_service(restore.base)
+    try:
+        await sc.broadcast_to_targets(
+            state,
+            caller_session_key=slot_history_key(caller),
+            message="main moved to a1",
+            mode="queue",
+            all_created=True,
+        )
+        await async_wait_until(lambda: len(starts) >= len(chats), describe=lambda: starts)
+        await _turns_end(chats)
+        await drain_background_tasks(state)
+    finally:
+        svc.stop()
+    times = sorted(at for _, _, at in starts)
+    assert times == [n * GAP for n in range(len(chats))], "one cold start per gap"
+    assert sorted(slot for slot, _, _ in starts) == sorted(c.key for c in chats), "each once"
+    assert all("main moved to a1" in prompt for _, prompt, _ in starts)
+    assert len(turns) == len(chats), "every start ran its turn"
+    assert all(chat._queue == [] for chat in chats), "nothing left behind"
+
+
+@pytest.mark.asyncio
+async def test_a_held_send_is_delivered_exactly_once_at_its_turn(restore, tmp_path, monkeypatch):
+    """The note waits in the chat's queue until the chat's turn; then it runs, once,
+    and no later drain runs it again."""
+    state, caller, (chat,), turns = _cold_chats(tmp_path, monkeypatch, workers=1)
+    starts = _record_starts(monkeypatch, restore.clock)
+    svc = await _started_service(restore.base)
+    try:
+        svc._boot_pacer.queue([BLOCKER])
+        out = await _send(state, caller, chat, "look at test_x")
+        assert starts == [], f"the send started the cold chat at once ({out})"
+        assert ["look at test_x" in e["content"] for e in chat._queue] == [True]
+        assert _queued(svc, "chat:") == [f"chat:{chat.key}"], "the chat waits its turn"
+        svc._boot_pacer.forget(BLOCKER)
+        await async_wait_until(lambda: starts, describe=lambda: svc._boot_pacer._order)
+        await _turns_end([chat])
+        await drain_background_tasks(state)
+        # A drain after the release finds nothing to run again.
+        assert await cr._start_next_queued_turn(state, chat) is False
+    finally:
+        svc.stop()
+    assert [slot for slot, _, _ in starts] == [chat.key]
+    assert len(turns) == 1 and "look at test_x" in turns[0]
+    assert chat._queue == []
+
+
+@pytest.mark.asyncio
+async def test_a_typed_message_goes_ahead_of_the_held_note(restore, tmp_path, monkeypatch):
+    """The person types to a chat whose note is held for the restore: their message
+    runs now, alone; the note runs after it, once."""
+    state, caller, (chat,), turns = _cold_chats(tmp_path, monkeypatch, workers=1)
+    svc = await _started_service(restore.base)
+    try:
+        svc._boot_pacer.queue([BLOCKER])
+        await _send(state, caller, chat, "a worker's note")
+        async with TestClient(TestServer(_make_app(state))) as http:
+            resp = await http.post("/api/chat?ws=1", json={"message": "Q1a Go.", "slot": chat.key})
+            assert resp.status == 200, await resp.text()
+        await async_wait_until(lambda: turns)
+        await _turns_end([chat])
+        svc._boot_pacer.forget(BLOCKER)
+        await drain_background_tasks(state)
+        await _turns_end([chat])
+    finally:
+        svc.stop()
+    assert len(turns) == 2, turns
+    typed, note = turns
+    assert "Q1a Go." in typed and "a worker's note" not in typed, "the typed message ran first"
+    assert "a worker's note" in note and "Q1a Go." not in note
+    assert chat._queue == []
+
+
+@pytest.mark.asyncio
+async def test_the_restore_bound_releases_the_rest_even_on_a_host_that_stays_critical(
+    restore, tmp_path, monkeypatch
+):
+    """The host reads critical and loaded throughout. Before the bound each start
+    waits the longest hold; at 900 seconds the readings stop counting and every
+    start left, the held note's too, goes two seconds apart."""
+    monkeypatch.setattr(boot_pacer, "read_host_posture", _reading("critical"))
+    monkeypatch.setattr(boot_pacer, "read_host_load", _reading(9.0), raising=False)
+    await _persist_boot(restore.base, workers=4, conductors=0)
+    state, caller, (chat,), turns = _cold_chats(tmp_path, monkeypatch, workers=1)
+    starts = _record_starts(monkeypatch, restore.clock)
+    svc = AutoNudgeService(base_dir=restore.base)
+    fired = _record_ticks(monkeypatch, svc, restore.clock)
+    await svc.start()
+    try:
+        await _send(state, caller, chat, "look at test_x")
+        await async_wait_until(lambda: len(fired) == 4 and starts, describe=lambda: (fired, starts))
+        await _turns_end([chat])
+        await drain_background_tasks(state)
+    finally:
+        svc.stop()
+    loop_times = [at for _, at in fired]
+    assert loop_times[:2] == [LONGEST_HOLD, 2 * LONGEST_HOLD], "held while before the bound"
+    last = BOUND + 5 * DRAIN
+    assert max(loop_times) <= last, f"past the bound the loops still waited: {loop_times}"
+    ((slot, _, note_at),) = starts
+    assert slot == chat.key
+    assert BOUND <= note_at <= last, "the held note waited for its turn, and no longer"
+    assert len(turns) == 1
+
+
+# ── the other starts the restore paces ─────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_consolidation_pass_waits_for_the_restore(restore, tmp_path):
+    """A pass starts a session of its own: it waits behind the chats' starts."""
+    svc = await _started_service(restore.base)
+    consolidator = _consolidator(tmp_path)
+    called: list[str] = []
+
+    async def _llm(_prompt: str, session_key: str = "", **_kw) -> dict:
+        called.append(session_key)
+        return {"history_entry": "e"}
+
+    try:
+        svc._boot_pacer.queue([BLOCKER])
+        consolidator._call_llm = _llm  # type: ignore[method-assign]
+        task = asyncio.ensure_future(consolidator._consolidate(CONSOLIDATION_KEYS[0]))
+        await async_wait_until(lambda: called or _queued(svc, "consolidation:") or task.done())
+        assert called == [], "the pass started its model during the restore"
+        svc._boot_pacer.forget(BLOCKER)
+        await async_wait_until(lambda: task.done())
+        task.result()
+    finally:
+        svc.stop()
+    assert len(called) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_boot_resume_takes_each_chats_turn_before_it_starts(
+    restore, tmp_path, monkeypatch, dispatched  # noqa: F811
+):
+    """The chats a planned restart cut are continued at their turn on the restore's
+    pacer, not all at once."""
+    from kiro_crew.dashboard import restart_resume
+
+    state = _stub_state(tmp_path)
+    names = ["cut-a", "cut-b", "cut-c"]
+    for name in names:
+        _interrupted(state.get_or_create_slot(name))
+    _record(monkeypatch, tmp_path, names)
+    svc = await _started_service(restore.base)
+    try:
+        svc._boot_pacer.queue([BLOCKER])
+        await restart_resume.resume_after_restart(state)
+        await async_wait_until(
+            lambda: dispatched.started.await_count or len(_queued(svc, "resume:")) == len(names)
+        )
+        assert dispatched.started.await_count == 0, "the resume started chats during the restore"
+        svc._boot_pacer.forget(BLOCKER)
+        await _drain_resume(state)
+    finally:
+        svc.stop()
+    assert dispatched.started.await_count == len(names)
+    assert _queued(svc, "resume:") == []

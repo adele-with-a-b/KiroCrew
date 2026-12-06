@@ -74,7 +74,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -262,6 +262,7 @@ async def _resume_candidates(
     candidates: list[tuple[str, _ChatSlot]],
     claims: Mapping[str, Any],
     outcome: dict[str, Any],
+    pace: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
     """Continue every candidate, at most ``RESUME_ALL_MAX_RUNNING`` turns at once.
 
@@ -283,6 +284,11 @@ async def _resume_candidates(
     anything else; the other slots are unaffected. *claims* is the caller's
     ``app`` claim, passed to the same replaced-while-queued probe the
     single-slot route uses.
+
+    *pace*, when given, is awaited with each candidate's name once it holds its
+    permit and before its dispatch: the boot's resume takes each start's turn on
+    the restore's boot pacer there (``restart_resume``). The owner's press passes
+    none.
     """
     resumed: list[str] = outcome["resumed"]
     skipped: list[dict[str, str]] = outcome["skipped"]
@@ -317,6 +323,8 @@ async def _resume_candidates(
             # start together once it ends. Waiting here first keeps every one of
             # them behind a permit.
             await _memory_preparation_settled(state)
+            if pace is not None:
+                await pace(name)
             # A restored row's transcript is read on a worker thread, not by the
             # ``slot.messages`` reads inside ``continue_slot_turn``.
             await load_window_off_loop(slot)
@@ -418,6 +426,7 @@ async def _run_in_background(
     candidates: list[tuple[str, _ChatSlot]],
     claims: Mapping[str, Any],
     outcome: dict[str, Any],
+    pace: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
     """The run the handler starts: every candidate, then one outcome frame.
 
@@ -434,7 +443,7 @@ async def _run_in_background(
     A tab waiting on the run is never left pending.
     """
     try:
-        await _resume_candidates(state, candidates, claims, outcome)
+        await _resume_candidates(state, candidates, claims, outcome, pace)
     except asyncio.CancelledError:
         outcome["cancelled"] = True
         raise
@@ -466,13 +475,14 @@ def start_resume_all(
     crew_mode: bool = False,
     only: frozenset[str] | None = None,
     modes: frozenset[str] = CHAT_PAGE_MODES,
+    pace: Callable[[str], Awaitable[None]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Start a run, or refuse when one is in flight. ``(status, body)`` for the route.
 
     *only*, when given, is the set of session keys the press counted (and the
     owner confirmed): a candidate outside it is left alone, so a session that
     became interrupted after the press never joins its run. *modes* is
-    :func:`collect_interrupted_idle`'s.
+    :func:`collect_interrupted_idle`'s. *pace* is :func:`_resume_candidates`'s.
 
     Synchronous end to end: the in-flight check, the collect and the task
     registration happen with no await between them, so of two presses landing
@@ -493,7 +503,7 @@ def start_resume_all(
         return 200, {"ok": True, "total": 0, "run_id": ""}
     run_id = uuid.uuid4().hex[:12]
     outcome = _new_outcome(len(candidates), run_id)
-    task = asyncio.ensure_future(_run_in_background(state, candidates, claims, outcome))
+    task = asyncio.ensure_future(_run_in_background(state, candidates, claims, outcome, pace))
     _track(state, task)
     setattr(state, _RUN_ATTR, (task, run_id, len(candidates)))
     task.add_done_callback(lambda t: _clear_run(state, t))
