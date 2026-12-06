@@ -347,8 +347,10 @@ restart that never ran and resumes nothing. Otherwise the boot resumes only thos
 `RESUME_ALL_MAX_RUNNING` bound, memory-preparation wait and per-slot refusals
 (pending approval, queued message, running sub-agents) as the Resume-all button,
 and one `resume_all_done` frame. Unlike the button, each chat then takes its turn
-on the restore's boot pacer before it starts (`pace`, `resume:<name>`; the boot
-opens the restore when the loop service has not yet), so the chats the restart
+on the restore's boot pacer before it starts (`pacer`, `resume:<name>`; the boot
+opens the restore when the loop service has not yet), and each counts as one of the
+restore's boot entries from when the run names it until it is released or leaves
+unpaced, so the chats the restart
 cut cold-start one at a time beside the loops due at boot
 (monitor-architecture.md, the boot pacer). A crash writes no file, so its chats keep the
 interruption row and the manual Resume. Errors are logged, never raised.

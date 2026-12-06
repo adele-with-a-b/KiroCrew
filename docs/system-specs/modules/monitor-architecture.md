@@ -1744,8 +1744,8 @@ entry still queued when the restore ends early keeps waiting on the readings
 until the bound. Past the bound the readings are not read, and every entry still
 queued goes `BOOT_WAKE_DRAIN_GAP_SECS` (2 s) after the one before it. A waiter
 behind a head that has not moved by the bound plus `BOOT_STUCK_HEAD_SECS` (4 s)
-drops that head from the queue, so every waiter gives up on such a head by the
-bound plus 4 s. A dropped head is released, not lost: its own waiter, if it has
+drops that head from the queue, so every waiter gives up on such a head 4 s after
+the bound or after it began waiting, whichever is later, for each such head. A dropped head is released, not lost: its own waiter, if it has
 one, returns as if released and goes on with its start. Each loop
 still ticks once; only its start moves, and a held loop only waits. A conductor's
 replay is paced because each one can wake a conductor that dispatches workers: a
@@ -1795,7 +1795,8 @@ only while the restore is open (`BootPacer.restoring`):
   each chat's turn under its permit, before its dispatch (`resume:<name>`). Every
   candidate is one of the boot's own entries from the moment the resume names it
   (`start_resume_all`, `BootPacer.expect`) until its turn is released or it leaves
-  unpaced (refused, failed, cancelled), so one still waiting for a permit or for
+  unpaced (failed or cancelled; no candidate is refused before its turn, so what
+  would read as a refusal there is a failure), so one still waiting for a permit or for
   memory preparation keeps the restore open. Past the bound it starts unpaced,
   under the resume's own `RESUME_ALL_MAX_RUNNING` bound.
 

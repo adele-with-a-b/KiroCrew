@@ -49,7 +49,8 @@ user turn, a stop, a replacing arm) leaves the queue, so the entries behind it m
 up. A waiter behind a head that has not moved by the bound plus
 :data:`BOOT_STUCK_HEAD_SECS` drops that head from the queue: the head's own waiter,
 if it has one, then returns as released, so nothing is lost, and every waiter gives
-up on a head by the bound plus that margin.
+up on such a head that margin after the bound or after it began waiting, whichever is
+later, for each such head.
 """
 
 from __future__ import annotations
