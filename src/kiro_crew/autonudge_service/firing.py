@@ -703,8 +703,12 @@ async def _settle_fire_cycle(
         # the in-memory claim alone cannot carry.
         #
         # It rides the delivered path's own ``_persist_locked``, the write that
-        # charges ``cycle_count``, with no await in between. A crash in that window
-        # repeats the wake ONCE, the window ``delivering_claim`` already has.
+        # charges ``cycle_count``, with no await in between. A crash after the turn
+        # was dispatched and before that write lands leaves the text stored, so the
+        # wake is DELIVERED AGAIN once: at the next start for the default patrol,
+        # which stays running, and when a person re-activates any other loop, which
+        # ``_hold_interrupted_claim`` holds stopped. ``delivering_claim`` has the
+        # same window, but there it never repeated the wake's text.
         loop.monitor.owed_wake = ""
         loop.monitor.owed_wake_at = 0.0
         # Not for a work-ledger watch. Its next news is a worker's report, and that

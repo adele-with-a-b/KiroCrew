@@ -811,6 +811,12 @@ async def _monitor_tick_is_quiet(self: AutoNudgeService, loop: NudgeLoop) -> boo
         # A STORED wake fires WITHOUT observing: its token is already spent, so a
         # probe would read the ledger as calm. Ahead of the floor debt, because this
         # is the news and that is a liveness beat; a dropped one falls through.
+        # Spends ONE follow-up credit, as the floor branch below does and for its
+        # reason: the refused fire that left this owed also granted the credit to
+        # retry it, and this tick IS that retry.
+        if monitor.followup_ticks > 0:
+            monitor.followup_ticks -= 1
+            self._persist_soon()
         return False
     if monitor.floor_fire_pending:
         # An owed floor delivery fires WITHOUT observing: the streak that earned it

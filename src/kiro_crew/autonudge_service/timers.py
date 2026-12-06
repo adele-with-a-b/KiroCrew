@@ -1133,12 +1133,12 @@ def _cancel_timer(self: AutoNudgeService, loop_id: str, *, drop_claims: bool = T
     # A cancelled CYCLE drops its claim. Without this the id stays in the claim set
     # and the loop's next delivered fire -- a fallback, a floor tick -- inherits it
     # and is charged as a wake as well, counting one delivered turn under two
-    # counters. That trade is deliberate: an undelivered observation is lost rather
-    # than attributed to a turn that did not carry it.
-    # The claim carries the wake's text, so dropping the claim drops the text with
-    # it -- which is the point of keeping them in one value. A cancelled cycle's
-    # briefs must not ride the loop's next fire: they would name items a turn
-    # nobody delivered had observed.
+    # counters.
+    # The CLAIM goes; a work-ledger wake's stored copy (``MonitorState.owed_wake``)
+    # stays, so the briefs a cancelled cycle held are still owed and are delivered
+    # by a later fire. What still holds is the attribution guard: only the gate's
+    # owed branch re-takes them (``owed_wake.retake``) and fires them as a wake, so a
+    # fallback or floor fire never inherits the briefs or is charged as a wake.
     self._pending_monitor_wake.pop(loop_id, None)
     self._pending_floor_tick.discard(loop_id)
 

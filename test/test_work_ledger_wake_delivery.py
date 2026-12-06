@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -908,6 +909,7 @@ class TestAnOwedWakeIsDurable:
         Red before the fix at ``autonudge.py``'s in-memory claim: the restored loop's
         boot tick ran the probe, which read a ledger whose token was already spent,
         answered quiet, and spent no turn -- so the report was never delivered at all.
+        It reads no field the fix added, so on the base it fails by that count.
         """
         monkeypatch.setenv("KIROCREW_AUTONUDGE", "1")
         item_id = _seed_board()
@@ -923,7 +925,6 @@ class TestAnOwedWakeIsDurable:
                 await _raise_the_wake(service, loop, briefs)
                 service._on_fire = AsyncMock(return_value=False)
                 await service._run_fire_cycle(loop)
-                assert loop.monitor is not None and loop.monitor.owed_wake == briefs
             finally:
                 service.stop()
             return loop.id
@@ -948,8 +949,9 @@ class TestAnOwedWakeIsDurable:
                         asyncio.shield(service._timers[loop_id]),
                         what="the restarted service's boot tick",
                     )
-                assert service._loops[loop_id].monitor is not None
-                assert service._loops[loop_id].monitor.owed_wake == "", "and it is spent"
+                restored = service._loops[loop_id].monitor
+                assert restored is not None
+                assert getattr(restored, "owed_wake", "") == "", "and it is spent"
             finally:
                 service.stop()
 
@@ -979,23 +981,130 @@ class TestAnOwedWakeIsDurable:
             service.stop()
 
     @pytest.mark.asyncio
-    async def test_an_owed_wake_past_the_realert_bound_is_dropped(self, tmp_path):
-        """Case (d). A wake older than six hours is news about a state that moved on."""
+    async def test_an_owed_wake_of_any_age_for_an_open_item_is_delivered(self, tmp_path):
+        """Case (d). Age alone never drops one: no probe re-raises a charged report.
+
+        The work-ledger probe dedupes on its seen token, which has no clock, so a
+        wake stored a week ago for an item still open is the only copy of that news.
+        A zero time (unreadable on load) is no reason either.
+        """
+        item_id = _seed_board()
+        for owed_at in (time.time() - 7 * 86_400.0, 0.0):
+            service = _service(tmp_path)
+            loop = _ledger_loop()
+            service._loops[loop.id] = loop
+            assert loop.monitor is not None
+            briefs = ledger_wake.wake_brief(item_id=item_id, status="done")
+            loop.monitor.owed_wake = briefs
+            loop.monitor.owed_wake_at = owed_at
+            try:
+                poll = MagicMock(return_value=irq.Verdict(irq.Outcome.QUIET, ""))
+                with patch.object(irq, "poll", poll):
+                    assert await service._monitor_tick_is_quiet(loop) is False, owed_at
+                assert poll.call_count == 0, owed_at
+                assert service.pending_wake_briefs(loop.id) == briefs, owed_at
+            finally:
+                service.stop()
+
+    @pytest.mark.asyncio
+    async def test_an_owed_wake_whose_item_reported_again_is_dropped_loudly(
+        self, tmp_path, caplog
+    ):
+        """The item is still OPEN, but its worker has reported another status since:
+        the report the wake is news of was overtaken, which the one item read shows.
+        The drop names the item at WARNING, because an open item's news is going."""
+        service = _service(tmp_path)
+        loop = _ledger_loop()
+        service._loops[loop.id] = loop
+        item_id = _seed_board()
+        work_ledger.apply_worker_report(CONDUCTOR, item_id, status="progress", summary="more")
+        assert loop.monitor is not None
+        loop.monitor.owed_wake = ledger_wake.wake_brief(item_id=item_id, status="done")
+        loop.monitor.owed_wake_at = time.time()
+        try:
+            poll = MagicMock(return_value=irq.Verdict(irq.Outcome.QUIET, ""))
+            with caplog.at_level(logging.WARNING, logger="kiro_crew.autonudge"):
+                with patch.object(irq, "poll", poll):
+                    assert await service._monitor_tick_is_quiet(loop) is True
+            assert loop.monitor.owed_wake == ""
+            assert poll.call_count == 1, "and the tick goes back to observing"
+            assert any(
+                r.levelno == logging.WARNING and item_id in r.getMessage() for r in caplog.records
+            ), "a drop that names an open item is loud"
+        finally:
+            service.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_delivered_retry_leaves_no_follow_up_credit(self, tmp_path):
+        """A refused fire grants one follow-up credit to retry it; the owed branch's
+        delivery IS that retry, so the next scheduled tick observes and fires nothing."""
+        service = _service(tmp_path)
+        loop = _ledger_loop()
+        service._loops[loop.id] = loop
+        item_id = _seed_board()
+        briefs = ledger_wake.wake_brief(item_id=item_id, status="done")
+        try:
+            await _raise_the_wake(service, loop, briefs)
+            service._on_fire = AsyncMock(return_value=False)
+            await service._run_fire_cycle(loop)
+            assert loop.monitor is not None and loop.monitor.followup_ticks == 1
+            quiet = MagicMock(return_value=irq.Verdict(irq.Outcome.QUIET, ""))
+            with patch.object(irq, "poll", quiet):
+                assert await service._monitor_tick_is_quiet(loop) is False
+            service._on_fire = AsyncMock(return_value=True)
+            await service._run_fire_cycle(loop)
+            assert loop.monitor.owed_wake == ""
+            with patch.object(irq, "poll", quiet):
+                assert await service._monitor_tick_is_quiet(loop) is True, "no surplus turn"
+            assert quiet.call_count == 1, "the next scheduled tick probes"
+        finally:
+            service.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_pushed_tick_while_a_wake_is_owed_delivers_it_unobserved(self, tmp_path):
+        """A worker's push brings a tick forward while a wake is stored: the stored
+        wake goes first, without observing, so the second report is read on a later
+        tick -- late, not lost, since its token is unspent."""
         service = _service(tmp_path)
         loop = _ledger_loop()
         service._loops[loop.id] = loop
         item_id = _seed_board()
         assert loop.monitor is not None
-        loop.monitor.owed_wake = ledger_wake.wake_brief(item_id=item_id, status="done")
-        loop.monitor.owed_wake_at = time.time() - irq.DEFAULT_REALERT_SECS - 1
+        briefs = ledger_wake.wake_brief(item_id=item_id, status="done")
+        loop.monitor.owed_wake = briefs
+        loop.monitor.owed_wake_at = time.time()
+        service._pushed_running.add(loop.id)
         try:
             poll = MagicMock(return_value=irq.Verdict(irq.Outcome.QUIET, ""))
             with patch.object(irq, "poll", poll):
-                assert await service._monitor_tick_is_quiet(loop) is True
-            assert loop.monitor.owed_wake == "", "the stale wake is dropped, not delivered"
-            assert loop.monitor.owed_wake_at == 0.0
-            assert poll.call_count == 1, "and the tick goes back to observing"
-            assert service.pending_wake_briefs(loop.id) == ""
+                assert await service._monitor_tick_is_quiet(loop) is False
+            assert poll.call_count == 0
+            assert service.pending_wake_briefs(loop.id) == briefs
+        finally:
+            service.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_pause_then_resume_delivers_the_held_wake(self, tmp_path):
+        """A person's pause cancels the timer and drops the claim; the stored wake
+        stays, so the first tick after the resume delivers it."""
+        service = _service(tmp_path)
+        loop = _ledger_loop()
+        service._loops[loop.id] = loop
+        item_id = _seed_board()
+        briefs = ledger_wake.wake_brief(item_id=item_id, status="done")
+        try:
+            await _raise_the_wake(service, loop, briefs)
+            service._on_fire = AsyncMock(return_value=False)
+            await service._run_fire_cycle(loop)
+            await service.update(loop.id, active=False, stopped_reason="manual")
+            assert service.pending_wake_briefs(loop.id) == "", "the pause drops the claim"
+            await service.update(loop.id, active=True)
+            resumed = service._loops[loop.id]
+            poll = MagicMock(return_value=irq.Verdict(irq.Outcome.QUIET, ""))
+            with patch.object(irq, "poll", poll):
+                assert await service._monitor_tick_is_quiet(resumed) is False
+            assert poll.call_count == 0
+            assert service.pending_wake_briefs(loop.id) == briefs
         finally:
             service.stop()
 
@@ -1021,7 +1130,8 @@ class TestAnOwedWakeIsDurable:
 
     @pytest.mark.asyncio
     async def test_an_owed_wake_with_one_item_still_open_is_delivered(self, tmp_path):
-        """The control for case (e): the drop needs EVERY named item to be closed."""
+        """The control for case (e): the drop needs EVERY named item to have moved on.
+        The open one has reported nothing, which is what its ``(unset)`` brief says."""
         service = _service(tmp_path)
         loop = _ledger_loop()
         service._loops[loop.id] = loop
@@ -1036,7 +1146,7 @@ class TestAnOwedWakeIsDurable:
         loop.monitor.owed_wake = "\n".join(
             (
                 ledger_wake.wake_brief(item_id=closed, status="done"),
-                ledger_wake.wake_brief(item_id=open_item, status="blocked"),
+                ledger_wake.wake_brief(item_id=open_item, status=""),
             )
         )
         loop.monitor.owed_wake_at = time.time()
@@ -1082,16 +1192,24 @@ class TestTheStoredFieldAtTheTrustBoundary:
         assert monitor_state_to_dict(loaded)["owed_wake_at_from_a_newer_build"] == 1_000.5
 
     def test_an_unreadable_stored_wake_is_dropped_as_a_pair(self):
-        """It carries TEXT, so an unreadable value has no news to deliver; and an age
-        that cannot be read cannot be bounded, which is the stale replay the bound
-        exists to stop."""
-        for bad in ({"owed_wake": 7}, {"owed_wake_at": "soon"}, {"owed_wake_at": -1}):
+        """It carries TEXT, so an unreadable value has no news to deliver."""
+        for bad in ({"owed_wake": 7}, {"owed_wake": "x" * (models._MAX_OWED_WAKE_CHARS + 1)}):
             stored = monitor_state_to_dict(_monitor())
             stored["owed_wake"] = "[work-ledger wake] item=it_1 status=done"
             stored["owed_wake_at"] = 1_000.0
             stored.update(bad)
             loaded = monitor_state_from_dict(stored)
-            assert loaded.owed_wake == "", bad
+            assert loaded.owed_wake == "", len(str(bad))
+            assert loaded.owed_wake_at == 0.0, len(str(bad))
+
+    def test_an_unreadable_time_keeps_the_text_owed(self):
+        """The time is for the log only, so it cannot be a reason to lose the news."""
+        for bad in ("soon", -1):
+            stored = monitor_state_to_dict(_monitor())
+            stored["owed_wake"] = "[work-ledger wake] item=it_1 status=done"
+            stored["owed_wake_at"] = bad
+            loaded = monitor_state_from_dict(stored)
+            assert loaded.owed_wake == "[work-ledger wake] item=it_1 status=done", bad
             assert loaded.owed_wake_at == 0.0, bad
 
     def test_the_stored_bound_mirrors_the_delivered_text_bound(self):
@@ -1117,18 +1235,38 @@ class TestTheStoredFieldAtTheTrustBoundary:
 
 
 class TestTheClosedTestTakesPositiveEvidenceOnly:
-    """``probes.work_ledger.every_item_closed``: doubt must DELIVER, never drop."""
+    """``probes.work_ledger.items_moved_on``: doubt must DELIVER, never drop."""
 
     def test_an_absent_item_is_not_evidence_that_it_closed(self):
         _seed_board()
-        assert probe_work_ledger.every_item_closed(CONDUCTOR, ["it_nothing_here"]) is False
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, ["it_nothing_here"], {}) is None
 
     def test_an_empty_list_is_not_evidence_either(self):
         _seed_board()
-        assert probe_work_ledger.every_item_closed(CONDUCTOR, []) is False
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, [], {}) is None
 
     def test_a_closed_item_is(self):
         item_id = _seed_board()
-        assert probe_work_ledger.every_item_closed(CONDUCTOR, [item_id]) is False
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, [item_id], {}) is None
         _close(item_id)
-        assert probe_work_ledger.every_item_closed(CONDUCTOR, [item_id]) is True
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, [item_id], {}) == []
+
+    def test_an_open_item_moved_on_only_when_its_status_differs(self):
+        item_id = _seed_board()
+        assert probe_work_ledger.items_moved_on(CONDUCTOR, [item_id], {item_id: "done"}) is None
+        assert probe_work_ledger.items_moved_on(
+            CONDUCTOR, [item_id], {item_id: "blocked"}
+        ) == [item_id]
+
+    def test_the_statuses_of_a_brief_are_read_back_by_the_module_that_wrote_them(self):
+        assert ledger_wake.wake_brief_statuses(
+            "\n\n".join(
+                (
+                    ledger_wake.wake_brief(item_id="it_1", status="done"),
+                    ledger_wake.stall_brief(item_id="it_2", status="progress"),
+                    ledger_wake.wake_brief(item_id="it_3", status=""),
+                    ledger_wake.wake_brief(item_id="it_4", status="done"),
+                    ledger_wake.wake_brief(item_id="it_4", status="blocked"),
+                )
+            )
+        ) == {"it_1": "done", "it_3": None}

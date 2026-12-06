@@ -592,16 +592,29 @@ calm and raises nothing. With the field, a cancelled timer keeps the owed wake a
 only the claim goes, `notify_turn_complete` counts a stored wake as owed and brings
 the retry to `delay=0`, and a loop that loads holding one fires it WITHOUT observing
 (the gate's branch ahead of `floor_fire_pending`), re-taking the claim from the
-stored text. It is cleared only where a claimed wake is confirmed DELIVERED, in the
-write that charges the cycle, so a refusal, a cancel and a death all leave it owed;
-a crash between the delivery and that write repeats the wake once, the window
-`delivering_claim` already has. Two drop rules keep a held wake from becoming a
-stale one: it is discarded, not delivered, once it is older than
-`irq.DEFAULT_REALERT_SECS` (six hours), or when every item it names has closed
-(`probes.work_ledger.every_item_closed`, positive evidence only, so an unreadable
-item or a brief naming none delivers). The stored text is the same structural briefs
-`irq` already persists beside its own watch state — item ids and statuses, never
-ledger prose — so the store gains no text the watch directory did not already hold.
+stored text, and spending one follow-up credit as the floor branch does (the
+refused fire that left it owed granted that credit for this very retry). It is
+discharged where a claimed wake is confirmed DELIVERED, in the write that charges
+the cycle, so a refusal, a cancel, a person's pause and a death all leave it owed:
+a loop paused while it owes a wake delivers that wake on the first tick after it
+is resumed. It is also cleared when its store write fails (logged at WARNING with
+the item ids), and it goes with the watch state when the loop is retargeted or
+removed. Age never drops it (`owed_wake_at` is kept for the log only): the only
+other drop is positive evidence that the news moved on, every item it names either
+closed or reporting another status than its brief carried
+(`probes.work_ledger.items_moved_on`, one item read each; an unreadable item or a
+brief naming none delivers), logged at WARNING with the ids of any item still open.
+Two windows are not covered. A restart after the probe charged the item's token
+and before the store write lands loses the wake (`poll_in_flight` then buys a plain
+turn with no briefs). A crash after the turn was dispatched and before the
+charging write lands delivers the wake TWICE: at the next start for the default
+patrol, and when a person re-activates any other loop, which
+`_hold_interrupted_claim` holds stopped. While a wake is stored, every tick,
+pushed ticks included, fires it without observing, so a second report that lands
+meanwhile is read on a later tick: late, not lost, because its token is unspent.
+The stored text is the probe's structural briefs — item ids, statuses, counts,
+seconds, a tool name and session keys, never ledger prose — inside
+`autonudge.json`.
 
 One running turn takes no wake: a turn that holds the owner's mark
 (`_turn_owner_sent`, the owner's own request). A steer that is not the owner's ends

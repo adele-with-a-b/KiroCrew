@@ -1003,23 +1003,23 @@ class MonitorState:
     #: next probe reads the ledger as calm and says nothing. Durable here for the
     #: same reason ``floor_fire_pending`` is: the debt outlives the claim.
     #:
-    #: Written with the awaited snapshot write, like ``poll_in_flight``, and cleared
-    #: only where a CLAIMED wake is confirmed delivered -- in the write that charges
-    #: the cycle -- so a refusal, a cancel or a death leaves it owed. A crash between
-    #: the delivery and that write costs at most one repeat, the window
-    #: ``delivering_claim`` already has.
+    #: Written with the awaited snapshot write, like ``poll_in_flight``. Cleared where
+    #: a CLAIMED wake is confirmed delivered -- in the write that charges the cycle --
+    #: when every item it names has moved on (closed, or reported another status), or
+    #: when its store write failed; it goes with this state when the loop is retargeted
+    #: or removed. A refusal, a cancel, a pause or a death leaves it owed, and age never
+    #: clears it. A crash between the delivery and that write REPEATS the wake text
+    #: once (``owed_wake`` in ``firing._settle_fire_cycle``).
     #:
     #: STRUCTURAL ONLY, like every brief: item ids and statuses, never ledger prose
-    #: (``ledger_wake.wake_brief``). ``irq`` already persists the same briefs beside
-    #: its watch state, so this adds no text to a file that did not hold it.
+    #: (``ledger_wake.wake_brief``).
     #:
     #: Absent means nothing owed, so a record written before this field existed loads
     #: as a quiet loop. Bounded by ``ledger_wake.MAX_WAKE_BRIEF_CHARS``: the stored
     #: value is the text a turn would carry, which is truncated there anyway.
     owed_wake: str = ""
-    #: When ``owed_wake`` was owed. Zero means no wake is owed, which is why an
-    #: unreadable value drops the pair: an age that cannot be read cannot be bounded,
-    #: and an unbounded owed wake is the stale replay the bound exists to stop.
+    #: When ``owed_wake`` was owed, for the log only: no rule reads its age. An
+    #: unreadable value loads as zero and leaves the text owed.
     owed_wake_at: float = 0.0
     #: Non-empty when the subject is terminal but the final turn owed to the
     #: watching session has not been delivered yet. The VALUE is the outcome to record once it
@@ -1107,18 +1107,21 @@ class MonitorState:
         # Same fail-safe: an unreadable value means a forced turn may be owed.
         if not isinstance(self.floor_fire_pending, bool):
             self.floor_fire_pending = True
-        # The owed wake is normalised the OTHER way, toward nothing owed, and as a
-        # pair. The other two flags say "a turn may be owed" and cost one turn when
-        # they are wrong; this one carries the TEXT that turn delivers, so an
-        # unreadable value has no news in it to deliver and an unreadable time cannot
-        # be aged out. Refusing the record would take a working watch down, so the
-        # pair is dropped: the live claim still covers the wake inside this process.
-        if (
-            not isinstance(self.owed_wake, str)
-            or len(self.owed_wake) > _MAX_OWED_WAKE_CHARS
-            or not is_finite_non_negative_number(self.owed_wake_at)
-        ):
+        # The owed wake's TEXT is normalised the OTHER way, toward nothing owed. The
+        # other two flags say "a turn may be owed" and cost one turn when they are
+        # wrong; this one carries the text that turn delivers, so an unreadable value
+        # has no news in it to deliver. Refusing the record would take a working
+        # watch down, so the pair is dropped, loudly. Its time is for the log only,
+        # so an unreadable one becomes zero and the text stays owed.
+        if not isinstance(self.owed_wake, str) or len(self.owed_wake) > _MAX_OWED_WAKE_CHARS:
+            logger.warning(
+                "monitor state: dropped an unreadable owed work-ledger wake (%s) -- "
+                "the items it named are not told to their conductor",
+                type(self.owed_wake).__name__,
+            )
             self.owed_wake = ""
+            self.owed_wake_at = 0.0
+        if not is_finite_non_negative_number(self.owed_wake_at):
             self.owed_wake_at = 0.0
         # Normalised toward delivering. An unreadable revision becomes "unknown",
         # which keeps the shipped floor.
