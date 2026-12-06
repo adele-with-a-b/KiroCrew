@@ -1765,8 +1765,8 @@ class AcpClient:
         ``ACP_BACKENDS_REJECT_NOTICE``: the notice rides the permission answer and
         becomes the refused call's own tool result, which is the only same-turn
         channel a harness without ``_session/steer`` has. Read by
-        ``deny_notice.carries_refusal_notice``, which prefers the steer wherever
-        there is one, so a member of both sets would still steer. Only from the
+        ``deny_notice.carries_refusal_notice``; the set leaves out every steer
+        member, so a harness put in both would still steer. Only from the
         adapter release the carrier was measured on: an older or unreported
         version keeps the plain rejection.
         """

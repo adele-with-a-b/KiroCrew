@@ -334,14 +334,13 @@ def carries_refusal_notice(provider: Any) -> bool:
     The second delivery channel beside the steer, for a harness that has no
     mid-turn steer but reads a reason off the permission answer
     (``reject_notice_carrier``, ``ACP_BACKENDS_REJECT_NOTICE``). Opt-in by
-    positive capability, never by harness identity, and narrower than the steer
-    by construction: a steer-capable harness keeps the steer, so no model is
-    told the same refusal twice. ``getattr`` because the reject paths also run
-    against minimal test doubles.
+    positive capability, never by harness identity, and disjoint from the steer
+    by construction: the set leaves out every ``ACP_BACKENDS_STEER`` member, so
+    a steer-capable harness keeps the steer and no model is told the same
+    refusal twice. ``getattr`` because the reject paths also run against minimal
+    test doubles.
     """
-    return not getattr(provider, "supports_refusal_steer", False) and bool(
-        getattr(provider, "reject_notice_carrier", False)
-    )
+    return bool(getattr(provider, "reject_notice_carrier", False))
 
 
 def carried_request_id(event: Any) -> Any:

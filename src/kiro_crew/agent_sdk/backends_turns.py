@@ -285,10 +285,11 @@ ACP_BACKENDS_STEER_RETRACT = frozenset({ACP_BACKEND_KIRO})
 #
 # kiro-cli and KAS are NOT members although they would accept the same frame:
 # they have the steer, which says the same thing without spending the call's own
-# result, and ``deny_notice.carries_refusal_notice`` prefers it so that no model
-# is told one refusal twice. codex is not a member because nothing has been
-# measured of what codex-acp does with an error answer to a permission request.
-ACP_BACKENDS_REJECT_NOTICE = frozenset({ACP_BACKEND_CLAUDE})
+# result, and the set leaves out every steer member, so a harness put in both
+# still steers and no model is told one refusal twice. codex is not a member
+# because nothing has been measured of what codex-acp does with an error answer
+# to a permission request.
+ACP_BACKENDS_REJECT_NOTICE = frozenset({ACP_BACKEND_CLAUDE}) - ACP_BACKENDS_STEER
 
 # Backends that can serve a MANUAL ``/compact`` (the user-typed slash command).
 # Every member acts on the ``/compact`` prompt that ``AcpProvider.compact()``
