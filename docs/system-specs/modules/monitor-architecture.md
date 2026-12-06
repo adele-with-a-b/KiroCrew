@@ -341,10 +341,12 @@ with a pick made during it still waiting, on a client whose backend substituted
 another model for the one it asked for, on a provider that reports serving a model
 that is none of the spellings a switch to the slot's own pick can record (the pick
 is first translated to the id the backend's `set_model` takes, by the model picker's
-own `_wire_model_id`, and the spellings are `AcpProvider.recorded_model_spellings`
-of that id, as the picker's reset check folds it; a slot with no pick of its own, a
-pick the backend has no id for, or a provider that reports no model, is not judged
-by it), on a slot that routes each turn to a model Jev names (`jev_route`), or
+own `_wire_model_id`, and the spellings are the provider's `recorded_model_spellings`
+of that id, as the picker's reset check folds it; the agent SDK does the read,
+`agent_sdk.served_model_pick.reports_another_model`, given the turn's client, the
+pick and the picker's translation, so `recovery` never imports the provider layer;
+a slot with no pick of its own, a pick the backend has no id for, or a provider
+that reports no model, is not judged by it), on a slot that routes each turn to a model Jev names (`jev_route`), or
 on a session the routing preview has latched a pre-route model on
 (`route_baseline_latch` on the turn's pick-epoch host), restarts nothing from
 another chat. The served-model clause is the one that names a substitute the claude

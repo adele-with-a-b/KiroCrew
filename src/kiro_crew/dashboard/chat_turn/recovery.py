@@ -331,32 +331,27 @@ def _serves_another_model(slot: Any, client: Any) -> bool:
     """Whether the turn's provider reports serving a model the slot's own pick is not.
 
     Read only for a slot with a pick of its own and only when the provider knows
-    what it serves: an unknown model is not another one. The provider is the first
-    ``AcpProvider`` on the walk from the turn's client. ``slot.model`` holds the
-    dashboard's value, which on the picker's list is a registry key the session
-    never runs, so the pick is first translated to the id this backend's
-    ``set_model`` takes, by the picker's own ``_wire_model_id`` (a pick with no such
-    id is not judged). A model counts as the pick when it is any spelling a switch
-    to that id can record (``AcpProvider.recorded_model_spellings``: the advertised
-    fold, a config-option rung, a pair id's bare model), the fold the picker's
-    reset check runs on the same id, so a session on its pick under the backend's
-    own spelling still reads as its pick. This is what names a substitute the
-    claude client adopted while it started the session: that re-issue clears
+    what it serves: an unknown model is not another one. The agent SDK reads it
+    (``agent_sdk.served_model_pick.reports_another_model``): the first agent session
+    on the walk from the turn's client. ``slot.model`` holds the dashboard's value,
+    which on the picker's list is a registry key the session never runs, so the
+    pick is first translated to the id this backend's ``set_model`` takes, by the
+    picker's own ``_wire_model_id``, handed to the SDK (a pick with no such id is
+    not judged). A model counts as the pick when it is any spelling a switch to that
+    id can record (``recorded_model_spellings``: the advertised fold, a
+    config-option rung, a pair id's bare model), the fold the picker's reset check
+    runs on the same id, so a session on its pick under the backend's own spelling
+    still reads as its pick. This is what names a substitute the claude client
+    adopted while it started the session: that re-issue clears
     ``_last_substitution_model``, and the client then reports the substitute.
     """
+    from kiro_crew.agent_sdk.served_model_pick import reports_another_model
     from kiro_crew.dashboard.chat_handlers import _wire_model_id
-    from kiro_crew.providers.acp import AcpProvider
-    from kiro_crew.wrapper_chain import wrapper_chain
 
     pick = str(getattr(slot, "model", "") or "").strip()
     if pick.lower() in _NO_MODEL_PICKS:
         return False
-    for node in wrapper_chain(client):
-        if isinstance(node, AcpProvider):
-            served = node.served_model
-            wire = _wire_model_id(node, pick)
-            return bool(served and wire) and served not in node.recorded_model_spellings(wire)
-    return False
+    return reports_another_model(client, pick, _wire_model_id)
 
 
 def answered_by_its_pick(slot: Any, turn: Any) -> bool:
