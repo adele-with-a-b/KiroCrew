@@ -364,8 +364,12 @@ black-clean (formatting what you touched does that), run it with
 `--update-baseline` and commit the shorter baseline.
 
 `local-gate.py` runs the tests related to your diff on both surfaces with a
-bounded worker count; the full suite is CI's job and never runs locally unless a
-human passes `--full`. See
+bounded worker count, plus the guard files in `test/gate-guard-files.txt` on every
+diff; the full suite is CI's job and never runs locally unless a human passes
+`--full`. A new test that pins a list of names or keys (a facade binding, a
+mirror manifest, a composition contract, an exact key set) goes on that list;
+`test/test_gate_guard_files.py` fails when one of those shapes is missing. A job
+outside the repo takes the same set with `local-gate.py --base <ref> --list`. See
 [kirocrew-prepare-pr](src/kiro_crew/builtin_skills/kirocrew-dev/kirocrew-prepare-pr/references/gate-floor.md).
 
 To run the cheap CI gates in one go and record that you did, use the optional
