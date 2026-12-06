@@ -873,7 +873,11 @@ async def test_a_config_read_that_failed_moves_no_root_and_records_nothing(
     asked: list[str] = []
     monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
     lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
-    plain = _slot("r", agent="better-conductor")
+    # Its own stamp is what makes this one a root: a chat that turned Crew Mode on with
+    # the conductor the last good config named keeps conducting after that name leaves
+    # the config (``crew_mode.runs_crew_mode``, the stamp arm), which is exactly the
+    # root this pass would move were it not held off.
+    plain = _slot("r", agent="better-conductor", crew_mode_agent="better-conductor")
     state = _State(lead, plain)
 
     with caplog.at_level(logging.WARNING, logger=_mig.logger.name):
@@ -906,7 +910,7 @@ async def test_the_pass_after_the_file_reads_again_migrates_with_no_restart(swit
     _write_broken_config()
     _boot_read()
     lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
-    plain = _slot("r", agent="better-conductor")
+    plain = _slot("r", agent="better-conductor", crew_mode_agent="better-conductor")
     state = _State(lead, plain)
 
     assert await _mig.reconcile(state) is None  # held off while the file is torn
