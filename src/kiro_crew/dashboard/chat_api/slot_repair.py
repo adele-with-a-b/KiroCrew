@@ -247,11 +247,15 @@ async def api_chat_slot_repair_images(request: web.Request) -> web.Response:
     # Re-issue the interrupted turn against the (possibly repaired) reloaded
     # conversation. Outside the reload locks: continue_slot_turn takes slot._lock
     # itself.
+    from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
+
     try:
         await continue_slot_turn(
             state,
             slot,
             directive_user_origin=not bool(request.get("app", "")),
+            # The same press as the Continue button's.
+            presser_owner=not request.get("app", "") and is_owner_dashboard_request(request),
             # Same-name registration can change while the lock or child probe
             # waits, exactly as it can for the plain Continue endpoint.
             replaced=lambda: _slot_replaced_while_queued(

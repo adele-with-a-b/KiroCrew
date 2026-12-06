@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from kiro_crew.config.loader import resolve_effective_agent
 from kiro_crew.constants import OPTIONS_RE_LINE
+from kiro_crew.dashboard.ended_turn_standing import user_row_entered
 from kiro_crew.dashboard.slot_row_memo import ROW_MEMO
 from kiro_crew.dashboard.state_parts.source_links import (
     _budgeted_source_links,
@@ -459,6 +460,9 @@ def append(
             "mid": mint_row_mid(),
         }
     self.messages.append(msg)
+    if role == "user":
+        # The last turn's standing is of that turn alone (``ended_turn_standing``).
+        user_row_entered(self)
     self.total_messages += 1
     # A wire-only row (``chunk``/``done``/``streaming``) is never persisted
     # (``_build_message_entry`` returns ``None`` for it) and carries no

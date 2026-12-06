@@ -747,6 +747,7 @@ _BASE_SLOT_DEFAULTS: dict[str, tuple[str, str | None]] = {
     "_task_started_at": ("value", "None"),
     "_turn_owner_sent": ("value", "False"),
     "_turn_patrol_wake": ("value", "False"),
+    "_ended_turn_standing": ("value", "None"),
     "_turn_agent_started": ("value", "False"),
     "_turn_project_pin": ("value", "None"),
     "_turn_reply_mids": ("value", "[]"),

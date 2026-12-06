@@ -4716,7 +4716,20 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   would be refused as `not_owner_turn`; read off the slot rather than the turn, a
   non-owner steer that narrowed the dying turn narrows its retry too. The entry is
   process-local like every other carrier of the mark, so a durable restore still
-  drops it.
+  drops it;
+- **carried by a Continue of the owner's own turn that failed**: the turn's exit
+  keeps its standing in process memory just before the mark clears
+  (`dashboard/ended_turn_standing.py`; dropped by the next turn's entry and by any
+  user row that enters the window after it, as a linked channel turn or a cron run
+  writes one with no slot task, forfeited by a hard Stop, never written to disk), and `continue_slot_turn` stamps
+  `_directive_owner_origin` from it only when the presser passed the owner gate
+  (`presser_owner`, from `is_owner_dashboard_request`, so the owner or a Shared
+  Crew teammate: the Continue button and a slot repair read it; the usage-limit
+  reset and Pause all's Resume are owner-gated routes; Resume all passes its
+  press's claim), the transcript shows the turn failed (`_is_interrupted`), and
+  the turn held the mark. Another session's `session_continue`, a channel's Resume,
+  a dashboard login that is not the owner's, the boot resume, a turn that finished
+  or a Stop ended, and any Continue after a restart carry none.
 
 The arm's absence is a refusal, not an admission: a slot double from before the field
 existed reads as not-owner. `openai_compat` and the spec-builder runtime dispatch

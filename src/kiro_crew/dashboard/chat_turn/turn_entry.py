@@ -302,6 +302,8 @@ async def _turn_open(turn: _ChatTurn) -> _Flow | None:
             and not slot._turn_user_sent
             and not slot._turn_channel_origin
         )
+        # The last turn's kept standing was for its own Continue: a new turn ends it.
+        slot._ended_turn_standing = None
         # The assistant rows this turn writes say the agent started it
         # (`_segment_row_meta`); every outermost turn sets it, so no turn inherits it.
         slot._turn_agent_started = turn._agent_started

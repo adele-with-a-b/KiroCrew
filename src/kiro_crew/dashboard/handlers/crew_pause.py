@@ -361,8 +361,9 @@ async def _hand_back(
         if not stopped:
             _rearm_withheld_synthesis(state, slot)
             return "idle"
+        # The owner-gated Resume (``_gate``): the owner pressed.
         await chat_handlers.continue_slot_turn(
-            state, slot, directive_user_origin=True, allow_restored_queue=True
+            state, slot, directive_user_origin=True, presser_owner=True, allow_restored_queue=True
         )
         return "continued"
     except chat_handlers.SlotContinueRefusal as exc:

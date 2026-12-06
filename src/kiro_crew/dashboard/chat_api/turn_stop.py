@@ -732,6 +732,10 @@ async def stop_slot_turn(
         from kiro_crew.dashboard import chat_delivery_owner_steer
 
         chat_delivery_owner_steer.discard(slot)
+        # And a Continue of the killed turn holds none of its standing.
+        from kiro_crew.dashboard import ended_turn_standing
+
+        ended_turn_standing.forfeit(slot)
         state.push_slots_update()
         logger.info("Stop (force): hard-killing session for slot %s", name)
 
