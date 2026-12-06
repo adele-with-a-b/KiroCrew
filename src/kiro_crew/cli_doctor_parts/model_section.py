@@ -361,8 +361,9 @@ def _agent_spec_model_problems(
     """Agent specs whose ``model`` names a model kiro-cli does not serve.
 
     Returns ``(agent name, pinned value, correct id)`` for each spec the registry
-    can positively correct, an EMPTY list when every pin checked out, or ``None``
-    when the check could not run at all. That third state is deliberate: a
+    can positively correct, an EMPTY list when no pin needs a correction (every pin
+    checked out, or *backend* is one where kiro-cli spellings do not apply, below),
+    or ``None`` when the check could not run at all. That third state is deliberate: a
     diagnostic that reports green for a check it never performed is worse than
     one that admits it could not look, which is the whole failure class this
     audit exists to close.
@@ -374,8 +375,9 @@ def _agent_spec_model_problems(
     *backend* is the harness the specs run on (``agent.acp_backend``). This audit
     checks kiro-cli spellings only, so it runs only where they apply
     (:func:`kiro_crew.crewmate_harness.kiro_spelling_applies`: Kiro CLI, KAS, no
-    choice, ``None``). Elsewhere it returns an empty list: no verdict, and doctor
-    prints that the pins were not checked rather than that they are fine.
+    choice, ``None``). Elsewhere it checks nothing and returns that empty list, so
+    an empty list alone is not a verdict: doctor asks the same predicate first and
+    there prints that the pins were not checked rather than that they are fine.
 
     Read through the hardened spec reader rather than opening files here, so a
     spec symlinked at something sensitive is refused the same way every other

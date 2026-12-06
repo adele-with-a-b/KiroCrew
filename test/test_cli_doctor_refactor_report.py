@@ -677,11 +677,8 @@ def test_the_pin_audit_is_handed_the_default_engine_not_the_bot_engine(host, cap
 
 
 def test_a_claude_engine_install_passes_with_its_own_family_alias_pinned(host, capsys) -> None:
-    """Start to end, the reported symptom, through the real audit: rc 0 and the row."""
-    from kiro_crew.cli_doctor_parts.model_section import _agent_spec_model_problems
-
+    """Start to end, the reported symptom, through the real spec scan: rc 0 and the row."""
     _ready(host)
-    host.mp.setattr(cli_doctor, "_agent_spec_model_problems", _agent_spec_model_problems)
     host.cfg.agent.acp_backend = ACP_BACKEND_CLAUDE
     _pin_spec(host, "kirocrew-lite", _claude_family_alias())
 
