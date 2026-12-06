@@ -141,7 +141,9 @@ class RefusalLine(enum.Enum):
     exception's text can reach the model by this road; the full refusal still goes
     to the ``notice`` row and the log. A refusal with no member of its own takes
     ``GENERIC``. ``test_monitor_outcome_reaches_agent`` pins that every value is a
-    literal and every refusal site names a member.
+    literal and that, in the five applier files, each call to a refusal constructor
+    it lists names a member or a parameter typed as one; it does not see a refusal
+    returned as ``Error:`` text.
     """
 
     GENERIC = (
