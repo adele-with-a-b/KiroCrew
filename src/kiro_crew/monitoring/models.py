@@ -790,6 +790,14 @@ def resolve_probe_result(results: object, subject: str) -> MonitorProbeResult:
 #: delivers.
 _MAX_SHORT_READING_DIGEST_CHARS = 64
 
+#: Longest ``owed_wake`` a loaded record may carry. Mirrors
+#: ``ledger_wake.MAX_WAKE_BRIEF_CHARS`` as a literal rather than importing it:
+#: ``ledger_wake`` pulls in the kernel's state layer, and this module is on every
+#: gateway's import path. ``test_work_ledger_wake_delivery.py`` fails if the two
+#: drift. A longer value is dropped, which loses one wake rather than letting a
+#: store an agent shell can write decide how much text a turn carries.
+_MAX_OWED_WAKE_CHARS = 4_000
+
 
 @dataclass
 class MonitorState:
@@ -985,6 +993,34 @@ class MonitorState:
     #: Found still set on the next tick, it means a poll was interrupted, so that
     #: tick fires instead of trusting a quiet verdict: one extra turn at worst.
     poll_in_flight: bool = False
+    #: Work-ledger watches only: the kernel's wake briefs this loop still OWES a
+    #: delivered turn, and when they were owed.
+    #:
+    #: The in-memory claim that carries the same text is released by every cancel
+    #: (``_cancel_timer``) and by the process ending, so a wake raised while the
+    #: owner's own turn was running was lost whenever the owner typed again or the
+    #: service restarted -- the item's wake token is already spent on disk, so the
+    #: next probe reads the ledger as calm and says nothing. Durable here for the
+    #: same reason ``floor_fire_pending`` is: the debt outlives the claim.
+    #:
+    #: Written with the awaited snapshot write, like ``poll_in_flight``, and cleared
+    #: only where a CLAIMED wake is confirmed delivered -- in the write that charges
+    #: the cycle -- so a refusal, a cancel or a death leaves it owed. A crash between
+    #: the delivery and that write costs at most one repeat, the window
+    #: ``delivering_claim`` already has.
+    #:
+    #: STRUCTURAL ONLY, like every brief: item ids and statuses, never ledger prose
+    #: (``ledger_wake.wake_brief``). ``irq`` already persists the same briefs beside
+    #: its watch state, so this adds no text to a file that did not hold it.
+    #:
+    #: Absent means nothing owed, so a record written before this field existed loads
+    #: as a quiet loop. Bounded by ``ledger_wake.MAX_WAKE_BRIEF_CHARS``: the stored
+    #: value is the text a turn would carry, which is truncated there anyway.
+    owed_wake: str = ""
+    #: When ``owed_wake`` was owed. Zero means no wake is owed, which is why an
+    #: unreadable value drops the pair: an age that cannot be read cannot be bounded,
+    #: and an unbounded owed wake is the stale replay the bound exists to stop.
+    owed_wake_at: float = 0.0
     #: Non-empty when the subject is terminal but the final turn owed to the
     #: watching session has not been delivered yet. The VALUE is the outcome to record once it
     #: has (``"success"`` for a merge, ``"blocked"`` for a close without merging),
@@ -1071,6 +1107,19 @@ class MonitorState:
         # Same fail-safe: an unreadable value means a forced turn may be owed.
         if not isinstance(self.floor_fire_pending, bool):
             self.floor_fire_pending = True
+        # The owed wake is normalised the OTHER way, toward nothing owed, and as a
+        # pair. The other two flags say "a turn may be owed" and cost one turn when
+        # they are wrong; this one carries the TEXT that turn delivers, so an
+        # unreadable value has no news in it to deliver and an unreadable time cannot
+        # be aged out. Refusing the record would take a working watch down, so the
+        # pair is dropped: the live claim still covers the wake inside this process.
+        if (
+            not isinstance(self.owed_wake, str)
+            or len(self.owed_wake) > _MAX_OWED_WAKE_CHARS
+            or not is_finite_non_negative_number(self.owed_wake_at)
+        ):
+            self.owed_wake = ""
+            self.owed_wake_at = 0.0
         # Normalised toward delivering. An unreadable revision becomes "unknown",
         # which keeps the shipped floor.
         if not isinstance(self.ledger_revision, str):

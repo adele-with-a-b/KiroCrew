@@ -582,6 +582,27 @@ gated read path. `AutoNudgeService.notify_turn_complete` brings the busy-retry
 forward to `delay=0` on turn end instead of waiting for the loop deadline, and the
 per-loop wake text is held in `_pending_monitor_wake`, a `dict` keyed by loop id.
 
+That claim is in memory, so the text is ALSO stored on the watch state, in
+`MonitorState.owed_wake` with `owed_wake_at`, by the awaited snapshot write
+`poll_in_flight` uses (`autonudge_service.owed_wake.store`). The claim alone is not
+enough: `_cancel_timer` drops it, so a message the owner typed during the held turn
+took the news with it, and a restart emptied the whole claim set — while the item's
+wake token is already spent in the rate file, so the next probe reads the ledger as
+calm and raises nothing. With the field, a cancelled timer keeps the owed wake and
+only the claim goes, `notify_turn_complete` counts a stored wake as owed and brings
+the retry to `delay=0`, and a loop that loads holding one fires it WITHOUT observing
+(the gate's branch ahead of `floor_fire_pending`), re-taking the claim from the
+stored text. It is cleared only where a claimed wake is confirmed DELIVERED, in the
+write that charges the cycle, so a refusal, a cancel and a death all leave it owed;
+a crash between the delivery and that write repeats the wake once, the window
+`delivering_claim` already has. Two drop rules keep a held wake from becoming a
+stale one: it is discarded, not delivered, once it is older than
+`irq.DEFAULT_REALERT_SECS` (six hours), or when every item it names has closed
+(`probes.work_ledger.every_item_closed`, positive evidence only, so an unreadable
+item or a brief naming none delivers). The stored text is the same structural briefs
+`irq` already persists beside its own watch state — item ids and statuses, never
+ledger prose — so the store gains no text the watch directory did not already hold.
+
 One running turn takes no wake: a turn that holds the owner's mark
 (`_turn_owner_sent`, the owner's own request). A steer that is not the owner's ends
 that mark for the rest of the turn, so a wake steered in would have the owner's
@@ -1659,7 +1680,8 @@ worker's report, or the posture-change wake of §5.2 of rfc-host-memory-guard,
 marked in `AutoNudgeService._pushed_ticks`) runs, so a conductor can act at
 critical; the hold reads that mark and leaves it for the callback. Any tick of a
 loop that owes a wake (an entry in `AutoNudgeService._pending_monitor_wake`, such
-as the retry of a pushed report whose delivery was refused) runs as well: that
+as the retry of a pushed report whose delivery was refused, or a wake stored on the
+watch state, `owed_wake.is_owed`) runs as well: that
 wake already saw news, and the hold only reads the entry. A tick a
 person's Fire now press armed runs too: `fire_now` marks it in
 `AutoNudgeService._manual_ticks`, any other arm drops the mark, and the tick

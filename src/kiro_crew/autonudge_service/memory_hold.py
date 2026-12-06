@@ -22,8 +22,9 @@ call, like a chat turn, which is never held either. A pushed tick (a worker's re
 or the posture-change wake of rfc-host-memory-guard §5.2, both marked in
 ``_pushed_ticks``) runs too: those wakes exist so a conductor can act at critical.
 So does any tick of a loop that owes a wake (an entry in ``_pending_monitor_wake``,
-such as a pushed report whose delivery was refused and is now retried): that wake
-already saw news, and holding it would only delay the report.
+such as a pushed report whose delivery was refused and is now retried, or a stored
+one on the watch state: :func:`~kiro_crew.autonudge_service.owed_wake.is_owed`):
+that wake already saw news, and holding it would only delay the report.
 
 The check is the same one scheduled cron firings and TaskRunner steps pass: only a
 critical posture refuses; ``ample``, ``tight`` and an unreadable probe admit, and
@@ -36,6 +37,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.model import is_structured_monitor_loop
 
 if TYPE_CHECKING:
@@ -80,8 +82,11 @@ async def holds_for_critical_memory(svc: AutoNudgeService, loop: NudgeLoop) -> b
     # Read, never consumed: ``_run_timer_callback`` moves the push mark right after.
     pushed = loop.id in svc._pushed_ticks
     # An owed wake already saw news (its push mark may be spent on a refused
-    # delivery); firing.py owns the entry, so it is only read here.
-    owed = loop.id in svc._pending_monitor_wake
+    # delivery); firing.py owns the entry, so it is only read here. The STORED wake
+    # counts too, and it is the case the entry cannot answer: a message the owner
+    # typed dropped the claim and a restart emptied the whole set, so the tick that
+    # carries the news back has no entry of its own to be exempted by.
+    owed = loop.id in svc._pending_monitor_wake or owed_wake.is_owed(loop)
     # A person's press and a pushed or owed wake run now. An inactive loop's tick
     # only settles it, and holding it would re-arm it forever.
     exempt = manual or pushed or owed or not loop.active

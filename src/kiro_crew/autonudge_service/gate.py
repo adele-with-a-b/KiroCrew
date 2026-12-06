@@ -22,6 +22,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from kiro_crew import irq, probes
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.maintenance import _release_mutation_lock
 from kiro_crew.autonudge_service.model import (
     MONITOR_TERMINAL_REASON,
@@ -806,6 +807,11 @@ async def _monitor_tick_is_quiet(self: AutoNudgeService, loop: NudgeLoop) -> boo
         # its monitor intact. The stored decision wins over the monitor's presence:
         # polling anyway would let a terminal verdict DEACTIVATE an opted-out loop.
         return False
+    if owed_wake.is_owed(loop) and await owed_wake.retake(self, loop, monitor):
+        # A STORED wake fires WITHOUT observing: its token is already spent, so a
+        # probe would read the ledger as calm. Ahead of the floor debt, because this
+        # is the news and that is a liveness beat; a dropped one falls through.
+        return False
     if monitor.floor_fire_pending:
         # An owed floor delivery fires WITHOUT observing: the streak that earned it
         # is already reset on disk, so a fresh probe would answer quiet and
@@ -1552,6 +1558,10 @@ async def _monitor_tick_is_quiet(self: AutoNudgeService, loop: NudgeLoop) -> boo
         # retries a refused fire returns before polling and produces no verdict of
         # its own.
         self._pending_monitor_wake[loop.id] = str(verdict.body or "")
+        if monitor.kind == probes.WORK_LEDGER:
+            # And DURABLY: a cancel or a restart drops the claim, while the token is
+            # already spent on disk (``owed_wake``).
+            await owed_wake.store(self, loop, monitor)
     else:
         # A fallback is an OBSERVATION outcome, not a delivery, so it is
         # counted here where it happened.

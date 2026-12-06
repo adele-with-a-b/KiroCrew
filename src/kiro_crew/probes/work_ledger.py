@@ -982,6 +982,33 @@ def has_open_items(conductor_key: str) -> bool:
         return False
 
 
+def every_item_closed(conductor_key: str, item_ids: list[str]) -> bool:
+    """Whether every one of *item_ids* reads CLOSED on *conductor_key*'s board.
+
+    What the gate asks before it DROPS an owed wake it is holding: a wake whose
+    every item has since closed names news nobody can act on, so delivering it
+    would spend a turn to say that finished work finished.
+
+    Positive evidence only, in the opposite direction to :func:`has_open_items`:
+    an empty list, an item that is absent, and a read that raises all answer
+    False, so doubt DELIVERS the wake rather than discarding it. Dropping news is
+    the loss that cannot be recovered by waiting; one surplus turn can.
+
+    Read-only; blocking file reads, so call it off the event loop.
+    """
+    if not item_ids:
+        return False
+    try:
+        for item_id in item_ids:
+            item = work_ledger.read_work_item(conductor_key, item_id)
+            if item is None or not item.is_terminal:
+                return False
+    except Exception:  # noqa: BLE001 - a read fault must leave the wake deliverable
+        logger.debug("work-ledger probe: item-state read failed for %s", conductor_key)
+        return False
+    return True
+
+
 class SeatFacts(NamedTuple):
     """What the patrol's ``[seats]`` line says, as the store counts seats."""
 

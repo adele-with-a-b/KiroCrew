@@ -28,6 +28,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Concatenate, Iterator, ParamSpec, TypeVar
 
 from kiro_crew import probes, shutdown_event
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.maintenance import _DurabilityDrain
 from kiro_crew.autonudge_service.model import (
     _CONSECUTIVE_FAILURE_STANDDOWN_AFTER,
@@ -1005,12 +1006,20 @@ def notify_turn_complete(
     if loop.id in self._firing:
         self._rearm_pending.add(loop.id)
         return
-    if loop.id in self._pending_monitor_wake:
+    if loop.id in self._pending_monitor_wake or owed_wake.is_owed(loop):
         # A wake this loop OWES (``_fire_dashboard_nudge`` declined the busy slot),
         # and that turn has just ended: retry now, or the wake waits out a whole
         # interval. Delay zero, not ``_arm_from_deadline``'s overdue beat, which
         # guards a turn that has just finished. The retry runs the ordinary
         # ``_timer`` body, so every bound applies and a busy slot re-owes.
+        #
+        # The STORED wake counts as owed too, and it is why ruling out the claim
+        # alone was not enough: a message the owner typed during that turn cancelled
+        # the timer and took the claim with it (``_cancel_timer``), so this hook saw
+        # nothing owed and armed toward the deadline -- hours away on a conductor's
+        # patrol. The gate re-takes the claim from the stored text on the tick this
+        # arms, and applies the drop rule there, which is why nothing is re-taken
+        # here: this hook decides WHEN, never whether.
         logger.debug(
             "AutoNudge: loop %s has a wake owed and its turn just ended -- "
             "retrying the delivery now rather than at its deadline",

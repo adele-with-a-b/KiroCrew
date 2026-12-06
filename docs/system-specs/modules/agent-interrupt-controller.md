@@ -141,6 +141,14 @@ the only reporting value. See `irq.run`,
 `test_recovered_streak_clears_blind_marker`, and
 `test_blind_probe_reports_at_threshold_not_only_at_equality`.
 
+`irq.DEFAULT_REALERT_SECS` (six hours) also bounds how long a DRIVER may hold a
+wake this kernel already raised. A work-ledger wake stored for a conductor that
+was mid-turn (`MonitorState.owed_wake`, monitor-architecture.md) is DROPPED once
+it is older than this interval rather than delivered: past the bound the kernel
+re-asserts a live condition itself, so a stored wake older than it can only be
+news about a state that has moved on. The bound is read, never restated, so a
+configured re-alert interval and the longest a wake may wait cannot drift apart.
+
 ## Coalescing
 
 A `WAKE` observation that is not `IMMEDIATE` opens a persisted window, and each

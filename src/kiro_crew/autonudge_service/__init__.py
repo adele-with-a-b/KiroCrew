@@ -16,6 +16,9 @@ one responsibility and, at import time, imports only modules listed above it:
   store's state and file protocol;
 * :mod:`~kiro_crew.autonudge_service.maintenance` -- the per-data-home transaction
   lock, the maintenance quiesce and the maintenance view;
+* :mod:`~kiro_crew.autonudge_service.owed_wake` -- the work-ledger wake a loop still
+  owes a turn: stored beside its watch state until a turn delivers it, dropped when
+  it is older than the kernel's re-alert bound or every item it names has closed;
 * :mod:`~kiro_crew.autonudge_service.timers` -- the per-loop timer tasks, the
   turn-lifecycle hooks that arm them and the reconciler that rescues a stranded one;
 * :mod:`~kiro_crew.autonudge_service.gate` -- the probe gate: whether a tick spends a turn;
