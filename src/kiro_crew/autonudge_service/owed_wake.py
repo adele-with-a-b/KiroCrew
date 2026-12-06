@@ -11,12 +11,16 @@ owns when they are called (:func:`store`, before the fire it is about to request
 :func:`retake`, before it fires a stored one), and ``firing`` owns the place a
 stored wake is discharged -- where a claimed wake is confirmed DELIVERED, in the
 write that charges the cycle. Nothing else drops one but a retarget or a removal of
-its loop, which take the watch state with them: not its age and not what its items
-did since. The work-ledger probe dedupes on its seen token with no clock, so nothing
-re-raises a charged report later, and a stored wake is the only copy of that news.
-So a delivered wake can name an item that has closed or reported again since; the
-turn it buys reads the ledger before it acts, as the wake's own footer tells it
-(``ledger_wake.WAKE_READ_POINTER``).
+its loop, which take the watch state with them, and a load that finds the stored
+value not text or past the delivered-text bound (``MonitorState``; :func:`store`
+cuts at that bound, so only a corrupt or hand-edited record reaches it): not its
+age and not what its items did since. The work-ledger probe dedupes on its seen
+token with no clock, so nothing re-raises a charged report later, and a stored wake
+is the only copy of that news. So a delivered wake can name an item that has closed
+or reported again since; the turn it buys acts as the wake's own footer tells it
+(``ledger_wake.WAKE_READ_POINTER``): for a ``done`` it calls ``accept_eval``, which
+skips an item that is no longer open and done, and otherwise it reads the ledger
+before it acts.
 
 Kept out of ``gate`` because the gate is the file every monitor change contends
 for, and the lock-step it needs here is two functions with one caller each.
@@ -65,7 +69,7 @@ async def store(svc: "AutoNudgeService", loop: "NudgeLoop", monitor: MonitorStat
     A write that fails CLEARS the pair instead of leaving half a truth standing: the
     live claim still delivers this wake inside this process, and a field that says
     "stored" when the disk does not would make the next save write it unannounced.
-    Logged at WARNING with the item ids, since those items are still open.
+    Logged at WARNING with the item ids.
     """
     from kiro_crew import ledger_wake
 

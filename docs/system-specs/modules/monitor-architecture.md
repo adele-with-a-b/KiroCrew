@@ -599,13 +599,17 @@ the cycle, so a refusal, a cancel, a person's pause and a death all leave it owe
 a loop paused while it owes a wake delivers that wake on the first tick after it
 is resumed. It is never stored when its store write fails (logged at WARNING with
 the item ids), and it goes with the watch state when the loop is retargeted or
-removed. Nothing else drops it: not its age (`owed_wake_at` is kept for the log
-only), and not what its items did since it was stored. So a delivered wake can
-name an item that has since closed or reported again; its reader reads the ledger
-before acting, as the wake's own footer says ("Otherwise read the ledger before
-acting", `ledger_wake.WAKE_READ_POINTER`). Two windows are not covered. A restart after the probe charged the item's token
-and before the store write lands loses the wake (`poll_in_flight` then buys a plain
-turn with no briefs). A crash after the turn was dispatched and before the
+removed. A load that finds a stored value that is not text, or is past the
+delivered-text bound, clears it with a WARNING; the store cuts at that same bound,
+so only a corrupt or hand-edited record reaches it. Nothing else drops it: not its
+age (`owed_wake_at` is kept for the log only), and not what its items did since it
+was stored. So a delivered wake can name an item that has since closed or reported
+again; its reader acts as the wake's own footer says
+(`ledger_wake.WAKE_READ_POINTER`): for a `done`, "call accept_eval", which skips an
+item that is no longer open and done ("it is already <state>"); otherwise "read the
+ledger before acting". Two windows are not covered. A restart after the probe
+charged the item's token and before the store write lands loses the wake
+(`poll_in_flight` then buys a plain turn with no briefs). A crash after the turn was dispatched and before the
 charging write lands delivers the wake TWICE: at the next start for the default
 patrol, and when a person re-activates any other loop, which
 `_hold_interrupted_claim` holds stopped. While a wake is stored, every tick,

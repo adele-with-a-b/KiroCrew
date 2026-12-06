@@ -811,7 +811,8 @@ async def _monitor_tick_is_quiet(self: AutoNudgeService, loop: NudgeLoop) -> boo
         # A STORED wake fires WITHOUT observing: its token is already spent, so a
         # probe would read the ledger as calm. Ahead of the floor debt, because this
         # is the news and that is a liveness beat. Nothing drops it here: it leaves
-        # the store only when it is delivered, retargeted or removed.
+        # the store only when it is delivered, retargeted or removed, or at load
+        # when the stored value is unreadable (``MonitorState``).
         # Spends ONE follow-up credit, as the floor branch below does and for its
         # reason: the refused fire that left this owed also granted the credit to
         # retry it, and this tick IS that retry.
