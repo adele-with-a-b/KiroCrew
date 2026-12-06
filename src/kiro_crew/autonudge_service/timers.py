@@ -28,14 +28,17 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Concatenate, Iterator, ParamSpec, TypeVar
 
 from kiro_crew import probes, shutdown_event
+from kiro_crew.autonudge_service import owed_wake
 from kiro_crew.autonudge_service.maintenance import _DurabilityDrain
 from kiro_crew.autonudge_service.model import (
     _CONSECUTIVE_FAILURE_STANDDOWN_AFTER,
     _START_FAILURE_BACKOFF_AFTER,
     _START_FAILURE_STANDDOWN_AFTER,
     APPROVAL_HOLD,
+    CONSECUTIVE_FAILURE_REASON,
     FAILURE_STANDDOWN_REASONS,
     PERSON_WAIT_HOLD,
+    SESSION_START_FAILURE_REASON,
     SUBJECT_READ_SECS,
     NudgeAdmissionRefused,
     NudgeLoop,
@@ -755,6 +758,8 @@ async def notify_cycle_failed(
     *,
     loop_id: str,
     expected_generation: int,
+    road_cause: str = "",
+    harness_model: str = "",
 ) -> None:
     """Record that this loop's own delivered cycle in *slot_key* ended in a fault.
 
@@ -771,9 +776,19 @@ async def notify_cycle_failed(
     with the same slot and generation (both start at 0); the generation catches a
     revision. Either mismatch is a stale fault and is dropped.
 
-    The increment and its awaited write happen under ``_lock``; a failed write rolls
-    the count back, and a ``CancelledError`` (raised only after the write settled)
-    keeps it. The stand-down DECISION stays with ``_timer``; this only records it.
+    *road_cause* is why the cycle died when that was the model road
+    (``llm_helpers.model_road_down_cause``), else "". It replaces the loop's
+    ``failed_cycle_road_cause``, so the cause on a stood-down loop is its last failed
+    cycle's; *harness_model*, the loop's chat's road as configured
+    (``recovery.road_as_configured``: its harness and its own model pick), replaces
+    ``failed_cycle_harness_model`` beside it. Only a loop stopped for failed cycles
+    whose last one was the road is restarted by an ok turn on another chat, and only
+    by one with the same harness and model pick (:func:`notify_cycle_landed`).
+
+    The increment, the cause, the harness and model pick and their awaited write happen
+    under ``_lock``; a failed write rolls them back, and a ``CancelledError`` (raised
+    only after the write settled) keeps them. The stand-down DECISION stays with ``_timer``; this only
+    records it.
     """
     async with self._lock:
         loop = self._loops.get(loop_id)
@@ -803,7 +818,11 @@ async def notify_cycle_failed(
         #     AFTER its shielded write finished, so the increment is durable and
         #     stands; rolling it back would leave the live count one short.
         prior = loop.consecutive_failed_cycles
+        prior_cause = loop.failed_cycle_road_cause
+        prior_harness_model = loop.failed_cycle_harness_model
         loop.consecutive_failed_cycles = prior + 1
+        loop.failed_cycle_road_cause = road_cause
+        loop.failed_cycle_harness_model = harness_model
         # A failed turn read nothing, so the person-wait hold must not count its
         # ledger as seen; in memory only -- losing it on a restart costs one turn.
         loop.ledger_seen_fp = ""
@@ -822,6 +841,8 @@ async def notify_cycle_failed(
             # The durable write actually failed: the increment is unaccepted
             # evidence, so unpublish it before propagating.
             loop.consecutive_failed_cycles = prior
+            loop.failed_cycle_road_cause = prior_cause
+            loop.failed_cycle_harness_model = prior_harness_model
             raise
         logger.warning(
             "AutoNudge: loop %s's cycle failed (%d consecutive); it will stand "
@@ -837,24 +858,102 @@ def _stood_down_for_failures(loop: NudgeLoop) -> bool:
     return not loop.active and reason_in(loop.stopped_reason, FAILURE_STANDDOWN_REASONS)
 
 
-def _resume_after_standdown(svc: AutoNudgeService, loop: NudgeLoop) -> None:
+def _stood_down_by_the_road(loop: NudgeLoop) -> bool:
+    """Whether *loop* stood down for failed cycles and the last one was the model road.
+
+    Only the failed-cycle stand-down: start failures record no cause, so a cause on a
+    loop stopped for start failures is an earlier cycle's and says nothing about why
+    the sessions would not start.
+    """
+    return (
+        not loop.active
+        and reason_in(loop.stopped_reason, frozenset({CONSECUTIVE_FAILURE_REASON}))
+        and bool(loop.failed_cycle_road_cause)
+    )
+
+
+def put_on_probation(loop: NudgeLoop, stood_down_for: str) -> None:
+    """Set the streak *loop* stood down on one short of its threshold.
+
+    For a restart made on evidence that may not hold for this loop's own chat: one
+    failed cycle stops it again instead of five, and a landed turn clears it. The
+    caller schedules the write; lock-free, as ``notify_cycle_start_failed`` records
+    its own streak, since a lost write only costs extra failing turns.
+    """
+    if stood_down_for == SESSION_START_FAILURE_REASON:
+        loop.consecutive_start_failures = _START_FAILURE_STANDDOWN_AFTER - 1
+    else:
+        loop.consecutive_failed_cycles = _CONSECUTIVE_FAILURE_STANDDOWN_AFTER - 1
+
+
+def _stood_down_by_the_road_on(harness_model: str) -> Callable[[NudgeLoop], bool]:
+    """The stop an ok turn on another chat with *harness_model* restarts.
+
+    A loop stood down by the road whose last failed cycle ran on the same harness and
+    model; "" on either side matches nothing.
+    """
+
+    def stopped(loop: NudgeLoop) -> bool:
+        return (
+            bool(harness_model)
+            and _stood_down_by_the_road(loop)
+            and loop.failed_cycle_harness_model == harness_model
+        )
+
+    return stopped
+
+
+async def _revive_on_probation(
+    svc: AutoNudgeService,
+    loop_id: str,
+    stood_down_for: str,
+    precondition: Callable[[NudgeLoop], bool],
+) -> NudgeLoop | None:
+    resumed = await svc.update(loop_id, active=True, precondition=precondition)
+    if resumed is not None and resumed.active:
+        put_on_probation(resumed, stood_down_for)
+        svc._persist_soon()
+    return resumed
+
+
+def _resume_after_standdown(
+    svc: AutoNudgeService,
+    loop: NudgeLoop,
+    *,
+    from_another_slot: bool = False,
+    harness_model: str = "",
+) -> None:
     """Restart *loop* if it stood down for failing turns, now that one completed.
 
     The revival is ``update(active=True)``, the writer every other resume uses, so
-    it clears the reason and both streaks, advances the config generation and arms
-    one fresh countdown. Run detached and supervised through ``_inflight_adds``,
-    because the caller is synchronous. The stop is read again under the lock as the
-    update's precondition: a pause, a re-arm or a replacement that got there first
-    is left as it is. Never raises, and with no running event loop it does nothing.
+    it clears the reason, both streaks and the road cause, advances the config
+    generation and arms one fresh countdown. Run detached and supervised through
+    ``_inflight_adds``, because the caller is synchronous. The stop is read again
+    under the lock as the update's precondition: a pause, a re-arm or a replacement
+    that got there first is left as it is. Never raises, and with no running event
+    loop it does nothing.
+
+    *from_another_slot* is the turn that ended ok on another chat, on *harness_model*:
+    it restarts only a loop stood down for failed cycles whose last one was the model
+    road on that same harness and model pick (the precondition reads the stop, the
+    cause and the harness and model pick), and on probation, since the road being back for that
+    chat does not prove it is back for this one.
     """
-    if not _stood_down_for_failures(loop):
+    precondition = (
+        _stood_down_by_the_road_on(harness_model) if from_another_slot else _stood_down_for_failures
+    )
+    if not precondition(loop):
         return
     stood_down_for = loop.stopped_reason
+    revival = (
+        _revive_on_probation(svc, loop.id, stood_down_for, precondition)
+        if from_another_slot
+        else svc.update(loop.id, active=True, precondition=precondition)
+    )
     try:
-        task = asyncio.get_running_loop().create_task(
-            svc.update(loop.id, active=True, precondition=_stood_down_for_failures)
-        )
+        task = asyncio.get_running_loop().create_task(revival)
     except RuntimeError:
+        revival.close()
         return
     svc._inflight_adds.add(task)
 
@@ -880,16 +979,18 @@ def _resume_after_standdown(svc: AutoNudgeService, loop: NudgeLoop) -> None:
             )
         elif (resumed := t.result()) is not None and resumed.active:
             logger.info(
-                "AutoNudge: loop %s resumed — a turn completed on its slot after "
-                "it stood down (%s)",
+                "AutoNudge: loop %s resumed — a turn completed on %s after it stood down (%s)",
                 loop.id,
+                "another chat, on probation" if from_another_slot else "its slot",
                 stood_down_for,
             )
 
     task.add_done_callback(_finish)
 
 
-def notify_cycle_landed(self: AutoNudgeService, slot_key: str, *, succeeded: bool = False) -> None:
+def notify_cycle_landed(
+    self: AutoNudgeService, slot_key: str, *, succeeded: bool = False, harness_model: str = ""
+) -> None:
     """Clear *slot_key*'s failure streaks: a turn on it completed.
 
     Any landed turn counts, a human's too: it proves the session can start
@@ -899,7 +1000,24 @@ def notify_cycle_landed(self: AutoNudgeService, slot_key: str, *, succeeded: boo
     *succeeded* says the turn ended with outcome ``ok``, which a turn the person
     stopped did not. Only that restarts a loop already stopped for a failure
     stand-down (:func:`_resume_after_standdown`); unknown reads as not succeeded,
-    since a loop restarted on no evidence spends five more turns failing.
+    since a loop restarted on no evidence spends five more turns failing. It also
+    proves the model road works for its chat's road as configured (*harness_model*,
+    ``recovery.road_as_configured``: its harness and its own model pick, "" when
+    ``recovery.answered_by_its_pick`` says another model may have answered the
+    turn, a fallback of Crew's or the engine's), so it restarts, on probation,
+    every loop on another slot that stood down for failed cycles whose last one was the model road
+    (``failed_cycle_road_cause``) on that same harness and model pick
+    (``failed_cycle_harness_model``). "" on either side restarts nothing from
+    another slot. A loop whose failures were its own still waits for a turn on its
+    own slot. A chat with another pick is restarted by its own first ok turn or by
+    the timed probe (``patrol_standdown_retry``), and an ok turn that ran on a
+    fallback restarts nothing.
+
+    Only an ok turn clears the road cause and its harness and model pick, and only
+    while a streak counts: a turn the person stopped on the loop's own slot clears
+    the streaks but leaves them, so a later ok turn elsewhere still restarts the
+    loop, and an ok turn after that stopped turn finds no streak and leaves them too
+    until the next charge replaces them.
 
     SYNCHRONOUS and lock-free, because the turn-completion path calls it while a
     baseline commit may hold ``_lock`` mid-write (see
@@ -914,10 +1032,19 @@ def notify_cycle_landed(self: AutoNudgeService, slot_key: str, *, succeeded: boo
         self._ledger_wake_streak.pop(loop.id, None)
         if succeeded:
             _resume_after_standdown(self, loop)
+    if succeeded:
+        for other in list(self._loops.values()):
+            if other.slot_key != slot_key:
+                _resume_after_standdown(
+                    self, other, from_another_slot=True, harness_model=harness_model
+                )
     if not loop or not (loop.consecutive_start_failures or loop.consecutive_failed_cycles):
         return
     loop.consecutive_start_failures = 0
     loop.consecutive_failed_cycles = 0
+    if succeeded:
+        loop.failed_cycle_road_cause = ""
+        loop.failed_cycle_harness_model = ""
     # Drop the paid-deferral marker with the streak it belonged to: a streak
     # that climbs back to the same value must pay its own deferral again.
     self._start_failure_deferred.pop(loop.id, None)
@@ -1005,12 +1132,19 @@ def notify_turn_complete(
     if loop.id in self._firing:
         self._rearm_pending.add(loop.id)
         return
-    if loop.id in self._pending_monitor_wake:
+    if loop.id in self._pending_monitor_wake or owed_wake.is_owed(loop):
         # A wake this loop OWES (``_fire_dashboard_nudge`` declined the busy slot),
         # and that turn has just ended: retry now, or the wake waits out a whole
         # interval. Delay zero, not ``_arm_from_deadline``'s overdue beat, which
         # guards a turn that has just finished. The retry runs the ordinary
         # ``_timer`` body, so every bound applies and a busy slot re-owes.
+        #
+        # The STORED wake counts as owed too, and it is why ruling out the claim
+        # alone was not enough: a message the owner typed during that turn cancelled
+        # the timer and took the claim with it (``_cancel_timer``), so this hook saw
+        # nothing owed and armed toward the deadline -- hours away on a conductor's
+        # patrol. The gate re-takes the claim from the stored text on the tick this
+        # arms, which is why nothing is re-taken here: this hook decides WHEN.
         logger.debug(
             "AutoNudge: loop %s has a wake owed and its turn just ended -- "
             "retrying the delivery now rather than at its deadline",
@@ -1124,12 +1258,12 @@ def _cancel_timer(self: AutoNudgeService, loop_id: str, *, drop_claims: bool = T
     # A cancelled CYCLE drops its claim. Without this the id stays in the claim set
     # and the loop's next delivered fire -- a fallback, a floor tick -- inherits it
     # and is charged as a wake as well, counting one delivered turn under two
-    # counters. That trade is deliberate: an undelivered observation is lost rather
-    # than attributed to a turn that did not carry it.
-    # The claim carries the wake's text, so dropping the claim drops the text with
-    # it -- which is the point of keeping them in one value. A cancelled cycle's
-    # briefs must not ride the loop's next fire: they would name items a turn
-    # nobody delivered had observed.
+    # counters.
+    # The CLAIM goes; a work-ledger wake's stored copy (``MonitorState.owed_wake``)
+    # stays, so the briefs a cancelled cycle held are still owed and are delivered
+    # by a later fire. What still holds is the attribution guard: only the gate's
+    # owed branch re-takes them (``owed_wake.retake``) and fires them as a wake, so a
+    # fallback or floor fire never inherits the briefs or is charged as a wake.
     self._pending_monitor_wake.pop(loop_id, None)
     self._pending_floor_tick.discard(loop_id)
 

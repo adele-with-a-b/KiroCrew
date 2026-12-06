@@ -76,10 +76,9 @@ def _validate_source_path(source: Path) -> list[str]:
             "component compiled into the dashboard bundle, so a declaration here can "
             "never render"
         )
-    if manifest.minKiroCrewVersion:
-        ver_err = _check_min_version(manifest.minKiroCrewVersion)
-        if ver_err:
-            errors.append(ver_err)
+    ver_err = _check_min_version(manifest.minKiroCrewVersion, manifest.minAppSdkLevel)
+    if ver_err:
+        errors.append(ver_err)
     return errors
 
 
@@ -113,16 +112,16 @@ def _min_version_refusal_code(source: Path) -> str:
         manifest = AppManifest.from_json_file(source / APP_MANIFEST_FILENAME)
     except (OSError, ValueError):
         return ""
-    if manifest.minKiroCrewVersion and _check_min_version(manifest.minKiroCrewVersion):
+    if _check_min_version(manifest.minKiroCrewVersion, manifest.minAppSdkLevel):
         return MIN_VERSION_REFUSAL_CODE
     return ""
 
 
-def _check_min_version(min_version: str) -> str | None:
-    """Return error string if current Kiro Crew version is too old, else None."""
+def _check_min_version(min_version: str, min_sdk_level: int = 0) -> str | None:
+    """Return error string if this Kiro Crew's version or App Kit level is too old, else None."""
     from kiro_crew.apps.version import check_min_version
 
-    return check_min_version(min_version)
+    return check_min_version(min_version, min_sdk_level=min_sdk_level)
 
 
 def _check_path_safety(path: str) -> bool:

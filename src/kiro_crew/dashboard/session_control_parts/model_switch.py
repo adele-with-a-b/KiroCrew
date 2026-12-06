@@ -69,10 +69,17 @@ async def set_model_target(
     in that window would let the change reach a session the caller may no
     longer touch.
 
-    Only an IDLE session takes a pick. A target with a turn or attached
-    sub-agents in flight is refused with ``target_busy``; a caller that wants
-    to force it stops the target first (``session_stop``) and retries. A later
-    pick replaces an earlier one that has not been applied yet.
+    A target with a turn in flight takes the pick too, answered ``deferred``,
+    as the model picker answers a mid-turn pick: the turn finishes on its
+    model, and the end of that turn hands a model-only pick to the picker's own
+    boundary function (:func:`defer_pending_model_pick`, which runs the same
+    gate again, then :func:`apply_deferred_model_switch`); a pick that sets an
+    effort waits for the next turn start. Until then the pick lives in memory
+    only: a gateway restart before the turn ends drops it and leaves no
+    record, and the target keeps its model. A target with attached sub-agents
+    is still refused with ``target_busy``: the reset a pick may need would tear
+    down the runtime they run on. A later pick replaces an earlier one that has
+    not been applied yet.
 
     Two picks the picker allows are refused here. "Auto (decision model)" arms per-turn
     routing, which the model route keeps owner-only. A crew-bound (remote)
@@ -238,17 +245,16 @@ async def set_model_target(
         # canonical levels are always restorable (`_REASONING_EFFORT_FALLBACK`),
         # so the marker the effort dropdown writes for other levels is a no-op.
         session_key = effective_session_key(slot)
-        if _switch_target_busy(state, slot, session_key, state.sessions.get_provider(session_key)):
-            raise _target_busy_error()
         children = await _subagents_attached_response(state, slot, session_key, "set_model")
         if children is not None:
             raise _target_busy_error(json.loads(children.text or "{}"))
         # The await above can let a turn start, or the target be replaced,
-        # linked or mirrored; re-run the idle check and the gate synchronously
+        # linked or mirrored; read the turn and re-run the gate synchronously
         # right before storing the pick.
         session_key = effective_session_key(slot)
-        if _switch_target_busy(state, slot, session_key, state.sessions.get_provider(session_key)):
-            raise _target_busy_error()
+        deferred = _switch_target_busy(
+            state, slot, session_key, state.sessions.get_provider(session_key)
+        )
         # A model-picker switch in flight holds _model_pick_lock across its
         # provisional pick-generation bump and a possible rollback. Capturing
         # the generation inside that window would store a value the rollback
@@ -314,6 +320,8 @@ async def set_model_target(
         outcome="allowed",
         detail={**_pick_audit_fields(model_name, reasoning_effort), "stage": "pending"},
     )
+    if deferred:
+        return {"ok": True, "target": slot_key, **requested, "pending": True, "deferred": True}
     return {"ok": True, "target": slot_key, **requested, "pending": True}
 
 
@@ -713,8 +721,10 @@ async def apply_deferred_model_switch(
 def apply_pending_model_pick(state: "DashboardState", slot: "_ChatSlot") -> bool:
     """Commit *slot*'s pending ``session_set_model`` pick, if it is still allowed.
 
-    Called at the start of the slot's turn, before a session is acquired, after
-    :func:`prewarm_enabled_check` so the fence re-read below is a cache hit.
+    Called at the start of the slot's turn, before a session is acquired, and
+    by :func:`defer_pending_model_pick` at the end of a turn the pick waited
+    through, each time after :func:`prewarm_enabled_check` so the fence re-read
+    below is a cache hit.
     SYNCHRONOUS on purpose: the gate and the writes to ``slot.model`` and
     ``slot.reasoning_effort`` run with no suspension between them, so nothing
     can link or mirror the target after it was authorized and before either
@@ -833,6 +843,38 @@ def apply_pending_model_pick(state: "DashboardState", slot: "_ChatSlot") -> bool
         detail={**_pick_audit_fields(model, effort), "stage": "turn_start"},
     )
     return changed
+
+
+async def defer_pending_model_pick(state: "DashboardState", slot: "_ChatSlot") -> bool:
+    """Commit *slot*'s waiting model-only ``session_set_model`` pick as a deferred switch.
+
+    The pick goes through :func:`apply_pending_model_pick`, the gate a turn start
+    runs, and is then left exactly as the picker leaves a mid-turn pick:
+    ``slot.model`` names it and ``slot._deferred_model_switch_key`` names the
+    session that does not run it yet, so :func:`apply_deferred_model_switch`
+    lands it. Run at the end of the turn the pick arrived in and at a channel
+    turn's end; the caller runs :func:`prewarm_enabled_check` first.
+
+    A pick that sets an effort is left pending for the next turn start: a live
+    session keeps the level it started with. Returns True when the pick was
+    handed over.
+    """
+    pick = slot._pending_model_pick
+    if pick is None or pick.reasoning_effort is not None:
+        return False
+    if not apply_pending_model_pick(state, slot):
+        return False
+    # circular import: chat_handlers imports this module at module level.
+    from kiro_crew.dashboard.chat_handlers import save_slot_off_loop
+    from kiro_crew.dashboard.chat_utils import slot_history_key
+
+    slot._deferred_model_switch_key = effective_session_key(slot)
+    state.push_slots_update()
+    if not await save_slot_off_loop(
+        state, slot, force=True, expected_history_key=slot_history_key(slot)
+    ):
+        slot._dirty = True
+    return True
 
 
 def _drop_pick(
@@ -955,19 +997,7 @@ async def land_model_pick_after_channel_turn(state: "DashboardState", slot: "_Ch
         await prewarm_enabled_check()
         if slot.running or slot._pending_model_pick is not pick:
             return
-        if apply_pending_model_pick(state, slot):
-            # circular import: chat_handlers imports this module at module level.
-            from kiro_crew.dashboard.chat_handlers import save_slot_off_loop
-            from kiro_crew.dashboard.chat_utils import slot_history_key
-
-            # slot.model now names the pick and the live session does not run
-            # it yet: that is exactly the deferred marker's state.
-            slot._deferred_model_switch_key = effective_session_key(slot)
-            state.push_slots_update()
-            if not await save_slot_off_loop(
-                state, slot, force=True, expected_history_key=slot_history_key(slot)
-            ):
-                slot._dirty = True
+        await defer_pending_model_pick(state, slot)
     if not slot._deferred_model_switch_key or slot.running:
         return
     # Hold the session's own turn lease across the live switch. The dashboard

@@ -696,6 +696,21 @@ async def _settle_fire_cycle(
         # write is the stronger one, since it holds the lock and cannot be
         # clobbered by a concurrent update()'s snapshot.
         loop.monitor.wakes += 1
+        # And the DURABLE copy of the text is discharged here and nowhere earlier,
+        # the same rule ``floor_fire_pending`` follows below: this is the one place a
+        # wake is known to have landed. A refused fire, a cancelled timer and a
+        # process that never reaches this line all leave it owed -- which is the case
+        # the in-memory claim alone cannot carry.
+        #
+        # It rides the delivered path's own ``_persist_locked``, the write that
+        # charges ``cycle_count``, with no await in between. A crash after the turn
+        # was dispatched and before that write lands leaves the text stored, so the
+        # wake is DELIVERED AGAIN once: at the next start for the default patrol,
+        # which stays running, and when a person re-activates any other loop, which
+        # ``_hold_interrupted_claim`` holds stopped. ``delivering_claim`` has the
+        # same window, but there it never repeated the wake's text.
+        loop.monitor.owed_wake = ""
+        loop.monitor.owed_wake_at = 0.0
         # Not for a work-ledger watch. Its next news is a worker's report, and that
         # report pulls the loop forward by itself, so a free tick here only buys an
         # idle turn. The gate re-delivers instead when this woken turn fails.

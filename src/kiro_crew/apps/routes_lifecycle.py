@@ -62,11 +62,14 @@ logger = logging.getLogger("kiro_crew.apps.routes")
 
 
 def _check_min_version(manifest_data: dict[str, Any]) -> str | None:
-    """Check if the app requires a newer Kiro Crew version.
+    """Check if the app requires a newer Kiro Crew version or App Kit level.
 
     Returns an error message if the current version is too old, or None if OK.
     """
-    return _check_min_version_str(manifest_data.get("minKiroCrewVersion", ""))
+    return _check_min_version_str(
+        manifest_data.get("minKiroCrewVersion", ""),
+        min_sdk_level=manifest_data.get("minAppSdkLevel"),
+    )
 
 
 def _redact_warning(msg: str) -> str:

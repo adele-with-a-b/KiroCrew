@@ -633,9 +633,67 @@ class TestInstallFromRegistryRefusals:
         monkeypatch.setattr(
             registry, "app_admission_denied", lambda name, manifest=None, action="", **_k: None
         )
-        monkeypatch.setattr("kiro_crew.apps.version.check_min_version", lambda mv: "needs 999.0.0")
+        monkeypatch.setattr(
+            "kiro_crew.apps.version.check_min_version", lambda mv, **_k: "needs 999.0.0"
+        )
         result = await registry.install_from_registry("demo")
         assert result == {"ok": False, "name": "demo", "error": "needs 999.0.0"}
+
+    @pytest.mark.asyncio
+    async def test_an_app_kit_level_floor_refuses_before_the_clone(self, monkeypatch):
+        from kiro_crew.apps.app_sdk_level import APP_SDK_LEVEL
+
+        monkeypatch.setattr(
+            registry,
+            "_resolve_install_entry",
+            lambda name: ({"name": "demo", "gitUrl": "https://github.com/o/demo.git"}, ""),
+        )
+
+        async def _manifest(*a, **k):
+            return {"name": "demo", "minAppSdkLevel": APP_SDK_LEVEL + 1}
+
+        monkeypatch.setattr(registry, "_fetch_app_manifest", _manifest)
+        monkeypatch.setattr(registry, "get_app", lambda name: None)
+        monkeypatch.setattr(
+            registry, "app_admission_denied", lambda name, manifest=None, action="", **_k: None
+        )
+        # The next gate, so a preflight that misses the floor stops here, not at a clone.
+        monkeypatch.setattr(
+            registry,
+            "app_execution_denied",
+            lambda name, action="", caller="", repository=None: "needs a trust grant",
+        )
+        result = await registry.install_from_registry("demo")
+        assert result["ok"] is False
+        assert f"App Kit level >= {APP_SDK_LEVEL + 1}" in result["error"], result
+        assert f"this Kiro Crew has level {APP_SDK_LEVEL}" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_app_kit_level_refuses_before_admission_and_the_clone(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            registry,
+            "_resolve_install_entry",
+            lambda name: ({"name": "demo", "gitUrl": "https://github.com/o/demo.git"}, ""),
+        )
+
+        async def _manifest(*a, **k):
+            return {"name": "demo", "minAppSdkLevel": "42"}
+
+        def _reached(*_a, **_k):
+            raise AssertionError("a gate after the setup check ran for a refused manifest")
+
+        monkeypatch.setattr(registry, "_fetch_app_manifest", _manifest)
+        monkeypatch.setattr(registry, "get_app", lambda name: None)
+        monkeypatch.setattr(registry, "app_admission_denied", _reached)
+        monkeypatch.setattr(registry, "app_execution_denied", _reached)
+        result = await registry.install_from_registry("demo")
+        assert result == {
+            "ok": False,
+            "name": "demo",
+            "error": "invalid app.json: minAppSdkLevel must be an integer of at least 1",
+        }
 
     @pytest.mark.asyncio
     async def test_execution_denial_carries_the_consent_error_code(self, monkeypatch):

@@ -1088,14 +1088,35 @@ releases only the captured identity, preserving any replacement session carrier.
 session on a conductor template, in the `template` namespace. Every conductor is Crew
 Mode: `crew_mode.conductor_agents` is the one set, every
 shipped conductor (the conductor of conductor mode, team lead, pipeline, security and ledger
-conductors) plus the configured `agent.crew_mode_agent` and `CONDUCTOR_ALIASES`. A
+conductors) plus the configured `agent.crew_mode_agent`, `CONDUCTOR_ALIASES` and each
+usable `agent.crew_mode_extra_agents` name (`crew_mode.extra_crew_mode_agents`; the rule
+and what such a root does and does not get are in
+[crew-mode](crew-mode.md#conductor-mode)). A
 chat on the agent its own stamp names is conductor mode too (`crew_mode.runs_crew_mode`):
 the stamp (`crew_mode_agent`, on the metadata line and the slot row) only marks the
 chat as conductor mode until the migration moves it. `agent.crew_mode_agent` is the one
 place that names the conductor; when it changes, or an update ships a new default,
 `dashboard/crew_mode_migration.py` moves every conductor mode root onto it through
 `switch_slot_agent` (busy roots at their next idle point), keeps the work ledger keyed
-on the session, and writes one `crew_mode.migrate` audit line per move. The config
+on the session, and writes one `crew_mode.migrate` audit line per move. A root whose
+agent, or whose stamp, is an `agent.crew_mode_extra_agents` name is the one root no
+pass moves and the one that holds neither the recorded name nor the pending and failed
+sets back (`_exempt`, `_roots`): that setting says the chat runs conductor mode on its
+own agent, and the exemption reads the setting rather than a usability verdict,
+because a move cannot be undone (the root it lands on is locked). A pass whose own
+config read failed -- `config.json` or `config.local.json` present but unparseable, or
+the `agent` section discarded on THAT read -- moves no root and records no applied
+conductor at all, because an emptied setting and a setting that did not read are the
+same empty list here; it says so once, is asked again on the next pass, and needs no
+restart (`crew_mode.config_read_degraded`, `crew_mode_migration._config_unread`). Each pass still
+resolves the extras first (`check_extra_agents`), which is what decides whether the
+name is a CONDUCTOR -- usable, a definite no, or undecided and recorded as nothing,
+each wait bounded by `CHECK_TIMEOUT_SECS`. That resolve sits AHEAD of the
+`_slots_restored` gate below and the gateway awaits one more before it accepts a
+request (one `if` on the setting in `dashboard/server.py`, so an install that names no
+extra pays nothing): the verdict is about a name, not about the slot table, and the
+conductor mode stamp a chat is born with is written once, so a chat created in the
+window the gate covers would otherwise carry none. The config
 watcher starts the migration as a background task (`schedule_on_config_change`), off
 the applier's 10 s bound, so a cancel never lands inside a switch; a cancel inside
 the switch's reset still rolls the commit back. One migration runs at a time (a
@@ -2426,7 +2447,39 @@ against sweep completeness, and are torn down at `close_all`.
   `Automation loop stop applied: <outcome>`
   (`session_directive_apply.STOP_OUTCOME_NOTICE_PREFIX`), because the stop tool
   answers only "requested" and the agent could not otherwise tell a stopped loop
-  from a running one. `test_monitor_outcome_reaches_agent.py` pins all of it. That inject row is model-only machinery: the Bot chat hides it
+  from a running one. Every other chat is never woken for it, and its agent reads a
+  directive refused at apply (by its applier or by a dispatcher gate, any kind) as one
+  line ahead of its next prompt's own text, `[Automation notice] <kind>: <reason>`
+  (`session_directive_apply_outcome._refusal_leads_next_prompt`); a Shared Crew sender
+  line or pending context can come before it. Every refusal takes one typed road: the
+  applier or gate raises or builds `_DirectiveDenied`, which carries a `RefusalLine`
+  member, and the dispatcher adds the line from that alone, never by reading the
+  text. The line goes on the slot's next-prompt list (`_pending_subagent_failures`),
+  the road the restart notice takes, so prompt assembly puts it in the next prompt
+  whoever sends that prompt: a person, a peer's note or the loop's wake. It has the
+  effects of any prepended notice: that turn is not a bare patrol wake
+  (`_turn_patrol_wake` is cleared, so its `crew=` is refused), and its tool prompts
+  go to the owner alone (`forget_turn_requester`). `<reason>` is the value of a
+  `RefusalLine` member, a closed set of fixed sentences declared in
+  `session_directive_apply_outcome`; a refusal with no sentence of its own takes
+  `GENERIC`. Nothing from the call, a file, a path or an exception's text reaches the
+  line. `test_every_refusal_line_is_a_declared_constant` checks how that sentence is
+  given in the five applier files (`session_directive_apply`, its `_monitor`, `_slot`
+  and `_outcome` modules, and `patrol_hand_back`): each call to a refusal constructor
+  it lists names a `RefusalLine` member or a parameter typed as one, and each
+  class-level `line` is a member. It does not see a refusal written as a returned
+  `Error:` text, or a file outside those five. The tool card keeps the refusal's full
+  text, and so does the `notice` row a refused loop directive writes. One line per
+  kind and sentence, on the asking slot alone, and a line already waiting is not
+  added again, so retries that differ only in a number add one line. A Bot's chat and
+  a Bot's worker never get it: a refused loop directive reaches them as the queued
+  turn above, and a refusal of another kind does not reach their model. A failure the
+  applier returns (a project or title change that could not be saved) and an applied
+  directive add no line; a failure an applier raises as a refusal (a loop service
+  that could not save a change) takes the `GENERIC` line, which says only that it was
+  not applied. The list lives in memory only, so a gateway restart loses a line no
+  prompt has read yet; the `notice` row stays.
+  `test_monitor_outcome_reaches_agent.py` pins all of it. That inject row is model-only machinery: the Bot chat hides it
   via `MACHINERY_ROLES` and every other surface suppresses it too
   (the app-sdk registry's `automation_notice_inject` draws nothing), so the raw
   `[Automation notice] …` text never appears as a row beside the refusal's own
@@ -6964,8 +7017,17 @@ adopt pass (`dashboard.chat_keeper_adopt`). For each live keeper record that nam
 restored persistent slot, the pass starts that slot's session through the eager
 spawn. `AcpClient._spawn` then attaches to the keeper instead of launching a new
 process. At shutdown, `close_all` detaches those sessions instead of shutting them
-down. See
-[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
+down. A line such a session wrote to its keeper before the gateway went away
+reaches the keeper even when the keeper's own write to that gateway fails: a
+message or an answer to a permission or attachments request is then handed to the
+adapter, unless a next gateway takes the keeper over while the adapter has not
+taken its stdin for 2 s, and the detach and its ack are taken by the keeper itself.
+That holds for a keeper started on this build or later. A keeper started on an
+earlier build keeps its code through an install, and still loses those frames after
+a gateway crash, or when it is busy past the 2 s detach bound; a line the gateway
+never wrote is not recovered. See
+[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper),
+"What the keeper guarantees about frames already sent".
 
 ```
 start_pool()

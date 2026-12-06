@@ -1340,6 +1340,29 @@ async def start_dashboard(
         _unix_socket_holder: dict[str, Path | None] = {"path": None}
         _register_unix_socket_cleanup(app, _unix_socket_holder)
 
+        # Which `agent.crew_mode_extra_agents` names can run conductor mode, resolved
+        # BEFORE this gateway accepts a request. Every reader of
+        # `crew_mode.conductor_agents` answers on the event loop and may load no
+        # config, so an extra counts only once a resolve off the loop has recorded its
+        # verdict; without this the first chat created on such an agent -- a dashboard
+        # create or `kirocrew chat --headless --agent <name>`, either able to arrive
+        # the moment the socket accepts -- is born with no conductor mode stamp, and
+        # the stamp is written once, so it stays a root only while the setting names
+        # its agent. On the boot path deliberately and under the O(1)-config-read
+        # allowance of `no-new-work-on-gateway-boot-path`: the gate here is one
+        # in-memory read, and an install that did not type the setting (the shipped
+        # default is empty) pays no resolve and not even the import. An install that
+        # did pays, per name it typed and on a thread, one `KiroCrewConfig.load` plus
+        # a `resolve_agent_bindings` of the name against the materialized agents
+        # snapshot, which scans the agents folder itself while this process has not
+        # built that snapshot yet. Each of those waits is bounded by
+        # `crew_mode_migration.CHECK_TIMEOUT_SECS`, so a stuck read delays this start
+        # by that much per name and no more; the 15 s pass picks the name up later.
+        if _cfg.agent.crew_mode_extra_agents:
+            from kiro_crew.dashboard import crew_mode_migration as _crew_mode_warm
+
+            await _crew_mode_warm.check_extra_agents(_cfg)
+
         # Hardened runner: bounds the request-line/header read time (slowloris /
         # CWE-400) and reaps idle keep-alive connections. See dashboard.slowloris.
         # max_field_size is raised from aiohttp's 8190 default so the accumulated

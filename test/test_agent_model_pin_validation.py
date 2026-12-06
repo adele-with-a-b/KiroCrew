@@ -16,7 +16,12 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from model_registry_row_helpers import add_claude_only_row
 
-from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS, ACP_BACKEND_KIRO
+from kiro_crew.agent_sdk.backends import (
+    ACP_BACKEND_CLAUDE,
+    ACP_BACKEND_CODEX,
+    ACP_BACKEND_KAS,
+    ACP_BACKEND_KIRO,
+)
 from kiro_crew.model_registry import acp_id_correction
 
 
@@ -201,6 +206,51 @@ class TestDoctorFlagsSpecPins:
             cli_doctor._agent_spec_model_problems(agents_dir=agents_dir, provider="claude_code")
             == []
         )
+
+    @pytest.mark.parametrize(
+        ("backend", "audited"),
+        [
+            (ACP_BACKEND_CLAUDE, False),
+            (ACP_BACKEND_CODEX, False),
+            (ACP_BACKEND_KIRO, True),
+            (ACP_BACKEND_KAS, True),
+            (None, True),
+        ],
+    )
+    def test_a_pin_is_judged_on_the_backend_the_specs_run_on(self, tmp_path, backend, audited):
+        """A harness with its own model ids takes the pin as written; kiro-cli's do not."""
+        from kiro_crew import cli_doctor
+        from kiro_crew.model_registry import available_models
+
+        pin = next(pid for pid in available_models("claude_code") if acp_id_correction(pid))
+        agents_dir = tmp_path / "agents"
+        self._spec(agents_dir, "background-helper", pin)
+
+        problems = cli_doctor._agent_spec_model_problems(agents_dir=agents_dir, backend=backend)
+
+        want = [("background-helper", pin, acp_id_correction(pin))] if audited else []
+        assert problems == want
+
+    def test_the_pin_list_counts_every_spec_and_judges_none(self, tmp_path, monkeypatch):
+        """What doctor counts on an engine it does not audit: names and pins, no verdict.
+
+        Reads no model list: the registry's correction is never asked.
+        """
+        from kiro_crew import cli_doctor
+        from kiro_crew.model_registry import CLAUDE_CODE_PASSTHROUGH_ALIASES
+
+        def asked(_model):
+            raise AssertionError("the pin list asked the registry for a verdict")
+
+        monkeypatch.setattr(cli_doctor, "acp_id_correction", asked)
+        alias = sorted(CLAUDE_CODE_PASSTHROUGH_ALIASES)[len(CLAUDE_CODE_PASSTHROUGH_ALIASES) // 2]
+        agents_dir = tmp_path / "agents"
+        self._spec(agents_dir, "background-helper", alias)
+        self._spec(agents_dir, "inherits", "auto")
+
+        pins = cli_doctor._agent_spec_pins(agents_dir=agents_dir)
+
+        assert pins == [("background-helper", alias), ("inherits", "")]
 
     def test_appledouble_sidecar_is_not_an_unreadable_spec(self, tmp_path):
         from kiro_crew import cli_doctor

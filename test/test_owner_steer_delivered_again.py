@@ -438,32 +438,36 @@ async def test_a_crew_read_in_a_person_turn_that_is_not_the_owners_says_it(
 # ── a gateway restart: the owner rebuilt from disk ──
 
 
-async def _restarted(live: _Conductor):
-    """Stop here: wait for the writes already started to land, then build a new
+async def _restarted(live: _Conductor, *, after_a_flush_pass: bool = False):
+    """Stop here: wait for the queue writes already started to land, then build a new
     gateway state over the same data home and rehydrate the chat from its file. No
-    save is forced, so only what the running gateway wrote is read back."""
+    save is forced, so only what the running gateway wrote is read back.
+
+    Nothing else writes in this test's state, so once those writes have landed the
+    file is final: it is read once, never polled. *after_a_flush_pass* first runs, off
+    the loop, the one writer a running gateway adds by itself: one pass of its periodic
+    flush (``flush_slot_now``, which writes only a dirty or drifted slot). The steer's
+    own write races the loop's append of the steer's row, and when it runs first its
+    window is empty, which writes into an existing line only: a chat's first file then
+    comes from that pass."""
     from chat_test_helpers import _make_state
 
     from kiro_crew.dashboard.chat_persistence import _rehydrate_slot_from_history
     from kiro_crew.testing.wait import async_wait_until
 
     slot = live.slot
+    # A follow-up write starts in the same callback that ends the one before it, so
+    # this reads idle only once every write the steer path started has landed.
     await async_wait_until(
-        lambda: not slot._queue_persist_inflight and not slot.queue_persist_pending,
-        describe=lambda: "the queue write the steer path started",
+        lambda: not slot._queue_persist_inflight,
+        describe=lambda: "the queue writes the steer path started",
     )
-    # The chat's first write makes its file: read it once it is there. The flags
-    # above can read idle a moment before that file can be read back.
-    found: list = []
-
-    def _on_disk() -> bool:
-        restored = _rehydrate_slot_from_history(_make_state(live.tmp_path), slot.key)
-        if restored is not None:
-            found.append(restored)
-        return bool(found)
-
-    await async_wait_until(_on_disk, describe=lambda: "the chat's file on disk")
-    return found[-1]
+    assert not slot.queue_persist_pending, "a queue change that no started write carries"
+    if after_a_flush_pass:
+        await asyncio.wait_for(asyncio.to_thread(live.state.flush_slot_now, slot), BOUND)
+    restored = _rehydrate_slot_from_history(_make_state(live.tmp_path), slot.key)
+    assert restored is not None, "the chat's file on disk"
+    return restored
 
 
 @pytest.mark.asyncio
@@ -509,12 +513,14 @@ async def test_a_restart_after_the_refusal_still_runs_the_go_again_once(
 async def test_a_read_go_nothing_owes_never_comes_back_after_a_restart(
     tmp_path, monkeypatch
 ) -> None:
-    """Unread it was on disk; read, the settle wrote it off at once, before any flush."""
+    """Unread it was on disk by a flush pass at the latest; read, the settle wrote it
+    off at once, before any flush."""
     live = _Conductor(tmp_path, monkeypatch)
     live.tmp_path = tmp_path
     await live.open_with("wake")
     await live.type(GO)
-    assert [item["content"] for item in (await _restarted(live))._queue] == [GO]
+    unread = await _restarted(live, after_a_flush_pass=True)
+    assert [item["content"] for item in unread._queue] == [GO]
 
     live.read(GO)
 

@@ -285,6 +285,7 @@ if TYPE_CHECKING:  # every owner-defined name this module forwards, for type che
         arm_model_switch_reset,
         channel_drives_session,
         channel_pick_waits_on,
+        defer_pending_model_pick,
         effort_commit_needs_reset,
         land_model_pick_after_channel_turn,
         landing_holds_lease,

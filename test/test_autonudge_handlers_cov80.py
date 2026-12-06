@@ -1309,6 +1309,24 @@ async def test_prompt_gated_loop_remains_on_legacy_surface(
     assert legacy["loops"][0]["cycle_count"] == 3
 
 
+@pytest.mark.asyncio
+async def test_plain_loop_row_carries_no_failed_cycle_restart_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A plain loop holding both restart keys still lists without them."""
+    plain = _loop("lp-1")
+    plain.consecutive_failed_cycles = 5
+    plain.failed_cycle_road_cause = "signed_out"
+    plain.failed_cycle_harness_model = "claude|default"
+    _svc(monkeypatch, _FakeSvc([plain]))
+
+    row = _body(await h.api_autonudge_list(_mk("GET", "/api/autonudge")))["loops"][0]
+
+    assert row["consecutive_failed_cycles"] == 5
+    assert "failed_cycle_road_cause" not in row
+    assert "failed_cycle_harness_model" not in row
+
+
 # --- GET /api/autonudge/{slot_key} -------------------------------------------
 
 

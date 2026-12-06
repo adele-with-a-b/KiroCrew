@@ -50,6 +50,7 @@ if TYPE_CHECKING:
         _prompt_typed_in_dashboard,
     )
     from kiro_crew.dashboard.chat_turn.recovery import (
+        _configured_harness,
         _note_cycle_failure,
         _note_cycle_start_failure,
         _requeue_after_prompt_busy,
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
         _should_suppress_requeue,
         _terminal_error_meta,
         _turn_retry_outcomes,
+        road_as_configured,
     )
     from kiro_crew.dashboard.chat_turn.turn_entry import _session_stop_generation, _stop_pressed
     from kiro_crew.dashboard.chat_turn.turn_ledgers import _prompt_hooks_ran, _queue_recovery
@@ -535,6 +537,7 @@ async def _on_acp_error_card(turn: _ChatTurn, exc) -> None:
             self_wake=turn._wake_cycle is not None,
             loop_id=_wake_id,
             expected_generation=_wake_gen,
+            harness_model=road_as_configured(turn.slot),
         )
         # This branch ENDS the retry cycle: the error is terminal and
         # nothing is re-queued. Refresh the transient-5xx budget now so the
@@ -675,24 +678,10 @@ def _chat_harness_name(session_key: str) -> str:
     Asked of the one selection gate, as the slash-command reader asks it: the
     session's own pick, else its Bot's pin, else the member route or the default.
     """
-    from kiro_crew.acp_backends import backend_to_stored
-    from kiro_crew.crewmate_harness import crewmate_backend_pin, harness_label
-    from kiro_crew.members import select_provider_backend, session_backend_pick
+    from kiro_crew.crewmate_harness import harness_label
 
-    try:
-        cfg = KiroCrewConfig.load()
-        pick = session_backend_pick(session_key)
-        backend = select_provider_backend(
-            session_key,
-            cfg.agent.member_acp_backend,
-            cfg.agent.acp_backend,
-            backend_override=pick,
-            crew_backend=crewmate_backend_pin(cfg, session_key) if pick is None else None,
-        )
-    except Exception:  # noqa: BLE001 - the row must still be written
-        logger.debug("Reading %s's harness failed", session_key, exc_info=True)
-        return "an unknown harness"
-    return harness_label(backend_to_stored(backend))
+    stored = _configured_harness(session_key)
+    return harness_label(stored) if stored else "an unknown harness"
 
 
 def _unsent_resend(turn: _ChatTurn) -> tuple[str, dict[str, Any]] | None:
@@ -886,6 +875,7 @@ async def _on_error(turn: _ChatTurn, exc) -> None:
         loop_id=_wake_id,
         expected_generation=_wake_gen,
         err_meta=_err_meta,
+        harness_model=road_as_configured(turn.slot),
     )
     if not (isinstance(exc, MemoryStartupUnavailable) and not _memory_preparation_admitted):
         await state.sessions.record_failure(session_key)

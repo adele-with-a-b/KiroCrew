@@ -239,6 +239,19 @@ both read the tier from `run_scoped_tests.tree_scan_tier`), because the floor is
 the run before a push: a guard it skips fails the branch in CI after every gate
 passed, as `test_channel_turn_structure.py`'s pinned interface does on a new
 import into the gateway facade.
+`scripts/local-gate.py` also runs, on every non-empty diff, the guard files named in
+`test/gate-guard-files.txt`: tests that pin a list of names or keys and reach the
+module they pin by a computed name or a discovery walk, so no reading of the diff finds
+them. `test_sections_facade.py` spells its owners as `f"sections_{name}"`, so a new
+field in `sections_agent_fields.py` broke it unselected; `test_facade_mirror_guards.py`
+discovers its facades. `test/test_gate_guard_files.py` (itself on the list) fails when
+a test file of a known shape is missing: `facade` or `composition_contract` in the
+file name, a use of the facade mirror, or a test named for an exact key set or an
+export list. A guard of another shape may be added by hand. `--list` prints every
+backend file the plan would run (related, guards, and with `--tree-scans` the tier)
+and runs nothing, so a gate job outside the repo runs the same set instead of a list
+of its own. The floor's own backend gate (`run_scoped_tests.py --surface backend`)
+does not read the guard list.
 `scripts/leaf_test_scope.py` is unchanged in contract: CI consumes its verdict to
 skip the matrix, so it must stay SOUND and its escalations still mean "CI runs
 the full suite" — which is exactly where the full suite belongs.

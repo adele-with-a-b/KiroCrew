@@ -849,6 +849,7 @@ if _typing.TYPE_CHECKING:
     from kiro_crew.apps.registry_pipeline.install import (  # noqa: F401
         _SCRIPT_LOG_TAIL_CHARS,
         _SCRIPT_TIMEOUT,
+        BAD_MIN_APP_SDK_LEVEL_ERROR,
         NATIVE_WINDOWS_HOOK_REFUSAL,
         RESERVED_APP_NAME_CODE,
         Awaitable,

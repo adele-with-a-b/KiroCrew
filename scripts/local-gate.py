@@ -29,6 +29,13 @@ Contract
   facade re-offers from a changed module, and -- when the OTHER surface
   changed -- the cross-surface set ``ci-surface-tests.py`` computes for CI.
   A surface with nothing related is skipped and says so.
+- Every non-empty diff also runs the GUARD files listed in ``test/gate-guard-files.txt``:
+  tests that pin a list of names or keys (facade bindings, mirror manifests, composition
+  contracts, exact key sets) and reach the module they pin by a computed name or a
+  discovery walk, so no per-file selection finds them. ``test/test_gate_guard_files.py``
+  fails when a test file of those shapes is missing from the list.
+- ``--list`` prints every backend test file the plan would run, one per line on stdout,
+  and runs nothing: the set a job outside this repo runs for a head and a base.
 - ``--tree-scans`` adds a pre-push tier: when the diff touches ``src/``, every
   backend test that scans the whole source tree (``run_scoped_tests.tree_scan_targets``:
   a ``tree_scan_*`` xdist group, a source_corpus tree reader, or a walk of ``src``),
@@ -65,6 +72,7 @@ Usage
     scripts/local-gate.py                  # diff against merge-base with refs/remotes/origin/main
     scripts/local-gate.py --base REF       # explicit base ref
     scripts/local-gate.py --dry-run        # print the plan, run nothing
+    scripts/local-gate.py --list           # print the backend test files of the plan, run nothing
     scripts/local-gate.py --full           # both surfaces' FULL suites (human-requested)
     scripts/local-gate.py --no-reuse       # run every command, even one that passed on this tree
     scripts/local-gate.py --tree-scans     # add the whole-src-tree guards (before a push)
@@ -116,6 +124,7 @@ from run_scoped_tests import (  # noqa: E402  (path set immediately above)
     backend_argv,
     frontend_argv,
     VITEST_ENTRY,
+    platform_uncollected_targets,
     pytest_worker_env,
     related_targets,
     tree_scan_tier,
@@ -156,6 +165,8 @@ _NO_NODE_MODULES = "website/node_modules has no vitest; run `npm ci` in website/
 # lockfile names (a built dist, a hand edit under node_modules) are outside the identity,
 # so the bound caps how stale one of those can be behind a reused pass.
 _PROOF_MAX_AGE = 3600.0
+# The guard files every non-empty diff runs; see guard_targets.
+GUARD_LIST = _REPO_ROOT / "test" / "gate-guard-files.txt"
 
 
 class GateCannotSee(Exception):
@@ -228,6 +239,8 @@ class Plan:
         self.notes: list[str] = []
         # Surfaces whose related set exists but has no runner on this box.
         self.skipped: list[str] = []
+        # Every backend test file the commands run, in plan order: what --list prints.
+        self.backend_targets: list[str] = []
 
     def add(self, label: str, argv: list[str], cwd: Path) -> None:
         self.commands.append((label, argv, cwd))
@@ -269,6 +282,38 @@ def _add_tree_scans(plan: Plan, paths: list[str], related: list[str]) -> None:
     plan.notes.append(note)
     if targets:
         _add_batches(plan, "backend (tree scans)", argv_batches(backend_argv, targets), _REPO_ROOT)
+        plan.backend_targets += targets
+
+
+def guard_targets() -> list[str]:
+    """The paths ``GUARD_LIST`` names: one per line, blank lines and ``#`` comments ignored."""
+    try:
+        lines = GUARD_LIST.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise SelectionUntrustworthy(f"cannot read {GUARD_LIST.name}: {exc}") from None
+    return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def _add_guards(plan: Plan, already: list[str]) -> None:
+    """Append the listed guard files the plan does not already run.
+
+    A listed file this checkout lacks (a branch on an older base) or does not collect
+    on this platform is left out with a note; ``test_gate_guard_files.py`` holds the
+    list to the tree. A target that could pass for an option still fails closed in
+    ``backend_argv``'s admission check.
+    """
+    uncollected = platform_uncollected_targets()
+    listed = guard_targets()
+    present = [t for t in listed if (_REPO_ROOT / t).is_file() and t not in uncollected]
+    seen = set(already)
+    targets = [t for t in present if t not in seen]
+    note = f"guards: {len(targets)} listed guard file(s) not already related"
+    if len(present) < len(listed):
+        note += f"; {len(listed) - len(present)} listed but absent or not collected here"
+    plan.notes.append(note)
+    if targets:
+        _add_batches(plan, "backend (guards)", argv_batches(backend_argv, targets), _REPO_ROOT)
+        plan.backend_targets += targets
 
 
 def _add_related(plan: Plan, surface: str, paths: list[str], surface_changed: bool) -> list[str]:
@@ -286,6 +331,7 @@ def _add_related(plan: Plan, surface: str, paths: list[str], surface_changed: bo
     if surface == "backend":
         plan.notes.append(f"{surface}: {verdict}")
         _add_batches(plan, "backend (related)", argv_batches(backend_argv, targets), _REPO_ROOT)
+        plan.backend_targets += targets
         return targets
     try:
         # `frontend_argv` resolves node to an absolute launcher itself, so
@@ -545,8 +591,9 @@ def build_plan(args: argparse.Namespace) -> Plan:
     try:
         related = _add_related(plan, "backend", paths, backend)
         _add_related(plan, "frontend", paths, frontend)
+        _add_guards(plan, related)
         if args.tree_scans:
-            _add_tree_scans(plan, paths, related)
+            _add_tree_scans(plan, paths, list(plan.backend_targets))
     except SelectionUntrustworthy as exc:
         raise GateCannotSee(f"cannot select related tests -- running nothing (exit 2): {exc}") from exc
     return plan
@@ -559,6 +606,9 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: refs/remotes/origin/main)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the plan without running anything")
+    parser.add_argument("--list", action="store_true",
+                        help="print every backend test file the plan would run, one per line "
+                             "on stdout, and run nothing")
     parser.add_argument("--full", action="store_true",
                         help="run both surfaces' FULL suites (for a human who asks; "
                              "nothing else selects this)")
@@ -571,6 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fail-fast", action="store_true",
                         help="stop at the first failing command instead of running the rest")
     args = parser.parse_args(argv)
+    if args.list and args.full:
+        parser.error("--list prints a diff's selection; --full has none")
     args.base = base_revision(args.base)
 
     try:
@@ -585,6 +637,10 @@ def main(argv: list[str] | None = None) -> int:
     for label, cmd, cwd in plan.commands:
         print(f"  [{label}] (cwd={cwd.relative_to(_REPO_ROOT) if cwd != _REPO_ROOT else '.'}) "
               f"{shlex.join(cmd[:8])}{' ...' if len(cmd) > 8 else ''}", file=sys.stderr)
+    if args.list:
+        for target in plan.backend_targets:
+            print(target)
+        return 0
     if not plan.commands:
         print("local-gate: nothing to run locally", file=sys.stderr)
         return 0

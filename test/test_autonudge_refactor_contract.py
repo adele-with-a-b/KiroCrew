@@ -292,10 +292,11 @@ _BASE_SERVICE_MEMBERS: dict[str, tuple[str, str]] = {
     "mark_terminal_notification_delivered": ("method+async", "32d2569e33bd"),
     "monitor_dispatch_is_authorized": ("method+async", "909258b72a58"),
     "notify_approval_stalled": ("method", "2a34976b11b0"),
-    "notify_cycle_failed": ("method+async", "64f8660b7bbb"),
+    # ``road_cause`` is why the charged cycle died when that was the model road.
+    "notify_cycle_failed": ("method+async", "68da1379efcf"),
     # ``succeeded`` says the turn ended ok: only that restarts a loop already
     # stopped for a failure stand-down, where any landed turn clears the streaks.
-    "notify_cycle_landed": ("method", "6481abcd98cf"),
+    "notify_cycle_landed": ("method", "10186b9d9a98"),
     "notify_cycle_start_failed": ("method", "2a34976b11b0"),
     "notify_turn_complete": ("method", "295ffab180e4"),
     "notify_user_input": ("method", "fad3ce03aadf"),
@@ -367,6 +368,10 @@ _BASE_NUDGELOOP_FIELDS: list[tuple[str, str | None]] = [
     ("waiting_on_person_at", "0.0"),
     ("consecutive_start_failures", "0"),
     ("consecutive_failed_cycles", "0"),
+    # Why the last failed cycle died, when that was the model road: a stood-down
+    # loop carrying it is restarted by an ok turn on any chat.
+    ("failed_cycle_road_cause", "''"),
+    ("failed_cycle_harness_model", "''"),
     ("next_due_ts", "0.0"),
     ("monitor", "None"),
     ("terminal_notification_outcome", "''"),
@@ -418,6 +423,8 @@ _GOLDEN_STORE = """\
       "waiting_on_person_at": 0.0,
       "consecutive_start_failures": 0,
       "consecutive_failed_cycles": 0,
+      "failed_cycle_road_cause": "",
+      "failed_cycle_harness_model": "",
       "next_due_ts": 1790000300.0,
       "terminal_notification_outcome": "",
       "terminal_notification_stopped_at": 0.0,
@@ -454,6 +461,8 @@ _GOLDEN_STORE = """\
       "waiting_on_person_at": 0.0,
       "consecutive_start_failures": 0,
       "consecutive_failed_cycles": 0,
+      "failed_cycle_road_cause": "",
+      "failed_cycle_harness_model": "",
       "next_due_ts": 0.0,
       "terminal_notification_outcome": "",
       "terminal_notification_stopped_at": 0.0,
@@ -496,6 +505,8 @@ _GOLDEN_STORE = """\
       "waiting_on_person_at": 0.0,
       "consecutive_start_failures": 0,
       "consecutive_failed_cycles": 0,
+      "failed_cycle_road_cause": "",
+      "failed_cycle_harness_model": "",
       "next_due_ts": 1790000300.0,
       "monitor": <MONITOR>,
       "terminal_notification_outcome": "",
@@ -533,6 +544,8 @@ _GOLDEN_STORE = """\
       "waiting_on_person_at": 0.0,
       "consecutive_start_failures": 0,
       "consecutive_failed_cycles": 0,
+      "failed_cycle_road_cause": "",
+      "failed_cycle_harness_model": "",
       "next_due_ts": 1790000900.0,
       "monitor": <MONITOR>,
       "terminal_notification_outcome": "",
@@ -1250,6 +1263,7 @@ _BOUND_AS = {"_serialize_loop": "LoopStore.serialize_loop"}
 _OWNER_ORDER = (
     "boot_pacer",
     "model",
+    "owed_wake",
     "memory_hold",
     "subject",
     "store",

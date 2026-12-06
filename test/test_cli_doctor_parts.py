@@ -95,7 +95,8 @@ _BASE_SURFACE: dict[str, dict[str, str]] = {
         "_spec_gate_closed": "(name: 'str') -> 'bool'",
     },
     "model_section": {
-        "_agent_spec_model_problems": "(agents_dir: 'Path | None' = None, project_dir: 'str | Path | None' = None, provider: 'str' = 'acp') -> 'list[tuple[str, str, str]] | None'",
+        "_agent_spec_model_problems": "(agents_dir: 'Path | None' = None, project_dir: 'str | Path | None' = None, provider: 'str' = 'acp', backend: 'str | None' = None) -> 'list[tuple[str, str, str]] | None'",
+        "_agent_spec_pins": "(agents_dir: 'Path | None' = None, project_dir: 'str | Path | None' = None) -> 'list[tuple[str, str]] | None'",
         "_doctor_effective_model": "(cfg: 'KiroCrewConfig', project_dir: 'str', issues: 'list[str]') -> 'None'",
         "_format_model_pin_problem": "(name: 'str', pin: 'str', correction: 'str') -> 'tuple[str, str]'",
         "_strict_agent_json_specs": "(directory: 'Path') -> 'list[Path]'",

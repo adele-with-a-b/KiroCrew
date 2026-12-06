@@ -312,6 +312,54 @@ writer every other resume uses, with the stop read again under the lock, so it
 keeps the record, its watch and its counts, starts a fresh streak and arms one
 countdown at the loop's interval; no bind or `monitor_start` is needed. A turn the
 person stopped reaches the same hook with `succeeded=False` and restarts nothing.
+The charge of a failed cycle also records why it died when that was the model road
+(`failed_cycle_road_cause`: signed out, credentials refused or credentials
+unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
+other death), and beside it the loop's chat's road as configured
+(`failed_cycle_harness_model`, `recovery.road_as_configured`: the harness a session
+start of the slot would resolve now, through `members.select_provider_backend`, so a
+slot that follows the default harness reads the default's name; and the slot's own
+model pick, `slot.model`, which a person, an agent's `session_create`, the engine's
+promotion of a pinned slot or a restore can write, where a slot with no pick of its
+own ("", `auto`, `default`) reads the one word `default`; "" when the harness
+cannot be read). The key itself reads nothing transient: neither the model Crew's
+fallback walk moved the session to nor the model the session reports serving, so
+which attempt of a failed cycle failed last does not matter. Both are replaced by each charge, cleared
+on every revival, and cleared by a turn on the slot that ends `ok` while a streak
+counts. A stopped turn clears the streaks and keeps them; an `ok` turn after that
+finds no streak and leaves them, and the next charge replaces them. A turn that
+ends `ok` on another chat restarts every loop stood down for
+`consecutive_failures` whose recorded cause is the road and whose recorded harness
+and model pick equal that chat's own (read the same way), an agent-armed loop
+included, through the same writer with the stop, the cause and the harness and
+model pick read again under the lock. That turn counts only if its own pick
+answered it (`recovery.answered_by_its_pick`, given the slot and the turn): a turn
+that ends while Crew's sticky throttle fallback serves its chat, that a refusal
+fallback replays, that the engine moved onto another model or promoted, on a slot
+the engine promoted earlier in its session, on a session that withheld the pin,
+with a pick made during it still waiting, on a client whose backend substituted
+another model for the one it asked for, or on a slot that routes each turn to a model
+Jev names (`jev_route`), restarts nothing from another chat. No one fact at the
+landing names the model that answered, so this list is the rule, and a writer of
+another answering model outside it is a known gap. Three are known: a substitute
+the claude client adopted while it started the session (`_adopted_substitute_model`:
+it is never cleared and is also set when the served pin was adopted, so reading it
+would keep a chat on "no" after any later pick); a slot on `auto` while the Jev
+routing preview is on, which routes the person's turns without `jev_route` (whether
+the preview is on is a keystone read the turn keeps off the event loop), so for an
+owner who turns that preview on, every chat with no model pick is a gap; and the
+routing record (`dashboard/routing_record.py`), which names the model an outside
+router handed the turn to and is off by default. Such a restart is on probation: its streak is set one short of the
+threshold, so one failed cycle stops it again. "" on either side, another harness
+or another pick restarts nothing from another chat; neither does a cause left from
+an earlier cycle on a loop stopped for `session_start_failures`. A chat with
+another pick is restarted by its own first ok turn or by the timed probe below,
+and an ok turn that ran on a fallback restarts nothing. A loop whose last failed
+cycle was not the road still restarts only on a turn on its own slot. Both are
+stored fields; a store without them, or with a value that is not a string or is
+longer than 256 characters, loads with none, and an older build drops them. They
+live in the store only: no `/api/autonudge` row, plain or structured, and no
+`autonudge_state` frame carries them.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
@@ -335,7 +383,15 @@ stand-down is first seen, each stand-down after a restart doubles the wait up to
 `RETRY_MAX_SECS` (3600), and a restarted patrol is on probation, its streak set
 one short of the threshold that stopped it, so one failed cycle stops it again
 instead of five. A turn that lands clears the streak and the wait starts over at
-the base. The schedule is in memory: after a gateway restart a patrol read back
+the base. An outage stops many patrols at once, so one restarted patrol is the
+probe for all of them: at most ONE restart per wait for the whole gateway, of the
+due patrol stood down longest (first seen down; a probe that stands down again goes
+behind the others). The gateway's wait after the first probe is twice the base
+(1800 s) and doubles with each probe after it up to the same cap. It ends when any
+turn lands on the probe's slot (an `ok` one or not, since either clears its streak)
+or no patrol is left waiting; a probe whose turn ends `ok`, answered by its own
+pick, restarts, through the hook above, every road-down loop on its own harness and
+model pick. The schedule is in memory: after a gateway restart a patrol read back
 stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.
@@ -581,6 +637,43 @@ item ids and statuses, the same text `irq` may already persist outside the store
 gated read path. `AutoNudgeService.notify_turn_complete` brings the busy-retry
 forward to `delay=0` on turn end instead of waiting for the loop deadline, and the
 per-loop wake text is held in `_pending_monitor_wake`, a `dict` keyed by loop id.
+
+That claim is in memory, so the text is ALSO stored on the watch state, in
+`MonitorState.owed_wake` with `owed_wake_at`, by the awaited snapshot write
+`poll_in_flight` uses (`autonudge_service.owed_wake.store`). The claim alone is not
+enough: `_cancel_timer` drops it, so a message the owner typed during the held turn
+took the news with it, and a restart emptied the whole claim set — while the item's
+wake token is already spent in the rate file, so the next probe reads the ledger as
+calm and raises nothing. With the field, a cancelled timer keeps the owed wake and
+only the claim goes, `notify_turn_complete` counts a stored wake as owed and brings
+the retry to `delay=0`, and a loop that loads holding one fires it WITHOUT observing
+(the gate's branch ahead of `floor_fire_pending`), re-taking the claim from the
+stored text, and spending one follow-up credit as the floor branch does (the
+refused fire that left it owed granted that credit for this very retry). It is
+discharged where a claimed wake is confirmed DELIVERED, in the write that charges
+the cycle, so a refusal, a cancel, a person's pause and a death all leave it owed:
+a loop paused while it owes a wake delivers that wake on the first tick after it
+is resumed. It is never stored when its store write fails (logged at WARNING with
+the item ids), and it goes with the watch state when the loop is retargeted or
+removed. A load that finds a stored value that is not text, or is past the
+delivered-text bound, clears it with a WARNING; the store cuts at that same bound,
+so only a corrupt or hand-edited record reaches it. Nothing else drops it: not its
+age (`owed_wake_at` is kept for the log only), and not what its items did since it
+was stored. So a delivered wake can name an item that has since closed or reported
+again; its reader acts as the wake's own footer says
+(`ledger_wake.WAKE_READ_POINTER`): for a `done`, "call accept_eval", which skips an
+item that is closed or is not done ("it is already <state>"); otherwise "read the
+ledger before acting". Two windows are not covered. A restart after the probe
+charged the item's token and before the store write lands loses the wake
+(`poll_in_flight` then buys a plain turn with no briefs). A crash after the turn was dispatched and before the
+charging write lands delivers the wake TWICE: at the next start for the default
+patrol, and when a person re-activates any other loop, which
+`_hold_interrupted_claim` holds stopped. While a wake is stored, every tick,
+pushed ticks included, fires it without observing, so a second report that lands
+meanwhile is read on a later tick: late, not lost, because its token is unspent.
+The stored text is the probe's structural briefs — item ids, statuses, counts,
+seconds, a tool name and session keys, never ledger prose — inside
+`autonudge.json`.
 
 One running turn takes no wake: a turn that holds the owner's mark
 (`_turn_owner_sent`, the owner's own request). A steer that is not the owner's ends
@@ -1659,7 +1752,8 @@ worker's report, or the posture-change wake of §5.2 of rfc-host-memory-guard,
 marked in `AutoNudgeService._pushed_ticks`) runs, so a conductor can act at
 critical; the hold reads that mark and leaves it for the callback. Any tick of a
 loop that owes a wake (an entry in `AutoNudgeService._pending_monitor_wake`, such
-as the retry of a pushed report whose delivery was refused) runs as well: that
+as the retry of a pushed report whose delivery was refused, or a wake stored on the
+watch state, `owed_wake.is_owed`) runs as well: that
 wake already saw news, and the hold only reads the entry. A tick a
 person's Fire now press armed runs too: `fire_now` marks it in
 `AutoNudgeService._manual_ticks`, any other arm drops the mark, and the tick
@@ -1855,7 +1949,9 @@ enforced nowhere:
   `monitor_start`, `monitor_watch` and `monitor_update` in band, naming the stop
   reason and the person's remedy (Play or Clear in the goal popover). The
   turn-boundary refusal of the same arm is a transcript `notice`, which no model
-  reads, so without this the agent holds "requested" and is never woken. The
+  reads, and a line ahead of the text of the chat's next prompt
+  ([session](session.md)); neither wakes the chat, so without this the agent holds
+  "requested" and is never woken. The
   agent's own `monitor_stop` of a legacy loop REMOVES the row, so it never blocks
   that agent's next `monitor_start` -- except on a slot the
   `stopped_loop_tombstone` seam owns, where the stop is kept as an

@@ -217,6 +217,7 @@ class TestBuiltinDeclaredResourcesActuallyRegister:
         declared.discard("config_keys_error")
         declared.discard("credential_masks_errors")
         declared.discard("agent_readonly_dirs_errors")
+        declared.discard("bad_min_app_sdk_level")
 
         manifest = AppManifest.from_dict(
             {
@@ -227,6 +228,7 @@ class TestBuiltinDeclaredResourcesActuallyRegister:
                 "author": "a",
                 "license": "MIT",
                 "minKiroCrewVersion": "1.0.0",
+                "minAppSdkLevel": 1,
                 "signer": "s",
                 "signature": "sig",
                 "agents": ["agents/a.json"],

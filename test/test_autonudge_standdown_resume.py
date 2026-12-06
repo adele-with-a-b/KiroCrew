@@ -3,8 +3,10 @@
 In an outage every model call fails, so every loop reaches one of the two failure
 stand-downs (``consecutive_failures``, ``session_start_failures``) and stops. The
 evidence that clears the streaks, a turn that completed on the slot, restarts a loop
-already stopped for them. Every other stop stays: a person's pause, a finished
-subject, the loop's own stop file, a spent bound.
+already stopped for them. When the loop stood down for failed cycles and the last one
+was the model road, a turn that ended ok on another chat with the same harness and
+model pick, answered by that pick, restarts it, on probation. Every other stop stays:
+a person's pause, a finished subject, the loop's own stop file, a spent bound.
 
 Nothing here waits on time: the timer's idle wait is collapsed, the revival's one
 arm is recorded instead of run, and the detached revival is awaited by its task.
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -32,10 +35,13 @@ from kiro_crew.autonudge import (
 from kiro_crew.autonudge_service import subject_reads
 from kiro_crew.autonudge_service.model import (
     _REPLACEABLE_LOOP_STOP_REASONS,
+    CYCLE_CAP_REASON,
     FAILURE_STANDDOWN_REASONS,
 )
+from kiro_crew.dashboard import chat_runner
 from kiro_crew.dashboard.chat_turn import stop_recovery
 from kiro_crew.monitoring.models import MonitorState
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 SLOT = "chat-1-771"
 
@@ -438,9 +444,260 @@ async def test_a_loop_cleared_before_the_revival_runs_is_left_gone(svc, _nosleep
     await _stop_and_drain(svc)
 
 
+# ── the model road: a turn on another chat proves it is back ─────────────────
+#
+# A loop's own chat may never get a turn of its own after an outage (a conductor
+# whose only turns were its loop's wakes). When the loop's failures were the model
+# road, a turn that ended ok on another chat with the same harness and model proves
+# the road is back for it. The cause, and the harness and model, are read at the
+# charge; the turn's own harness and model are read the same way at its end.
+
+OTHER = "chat-1-772"
+ROAD = "credentials_unavailable"
+#: The road as configured of the failed cycle's chat and of the ok turn's chat, as
+#: ``recovery.road_as_configured`` writes it (harness and model pick).
+KEY = "claude|model-a"
+
+
+async def _road_down(
+    svc: AutoNudgeService, *, road_cause: str = ROAD, harness_model: str = KEY, **kwargs
+) -> NudgeLoop:
+    """A loop whose fifth failed cycle was charged with *road_cause* on *harness_model*,
+    then stood down."""
+    loop = await _armed(svc, **kwargs)
+    svc._loops[loop.id].consecutive_failed_cycles = 4
+    await svc.notify_cycle_failed(
+        SLOT,
+        loop_id=loop.id,
+        expected_generation=loop.config_generation,
+        road_cause=road_cause,
+        harness_model=harness_model,
+    )
+    await svc._timer(svc._loops[loop.id])
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    return stopped
+
+
+@pytest.mark.parametrize("armed_by", [{}, {"self_armed": True}], ids=["person", "agent"])
+@pytest.mark.asyncio
+async def test_a_road_down_stand_down_restarts_when_a_turn_lands_on_another_slot(
+    svc, _nosleep, monkeypatch, armed_by
+):
+    """The outage ends and a person writes in another chat: that turn ends ok, so the
+    loop the road stopped runs again, on probation, whoever armed it."""
+    loop = await _road_down(svc, **armed_by)
+    assert loop.failed_cycle_road_cause == ROAD
+    generation = loop.config_generation
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+
+    resumed = svc._loops[loop.id]
+    assert (resumed.active, resumed.stopped_reason) == (True, "")
+    assert resumed.config_generation == generation + 1
+    assert resumed.failed_cycle_road_cause == ""
+    assert armed == [loop.id], "the revival arms exactly one countdown"
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_from_another_slot_is_on_probation(svc, _nosleep, monkeypatch):
+    """The road may have come back for one chat only: one failed cycle stops the
+    restarted loop again instead of five."""
+    loop = await _road_down(svc)
+    _record_arms(svc, monkeypatch)
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+    resumed = svc._loops[loop.id]
+    assert (resumed.consecutive_failed_cycles, resumed.consecutive_start_failures) == (4, 0)
+
+    await svc.notify_cycle_failed(
+        SLOT, loop_id=loop.id, expected_generation=resumed.config_generation, road_cause=ROAD
+    )
+    await svc._timer(resumed)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_chat_broken_by_itself_stays_down_when_another_slot_lands(
+    svc, _nosleep, monkeypatch
+):
+    """Failures that were not the model road say nothing another chat can answer: only
+    a turn on the loop's own chat restarts it, as before."""
+    loop = await _road_down(svc, road_cause="")
+    assert loop.failed_cycle_road_cause == ""
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+    assert svc._loops[loop.id].active is False
+    assert armed == []
+
+    svc.notify_cycle_landed(SLOT, succeeded=True)
+    await _settle(svc)
+    assert svc._loops[loop.id].active is True
+    assert armed == [loop.id]
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_road_cause_charged_before_the_last_failure_does_not_count(
+    svc, _nosleep, monkeypatch
+):
+    """The cause is the failed cycle's own: a road failure earlier in the streak and a
+    failure of the chat's own at the stand-down reads as the chat's own."""
+    loop = await _armed(svc)
+    svc._loops[loop.id].consecutive_failed_cycles = 3
+    for cause in (ROAD, ""):
+        await svc.notify_cycle_failed(
+            SLOT,
+            loop_id=loop.id,
+            expected_generation=loop.config_generation,
+            road_cause=cause,
+            harness_model=KEY,
+        )
+    await svc._timer(svc._loops[loop.id])
+    assert svc._loops[loop.id].stopped_reason == CONSECUTIVE_FAILURE_REASON
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is False
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_turn_on_another_slot_restarts_nothing(svc, _nosleep, monkeypatch):
+    """A turn the person stopped, or one whose outcome is unknown, proves nothing
+    about the road."""
+    loop = await _road_down(svc)
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=False, harness_model=KEY)
+    svc.notify_cycle_landed(OTHER, harness_model=KEY)
+    await _settle(svc)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, CONSECUTIVE_FAILURE_REASON)
+    assert stopped.failed_cycle_road_cause == ROAD
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.parametrize(
+    "stood_down,stop",
+    [
+        (True, {"active": False}),
+        (False, {"active": False}),
+        (False, {"active": False, "stopped_reason": CYCLE_CAP_REASON}),
+        (False, {"active": False, "stopped_reason": MONITOR_TERMINAL_REASON}),
+    ],
+    ids=["pause-over-stand-down", "person-pause", "spent-bound", "finished-subject"],
+)
+@pytest.mark.asyncio
+async def test_a_person_paused_loop_is_not_restarted_by_another_slots_turn(
+    svc, _nosleep, monkeypatch, stood_down, stop
+):
+    """A cycle died on the road, then a person paused the loop, a bound was spent or
+    its subject finished: each is a stop the road coming back does not answer."""
+    if stood_down:
+        loop = await _road_down(svc)
+    else:
+        loop = await _armed(svc)
+        await svc.notify_cycle_failed(
+            SLOT,
+            loop_id=loop.id,
+            expected_generation=loop.config_generation,
+            road_cause=ROAD,
+            harness_model=KEY,
+        )
+    assert svc._loops[loop.id].failed_cycle_road_cause == ROAD
+    await svc.update(loop.id, **stop)
+    held = svc._loops[loop.id].stopped_reason
+    assert held != CONSECUTIVE_FAILURE_REASON
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, held)
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_the_road_cause_survives_a_store_reload(svc, store_dir, _nosleep, monkeypatch):
+    """An outage that spans a gateway restart ends the same way: the cause is read
+    back from the store, and a turn on another chat restarts the loop."""
+    loop = await _road_down(svc)
+    await svc._persist_locked()
+    await _stop_and_drain(svc)
+    _an._INSTANCE = None
+
+    reloaded = AutoNudgeService(base_dir=store_dir)
+    armed = _record_arms(reloaded, monkeypatch)
+    await reloaded.start()
+    try:
+        assert reloaded._loops[loop.id].failed_cycle_road_cause == ROAD
+        assert reloaded._loops[loop.id].failed_cycle_harness_model == KEY
+        reloaded.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+        await _settle(reloaded)
+        assert reloaded._loops[loop.id].active is True
+        assert armed == [loop.id]
+    finally:
+        await _stop_and_drain(reloaded)
+
+
+@pytest.mark.parametrize("field", ["failed_cycle_road_cause", "failed_cycle_harness_model"])
+@pytest.mark.parametrize(
+    "stored", [None, 7, ["signed_out"]], ids=["no-field", "a-number", "a-list"]
+)
+@pytest.mark.asyncio
+async def test_a_store_without_a_readable_cause_loads_with_none(
+    svc, store_dir, _nosleep, monkeypatch, stored, field
+):
+    """A store an older build wrote has no cause and no harness and model, and a
+    damaged one is none: the loop loads, and only its own chat's turn restarts it."""
+    loop = await _road_down(svc)
+    await svc._persist_locked()
+    await _stop_and_drain(svc)
+    _an._INSTANCE = None
+    path = store_dir / "autonudge.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for row in data["loops"]:
+        if stored is None:
+            row.pop(field, None)
+        else:
+            row[field] = stored
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    reloaded = AutoNudgeService(base_dir=store_dir)
+    armed = _record_arms(reloaded, monkeypatch)
+    await reloaded.start()
+    try:
+        read_back = reloaded._loops[loop.id]
+        assert read_back.stopped_reason == CONSECUTIVE_FAILURE_REASON
+        assert getattr(read_back, field) == ""
+        reloaded.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+        await _settle(reloaded)
+        assert reloaded._loops[loop.id].active is False
+        assert armed == []
+    finally:
+        await _stop_and_drain(reloaded)
+
+
 def test_the_turn_end_passes_whether_the_turn_ended_ok():
     """The hook restarts nothing unless its caller says the turn succeeded, so the
-    one caller must say it, from the turn's own outcome."""
+    one caller must say it, from the turn's own outcome, with its chat's road as
+    configured read the same way the charge reads it, and only for an ok turn."""
     tree = ast.parse(Path(stop_recovery.__file__).read_text(encoding="utf-8"))
     calls = [
         node
@@ -451,4 +708,461 @@ def test_the_turn_end_passes_whether_the_turn_ended_ok():
     ]
     assert len(calls) == 1
     passed = {kw.arg: ast.unparse(kw.value) for kw in calls[0].keywords}
-    assert passed == {"succeeded": "_turn_outcome(_stop_reason) == 'ok'"}
+    assert passed == {
+        "succeeded": "_landed_ok",
+        "harness_model": (
+            "road_as_configured(slot) if _landed_ok and answered_by_its_pick(slot, turn) else ''"
+        ),
+    }
+    assert "_landed_ok = _turn_outcome(_stop_reason) == 'ok'" in {
+        ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+    }
+
+
+class _NoSignIn:
+    """The prerequisite service a turn's error arms may latch; nothing here signs out."""
+
+    def mark_signed_out(self) -> None:
+        return None
+
+
+def _charge_errors():
+    from kiro_crew.acp.transport_errors import AcpError
+
+    return [AcpError("bad request", transient=False), RuntimeError("boom")]
+
+
+@pytest.mark.parametrize(
+    "error_at", [0, 1], ids=["charge-at-the-acp-error-card", "charge-at-the-generic-error"]
+)
+@pytest.mark.asyncio
+async def test_the_charge_reads_the_road_with_no_answered_rule(monkeypatch, error_at):
+    """Each of the two charge sites hands the failed cycle's charge the chat's road as
+    configured even when another model was answering (here a slot the engine promoted
+    mid-turn): the answered rule is the landing's alone, and the charge read with it
+    would record no key, so no ok turn could ever restart the loop from another chat."""
+    from turn_harness import Do, Raise, TurnScript, run_turn
+
+    from kiro_crew import runtime_death
+
+    charged: list[str] = []
+
+    async def _charge(_key, _exc, **kwargs):
+        charged.append(kwargs.get("harness_model"))
+
+    def _setup(ctx) -> None:
+        ctx.state.kiro_prerequisite_service = _NoSignIn()
+
+    def _promoted(ctx) -> None:
+        ctx.slot._engine_promoted_model = "model-x"
+
+    monkeypatch.setattr(chat_runner, "_note_cycle_failure", _charge)
+    runtime_death._reset_for_tests()
+    try:
+        await run_turn(
+            TurnScript(events=[Do(_promoted), Raise(_charge_errors()[error_at])], setup=_setup)
+        )
+    finally:
+        runtime_death._reset_for_tests()
+
+    assert charged, "the turn's error arm charged no failed cycle"
+    harness, _, pick = charged[-1].partition("|")
+    assert harness and pick == "default"
+    assert set(charged) == {charged[-1]}
+
+
+# ── the key: the ok turn's chat must be on the stopped loop's harness and model pick ──
+
+
+@pytest.mark.parametrize(
+    "charged,landed,restarts",
+    [
+        (KEY, KEY, True),
+        (KEY, "claude|model-b", False),
+        (KEY, "kiro|model-a", False),
+        (KEY, "", False),
+        ("", KEY, False),
+        ("", "", False),
+    ],
+    ids=[
+        "same-harness-same-pick",
+        "same-harness-other-pick",
+        "other-harness-same-pick",
+        "no-key-on-the-turn",
+        "no-key-on-the-charge",
+        "no-key-on-either",
+    ],
+)
+@pytest.mark.asyncio
+async def test_only_an_ok_turn_with_the_same_key_restarts_from_another_chat(
+    svc, _nosleep, monkeypatch, charged, landed, restarts
+):
+    """One harness's sign-in can stay down while chats on another work, and a chat on
+    another pick says nothing about this one's: neither says the stopped loop's road
+    is back. Where a side has no key, only the loop's own chat or the timed probe
+    restarts it."""
+    loop = await _road_down(svc, harness_model=charged)
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=landed)
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is restarts
+    assert armed == ([loop.id] if restarts else [])
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_cause_from_an_earlier_cycle_does_not_restart_a_start_failure_stand_down(
+    svc, _nosleep, monkeypatch
+):
+    """A cycle died on the road, then the sessions stopped starting: the loop stood down
+    for start failures, which record no cause. The cause it still carries is the
+    earlier cycle's, so another chat's turn restarts nothing."""
+    loop = await _armed(svc)
+    await svc.notify_cycle_failed(
+        SLOT,
+        loop_id=loop.id,
+        expected_generation=loop.config_generation,
+        road_cause=ROAD,
+        harness_model=KEY,
+    )
+    svc._loops[loop.id].consecutive_start_failures = 5
+    await svc._timer(svc._loops[loop.id])
+    stopped = svc._loops[loop.id]
+    assert (stopped.stopped_reason, stopped.failed_cycle_road_cause) == (
+        SESSION_START_FAILURE_REASON,
+        ROAD,
+    )
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is False
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_turn_on_the_loops_own_chat_keeps_the_cause(svc, _nosleep, monkeypatch):
+    """The person stops a hung turn in the stood-down chat during the outage: that
+    clears the streaks but not the cause, so the ok turn elsewhere once the road is
+    back still restarts the loop."""
+    loop = await _road_down(svc)
+    armed = _record_arms(svc, monkeypatch)
+
+    svc.notify_cycle_landed(SLOT, succeeded=False, harness_model=KEY)
+    await _settle(svc)
+    kept = svc._loops[loop.id]
+    assert (kept.active, kept.consecutive_failed_cycles) == (False, 0)
+    assert (kept.failed_cycle_road_cause, kept.failed_cycle_harness_model) == (ROAD, KEY)
+
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+    await _settle(svc)
+    assert svc._loops[loop.id].active is True
+    assert armed == [loop.id]
+    await _stop_and_drain(svc)
+
+
+@pytest.mark.parametrize("change", ["pause", "another-model"])
+@pytest.mark.asyncio
+async def test_the_stop_and_the_key_are_read_again_under_the_lock(
+    svc, _nosleep, monkeypatch, change
+):
+    """The hook only schedules the revival from another chat. A pause queued ahead of
+    it for the lock wins, and so does a newer charge's harness and model: the revival
+    reads the stop, the cause and the key again under the lock."""
+    loop = await _road_down(svc)
+    armed = _record_arms(svc, monkeypatch)
+
+    if change == "pause":
+        pause = asyncio.ensure_future(svc.update(loop.id, active=False))
+        svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+        await pause
+        held = MANUAL_STOP_REASON
+    else:
+        svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=KEY)
+        svc._loops[loop.id].failed_cycle_harness_model = "claude|model-b"
+        held = CONSECUTIVE_FAILURE_REASON
+    await _settle(svc)
+
+    stopped = svc._loops[loop.id]
+    assert (stopped.active, stopped.stopped_reason) == (False, held)
+    assert armed == []
+    await _stop_and_drain(svc)
+
+
+class _Session:
+    """The live session the turn's own fallback walk and restore move."""
+
+    def __init__(self, model: str) -> None:
+        self._model = model
+        self.served_model = model
+
+    async def set_model(self, target: str) -> None:
+        self._model = target
+        self.served_model = target
+
+
+#: What a session on the default pick reports serving: the walk needs a primary.
+_SERVED_DEFAULT = "served-default"
+
+
+def _slot(tmp_path, monkeypatch, key: str, *, model: str, backend: str):
+    """A real dashboard slot with the chat's own model pick and harness pick."""
+    from chat_test_helpers import _make_state
+
+    monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
+    slot = _make_state(tmp_path / key).get_or_create_slot(key)
+    slot.model = model
+    slot.backend = backend
+    return slot
+
+
+async def _walked(slot) -> _Session:
+    """The failed cycle's ladder, as the turn runs it: the same-model retries are
+    spent, so the turn's own swap walks the session to the default "auto" fallback."""
+    session = _Session(slot.model if slot.model not in ("", "auto") else _SERVED_DEFAULT)
+    assert await chat_runner._fallback_swap_for_turn(slot, session) == "auto"
+    assert slot._active_fallback_model == "auto"
+    return session
+
+
+async def _restored(slot) -> None:
+    """The next turn's start, as the turn runs it: its restore probe moves the session
+    back to the primary and clears the sticky fallback."""
+    session = await _walked(slot)
+    await chat_runner._probe_fallback_restore_for_slot(slot, session)
+    assert slot._active_fallback_model == ""
+
+
+@pytest.mark.parametrize(
+    "charged,landed,default_harness,restored,restarts",
+    [
+        (("model-p", ""), ("model-p", ""), None, True, True),
+        (("", ""), ("auto", ""), None, True, True),
+        (("model-p", ""), ("model-p", ""), None, False, False),
+        (("model-p", ""), ("model-q", ""), None, True, False),
+        (("model-p", ""), ("model-p", "kiro"), "claude", True, False),
+        (("model-p", ""), ("model-p", "kiro"), "", True, True),
+    ],
+    ids=[
+        "a-the-same-pick-after-a-walk-and-a-restore",
+        "b-both-on-the-default-pick",
+        "c-the-landing-still-on-its-fallback",
+        "d-another-pick",
+        "e-another-harness",
+        "f-the-default-harness-and-the-same-harness-named",
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_key_is_the_chats_road_as_configured(
+    svc, _nosleep, monkeypatch, tmp_path, charged, landed, default_harness, restored, restarts
+):
+    """Each side read by the one reader off a real slot in the state the turn leaves
+    it in: the failed cycle's charge after its walk to the "auto" fallback, the ok
+    turn after its start-of-turn restore (or still on its fallback). A chat that
+    follows the default harness reads the default's name."""
+    from kiro_crew.config.loader import KiroCrewConfig
+
+    if default_harness is not None:
+        cfg = KiroCrewConfig.load()
+        cfg.agent.acp_backend = default_harness
+        monkeypatch.setattr(KiroCrewConfig, "load", classmethod(lambda cls: cfg))
+    monkeypatch.setattr("kiro_crew.dashboard.chat_runner._agent_fallback_chain", lambda: ("auto",))
+    charging = _slot(tmp_path, monkeypatch, SLOT, model=charged[0], backend=charged[1])
+    landing = _slot(tmp_path, monkeypatch, OTHER, model=landed[0], backend=landed[1])
+    await _walked(charging)
+    await (_restored(landing) if restored else _walked(landing))
+
+    loop = await _road_down(svc, harness_model=chat_runner.road_as_configured(charging))
+    armed = _record_arms(svc, monkeypatch)
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=_landing_key(landing, _Turn()))
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is restarts
+    assert armed == ([loop.id] if restarts else [])
+    await _stop_and_drain(svc)
+
+
+def test_a_slot_that_cannot_be_read_has_no_key():
+    assert chat_runner.road_as_configured(object()) == ""
+    assert chat_runner.answered_by_its_pick(object(), object()) is False
+
+
+class _Turn:
+    """The turn the landing hands the predicate: the engine's walk of that turn."""
+
+    def __init__(self, work_dir=None) -> None:
+        from kiro_crew.acp.engine_fallback import EngineFallbackWalk
+
+        self._engine_fallback_walk = EngineFallbackWalk()
+        self.client = None
+        self.work_dir = work_dir
+
+
+def _landing_key(slot, turn) -> str:
+    """The ok turn's side, read as the landing reads it (stop_recovery's one call)."""
+    return (
+        chat_runner.road_as_configured(slot) if chat_runner.answered_by_its_pick(slot, turn) else ""
+    )
+
+
+def _engine_notice(slot, session, turn, to: str, *, promoted: bool) -> None:
+    """One notice of the ENGINE's own fallback, taken by the turn's own handler."""
+    from kiro_crew.acp.engine_fallback import ModelFallbackNotice
+    from kiro_crew.dashboard.engine_fallback import record_engine_fallback
+
+    notice = ModelFallbackNotice(session.served_model, to, "unavailable", promoted=promoted)
+    session.served_model = to
+    record_engine_fallback(None, slot, session, turn._engine_fallback_walk, notice)
+
+
+async def _engine_hop(slot, session, turn) -> None:
+    _engine_notice(slot, session, turn, "model-x", promoted=False)
+    assert turn._engine_fallback_walk.hops and slot.model == "model-p"
+
+
+async def _engine_promoted_earlier(slot, session, turn) -> None:
+    # The promotion lands on an earlier turn; this ok turn's own walk is empty.
+    _engine_notice(slot, session, _Turn(), "model-x", promoted=True)
+    assert slot._engine_promoted_model == "model-x" and slot.model == ""
+    assert not turn._engine_fallback_walk.hops and turn._engine_fallback_walk.promoted_to is None
+
+
+async def _engine_promoted_the_pin(slot, session, turn) -> None:
+    # A pinned slot follows the promotion: the pin is now the charge's pick.
+    _engine_notice(slot, session, turn, "model-x", promoted=True)
+    assert slot.model == "model-x" and not turn._engine_fallback_walk.hops
+
+
+async def _refusal_replay(slot, session, turn) -> None:
+    assert await chat_runner._refusal_fallback_swap(slot, session, "model-r") == "model-p"
+    assert slot._refusal_fallback_primary == "model-p" and slot.model == "model-p"
+
+
+async def _pin_withheld(slot, session, turn) -> None:
+    # The session advertised no such model: it runs its default under the pin.
+    slot.record_model_withheld(True)
+    assert slot.model_withheld is True and slot.model == "model-p"
+
+
+async def _picked_during_the_turn(slot, session, turn) -> None:
+    # Set by hand, as the picker's deferred branch writes it mid-turn
+    # (chat_api/slot_model.py): the pin moves now, the session at the turn's end.
+    slot.model = "model-p"
+    slot._deferred_model_switch_key = OTHER
+
+
+async def _answered_through(turn, error) -> None:
+    """The turn's client answers one request, with *error* on its response frame."""
+    from unittest.mock import MagicMock
+
+    from kiro_crew.acp.client import AcpClient
+
+    client = AcpClient(work_dir=turn.work_dir)
+    msg = MagicMock()
+    msg.is_response_for.return_value = True
+    msg.error = error
+    msg.result = {"sessionId": "s-1"}
+    msg.method = None
+    msg.id = 7
+
+    async def _one_message(timeout=0.0):
+        return msg
+
+    client._read_message = _one_message
+    assert await client._wait_for_response(7, timeout=FALLBACK_TIMEOUT_SECS) == {"sessionId": "s-1"}
+    turn.client = client
+
+
+async def _backend_substituted(slot, session, turn) -> None:
+    # The backend's tier policy put the session on another model than its pin.
+    advisory = {
+        "code": -32603,
+        "message": "Internal error",
+        "data": {"details": 'Model "model-p" is restricted. Using model-s instead.'},
+    }
+    await _answered_through(turn, advisory)
+    assert turn.client._last_substitution_model == "model-s" and slot.model == "model-p"
+
+
+async def _a_clean_answer(slot, session, turn) -> None:
+    # The same client, with no advisory on its answer.
+    await _answered_through(turn, None)
+    assert turn.client._last_substitution_model is None
+
+
+async def _routed_while_pinned(slot, session, turn) -> None:
+    # Set by hand: a pinned slot that still carries the routing flag routes every turn.
+    slot.jev_route = True
+    assert slot.model == "model-p"
+
+
+async def _routed_by_its_auto_pick(slot, session, turn) -> None:
+    # Set by hand, as the "Auto (decision model)" pick writes it (model "auto").
+    slot.jev_route = True
+
+
+async def _its_own_pick(slot, session, turn) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    "charged,landed,answered,restarts",
+    [
+        ("model-p", "model-p", _its_own_pick, True),
+        ("model-p", "model-p", _engine_hop, False),
+        ("", "", _engine_promoted_earlier, False),
+        ("model-x", "model-p", _engine_promoted_the_pin, False),
+        ("model-p", "model-p", _refusal_replay, False),
+        ("model-p", "model-p", _pin_withheld, False),
+        ("model-p", "model-q", _picked_during_the_turn, False),
+        ("model-p", "model-p", _backend_substituted, False),
+        ("model-p", "model-p", _routed_while_pinned, False),
+        ("", "auto", _routed_by_its_auto_pick, False),
+        ("model-p", "model-p", _a_clean_answer, True),
+        ("", "auto", _its_own_pick, True),
+    ],
+    ids=[
+        "g-its-own-pick-answered",
+        "h-the-engine-moved-the-turn",
+        "i-the-engine-promoted-the-slot",
+        "j-the-engine-promoted-the-pin-in-this-turn",
+        "k-the-refusal-fallback-replayed-it",
+        "l-the-session-withheld-the-pin",
+        "m-a-pick-made-during-the-turn",
+        "n-the-backend-substituted-another-model",
+        "o-a-pinned-slot-that-routes-each-turn",
+        "p-a-slot-on-the-routing-pick",
+        "q-a-real-client-with-no-substitution",
+        "r-a-slot-on-auto-that-does-not-route",
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_ok_turn_another_model_answered_restarts_nothing(
+    svc, _nosleep, monkeypatch, tmp_path, charged, landed, answered, restarts
+):
+    """The ok turn counts only if its own pick answered it, whichever way another
+    model came to answer it: the engine's hop, the engine's promotion of the slot
+    (now or earlier in its session), Crew's refusal fallback, a withheld pin, a pick
+    made during the turn, the backend's tier substitution, or per-turn routing. Each
+    state sits on a real slot and turn, left by its writer or, where its case says
+    so, set by hand; the key would match without it. A real client with a clean
+    answer and a slot on auto that does not route still restart."""
+    charging = _slot(tmp_path, monkeypatch, SLOT, model=charged, backend="")
+    landing = _slot(tmp_path, monkeypatch, OTHER, model=landed, backend="")
+    session = _Session(landed or _SERVED_DEFAULT)
+    turn = _Turn(work_dir=tmp_path)
+    await answered(landing, session, turn)
+    assert chat_runner.road_as_configured(landing) == chat_runner.road_as_configured(charging)
+
+    loop = await _road_down(svc, harness_model=chat_runner.road_as_configured(charging))
+    armed = _record_arms(svc, monkeypatch)
+    svc.notify_cycle_landed(OTHER, succeeded=True, harness_model=_landing_key(landing, turn))
+    await _settle(svc)
+
+    assert svc._loops[loop.id].active is restarts
+    assert armed == ([loop.id] if restarts else [])
+    await _stop_and_drain(svc)
