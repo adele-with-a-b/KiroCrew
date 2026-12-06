@@ -30,6 +30,7 @@ from kiro_crew.chat_keeper import records, wire
 from kiro_crew.chat_keeper.keeper import Keeper, KeeperArgs
 from kiro_crew.chat_keeper.transport import AttachState, KeeperAttachError, attach
 from kiro_crew.mcp_gateway import claim as claim_mod
+from kiro_crew.testing.ids import UNALLOCATABLE_PID
 from kiro_crew.testing.wait import await_until
 
 pytestmark = pytest.mark.skipif(not chat_keeper.supported(), reason="the chat keeper is POSIX only")
@@ -39,6 +40,7 @@ KEY = "dashboard:kept-1"
 TOKEN = "ab" * 32
 FRESH = "cd" * 32
 SECRET = b"\x07" * wire.SECRET_BYTES
+KEEPER_NONCE = b"\x5a" * wire.NONCE_BYTES
 INSTANCE = "abc123def456"
 STDOUT_LIMIT = 1 << 20
 _ABSENT = object()
@@ -67,7 +69,7 @@ class _Process:
     def __init__(self, token: str, events: list[Any], key: str = KEY) -> None:
         self.state = AttachState.from_json(_state_body(key))
         self.record = SimpleNamespace(instance=INSTANCE)
-        self.pid = 4242
+        self.pid = UNALLOCATABLE_PID
         self.held = True
         self.resumed = 0
         self._token = token
@@ -209,7 +211,7 @@ async def test_the_adopt_takes_the_kept_token_and_claims_it_whole_right_before_r
     assert order == ["pin", "publish", "claim", "resume"]
     assert _published(events) == [(TOKEN, KEY)]
     (sent,) = _claims(events)
-    assert sent["stub_session_token"] == TOKEN and sent["pid"] == 4242
+    assert sent["stub_session_token"] == TOKEN and sent["pid"] == UNALLOCATABLE_PID
     # The turn-start shape (``client_lifecycle.reclaim``), not the pre-session one.
     assert sent["work_dir"] == "/work/kept"
     assert sent["acp_backend"] == "claude" and sent["sandbox_mode"] == "strict"
@@ -378,7 +380,7 @@ class _FakeKeeper:
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         decoder = wire.FrameDecoder()
-        nonce = os.urandom(wire.NONCE_BYTES)
+        nonce = KEEPER_NONCE
         hello = {"wire": wire.KEEPER_WIRE_VERSION, "instance": INSTANCE, "nonce": nonce.hex()}
         writer.write(wire.json_frame(wire.K_HELLO, hello))
         await writer.drain()
