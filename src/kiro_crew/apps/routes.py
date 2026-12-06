@@ -539,6 +539,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         register_market_client_factory,
     )
     from kiro_crew.apps.routes_proxy import (  # noqa: F401
+        _PATH_SEGMENT_SAFE,
         _PROXY_HOP_HEADERS,
         _PROXY_IDLE_TIMEOUT,
         _PROXY_STRIP_HEADERS,
