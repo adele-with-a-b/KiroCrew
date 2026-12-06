@@ -53,6 +53,9 @@ _ATTACHMENT_MAX_BUFFER = 128 * 1024 * 1024
 #: How long the handshake may take once a connection is accepted.
 _HANDSHAKE_SECS = 10.0
 
+#: How long a new attachment waits for the one it replaces to hand on its last frames.
+_HANDOVER_SECS = 2.0
+
 #: Bounds on what the keeper remembers per session and per open request.
 _MAX_CACHED_SESSIONS = 64
 _MAX_OPEN_REQUESTS = 4096
@@ -219,6 +222,55 @@ class _Attachment:
     #: Seqs delivered while held (responses to this attachment's own requests).
     early: set[int] = field(default_factory=set)
     stdin_partial: bytearray = field(default_factory=bytearray)
+    #: Set once this attachment's ``_serve`` has handled its last frame.
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+class _AttachmentProtocol(asyncio.StreamReaderProtocol):
+    """An attachment's reader that hands on every byte the gateway wrote, however it ends.
+
+    asyncio's socket transport ends a connection on its first failed write, an abort
+    or a read error: it stops reading. A failed write or a read error reports an error
+    that makes ``StreamReader.read`` raise before returning what was already buffered;
+    an abort reports none, and what it loses is the bytes still queued in the kernel,
+    unread. The keeper
+    writes to gateways that may be gone (a detach, a stop, a crash), so here the end of
+    a connection is the end of its input: before the transport closes the socket,
+    what the socket still holds is read into the reader, then EOF follows the buffered
+    data. ``_serve`` therefore handles every frame the gateway wrote, then returns. A
+    closed peer sends nothing more, so the read below ends.
+    """
+
+    def __init__(self, reader: asyncio.StreamReader, connected: Any) -> None:
+        super().__init__(reader, connected)
+        self._input = reader
+        self._fd = -1
+        self._at_eof = False
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        sock = transport.get_extra_info("socket")
+        self._fd = sock.fileno() if sock is not None else -1
+        super().connection_made(transport)
+
+    def eof_received(self) -> bool:
+        self._at_eof = True
+        return bool(super().eof_received())  # True here: keep the write side open
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        # The transport closes the socket only after this returns.
+        taken = 0
+        while not self._at_eof and self._fd >= 0 and taken < wire.MAX_FRAME_BYTES:
+            try:
+                chunk = os.read(self._fd, 256 * 1024)
+            except OSError:  # nothing more queued, or the peer's reset after its data
+                break
+            if not chunk:
+                break
+            taken += len(chunk)
+            self._input.feed_data(chunk)
+        if exc is not None:
+            logger.info("an attachment ended on %s; its input was read to the end", exc)
+        super().connection_lost(None)
 
 
 class Keeper:
@@ -292,7 +344,10 @@ class Keeper:
             stderr=asyncio.subprocess.PIPE,
             umask=self.adapter_umask,
         )
-        self._server = await asyncio.start_unix_server(self._on_connect, path=str(self.sock_path))
+        self._server = await loop.create_unix_server(
+            lambda: _AttachmentProtocol(asyncio.StreamReader(), self._on_connect),
+            path=str(self.sock_path),
+        )
         os.chmod(self.sock_path, 0o600)
         self._spawn(self._pump_stdout())
         self._spawn(self._pump_stderr())
@@ -875,31 +930,40 @@ class Keeper:
             logger.warning("refused an attach that failed authentication")
             writer.write(wire.json_frame(wire.K_REFUSED, {"reason": "auth"}))
             return
-        old = self.attach
-        if old is not None:
+        while self.attach is not None:
+            # The newest gateway takes the keeper over. What the one before it wrote
+            # reaches the adapter first: its reader is read to the end (see
+            # ``_AttachmentProtocol``) and its ``_serve`` hands that on, then returns.
+            old = self.attach
             old.writer.transport.abort()
+            try:
+                await asyncio.wait_for(old.ended.wait(), _HANDOVER_SECS)
+            except asyncio.TimeoutError:
+                logger.warning("the previous attachment did not end; its unread input is dropped")
+                break
         self.generation += 1
         att = _Attachment(writer=writer, generation=self.generation, held=bool(body.get("hold")))
         self.attach = att
-        self._cancel_orphan_timer()
-        welcome = {
-            "proof": wire.proof(
-                self.secret, wire.ROLE_KEEPER, self.args.instance, keeper_nonce, gateway_nonce
-            ),
-            "state": self.state(),
-        }
-        self.detached_at = None
-        writer.write(wire.json_frame(wire.K_WELCOME, welcome))
-        logger.info("attached generation %d (held=%s)", att.generation, att.held)
-        if not att.held:
-            self._flush_backlog(att)
-            if self.returncode is not None and self.stdout_done.is_set():
-                await self._deliver_exit()
-                self.finish()
-        decoder.set_limit(wire.MAX_FRAME_BYTES)
         try:
+            self._cancel_orphan_timer()
+            welcome = {
+                "proof": wire.proof(
+                    self.secret, wire.ROLE_KEEPER, self.args.instance, keeper_nonce, gateway_nonce
+                ),
+                "state": self.state(),
+            }
+            self.detached_at = None
+            self._write(att, wire.json_frame(wire.K_WELCOME, welcome))
+            logger.info("attached generation %d (held=%s)", att.generation, att.held)
+            if not att.held:
+                self._flush_backlog(att)
+                if self.returncode is not None and self.stdout_done.is_set():
+                    await self._deliver_exit()
+                    self.finish()
+            decoder.set_limit(wire.MAX_FRAME_BYTES)
             await self._serve(att, reader, decoder)
         finally:
+            att.ended.set()
             if self.attach is att:
                 self.attach = None
                 self.detached_at = time.monotonic()

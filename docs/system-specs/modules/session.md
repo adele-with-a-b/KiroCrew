@@ -7017,8 +7017,17 @@ adopt pass (`dashboard.chat_keeper_adopt`). For each live keeper record that nam
 restored persistent slot, the pass starts that slot's session through the eager
 spawn. `AcpClient._spawn` then attaches to the keeper instead of launching a new
 process. At shutdown, `close_all` detaches those sessions instead of shutting them
-down. See
-[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper).
+down. A line such a session wrote to its keeper before the gateway went away
+reaches the keeper even when the keeper's own write to that gateway fails: a
+message or an answer to a permission or attachments request is then handed to the
+adapter, unless a next gateway takes the keeper over while the adapter has not
+taken its stdin for 2 s, and the detach and its ack are taken by the keeper itself.
+That holds for a keeper started on this build or later. A keeper started on an
+earlier build keeps its code through an install, and still loses those frames after
+a gateway crash, or when it is busy past the 2 s detach bound; a line the gateway
+never wrote is not recovered. See
+[runtime-ownership § Chats that outlive the gateway](runtime-ownership.md#chats-that-outlive-the-gateway-the-chat-keeper),
+"What the keeper guarantees about frames already sent".
 
 ```
 start_pool()

@@ -1011,11 +1011,15 @@ A detach:
    sequence number of its line (`_keeper_seq`), so `ack` is the line before the
    oldest frame still in the buffer, or the last line consumed when the buffer is
    empty;
-3. marks the process detached and closes the socket. From then on a write that any
-   unwinding task attempts (a `session/cancel`, a permission answer, a prompt) is
-   dropped locally and never reaches the adapter. `_kill_process` and `shutdown`
-   return without touching the process or the settings seed. Nothing kills the
-   process, sends `session/cancel` or deletes the native record.
+3. marks the process detached, shuts its write side (`write_eof`) and waits up to
+   `DETACH_DRAIN_SECS` (2 s) for the keeper to close its end, and aborts the
+   socket if the keeper has not closed by then; a transport that cannot
+   half-close is closed whole (see "The gateway's half of it" below). From then
+   on a write that any unwinding task attempts (a `session/cancel`, a permission
+   answer, a prompt) is dropped locally and never reaches the adapter.
+   `_kill_process` and `shutdown` return without touching the process or the
+   settings seed. Nothing kills the process, sends `session/cancel` or deletes
+   the native record.
 
 To this gateway the detached process then reads as exited with status 0
 (`DETACHED_RETURNCODE`). The turn that was streaming therefore unwinds as at any
@@ -1134,6 +1138,49 @@ an old keeper and a new gateway can still talk: the ACP wire is the contract, an
   adopted turn streams the cut turn's frames again from the last idle point, and
   the segments and tool rows the crashed gateway had already saved show twice;
   nothing dedupes them by seq.
+- **What the keeper guarantees about frames already sent.** A gateway may write its
+  last frames (a stdin line, `detach` with its ack) and close at once, or die. Every
+  frame it wrote before its socket closed reaches the keeper's `_serve` in order,
+  whatever the keeper writes to that socket meanwhile (an adapter line, `replayed`,
+  stderr, `exit`). asyncio ends a connection on the first failed write and its
+  reader then raises before the data it buffered, so the keeper's attachment reader
+  (`keeper._AttachmentProtocol`) treats the end of a connection, by any road (a
+  failed write, a read error, an abort), as the end of its input: before the
+  transport closes the socket it reads what the socket still holds, then EOF
+  follows the buffered data. From the failed write on, the attachment is
+  write-dead (`_write` skips a closing writer). It still ends: a closed peer sends
+  nothing more, so the read reaches EOF and `_serve` returns. A gateway that
+  attaches while another is attached waits up to `_HANDOVER_SECS` (2 s) for the old
+  attachment to hand on its last frames, then gets its welcome. Not recovered: a
+  line the gateway never wrote, and the old attachment's frames when the adapter
+  does not take its stdin within those 2 s. With the ack handed on, an orderly exit
+  replays nothing the old gateway consumed, when three things hold: the keeper was
+  started on this build or later, the detach ends inside its `DETACH_DRAIN_SECS`
+  bound, and the detach runs at all. `close_all` detaches 8 chats at a time under
+  one 5 s cap on closing every chat; a chat still waiting for its turn when the cap is
+  hit is cancelled before its detach runs, so no ack is sent, and the next gateway
+  replays its lines from the last ack it had. A keeper started on an earlier build
+  that is busy past the 2 s bound loses the frames its reader buffered, the detach
+  and its ack among them, at its next failed write. After a crash, delivery is still
+  at-least-once from the last ack the gateway sent, as above. An `exit` frame the
+  keeper writes to a gateway that has gone is not delivered again: the keeper ends
+  after writing it.
+- **The gateway's half of it.** `KeeperProcess.detach` writes `detach`, then shuts
+  only its write side (`write_eof`) and keeps the socket open until the keeper
+  closes its end, so the keeper reads every frame up to the detach while its own
+  writes still land; frames that arrive after the detach are dropped
+  (`KeeperProcess._on_frame`). The wait is `DETACH_DRAIN_SECS` (2 s), after which the
+  gateway aborts the socket, so a keeper that never closes holds a gateway's exit for
+  at most that long. A transport that cannot half-close is closed whole, and so is
+  one whose keeper has already closed its end (it read the detach). Which half
+  protects whom: a keeper started on this build or later is protected against a
+  detach, a stop and a crash by its own reader. A keeper started earlier keeps its
+  code through an install, so only the gateway's half covers it: a clean detach and
+  a stop are protected while the keeper closes its end within `DETACH_DRAIN_SECS`;
+  a detach it is too busy to finish in that time, and a gateway crash, are not.
+  That lasts until the chat's process starts anew (Reload session, a conversation
+  reset, the chat's close or eviction, or its adapter exiting), which starts a
+  keeper of the running build.
 - **Ids.** The keeper records the highest request id the gateway ever sent and
   returns it in the attach reply. The adopting client starts its counter above that
   id, so no new request can share an id with the old prompt whose answer is still to
