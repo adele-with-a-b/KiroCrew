@@ -1289,11 +1289,24 @@ MAX_KEPT_REFUSALS = 64
 #: floor refusal from being read as a guard refusal by consumers that settle by cause.
 BATCH_REFUSALS = ("_batch_refusals", "take_batch_refusal")
 FLOOR_REFUSALS = ("_floor_refusals", "take_floor_refusal")
+#: The notice a CARRIER transport answers the rejection ITSELF with, held here
+#: between the chokepoint that built it and the ``reject_tool`` that writes the
+#: one answer (``ACP_BACKENDS_REJECT_NOTICE``). Its own store, not a flag on one
+#: above: this holds a notice written for the MODEL, not a reason an audit
+#: consumer settles by, it is taken by the transport that puts it on the wire,
+#: and a transport with no store for it carries nothing, which is the fail-safe.
+CARRIED_NOTICES = ("_carried_notices", "take_carried_notice")
 
 
 def keep_refusal(
     transport: Any, request_id: Any, reason: str, *, store: tuple[str, str] = BATCH_REFUSALS
-) -> None:
+) -> bool:
+    """Hold *reason* for *request_id* in *store* on *transport*. True when it is held.
+
+    False says the transport could take no store or the id had no key, which the
+    carried-notice caller reads as "this will not be delivered" (a kept reason an
+    audit consumer never asks for is harmless, so the audit callers ignore it).
+    """
     attr = store[0]
     kept = getattr(transport, attr, None)
     if not isinstance(kept, dict):
@@ -1301,16 +1314,17 @@ def keep_refusal(
         try:
             setattr(transport, attr, kept)
         except Exception:
-            return
+            return False
     key = _refusal_key(request_id)
     if not key:
-        return
+        return False
     while len(kept) >= MAX_KEPT_REFUSALS:
         kept.pop(next(iter(kept)))
         logger.debug(
             "dropped the oldest kept refusal reason in %s (cap %d)", attr, MAX_KEPT_REFUSALS
         )
     kept[key] = reason
+    return True
 
 
 def _refusal_key(request_id: Any) -> str:
@@ -1542,6 +1556,9 @@ async def screen_approval(transport: Any, event: Any) -> str | None:
             str(getattr(event, "title", "") or ""),
             reason,
             cause=cause_for(reason),
+            # The id the notice is ANSWERED with on a carrier harness, where the
+            # caller's own reject puts it on the wire in place of the steer.
+            request_id=getattr(event, "request_id", None),
         )
     except asyncio.CancelledError:
         # A cancel here skips the caller's reject, and an unanswered permission

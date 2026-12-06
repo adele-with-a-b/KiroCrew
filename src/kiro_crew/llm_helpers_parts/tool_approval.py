@@ -235,7 +235,16 @@ async def _steer_host_deny(
     safe_reason, _ = redact_credentials(safe_reason)
     title = title or str(getattr(event, "title", "") or "") or "unnamed tool call"
     try:
-        await steer_refusal_notice(provider, title, safe_reason, cause=cause)
+        # On a carrier harness the notice is what this request is ANSWERED
+        # with, so the request id travels with it; the reject below
+        # still writes the one answer, in the same order as it does today.
+        await steer_refusal_notice(
+            provider,
+            title,
+            safe_reason,
+            cause=cause,
+            request_id=getattr(event, "request_id", None),
+        )
     except asyncio.CancelledError:
         reject = asyncio.ensure_future(provider.reject_tool(event.request_id))
         _orphan_rejects.add(reject)

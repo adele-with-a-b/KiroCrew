@@ -266,6 +266,30 @@ ACP_BACKENDS_STEER_CONCURRENT_PROMPT = frozenset({ACP_BACKEND_OPENCODE})
 # so neither can tell a dropped steer from a delivered one.
 ACP_BACKENDS_STEER_RETRACT = frozenset({ACP_BACKEND_KIRO})
 
+# Backends whose REJECTION of a permission request can carry the host's deny
+# notice to the model AS the refused call's own tool result. The second delivery
+# channel beside ``ACP_BACKENDS_STEER``: a harness with no mid-turn steer has no
+# other way to tell the model why its call was refused inside the same turn, and
+# what it reads instead is its own fixed "User refused permission to run tool",
+# which is the person's No and a lie about who refused.
+#
+# claude is a member on a LIVE capture, measured on claude-agent-acp 0.109.0
+# (``test/fixtures/acp_frames/claude/refusal-notice-carrier-live.jsonl``). The
+# permission request is answered with a JSON-RPC error whose ``message`` is the
+# built, redacted notice (``JSONRPC_REFUSAL_NOTICE``); the adapter makes that
+# message the call's own result, prefixed ``Tool permission request failed:
+# Error: ``, which the capture's terminal ``tool_call_update`` reads back in
+# ``rawOutput`` byte for byte. The call never ran: no update reports it
+# completed, the refused Write left no file, the turn ended ``end_turn``, and a
+# second prompt on the same session answered RULE rather than PERSON.
+#
+# kiro-cli and KAS are NOT members although they would accept the same frame:
+# they have the steer, which says the same thing without spending the call's own
+# result, and ``deny_notice.carries_refusal_notice`` prefers it so that no model
+# is told one refusal twice. codex is not a member because nothing has been
+# measured of what codex-acp does with an error answer to a permission request.
+ACP_BACKENDS_REJECT_NOTICE = frozenset({ACP_BACKEND_CLAUDE})
+
 # Backends that can serve a MANUAL ``/compact`` (the user-typed slash command).
 # Every member acts on the ``/compact`` prompt that ``AcpProvider.compact()``
 # sends. They do not all answer it the same way, and that split is

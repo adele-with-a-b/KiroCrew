@@ -28,6 +28,7 @@ from kiro_crew.dashboard.state import (
     DENY_CAUSE_APPROVAL_UNDELIVERABLE,
     DENY_CAUSE_BATCH_CASCADE,
     _mark_permission_resolved,
+    carries_refusal_notice,
     row_mid,
 )
 from kiro_crew.dashboard.turn_dispatch import (
@@ -150,7 +151,7 @@ async def _on_permission_prompt(
                 else {"reason": "batch_rejection"}
             ),
         )
-        if _cascade_cause and not _batch_cascade_steered:
+        if _cascade_cause and (not _batch_cascade_steered or carries_refusal_notice(client)):
             # Host-caused cascade: the batch's originating decline
             # was an auto-decline (approval timeout, no budget,
             # Slack delivery failure), so kiro-cli's "User denied
@@ -171,12 +172,19 @@ async def _on_permission_prompt(
             # reason: each cascaded tool already appends a visible
             # Refused: row, and the inject card's summary line is keyed on
             # causes this one is not.
+            # The latch is the STEER's: one steer reaches the turn and
+            # covers every member after it. A carried notice is not
+            # shared that way -- it is the answer to one member's own
+            # request and only that member reads it -- so a carrier
+            # harness bypasses the latch and each cascaded member
+            # carries its own result.
             _batch_cascade_steered = await _steer_policy_notice(
                 client,
                 _title,
                 _cascade_cause,
                 [],
                 cause=DENY_CAUSE_BATCH_CASCADE,
+                request_id=event.request_id,
             )
             turn._batch_cascade_steered = _batch_cascade_steered
         # User-originated cascade. When the
@@ -1224,6 +1232,7 @@ async def _on_permission_prompt(
                 _host_deny_reason,
                 [],
                 cause=_host_deny_cause,
+                request_id=event.request_id,
             )
         # Interactive user denial. The person
         # clicked Reject (or "reject once"), so kiro-cli's "User

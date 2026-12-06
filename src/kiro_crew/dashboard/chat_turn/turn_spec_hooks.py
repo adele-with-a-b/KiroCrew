@@ -518,6 +518,26 @@ def _pre_tool_hooks_run_nowhere_notice(agent: str, *, others_run: bool = True) -
     )
 
 
+def _carried_notices_delivered(turn: Any) -> int:
+    """How many deny notices this turn's session DELIVERED on its rejections.
+
+    A carrier harness (``ACP_BACKENDS_REJECT_NOTICE``) answers a Crew refusal
+    with the notice as the refused call's own result, so those refusals were
+    explained in-band and need no recovery continuation. The session counts the
+    deliveries and this read takes them. Zero for a session that carries none,
+    and for a test double without the method, so no caller's behaviour changes
+    off the carrier path.
+    """
+    take = getattr(getattr(turn, "client", None), "take_carried_notice_count", None)
+    if take is None:
+        return 0
+    try:
+        return int(take())
+    except Exception:
+        logger.debug("reading the carried-notice count failed", exc_info=True)
+        return 0
+
+
 def _spec_hooks_unread_notice(agent: str) -> str:
     """The session-start notice for a spec whose hooks could not be read."""
     return (
@@ -1351,7 +1371,15 @@ async def _turn_stop_hook(turn: _ChatTurn) -> None:
         _refusal_reasons,
         needs_session_reset,
         user_stopped=_stop_pressed(turn),
-        notices_sent=len(_refusal_notices) + _refusal_notices_settled,
+        # Three ways one refusal can already have been explained to the model:
+        # a notice still pending its steering echo, one the echo settled, and
+        # one DELIVERED on a carrier harness as the refused call's own result.
+        # The carried count is taken by this read, so a later turn cannot see
+        # this turn's deliveries, and a notice that never reached the wire is
+        # not counted at all -- its refusal still gets the continuation below.
+        notices_sent=(
+            len(_refusal_notices) + _refusal_notices_settled + _carried_notices_delivered(turn)
+        ),
         notices_pending=len(_refusal_notices),
     ):
         _recovery_hint = ""

@@ -13,6 +13,8 @@ from kiro_crew.dashboard.state import (
     DENY_CAUSE_POLICY,
     REFUSAL_INBAND_RECOVERY_PREFIX,
     build_refusal_steer_notice,
+    carries_refusal_notice,
+    keep_carried_refusal_notice,
 )
 from kiro_crew.tool_row_prefix import tool_row
 
@@ -88,6 +90,7 @@ async def _steer_policy_notice(
     state: Any = None,
     *,
     cause: str = DENY_CAUSE_POLICY,
+    request_id: Any = None,
 ) -> bool:
     """Hand a deny reason to the model IN-BAND, before the rejection is answered.
 
@@ -115,17 +118,34 @@ async def _steer_policy_notice(
     *cause* picks the notice's cause-specific wording; see
     :func:`build_refusal_steer_notice`. Every deny path that reaches a model runs
     through here, so a new one states its cause rather than inheriting "policy".
+
+    *request_id* opts the path into the OTHER same-turn channel: a harness with no
+    steer that carries the notice on its rejection instead
+    (``deny_notice.carries_refusal_notice``) is handed the carried wording to
+    answer that request with, and the caller's own reject sends it. A carried
+    notice joins no pending list — it is delivered with the answer, so no
+    ``steering_consumed`` echo can ever settle it — and the transport counts the
+    delivery for the recovery gate (``take_carried_notice_count``). Without a
+    request id the carrier path cannot run, so a site that does not pass one
+    behaves exactly as before.
     """
-    if not getattr(client, "supports_refusal_steer", False):
+    carried = request_id is not None and carries_refusal_notice(client)
+    if not carried and not getattr(client, "supports_refusal_steer", False):
         return False
     notice = build_refusal_steer_notice(
         title,
         reason,
         cause=cause,
         credential_tool_hint=await _credential_tool_hint_for(reason, cause, title),
+        carried=carried,
     )
     if not notice:
         return False
+    if carried:
+        if not keep_carried_refusal_notice(client, request_id, notice):
+            return False
+        _append_blocked_row(slot, state, cause, notice)
+        return True
     try:
         # BOUNDED: every deny path runs reject_tool + a SEL audit write after
         # this helper, and an unbounded await on a backpressured ACP stdin
@@ -142,31 +162,39 @@ async def _steer_policy_notice(
     if not sent:
         return False
     notices.append(notice)
-    # Display-only row, appended ONLY once the steer is actually on the wire: it
-    # tells the person a policy blocked the call and why, rendered by the shared
-    # blocked-tool card. Nothing is
-    # queued and no turn is dispatched (the agent already has the reason), which
-    # is why the marker's own copy does not claim a recovery. Appending it when
-    # the steer had NOT been written would assert an explanation the model never
-    # received. Best-effort for the same reason as the steer itself.
-    if slot is not None:
-        try:
-            # The cause rides the MARKER line, following the
-            # HOOK_HALTED_RECOVERY_PREFIX precedent (`… #<depth>`): the card's
-            # always-visible summary has to name the right cause. Rendering one
-            # "safety policy blocked the call" line for every cause would tell the
-            # person to go audit a security rule that does not exist — the same
-            # cause-blind wording the model is spared, left in place for the human.
-            slot.append(
-                "inject",
-                f"{REFUSAL_INBAND_RECOVERY_PREFIX} {cause}\n{notice}",
-                "msg msg-inject",
-            )
-            if state is not None:
-                state.push_slots_update()
-        except Exception:
-            logger.debug("policy-notice display row failed", exc_info=True)
+    _append_blocked_row(slot, state, cause, notice)
     return True
+
+
+def _append_blocked_row(slot: Any, state: Any, cause: str, notice: str) -> None:
+    """Show the person the notice the model was given, on the blocked-tool card.
+
+    Display-only, and appended ONLY once the notice is on its way to the model —
+    written into the steer, or held as the answer a carrier harness's rejection
+    sends. Nothing is queued and no turn is dispatched (the agent already has the
+    reason), which is why the marker's own copy does not claim a recovery.
+    Appending it for a notice the model never received would assert an
+    explanation that was not given. Best-effort for the same reason as the
+    delivery itself.
+    """
+    if slot is None:
+        return
+    try:
+        # The cause rides the MARKER line, following the
+        # HOOK_HALTED_RECOVERY_PREFIX precedent (`… #<depth>`): the card's
+        # always-visible summary has to name the right cause. Rendering one
+        # "safety policy blocked the call" line for every cause would tell the
+        # person to go audit a security rule that does not exist — the same
+        # cause-blind wording the model is spared, left in place for the human.
+        slot.append(
+            "inject",
+            f"{REFUSAL_INBAND_RECOVERY_PREFIX} {cause}\n{notice}",
+            "msg msg-inject",
+        )
+        if state is not None:
+            state.push_slots_update()
+    except Exception:
+        logger.debug("policy-notice display row failed", exc_info=True)
 
 
 async def _reject_attributed(
@@ -240,7 +268,9 @@ async def _reject_hook_blocked(
     # BEFORE reject_tool: the unanswered permission request is what proves the
     # turn is still in flight, so the steer is queued rather than dropped.
     if refusal_notices is not None:
-        await _steer_policy_notice(client, title, reason, refusal_notices, slot)
+        await _steer_policy_notice(
+            client, title, reason, refusal_notices, slot, request_id=event.request_id
+        )
     await client.reject_tool(event.request_id)
     slot.append(
         "tool",
@@ -312,6 +342,7 @@ async def _reject_invalid_tool(
             slot,
             state,
             cause=DENY_CAUSE_INVALID_NAME,
+            request_id=event.request_id,
         )
     await client.reject_tool(event.request_id)
     slot.append(
@@ -379,7 +410,9 @@ async def _refuse_conductor_long_shell(
         request_id=event.request_id,
         error=f"conductor_step_bound: {declared}s",
     )
-    await _steer_policy_notice(client, title, reason, refusal_notices, slot, state)
+    await _steer_policy_notice(
+        client, title, reason, refusal_notices, slot, state, request_id=event.request_id
+    )
     await _reject_attributed(client, event.request_id, attribution="steered")
     slot.append(
         "tool",
@@ -444,6 +477,7 @@ async def _reject_hook_error(
             slot,
             state,
             cause=DENY_CAUSE_HOOK_ERROR,
+            request_id=event.request_id,
         )
     await client.reject_tool(event.request_id)
     slot.append(

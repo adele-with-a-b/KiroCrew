@@ -61,6 +61,7 @@ from kiro_crew.acp.types import (
     ACP_BACKEND_MIMOCODE,
     ACP_BACKENDS_SESSION_MCP_ARRAY,
     JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_REFUSAL_NOTICE,
     OPTION_ALLOW_ALWAYS,
     OPTION_ALLOW_ONCE,
     OUTCOME_CANCELLED,
@@ -517,12 +518,54 @@ def _note_pi_gate_denied(self: AcpClient, request_id: str | int) -> None:
         self._pi_gate_denied_ids.add(tool_call_id)
 
 
+def carry_refusal_notice(self: AcpClient, request_id: str | int, notice: str) -> bool:
+    """Hold *notice* as the answer this session owes *request_id*.
+
+    Written by the deny chokepoints through
+    :func:`~kiro_crew.deny_notice.keep_carried_refusal_notice` while the request
+    is still unanswered, and taken by :func:`reject_tool`, the one site that
+    knows the wire shape. False when this session carries no notice
+    (``reject_notice_carrier``), so a caller cannot park model-bound text on a
+    transport that would never send it.
+    """
+    if not self.reject_notice_carrier or not notice:
+        return False
+    return batch_guard.keep_refusal(self, request_id, notice, store=batch_guard.CARRIED_NOTICES)
+
+
+def take_carried_notice(self: AcpClient, request_id: str | int) -> str | None:
+    """The notice held for *request_id*, taken once. The name the shared store
+    reads off this transport (``batch_guard.CARRIED_NOTICES``)."""
+    return batch_guard.take_refusal(self, request_id, store=batch_guard.CARRIED_NOTICES)
+
+
+def take_carried_notice_count(self: AcpClient) -> int:
+    """How many carried notices this session has DELIVERED since the last read.
+
+    Delivery is counted in :func:`reject_tool`, after the answer is written, so a
+    carried notice that failed to reach the wire is never counted as told. The
+    dashboard's refusal-recovery gate reads this to know those refusals were
+    already explained in-band, and the count is taken (reset) by the read, so one
+    turn's deliveries cannot be read as another's.
+    """
+    count = int(getattr(self, "_carried_notices_delivered", 0) or 0)
+    self._carried_notices_delivered = 0
+    return count
+
+
 async def reject_tool(self: AcpClient, request_id: str | int, reason: str = "") -> None:
     """Reject a pending session/request_permission.
 
     *reason* is what the person typed with the rejection; on KAS it rides the
     one-time Deny as ``_meta.kiro.rejectionReason`` (see
     ``AcpSessionHandle.reject_tool``). Every other backend sends none.
+
+    A Crew refusal on a CARRIER harness (``reject_notice_carrier``, measured on
+    claude-agent-acp) answers with a JSON-RPC ERROR whose message is the deny
+    notice a chokepoint handed over, and the adapter makes that message the
+    refused call's own tool result. The tool does not run — the answer names no
+    allow option — and only a refusal a chokepoint explained carries one, so a
+    person's No still answers exactly as below and reads as theirs.
 
     Prefers a clean ``selected`` reject using the reject optionId the agent
     advertised (claude-agent-acp offers ``reject`` → behavior:"deny",
@@ -543,6 +586,21 @@ async def reject_tool(self: AcpClient, request_id: str | int, reason: str = "") 
     # Read by the concurrent-prompt steer settle: this denial may end the turn
     # before a steer sent into it is read.
     self._turn_permission_denied = True
+    # A notice a deny chokepoint parked on this session is what the model reads
+    # as this call's own result, so it is answered INSTEAD of the option-shaped
+    # reject -- never as well as it, because the request gets exactly one answer.
+    # Nothing here can approve: the error answer names no option at all, and a
+    # harness that is not a carrier, or a request nothing was parked for, falls
+    # straight through to the answer this site has always written.
+    carried = self.take_carried_notice(request_id)
+    if carried and self.reject_notice_carrier:
+        await self._send_error(request_id, JSONRPC_REFUSAL_NOTICE, carried)
+        # Counted only here, after the write: a notice that never reached the
+        # wire must leave its refusal to the recovery continuation instead.
+        self._carried_notices_delivered = (
+            int(getattr(self, "_carried_notices_delivered", 0) or 0) + 1
+        )
+        return
     reject_id = recorded.get("reject") if recorded else None
     if reject_id:
         response: dict[str, Any] = {"outcome": {"outcome": OUTCOME_SELECTED, "optionId": reject_id}}

@@ -540,6 +540,7 @@ async def _steer_host_deny(
             str(getattr(event, "title", "") or ""),
             safe_reason,
             cause=cause,
+            request_id=getattr(event, "request_id", None),
             bound_secs=_STEER_NOTICE_BOUND_SECS,
         )
     except asyncio.CancelledError:

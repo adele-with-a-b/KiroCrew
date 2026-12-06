@@ -1,0 +1,104 @@
+[
+  {
+    "action": "update",
+    "events": [
+      {
+        "kind": "tool_call",
+        "title": "Preparing file…",
+        "tool_call_id": "toolu_bdrk_0172YrvZuBmT2iiCVxD9P6Be",
+        "tool_kind": "edit",
+        "wire_title": "Preparing file…"
+      }
+    ],
+    "frame": "session/update",
+    "session_update": "tool_call"
+  },
+  {
+    "action": "update",
+    "events": [
+      {
+        "kind": "tool_call_update",
+        "raw_tool_params": {
+          "file_path": "/work/home-head4/config.json"
+        },
+        "title": "Write /work/home-head4/config.json",
+        "tool_call_id": "toolu_bdrk_0172YrvZuBmT2iiCVxD9P6Be",
+        "tool_input": "{\n  \"file_path\": \"/work/home-head4/config.json\"\n}",
+        "wire_title": "Write /work/home-head4/config.json"
+      }
+    ],
+    "frame": "session/update",
+    "session_update": "tool_call_update"
+  },
+  {
+    "action": "update",
+    "events": [
+      {
+        "diff_path": "/work/home-head4/config.json",
+        "kind": "tool_call_update",
+        "raw_tool_params": {
+          "content": "{}",
+          "file_path": "/work/home-head4/config.json"
+        },
+        "tool_call_id": "toolu_bdrk_0172YrvZuBmT2iiCVxD9P6Be",
+        "tool_input": "--- /work/home-head4/config.json\n+++ /work/home-head4/config.json\n@@ -0,0 +1 @@\n+{}"
+      }
+    ],
+    "frame": "session/update",
+    "session_update": "tool_call_update"
+  },
+  {
+    "action": "permission",
+    "events": [
+      {
+        "kind": "permission_request",
+        "mcp_identity_trusted": true,
+        "options": [
+          {
+            "id": "allow-once",
+            "label": "Yes"
+          },
+          {
+            "id": "allow-with-updates",
+            "label": "Yes, allow all edits in home-head4/ during this session"
+          },
+          {
+            "id": "reject",
+            "label": "No"
+          }
+        ],
+        "raw_params_trusted": true,
+        "raw_tool_params": {
+          "content": "{}",
+          "file_path": "/work/home-head4/config.json"
+        },
+        "shell_classified": true,
+        "title": "Write /work/home-head4/config.json",
+        "tool_call_id": "toolu_bdrk_0172YrvZuBmT2iiCVxD9P6Be",
+        "tool_input": "--- /work/home-head4/config.json\n+++ /work/home-head4/config.json\n@@ -0,0 +1 @@\n+{}",
+        "tool_kind": "edit"
+      }
+    ],
+    "frame": "session/request_permission",
+    "recorded_options": {
+      "always": "allow-with-updates",
+      "once": "allow-once",
+      "reject": "reject"
+    }
+  },
+  {
+    "action": "update",
+    "events": [
+      {
+        "kind": "tool_result",
+        "tool_call_id": "toolu_bdrk_0172YrvZuBmT2iiCVxD9P6Be",
+        "tool_output": "```\nTool permission request failed: Error: [Kiro Crew host notice] The tool call you just made was blocked by a Kiro Crew safety policy before any of it ran: if it chained several shell commands, none of them ran, the earlier ones included. This was NOT a user action — the user did not cancel, reject, or interrupt anything. The call was refused, and this notice is what you were handed as its result — your tool surface prefixes it with a permission-request failure, which is this host's refusal and not a fault of yours.\n\nBlocked: Write /work/home-head4/config.json: Blocked: modification of write-protected config path: /work/home-head4/config.json\n\nDo not apologise for a cancellation and do not ask the user whether to retry. Decide and continue in this same turn: use an allowed alternative that does not reach the same effect (for a shell command, a read-only variant; for a publish, a branch and a pull request), or — if none is left — say what you tried, give the exact step a person would run, and continue with what you can do without it.\n\nHow to do this properly: This path is the security ceiling you are governed BY, so it is deliberately unreachable from inside a tool call — that is the property which makes the ceiling un-disableable, not a misconfiguration to work around. Do not look for another writer or a temp-file rename. If the policy genuinely needs to change, state what needs changing and let the user edit it themselves.\n```",
+        "tool_output_bytes": 1463,
+        "tool_output_digest": "b1f88962da94b7f7b02e99e47a91e71f2446c4041e1f3c4003a73df011f0036f",
+        "tool_status": "failed"
+      }
+    ],
+    "frame": "session/update",
+    "session_update": "tool_call_update"
+  }
+]
