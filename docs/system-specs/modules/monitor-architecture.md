@@ -606,7 +606,7 @@ age (`owed_wake_at` is kept for the log only), and not what its items did since 
 was stored. So a delivered wake can name an item that has since closed or reported
 again; its reader acts as the wake's own footer says
 (`ledger_wake.WAKE_READ_POINTER`): for a `done`, "call accept_eval", which skips an
-item that is no longer open and done ("it is already <state>"); otherwise "read the
+item that is closed or is not done ("it is already <state>"); otherwise "read the
 ledger before acting". Two windows are not covered. A restart after the probe
 charged the item's token and before the store write lands loses the wake
 (`poll_in_flight` then buys a plain turn with no briefs). A crash after the turn was dispatched and before the

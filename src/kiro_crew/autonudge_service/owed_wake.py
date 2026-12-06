@@ -19,7 +19,7 @@ token with no clock, so nothing re-raises a charged report later, and a stored w
 is the only copy of that news. So a delivered wake can name an item that has closed
 or reported again since; the turn it buys acts as the wake's own footer tells it
 (``ledger_wake.WAKE_READ_POINTER``): for a ``done`` it calls ``accept_eval``, which
-skips an item that is no longer open and done, and otherwise it reads the ledger
+skips an item that is closed or is not done, and otherwise it reads the ledger
 before it acts.
 
 Kept out of ``gate`` because the gate is the file every monitor change contends
