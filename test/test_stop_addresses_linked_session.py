@@ -55,6 +55,9 @@ class _FakeSlot:
         # take-back still in flight before it discards the pending steers.
         self._steer_retract = None
         self._steer_clear = None
+        # A real slot carries its turn generation from birth (slot_turns): a hard kill
+        # forfeits the killed turn's standing under it (ended_turn_standing.forfeit).
+        self._turn_generation = 0
         self.running = True
         self.key = "test-slot"
         self.agent = "kirocrew"
