@@ -656,6 +656,10 @@ def _run_session_set_model(args: dict[str, Any], ctx: ToolContext) -> str:
             change += f" at {effort_text}"
     else:
         change = effort_text
+    if resp.get("deferred") and effort is None:
+        return redact(
+            f"\U0001f501 `{target}` is in a turn: it will switch to {change} when that turn ends."
+        )
     return redact(f"\U0001f501 `{target}` will switch to {change} when its next turn starts.")
 
 

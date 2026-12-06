@@ -853,12 +853,17 @@ The tool takes no `mode` and no `agent`. A mode switch could turn on Autopilot
 or an auto-approve mode for another session, and an agent switch changes the
 memory store the session reads.
 
-Only an idle session takes a pick. If the target has a turn or sub-agents in
-flight, the call is refused with `target_busy` ("session busy, model not
-changed") and the target keeps its model. A sub-agent refusal names each
-running or queued sub-agent by id and state, and says when some could not be
-checked. The tool never stops anything itself. To force the change, call
-`session_stop`, then retry once the target is idle.
+A target in a turn takes the pick too, as the model picker does: the answer
+carries `deferred: true`, the turn finishes on the model it started on, and a
+pick that changes only the model is applied when that turn ends, through the
+same permission check, by the same step that lands the picker's mid-turn pick
+(the live session switches in place where its harness allows, and restarts on
+the new model otherwise). A pick that also sets a reasoning effort waits for the
+target's next turn start. If the target has sub-agents in flight, the call is
+refused with `target_busy` ("session busy, model not changed") and the target
+keeps its model: the restart a pick may need would end the runtime they run on.
+That refusal names each running or queued sub-agent by id and state, and says
+when some could not be checked. The tool never stops anything itself.
 
 Also refused: `auto` and `Auto (decision model)` (`model_owner_only`), because with the Jev
 preview on a slot on `auto` hands each turn's model to Jev routing, which only the
