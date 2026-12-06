@@ -465,6 +465,9 @@ def app_endpoint_allowed(
 _MAX_CONFIG_KEYS = 200
 _MAX_CONFIG_KEY_CHARS = 200
 
+#: ``validate``'s error for a ``minAppSdkLevel`` that is not a JSON integer of at least 1.
+BAD_MIN_APP_SDK_LEVEL_ERROR = "minAppSdkLevel must be an integer of at least 1"
+
 _KNOWN_FIELDS = frozenset(
     {
         "name",
@@ -474,6 +477,7 @@ _KNOWN_FIELDS = frozenset(
         "author",
         "license",
         "minKiroCrewVersion",
+        "minAppSdkLevel",
         "signer",
         "signature",
         "agents",
@@ -569,6 +573,12 @@ class AppManifest:
     author: str = ""
     license: str = ""
     minKiroCrewVersion: str = ""  # noqa: N815
+    # The App Kit level the app needs (``apps.app_sdk_level``), compared by
+    # ``apps.version.check_min_version``; 0 when not declared. Not signed, like the
+    # version floor: it only ever refuses.
+    minAppSdkLevel: int = 0  # noqa: N815
+    #: ``minAppSdkLevel`` present but not a JSON integer of at least 1. Not serialized.
+    bad_min_app_sdk_level: bool = field(default=False, repr=False)
     signer: str = ""  # publisher/signer id, keyed into the fleet admission trust_keys
     signature: str = ""  # detached signature over signing_payload() (verified by admission)
 
@@ -695,6 +705,8 @@ class AppManifest:
         if not self.description:
             errors.append("missing required field: description")
 
+        if self.bad_min_app_sdk_level:
+            errors.append(BAD_MIN_APP_SDK_LEVEL_ERROR)
         if self.config_keys_error:
             errors.append(self.config_keys_error)
         errors.extend(self.credential_masks_errors)
@@ -1244,6 +1256,8 @@ class AppManifest:
             d["license"] = self.license
         if self.minKiroCrewVersion:
             d["minKiroCrewVersion"] = self.minKiroCrewVersion
+        if self.minAppSdkLevel:
+            d["minAppSdkLevel"] = self.minAppSdkLevel
         if self.signer:
             d["signer"] = self.signer
         if self.signature:
@@ -1420,6 +1434,8 @@ class AppManifest:
             # error and no rows. `bad_block` carries it to `validate`.
             else Contributes(bad_block=True)
         )
+        raw_level = data.get("minAppSdkLevel")
+        min_level = raw_level if type(raw_level) is int and raw_level >= 1 else 0
 
         return cls(
             name=str(data.get("name", "")),
@@ -1429,6 +1445,8 @@ class AppManifest:
             author=_optional_text(data.get("author")),
             license=_optional_text(data.get("license")),
             minKiroCrewVersion=str(data.get("minKiroCrewVersion", "")),  # noqa: N815
+            minAppSdkLevel=min_level,  # noqa: N815
+            bad_min_app_sdk_level="minAppSdkLevel" in data and min_level == 0,
             signer=str(data.get("signer", "")),
             signature=str(data.get("signature", "")),
             agents=[

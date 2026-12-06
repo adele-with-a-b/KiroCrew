@@ -164,10 +164,19 @@ def needs_newer_sdk(pin: AdoptionPin) -> bool:
 
 
 def host_refusal(pin: AdoptionPin, manifest: Any) -> str | None:
-    """E3 and E5: this gateway can run the pinned version, or the reason it cannot."""
+    """E3 and E5: this gateway can run the pinned version, or the reason it cannot.
+
+    The manifest's two floors, ``minKiroCrewVersion`` and ``minAppSdkLevel``, are
+    one check, as at every install door: either one above this build is
+    ``host_too_old``. A malformed level is no floor here; ``update_app``'s validate
+    refuses it like any other invalid manifest.
+    """
     from kiro_crew.apps.version import check_min_version
 
-    if check_min_version(manifest.minKiroCrewVersion or "") is not None:
+    floors = check_min_version(
+        manifest.minKiroCrewVersion or "", min_sdk_level=manifest.minAppSdkLevel
+    )
+    if floors is not None:
         return "host_too_old"
     if needs_newer_sdk(pin):
         return "host_sdk_too_old"

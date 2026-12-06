@@ -20,6 +20,7 @@ Save it as UTF-8. One leading UTF-8 byte-order mark, which Windows editors write
 | `author` | string | Author name or team |
 | `license` | string | License identifier |
 | `minKiroCrewVersion` | string | Minimum Gateway version required |
+| `minAppSdkLevel` | integer | Minimum App Kit level required: the `APP_SDK_LEVEL` (`ctx.sdk_level`) of the newest seam your app uses, a JSON integer of at least 1 (`41`; `41.0` and `"41"` are refused). Set it beside `minKiroCrewVersion`, not instead of it, when the version cannot say it: a build can raise the level while its version stays the same. A Kiro Crew at a lower level refuses the install and the update with "App requires App Kit level >= N, but this Kiro Crew has level L"; any other value refuses the install as a bad manifest. A Kiro Crew built before this field ignores it. Not signed, like `minKiroCrewVersion` |
 | `tags` | string[] | Discovery tags (e.g. `["oncall", "monitoring"]`) |
 | `jobFamilies` | string[] | Job families this app is relevant to |
 | `highlights` | string[] | Concise feature bullets for the detail page |
@@ -561,7 +562,7 @@ all of these hold:
   or `agent.apps_trusted`).
 - All of its code runs in the browser. Every top-level `app.json` key must be one
   of `name`, `version`, `displayName`, `description`, `author`, `license`,
-  `minKiroCrewVersion`, `signer`, `signature`, `tags`, `jobFamilies`, `platform`,
+  `minKiroCrewVersion`, `minAppSdkLevel`, `signer`, `signature`, `tags`, `jobFamilies`, `platform`,
   `permissions`, `notifications`, `config_keys`, `credentialMasks`, `l10n`,
   `iconPath`, `iconPathDark`, `icon`, `links`, `repo`, `screenshots`,
   `screenshotsDark`, `heroImage`, `heroImageDark`, `heroImageDetail`,
@@ -1522,7 +1523,7 @@ No app code runs until a link on one of the provider's `hosts` is hovered.
 | `fullUrl` | boolean | Optional. `show` gets the URL without its query and fragment unless this is `true` and the owner approved it |
 | `sessionKey` | boolean | Optional. `show` also gets the session key of the chat the hovered link or text is in (`dashboard:<slot>`) and that message (`{ ts, id? }`) when this is `true` and the owner approved it; the card may then also `card.openPanelTab`, `card.openSessionControl` and `card.jumpTo` |
 | `answering` | boolean | Optional, needs `sessionKey: true` (level 32). A pinned card may put its chat into the answering mode (`card.answering`, below) when this is `true` and the owner approved it. Its own grant: an update that adds it waits for the owner |
-| `block` | boolean or `"desk"` | Optional, needs `sessionKey: true` (level 38; `"desk"` level 41). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. `true` does so on every screen; `"desk"` only on a desk screen (a window at least 768 px wide, Crew's desktop layout, whose primary pointer is fine: a mouse or a trackpad), and elsewhere the card floats as with no `block`. Any other value refuses the install. A Kiro Crew below level 41 refuses a `block` that is not a boolean, so an app that declares `"desk"` does not install or update there; set `minKiroCrewVersion` so the refusal names the floor. No grant of its own: it holds only with an approved `sessionKey` |
+| `block` | boolean or `"desk"` | Optional, needs `sessionKey: true` (level 38; `"desk"` level 41). A card asked for by a click or a tap stands as a block in the chat, under the block of text its label is in, instead of floating beside it; see **A card as a block in the chat** below. `true` does so on every screen; `"desk"` only on a desk screen (a window at least 768 px wide, Crew's desktop layout, whose primary pointer is fine: a mouse or a trackpad), and elsewhere the card floats as with no `block`. Any other value refuses the install. A Kiro Crew below level 41 refuses a `block` that is not a boolean, so an app that declares `"desk"` does not install or update there; set `minKiroCrewVersion` so the refusal names the floor. Set `minAppSdkLevel` beside it (`41` for `"desk"`, `38` for `true`, or the highest level of any other seam it uses): a Kiro Crew below that level that has the field refuses with both levels, and one built before the field ignores it, so it guards only the builds after the one that added it. No grant of its own: it holds only with an approved `sessionKey` |
 
 **Approval.** The hosts, the text patterns (id, flags and source), `fullUrl`,
 `sessionKey` and `answering` are part of what the owner approves for the app, like
@@ -1989,6 +1990,22 @@ refuses a manifest whose `block` is not a boolean ("block must be true or false"
 so an app that declares `"desk"` does not install or update there. Set
 `minKiroCrewVersion` so the refusal names the floor. `keepOpen` on the unpin, and a click's open with no card on screen, need
 `APP_SDK_LEVEL >= 39`.
+
+**Name both floors your block needs.** Set `minKiroCrewVersion` and the top-level
+`minAppSdkLevel` together; each refuses on builds the other cannot tell apart:
+
+- `minKiroCrewVersion` refuses on every Kiro Crew whose version is lower, the
+  builds made before this field among them.
+- `minAppSdkLevel` names the highest level your card uses: `41` for
+  `block: "desk"`, `38` for `block: true`, more when the card uses a later seam
+  (each level's seams are listed under `ctx.sdk_level` in the
+  [API reference](api-reference.md)). It refuses only on a Kiro Crew that has the
+  field and is below that level: "App requires App Kit level >= N, but this Kiro
+  Crew has level L. Update Kiro Crew, then restart its gateway." It is for the
+  builds after the one that added it, which can raise the level while the version
+  stays the same. A Kiro Crew built before the field ignores it, and every one of
+  those is at level 41 or below, so `38` and `41` refuse on no Kiro Crew that exists
+  yet; there the `block` refusal above and `minKiroCrewVersion` are what refuse.
 
 **Behind an authenticating reverse proxy, register your entry.** A sandboxed frame
 sends no cookie, so a proxy in front of the dashboard that signs every request in by
