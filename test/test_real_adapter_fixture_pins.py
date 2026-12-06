@@ -110,10 +110,13 @@ _RECAPTURE = "stale, re-capture pending"
 #: ``<dir>/<file>`` -> (fixture's agent_version, pin it was stale against, why).
 #: Shrink-only. Do not add to it to land a bump: re-capture instead.
 _STALE: dict[str, tuple[str, str, str]] = {
-    # This fork's two captures, taken with a newer adapter than the lane pins. Each
-    # entry names the pin, so the next pin bump voids both and asks for the re-capture.
+    # This fork's three captures, taken with a newer adapter than the lane pins. Each
+    # entry names the pin, so the next pin bump voids all three and asks for the
+    # re-capture. The refusal-notice carrier cannot be shown at the pin: the adapter
+    # carries a refused call's notice only from 0.109.0 on.
     "claude/auto-compaction-live.jsonl": ("0.109.0", "0.94.0", _RECAPTURE),
     "claude/chat-keeper-adopt-live.jsonl": ("0.109.0", "0.94.0", _RECAPTURE),
+    "claude/refusal-notice-carrier-live.jsonl": ("0.109.0", "0.94.0", _RECAPTURE),
 }
 
 #: ``_STALE`` as it started, written out so that editing an entry above (its pin
@@ -122,6 +125,7 @@ _STALE: dict[str, tuple[str, str, str]] = {
 _STALE_CEILING: dict[str, tuple[str, str]] = {
     "claude/auto-compaction-live.jsonl": ("0.109.0", "0.94.0"),
     "claude/chat-keeper-adopt-live.jsonl": ("0.109.0", "0.94.0"),
+    "claude/refusal-notice-carrier-live.jsonl": ("0.109.0", "0.94.0"),
     "codex/session-live.jsonl": ("1.11.0", "2.2.2"),
     "opencode/compact-live.jsonl": ("1.18.30", "1.19.1"),
     "opencode/effort-live.jsonl": ("1.18.30", "1.19.1"),
