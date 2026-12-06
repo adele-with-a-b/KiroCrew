@@ -697,11 +697,11 @@ class TestApplierAuditAndFailSoft:
         assert [c["outcome"] for c in sel_spy.calls] == ["denied"]
 
     @pytest.mark.asyncio
-    async def test_returned_failure_is_audited_as_error_not_success(
+    async def test_a_missing_directory_is_audited_as_denied_not_success(
         self, tmp_path, monkeypatch, sel_spy
     ):
-        """Some appliers RETURN a readable failure instead of raising (invalid
-        project dir). The audit must reflect that, not blanket 'success'."""
+        """A path that is not a directory is a refusal like every other, raised as
+        one, so the audit says 'denied' and never a blanket 'success'."""
         monkeypatch.setattr("kiro_crew.security.sensitive_path_refusal", lambda *a, **k: None)
         slot = _FakeSlot(project="/original")
         state = _FakeState()
@@ -712,7 +712,7 @@ class TestApplierAuditAndFailSoft:
             producer_is_user_facing=True,
         )
         assert result.startswith("Error: not a directory")
-        assert [c["outcome"] for c in sel_spy.calls] == ["error"]
+        assert [c["outcome"] for c in sel_spy.calls] == ["denied"]
         assert slot.project == "/original"
 
     @pytest.mark.asyncio

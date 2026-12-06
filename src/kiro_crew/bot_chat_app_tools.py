@@ -992,10 +992,11 @@ def _tell_bot(slot: Any, notice: str) -> None:
     ``queue_append`` silently skips the notice, leaving only the visible row.
     """
     from kiro_crew.dashboard.chat_utils import AUTOMATION_NOTICE_KIND
+    from kiro_crew.dashboard.session_directive_apply import AUTOMATION_NOTICE_PREFIX
 
     append = getattr(slot, "queue_append", None)
     if callable(append):
-        append(f"[Automation notice] {notice}", kind=AUTOMATION_NOTICE_KIND)
+        append(f"{AUTOMATION_NOTICE_PREFIX}{notice}", kind=AUTOMATION_NOTICE_KIND)
 
 
 async def reload_bot_chats(state: Any, slugs: Iterable[str]) -> dict[str, str]:

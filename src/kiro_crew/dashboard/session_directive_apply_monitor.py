@@ -27,6 +27,7 @@ from kiro_crew.autonudge import (
 from kiro_crew.autonudge_judge import screen_phrase
 from kiro_crew.autonudge_judge_phrases import ungated_cost_phrase
 from kiro_crew.dashboard.session_directive_apply_outcome import (
+    RefusalLine,
     _describe_interval,
     _describe_next_wake,
     _DirectiveDenied,
@@ -67,8 +68,10 @@ def _no_service(not_done: str, *, stop: bool = False) -> _DirectiveDenied:
 
     if enabled():
         starting = SERVICE_STARTING_STOP_MESSAGE if stop else SERVICE_STARTING_MESSAGE
-        return _DirectiveDenied(f"{not_done}: {starting}")
-    return _DirectiveDenied(f"{not_done}: auto-nudge is disabled on this host.")
+        return _DirectiveDenied(f"{not_done}: {starting}", RefusalLine.SERVICE_OFF)
+    return _DirectiveDenied(
+        f"{not_done}: auto-nudge is disabled on this host.", RefusalLine.SERVICE_OFF
+    )
 
 
 def _refuse_stale_wake_arm(
@@ -119,11 +122,12 @@ def _refuse_stale_wake_arm(
         if current is None or getattr(current, "id", "") != wake_loop_id:
             raise _DirectiveDenied(
                 "Monitor NOT changed: the loop that delivered this wake is no longer "
-                "this session's monitor; a new user request is required."
+                "this session's monitor; a new user request is required.",
+                RefusalLine.STALE_WAKE,
             )
     refusal = _stale_wake_arm_refusal(row)
     if refusal:
-        raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[refusal])
+        raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[refusal], RefusalLine.STALE_WAKE)
 
 
 #: ``_stale_wake_arm_refusal`` -> what a wake's refused arm is told.
@@ -180,7 +184,7 @@ class _WakeArmGuard:
     def raise_refusal(self) -> None:
         """Refuse the arm in the early check's words, when the check under the lock failed."""
         if self.refusal:
-            raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[self.refusal])
+            raise _DirectiveDenied(_STALE_WAKE_ARM_REFUSALS[self.refusal], RefusalLine.STALE_WAKE)
 
 
 def _refuse_stale_wake_stop(session_key: str, wake_loop_id: str) -> None:
@@ -207,13 +211,15 @@ def _refuse_stale_wake_stop(session_key: str, wake_loop_id: str) -> None:
         raise _DirectiveDenied(
             "Monitor NOT stopped: the loop that delivered this wake is no longer "
             "this session's monitor, so this turn may not stop the loop that "
-            "replaced it. A new user request is required."
+            "replaced it. A new user request is required.",
+            RefusalLine.STALE_WAKE,
         )
     if not getattr(current, "active", False) and not _stopped_row_is_replaceable(current):
         raise _DirectiveDenied(
             "Monitor NOT stopped: the loop that delivered this wake was paused or "
             "stopped by a person and is retained, so this turn may not remove it. "
-            "A new user request is required."
+            "A new user request is required.",
+            RefusalLine.STALE_WAKE,
         )
 
 
@@ -361,7 +367,9 @@ async def _monitor_start(
         raise _no_service("Monitor loop NOT armed")
     binding = _binding(session_key)
     if not binding:
-        raise _DirectiveDenied("monitor_start is not supported from this session type.")
+        raise _DirectiveDenied(
+            "monitor_start is not supported from this session type.", RefusalLine.UNSUPPORTED
+        )
     idle_secs = int(args.get("idle_secs") or 300)
     max_cycles = int(args.get("max_cycles") or 0)
     max_runtime_secs = int(args.get("max_runtime_secs") or 0)
@@ -532,7 +540,9 @@ async def _monitor_watch(
         raise _no_service("Structured monitor NOT armed")
     binding = _structured_binding(session_key)
     if not binding:
-        raise _DirectiveDenied("monitor_watch is not supported from this session type.")
+        raise _DirectiveDenied(
+            "monitor_watch is not supported from this session type.", RefusalLine.UNSUPPORTED
+        )
     also_wake_on: list[str] = []
     if args.get("also_wake_on") is not None:
         from kiro_crew.monitoring.also_wake import normalize_also_wake_on
@@ -639,10 +649,14 @@ async def _monitor_update(
         raise _no_service("Cannot update monitor loop")
     binding = _binding(session_key)
     if not binding:
-        raise _DirectiveDenied("monitor_update is not supported from this session type.")
+        raise _DirectiveDenied(
+            "monitor_update is not supported from this session type.", RefusalLine.UNSUPPORTED
+        )
     loop = svc.get_by_slot(binding)
     if not loop:
-        raise _DirectiveDenied("No active monitor loop on this session to update.")
+        raise _DirectiveDenied(
+            "No active monitor loop on this session to update.", RefusalLine.NO_LOOP
+        )
     if not allow_rearm and not loop.active:
         # SELF-WAKE REVIVAL: a delivered wake can outlive a Stop, so a stopped
         # loop is NOT a wake's to revive -- with one exception the bound-revival
@@ -673,7 +687,9 @@ async def _monitor_update(
     patch = dict(args.get("patch") or {})
     if is_structured_monitor_loop(loop):
         if _structured_binding(session_key) != binding:
-            raise _DirectiveDenied("monitor_update is not supported from this session type.")
+            raise _DirectiveDenied(
+                "monitor_update is not supported from this session type.", RefusalLine.UNSUPPORTED
+            )
         return await _structured_monitor_update(
             state,
             svc,
@@ -1008,7 +1024,9 @@ async def _structured_monitor_update(
         )
     monitor_state = loop.monitor
     if monitor_state is None:
-        raise _DirectiveDenied("No structured monitor on this session to update.")
+        raise _DirectiveDenied(
+            "No structured monitor on this session to update.", RefusalLine.NO_LOOP
+        )
     structured: dict[str, Any] = {}
     if "target" in patch:
         try:
@@ -1251,7 +1269,9 @@ async def _monitor_stop(
     # monitor_stop would believe it ended while it kept firing.
     binding = _binding(session_key)
     if not binding:
-        raise _DirectiveDenied("monitor_stop is not supported from this session type.")
+        raise _DirectiveDenied(
+            "monitor_stop is not supported from this session type.", RefusalLine.UNSUPPORTED
+        )
     loop = svc.get_by_slot(binding)
     if not loop:
         return _no_loop_message(svc, binding)
@@ -1289,7 +1309,9 @@ async def _autonudge_stop(
         return "No auto-nudge loop to stop (auto-nudge is disabled on this host)."
     binding = _binding(session_key)
     if not binding:
-        raise _DirectiveDenied("autonudge_stop is not supported from this session type.")
+        raise _DirectiveDenied(
+            "autonudge_stop is not supported from this session type.", RefusalLine.UNSUPPORTED
+        )
     loop = svc.get_by_slot(binding)
     if not loop:
         return _no_loop_message(svc, binding)

@@ -13,6 +13,7 @@ this module, and this module never imports it.
 
 from __future__ import annotations
 
+import enum
 import logging
 import time
 from dataclasses import dataclass
@@ -128,6 +129,51 @@ USER_ORIGIN_REFUSAL_NOTICE_PREFIX = "⚠️ NOT applied: "
 # session that cannot read notices: the stop tool only says "requested", so without it
 # that agent cannot tell a stopped loop from one that is still running.
 STOP_OUTCOME_NOTICE_PREFIX = "Automation loop stop applied: "
+# Opens every directive outcome the agent itself reads: the queued turn of a Bot's
+# chat or worker, and the line a refusal puts ahead of any other chat's next prompt.
+AUTOMATION_NOTICE_PREFIX = "[Automation notice] "
+
+
+class RefusalLine(enum.Enum):
+    """The closed set of reasons a refused directive's next-prompt line may give.
+
+    Each value is a literal sentence, so nothing from the call, a file, a path or an
+    exception's text can reach the model by this road; the full refusal still goes
+    to the ``notice`` row and the log. A refusal with no member of its own takes
+    ``GENERIC``. ``test_monitor_outcome_reaches_agent`` pins that every value is a
+    literal and that, in the five applier files, each call to a refusal constructor
+    it lists names a member or a parameter typed as one; it does not see a refusal
+    returned as ``Error:`` text.
+    """
+
+    GENERIC = (
+        "it was not applied. Its detail can name values from the call, so it is not "
+        "repeated here."
+    )
+    DASHBOARD_ONLY = "it works only from a dashboard chat with an open tab. Nothing was changed."
+    PERSON_ONLY = (
+        "it works only in a turn a person sent in this chat, and this turn was not one. "
+        "Nothing was changed."
+    )
+    NOT_OWN_TURN = (
+        "this turn was started neither by a person in this chat nor by its own loop, so "
+        "it may not start, change or hand back a loop. Nothing was changed."
+    )
+    STALE_WAKE = (
+        "the loop that delivered this wake is gone, replaced or held by a person, so "
+        "this wake may not change automation. Nothing was changed; a new request from a "
+        "person is needed."
+    )
+    UNSUPPORTED = "this session type does not support it. Nothing was changed."
+    NO_LOOP = "this chat has no monitor loop for it to change. Nothing was changed."
+    SERVICE_OFF = (
+        "the loop service is disabled or still starting on this host. Nothing was changed."
+    )
+    HAND_BACK_NO_LOOP = "the default patrol could not be armed, and no loop runs on this chat now."
+    HAND_BACK_OTHER_LOOP = (
+        "the default patrol could not be armed, and another loop runs on this chat now."
+    )
+
 
 # Live-only queue-entry meta keys that carry the ORIGINATING wake's provenance
 # across the re-routed refusal into the crewmate's successor turn. The refusal
@@ -233,7 +279,9 @@ def _deliver_refusal_to_crewmate(
     with ``AUTOMATION_NOTICE_KIND`` so it drains as an ``inject`` row (never a
     ``user`` row shown as the person's own bubble) that the crewmate's next turn
     carries, and the crewmate can call ``monitor_stop`` + ``monitor_start``
-    itself. Every other session keeps the ``notice`` row as its only surface.
+    itself. Every other session keeps the ``notice`` row and is never woken for it;
+    its agent reads a refusal as a line ahead of its next prompt's text
+    (:func:`_refusal_leads_next_prompt`).
 
     When the refused directive was itself delivered by the loop's own wake, the
     originating ``producer_is_self_wake`` / ``producer_wake_loop_id`` are stamped
@@ -251,10 +299,8 @@ def _deliver_refusal_to_crewmate(
     stepping in.
     """
     from kiro_crew.dashboard.chat_utils import AUTOMATION_NOTICE_KIND
-    from kiro_crew.members import is_crewmate_worker_session, is_member_session_key
 
-    key = session_key or getattr(slot, "key", "") or ""
-    if not (is_member_session_key(key) or is_crewmate_worker_session(key)):
+    if not _is_bot_session(slot, session_key):
         return
     append = getattr(slot, "queue_append", None)
     if not callable(append):
@@ -268,7 +314,56 @@ def _deliver_refusal_to_crewmate(
         meta = {REFUSAL_SELF_WAKE_META_KEY: True}
         if producer_wake_loop_id:
             meta[REFUSAL_WAKE_LOOP_ID_META_KEY] = producer_wake_loop_id
-    append(f"[Automation notice] {text}", kind=AUTOMATION_NOTICE_KIND, meta=meta)
+    append(f"{AUTOMATION_NOTICE_PREFIX}{text}", kind=AUTOMATION_NOTICE_KIND, meta=meta)
+
+
+def _is_bot_session(slot: Any, session_key: str) -> bool:
+    """Whether the session is a Bot's chat or a Bot's worker: the two whose agent reads
+    a directive's outcome as a queued turn (:func:`_deliver_refusal_to_crewmate`)."""
+    from kiro_crew.members import is_crewmate_worker_session, is_member_session_key
+
+    key = session_key or getattr(slot, "key", "") or ""
+    return is_member_session_key(key) or is_crewmate_worker_session(key)
+
+
+def _refusal_leads_next_prompt(
+    slot: Any, session_key: str, kind: str, refusal: _DirectiveDenied
+) -> None:
+    """Put ``[Automation notice] <kind>: <reason>`` on the chat's next-prompt list.
+
+    The tool answered "requested", and a ``notice`` row reaches the person only, so
+    without this the agent of any chat but a Bot's goes on as if a refused directive
+    had landed. The line rides the slot's next-prompt list, the road the restart
+    notice takes: ``prompt_assembly`` puts the list ahead of the next prompt's text
+    (a Shared Crew sender line or pending context can come before it), whoever sends
+    that prompt, a person or the loop's wake, and no turn is started. The line goes
+    on the slot the dispatcher was handed and no other; a line already
+    waiting is not added again. The list lives in memory, so a restart loses an
+    unread line; the ``notice`` row stays. A Bot's chat and a Bot's worker are left
+    out: their refusals take the Bot queue, or no road at all
+    (``_deliver_refusal_to_crewmate``).
+
+    Every refusal reaches this as a :class:`_DirectiveDenied`, and the line holds
+    only gateway constants: *kind* when it is a directive kind, and the refusal's
+    :class:`RefusalLine` value. The refusal's text, which can name values from the
+    call or a path, stays on the ``notice`` row and the log. So the list holds at
+    most one line per kind and member. Best-effort, like the ``notice`` row.
+    """
+    from kiro_crew.session_directive import DIRECTIVE_TOOLS
+
+    if slot is None or kind not in DIRECTIVE_TOOLS:
+        return
+    try:
+        if _is_bot_session(slot, session_key):
+            return
+        pending = getattr(slot, "_pending_subagent_failures", None)
+        if not isinstance(pending, list):
+            return
+        text = f"{AUTOMATION_NOTICE_PREFIX}{kind}: {refusal.line.value}"
+        if text not in pending:
+            pending.append(text)
+    except Exception:
+        logger.debug("next-prompt refusal line for %s could not be queued", kind, exc_info=True)
 
 
 def _surface_arm_success(state: Any, slot: Any, summary: str) -> None:
@@ -332,7 +427,19 @@ class _DirectiveDenied(Exception):
     decision (e.g. a sensitive-path block), an unsupported session type, or an
     authorizer refusal. Audited as ``outcome="denied"`` by the wrapper. The
     distinction from a plain returned string matters for the SEL chain: every
-    path where the effect was NOT applied must never audit ``success``."""
+    path where the effect was NOT applied must never audit ``success``.
+
+    It is the one road a refusal takes to the asking chat's next prompt
+    (:func:`_refusal_leads_next_prompt`). ``line`` picks the reason that line gives
+    from :class:`RefusalLine`; anything else falls back to ``GENERIC``, and a
+    subclass may set its own class-level ``line``."""
+
+    line: RefusalLine = RefusalLine.GENERIC
+
+    def __init__(self, text: str = "", line: RefusalLine | None = None) -> None:
+        super().__init__(text)
+        if isinstance(line, RefusalLine):
+            self.line = line
 
 
 _DirectiveDenied.__module__ = "kiro_crew.dashboard.session_directive_apply"

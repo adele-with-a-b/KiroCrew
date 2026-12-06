@@ -91,7 +91,7 @@ async def _set_project(state: Any, slot: Any, args: dict[str, Any]) -> str:
             raise _DirectiveDenied(f"Error: {refusal}")
         raise _DirectiveDenied("Error: access denied (sensitive path).")
     if not is_dir:
-        return f"Error: not a directory: {rp}"
+        raise _DirectiveDenied(f"Error: not a directory: {rp}")
     # Pre-flight, mirrored from the HTTP project endpoint: this directive
     # is the OTHER user/agent-driven moment of choice that sets slot.project
     # (set_project MCP routes here in-process, never through the endpoint), so
@@ -109,7 +109,7 @@ async def _set_project(state: Any, slot: Any, args: dict[str, Any]) -> str:
         spawn_backend = None
     overlap = await asyncio.to_thread(voice_runtime_workspace_conflict, rp, backend=spawn_backend)
     if overlap is not None:
-        return f"Error: {overlap}"
+        raise _DirectiveDenied(f"Error: {overlap}")
     slot.project = rp
     if rp != old_project:
         slot._dirty = True
@@ -299,12 +299,12 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
     # the operator would debug a broken feature from gateway logs.
     degraded = store_degraded()
 
-    def _store_refusal(code: str, tag_id: str) -> str:
+    def _store_refusal(code: str, tag_id: str) -> _DirectiveDenied:
         if degraded and not has_grant_row(tag_id):
-            return f"Error: tag_grants_unavailable:{tag_id}"
-        return f"Error: {code}:{tag_id}"
+            return _DirectiveDenied(f"Error: tag_grants_unavailable:{tag_id}")
+        return _DirectiveDenied(f"Error: {code}:{tag_id}")
 
-    def _policy_refusal(tag_id: str) -> str:
+    def _policy_refusal(tag_id: str) -> _DirectiveDenied:
         return _store_refusal("tag_policy_denied", tag_id)
 
     set_state = str(args.get("set_state") or "").strip()
@@ -340,7 +340,7 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
         # authorization names the old one. Refuse rather than follow.
         if slot_history_key(slot) != authorized_history_key:
             _sel_self_tag("denied", "session_rebound")
-            return "Error: session_rebound"
+            raise _DirectiveDenied("Error: session_rebound")
         # Live vocabulary, resolved INSIDE the lock. Map lowercased id AND
         # lowercased display name -> tag dict so requests resolve
         # case-insensitively by either handle (maintainer audit ask from
@@ -370,7 +370,7 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
         for requested in ([set_state] if set_state else []) + add_ids + remove_ids:
             if _resolve(requested) is None:
                 _sel_self_tag("denied", requested)
-                return (
+                raise _DirectiveDenied(
                     f"Error: unknown_tag:{requested}. No tag named '{requested}' "
                     f"found (case-insensitive, by id or name). "
                     f"Available: {_available()}"
@@ -387,7 +387,7 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
         for requested in add_ids:
             if agent_tag_grant(_resolve(requested))[1]:  # type: ignore[arg-type]
                 _sel_self_tag("denied", requested)
-                return f"Error: status_tag_requires_set_state:{requested}"
+                raise _DirectiveDenied(f"Error: status_tag_requires_set_state:{requested}")
 
         # Policy: `add` needs add-only or add-remove; `remove` and the implicit
         # removal inside `set_state` need add-remove.
@@ -395,12 +395,12 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
             policy = agent_tag_policy(_resolve(requested))  # type: ignore[arg-type]
             if policy not in ("add-only", "add-remove"):
                 _sel_self_tag("denied", requested)
-                return _policy_refusal(str(requested))
+                raise _policy_refusal(str(requested))
         for requested in remove_ids:
             policy = agent_tag_policy(_resolve(requested))  # type: ignore[arg-type]
             if policy != "add-remove":
                 _sel_self_tag("denied", requested)
-                return _policy_refusal(str(requested))
+                raise _policy_refusal(str(requested))
         if set_state:
             state_tag = _resolve(set_state)
             # Pre-validation above guarantees every requested id resolves;
@@ -414,10 +414,10 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
             state_policy, state_is_status = agent_tag_grant(state_tag)
             if not state_is_status:
                 _sel_self_tag("denied", set_state)
-                return _store_refusal("not_a_status_tag", str(set_state))
+                raise _store_refusal("not_a_status_tag", str(set_state))
             if state_policy != "add-remove":
                 _sel_self_tag("denied", set_state)
-                return _policy_refusal(str(set_state))
+                raise _policy_refusal(str(set_state))
             state_canonical_id = str(state_tag["id"])
             # `set_state=X, remove=[X]` in one call would add X then remove it,
             # leaving the session with NO workflow state — the exact outcome
@@ -425,7 +425,9 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
             for requested in remove_ids:
                 if _resolve(requested)["id"] == state_canonical_id:  # type: ignore[index]
                     _sel_self_tag("denied", requested)
-                    return f"Error: set_state_conflicts_with_remove:{state_canonical_id}"
+                    raise _DirectiveDenied(
+                        f"Error: set_state_conflicts_with_remove:{state_canonical_id}"
+                    )
 
         # FRESH read of the slot's current tags inside the lock.
         current: list[str] = list(getattr(slot, "tags", None) or [])
@@ -466,11 +468,11 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
                     # (``POST /api/chat/tags/{id}/adopt``); a status PATCH on a
                     # rowless tag answers ``tag_id_not_grantable``.
                     _sel_self_tag("denied", et["id"])
-                    return _store_refusal("status_identity_unprotected", str(et["id"]))
+                    raise _store_refusal("status_identity_unprotected", str(et["id"]))
                 if et_is_status and et["id"] != state_id:
                     if et_policy != "add-remove":
                         _sel_self_tag("denied", et["id"])
-                        return _policy_refusal(str(et["id"]))
+                        raise _policy_refusal(str(et["id"]))
                     _remove(et["id"])
             _add(state_id)
 
@@ -531,7 +533,7 @@ async def _apply_chat_tag(state: Any, slot: Any, session_key: str, args: dict[st
                 # as a known predecessor and would keep the rejected tags.
                 _bump_slot_tags_revision(slot)
             _sel_self_tag("denied", "session_rebound")
-            return "Error: session_rebound"
+            raise _DirectiveDenied("Error: session_rebound")
 
         # Live-alias overwrite hazard: a SECOND live slot bound to
         # the same transcript still holds the pre-update tags in memory, and
@@ -741,7 +743,7 @@ async def _apply_chat_rename(
         clean = _clean_rename_title(str(args.get("title") or ""))
     except SessionControlError as exc:
         _sel_self_rename("error", exc.code)
-        return f"Error: {exc.message} ({exc.code})."
+        raise _DirectiveDenied(f"Error: {exc.message} ({exc.code}).") from None
 
     def _is_crewmate_conductor() -> bool:
         from kiro_crew.config.loader import KiroCrewConfig
