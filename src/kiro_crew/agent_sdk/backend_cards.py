@@ -401,6 +401,14 @@ OFF_CARD_SETS: Mapping[str, str] = {
         "with its own reason, and the card appears where it applies, so a card "
         "line would repeat what the refusal says"
     ),
+    "ACP_BACKENDS_REJECT_NOTICE": (
+        "whether a refused call's own result carries Crew's refusal notice to the "
+        "model. A non-member is told the same refusal by the mid-turn steer, or after "
+        "the turn by the refusal-recovery continuation, so no card line differs. A "
+        "wrong membership changes only how the model hears a refusal, never whether "
+        "the call runs, so it is a defect rather than a feature anyone picks a "
+        "harness by"
+    ),
     "ACP_BACKENDS_CONFIG_MODEL_SELECT_IS_CANONICAL": (
         "which advertised model vocabulary the picker sends. A wrong membership "
         "accepts a write that leaves the model unchanged, so it is a defect rather "
