@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
-import QueueStack, { SubagentDeliveryProgress, isAppMessageQueued, isServerWrittenQueued, isSystemDelivery, isNonInteractiveQueued } from '../components/QueueStack'
+import QueueStack, { SubagentDeliveryProgress, isAppMessageQueued, isPersonSentQueued, isSystemDelivery, isNonInteractiveQueued } from '../components/QueueStack'
 import type { ChatMessage } from '../types'
 import { buildOutgoingTurn } from '../chat-core/composer/outgoingTurn'
 import { quoteBlock } from '../chat-core/composer/messageQuote'
@@ -10,8 +10,9 @@ import { findTokenRanges, formatToken, readStoredPaste, type PasteBlock } from '
 // QueueStack renders framer-motion cards; we only exercise the inline
 // EditInput, which is plain DOM and needs no special test polyfill.
 
+/** The person's own queued send, as the listing marks it (`meta.personSent`). */
 function queued(content: string, queueId: string): ChatMessage {
-  return { role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId } } as ChatMessage
+  return { role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId, personSent: true } } as ChatMessage
 }
 
 /** Open the inline editor on the single queued card and return its input. */
@@ -26,7 +27,7 @@ describe('QueueStack quoting entry', () => {
     const quote = { role: 'assistant' as const, text: 'the quoted reply', ts: 't0' }
     const block = '> the quoted reply\n> — quoting an earlier message from the assistant'
     const onEdit = vi.fn()
-    render(<QueueStack messages={[{ role: 'queued', content: `${block}\n\nwhy though?`, cls: '', ts: 't', meta: { queueId: 'q1', quote } }]} onCancel={() => {}} onEdit={onEdit} />)
+    render(<QueueStack messages={[{ role: 'queued', content: `${block}\n\nwhy though?`, cls: '', ts: 't', meta: { queueId: 'q1', personSent: true, quote } }]} onCancel={() => {}} onEdit={onEdit} />)
     expect(screen.getByText('why though?')).toBeInTheDocument()
     expect(screen.queryByText(/quoting an earlier message/)).not.toBeInTheDocument()
     const input = openEditor()
@@ -42,7 +43,7 @@ describe('QueueStack quote-only entry', () => {
     const quote = { role: 'assistant' as const, text: 'the quoted reply', ts: 't0' }
     const block = '> the quoted reply\n> — quoting an earlier message from the assistant'
     const onEdit = vi.fn()
-    render(<QueueStack messages={[{ role: 'queued', content: block, cls: '', ts: 't', meta: { queueId: 'q1', quote } }]} onCancel={() => {}} onEdit={onEdit} />)
+    render(<QueueStack messages={[{ role: 'queued', content: block, cls: '', ts: 't', meta: { queueId: 'q1', personSent: true, quote } }]} onCancel={() => {}} onEdit={onEdit} />)
     expect(screen.getByText('the quoted reply')).toBeInTheDocument()
     const input = openEditor()
     expect(input.value).toBe('')
@@ -58,7 +59,7 @@ describe('QueueStack quote-only entry', () => {
 function sentQueued(input: Parameters<typeof buildOutgoingTurn>[0], queueId = 'q1'): ChatMessage {
   const turn = buildOutgoingTurn(input, 'send')
   const { quote, knowledge } = turn.meta
-  return { role: 'queued', content: turn.wire, cls: 'msg msg-queued', ts: '', meta: { queueId, ...(quote ? { quote } : {}), ...(knowledge ? { knowledgeEnvelope: knowledge.envelope } : {}) } } as ChatMessage
+  return { role: 'queued', content: turn.wire, cls: 'msg msg-queued', ts: '', meta: { queueId, personSent: true, ...(quote ? { quote } : {}), ...(knowledge ? { knowledgeEnvelope: knowledge.envelope } : {}) } } as ChatMessage
 }
 
 describe('QueueStack knowledge-context entry', () => {
@@ -179,7 +180,7 @@ describe('QueueStack pasted entry', () => {
     const { quote, files, knowledge } = turn.meta
     // In token order, as `queueEntryPastes` reads them off the recorded display.
     const pastes = findTokenRanges(turn.bubble, turn.meta.pastes ?? []).sort((a, b) => a.start - b.start).map(r => r.block)
-    return { role: 'queued', content: turn.wire, cls: 'msg msg-queued', ts: '', meta: { queueId, ...(files ? { files } : {}), ...(pastes.length ? { pastes } : {}), ...(quote ? { quote } : {}), ...(knowledge ? { knowledgeEnvelope: knowledge.envelope } : {}) } } as ChatMessage
+    return { role: 'queued', content: turn.wire, cls: 'msg msg-queued', ts: '', meta: { queueId, personSent: true, ...(files ? { files } : {}), ...(pastes.length ? { pastes } : {}), ...(quote ? { quote } : {}), ...(knowledge ? { knowledgeEnvelope: knowledge.envelope } : {}) } } as ChatMessage
   }
 
   beforeEach(() => { localStorage.clear() })
@@ -248,7 +249,7 @@ describe('QueueStack pasted entry', () => {
     // other as live would let a commit expand a token that is not there.
     const P2: PasteBlock = { id: 'p2', seq: 2, lines: 2, content: 'delta\nepsilon' }
     const wire = buildOutgoingTurn({ text: `look at ${T1}`, pastes: [P1] }, 'send').wire
-    const row = { role: 'queued', content: wire, cls: '', ts: '', meta: { queueId: 'q1', pastes: [P1, P2] } } as ChatMessage
+    const row = { role: 'queued', content: wire, cls: '', ts: '', meta: { queueId: 'q1', personSent: true, pastes: [P1, P2] } } as ChatMessage
     const onEdit = vi.fn()
     const { container } = render(<QueueStack messages={[row]} onCancel={() => {}} onEdit={onEdit} />)
     expect(container.textContent).not.toContain('Paste #')
@@ -389,7 +390,7 @@ describe('QueueStack pasted entry', () => {
     expect(input.value).toBe(`look at ${T1} please`)
     // Another tab removed the paste and saved plain words: the queue_edit
     // frame rewrites the live row, blocks gone, while this editor is open.
-    rerender(<QueueStack messages={[{ ...row, content: 'plain words instead', meta: { queueId: 'q1' } } as ChatMessage]} onCancel={() => {}} onEdit={onEdit} />)
+    rerender(<QueueStack messages={[{ ...row, content: 'plain words instead', meta: { queueId: 'q1', personSent: true } } as ChatMessage]} onCancel={() => {}} onEdit={onEdit} />)
     fireEvent.change(input, { target: { value: `look at ${T1} now` } })
     fireEvent.keyDown(input, { key: 'Enter' })
     // The token the editor shows still expands: the commit reads the blocks
@@ -504,7 +505,7 @@ describe('QueueStack inline edit', () => {
     const quote = { role: 'assistant' as const, text: 'the quoted reply', ts: 't0' }
     const cards: ChatMessage[] = [
       sentQueued({ text: 'summarize the doc', knowledge: kb }),
-      { role: 'queued', content: `${quoteBlock(quote)}\n\nwhy though?`, cls: '', ts: 't', meta: { queueId: 'q1', quote } } as ChatMessage,
+      { role: 'queued', content: `${quoteBlock(quote)}\n\nwhy though?`, cls: '', ts: 't', meta: { queueId: 'q1', personSent: true, quote } } as ChatMessage,
     ]
     for (const card of cards) {
       const onEditDraft = vi.fn()
@@ -902,11 +903,11 @@ describe('QueueStack server-written entry (resource wake, MCP-App message)', () 
     meta: { queueId, kind: 'mcp_app_message', appLabel: 'demo' },
   }) as ChatMessage
 
-  it('isServerWrittenQueued holds for both server kinds and never for the person\'s own entry', () => {
-    expect(isServerWrittenQueued(resourceWake('q1'))).toBe(true)
-    expect(isServerWrittenQueued(appMessage('q2'))).toBe(true)
-    expect(isServerWrittenQueued(queued('my own words', 'q3'))).toBe(false)
-    expect(isServerWrittenQueued(undefined)).toBe(false)
+  it('isPersonSentQueued holds only for the person\'s own entry, never for a server kind', () => {
+    expect(isPersonSentQueued(resourceWake('q1'))).toBe(false)
+    expect(isPersonSentQueued(appMessage('q2'))).toBe(false)
+    expect(isPersonSentQueued(queued('my own words', 'q3'))).toBe(true)
+    expect(isPersonSentQueued(undefined)).toBe(false)
     // The app-only display predicate keeps its scope.
     expect(isAppMessageQueued(resourceWake('q1'))).toBe(false)
   })
@@ -933,5 +934,25 @@ describe('QueueStack server-written entry (resource wake, MCP-App message)', () 
     render(<QueueStack messages={[queued('my own words', 'q1')]} onCancel={vi.fn()} onEdit={vi.fn()} />)
     expect(screen.getByLabelText('Edit queued message')).toBeInTheDocument()
     expect(screen.getByLabelText('Cancel queued message')).toHaveAttribute('title', 'Cancel and move back to input')
+  })
+})
+
+describe('QueueStack card the person did not send', () => {
+  // The card's own sender decides: only the listing's `meta.personSent` offers
+  // the pencil and the move-back cancel. Another session's note carries no kind,
+  // and a card restored after a restart has no known sender, the person's own included.
+  const cards: Array<[string, ChatMessage]> = [
+    ['another session\'s note', { role: 'queued', content: 'please dispatch the build', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q1', relay: { senderKey: 'peer-chat-1', via: 'session_send' } } } as ChatMessage],
+    ['a card restored after a restart', { role: 'queued', content: 'my own words', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q1', restored: true, held: true } } as ChatMessage],
+  ]
+
+  it.each(cards)('%s offers no edit, and its cancel does not say it moves back to input', (_label, card) => {
+    const onCancel = vi.fn()
+    render(<QueueStack messages={[card]} onCancel={onCancel} onEdit={vi.fn()} onInterrupt={vi.fn()} />)
+    expect(screen.queryByLabelText('Edit queued message')).toBeNull()
+    const cancel = screen.getByLabelText('Cancel queued message')
+    expect(cancel).toHaveAttribute('title', 'Cancel queued message')
+    fireEvent.click(cancel)
+    expect(onCancel).toHaveBeenCalledWith('q1')
   })
 })

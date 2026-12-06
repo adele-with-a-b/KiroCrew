@@ -151,14 +151,14 @@ def test_a_stamp_lands_only_on_the_named_entry():
     assert owner._queue[1]["meta"] == {channel_prompt.PROMPT_ON_CHANNEL_META_KEY: True}
 
 
-def test_an_edit_that_changes_the_words_drops_the_mark():
-    # The editor's words are not in the linked thread, so they get their echo.
+def test_a_queued_entry_from_the_link_is_not_edited_and_keeps_the_mark():
+    # The words came from the linked thread, not from the session's own person, so
+    # the queue refuses the edit and the entry keeps its mark.
     from kiro_crew.dashboard.state import _ChatSlot
 
     slot = _ChatSlot("s1")
     key = channel_prompt.PROMPT_ON_CHANNEL_META_KEY
-    kept = slot.queue_append("from the link", meta={key: True})
-    edited = slot.queue_append("from the link too", meta={key: True})
-    assert slot.queue_edit_by_id(kept, "from the link") is True
-    assert slot.queue_edit_by_id(edited, "a new question") is True
-    assert _entry_marked(slot) == [True, False]
+    entry = slot.queue_append("from the link", meta={key: True})
+    assert slot.queue_edit_by_id(entry, "a new question", directive_user_origin=True) is False
+    assert slot._queue[0]["content"] == "from the link"
+    assert _entry_marked(slot) == [True]

@@ -45,8 +45,9 @@ vi.mock('../api/client', () => ({ api: apiMocks }))
 import { useQueuedMessageActions, queuedSendStash, type QueuedMessageActions } from '../hooks/useQueuedMessageActions'
 import { DICTATION_NOTE, _resetDictationProvenance, isDictated } from '../chat-core/composer/dictationProvenance'
 
+/** The person's own queued send, as the server marks it (`meta.personSent`). */
 const queued = (queueId: string, content: string): ChatMessage =>
-  ({ role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId } }) as ChatMessage
+  ({ role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId, personSent: true } }) as ChatMessage
 
 function makeStore(slot: string, rows: ChatMessage[]) {
   return configureStore({
@@ -240,7 +241,7 @@ describe('useQueuedMessageActions — cancel', () => {
     const spaced = '/Users/me/Desktop/My Report.pdf'
     const sent = `summarize this\n[attached_file 1] ${spaced}`
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', files: [spaced] } } as ChatMessage]
+    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', personSent: true, files: [spaced] } } as ChatMessage]
     const { get } = renderActions({ rows, restoreDraft })
     await act(async () => { get().onCancel('q1') })
     expect(restoreDraft).toHaveBeenCalledWith('summarize this', [spaced], undefined)
@@ -262,7 +263,7 @@ describe('useQueuedMessageActions — cancel', () => {
     // and the mention stay reconciled the way a picked file's do.
     const sent = 'check [attached_file 1] /repo/a.txt\u200a, please'
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', files: ['/repo/a.txt'] } } as ChatMessage]
+    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', personSent: true, files: ['/repo/a.txt'] } } as ChatMessage]
     const { get } = renderActions({ rows, restoreDraft })
     await act(async () => { get().onCancel('q1') })
     expect(restoreDraft).toHaveBeenCalledWith('check @a.txt, please', ['/repo/a.txt'], { '/repo/a.txt': ['@a.txt'] })
@@ -274,7 +275,7 @@ describe('useQueuedMessageActions — cancel', () => {
     // staged `/repo/x/a.txt` on the next send.
     const sent = 'against [attached_file 1] /repo/y/a.txt'
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', files: ['/repo/y/a.txt'] } } as ChatMessage]
+    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', personSent: true, files: ['/repo/y/a.txt'] } } as ChatMessage]
     const { get } = renderActions({ rows, restoreDraft, stagedFiles: () => ['/repo/x/a.txt'] })
     await act(async () => { get().onCancel('q1') })
     expect(restoreDraft).toHaveBeenCalledWith('against @y/a.txt', ['/repo/y/a.txt'], { '/repo/y/a.txt': ['@y/a.txt'] })
@@ -285,7 +286,7 @@ describe('useQueuedMessageActions — cancel', () => {
     // spelling, so the hook reads the host's project at cancel time.
     const sent = 'check [attached_file 1] /repo/main/src/a.ts'
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', files: ['/repo/main/src/a.ts'] } } as ChatMessage]
+    const rows = [{ ...queued('q1', sent), meta: { queueId: 'q1', personSent: true, files: ['/repo/main/src/a.ts'] } } as ChatMessage]
     const { get } = renderActions({ rows, restoreDraft, project: () => '/repo/main' })
     await act(async () => { get().onCancel('q1') })
     expect(restoreDraft).toHaveBeenCalledWith('check @src/a.ts', ['/repo/main/src/a.ts'], { '/repo/main/src/a.ts': ['@src/a.ts'] })
@@ -302,7 +303,7 @@ describe('useQueuedMessageActions — cancel', () => {
     const sent = `[attached_file 1] ${other}\n[attached_file 2] ${spaced}`
     const edited = `[attached_file 1] ${spaced}`
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', edited), meta: { queueId: 'q1', files: [spaced] } } as ChatMessage]
+    const rows = [{ ...queued('q1', edited), meta: { queueId: 'q1', personSent: true, files: [spaced] } } as ChatMessage]
     queuedSendStash.set('q1', { raw: '', files: [other, spaced], sent })
     const { get } = renderActions({ rows, restoreDraft })
     await act(async () => { get().onCancel('q1') })
@@ -314,7 +315,7 @@ describe('useQueuedMessageActions — cancel', () => {
     const sent = `see @My Report.pdf please`
     const wire = `see [attached_file 1] ${spaced} please`
     const restoreDraft = vi.fn()
-    const rows = [{ ...queued('q1', wire), meta: { queueId: 'q1', files: [spaced] } } as ChatMessage]
+    const rows = [{ ...queued('q1', wire), meta: { queueId: 'q1', personSent: true, files: [spaced] } } as ChatMessage]
     queuedSendStash.set('q1', { raw: sent, files: [spaced], sent: wire })
     const { get } = renderActions({ rows, restoreDraft })
     await act(async () => { get().onCancel('q1') })
@@ -370,6 +371,28 @@ describe('useQueuedMessageActions — cancel of a server-written entry', () => {
     await act(async () => { get().onCancel('q2') })
     expect(restoreDraft).toHaveBeenCalledWith('then deploy', [], undefined)
     expect(box.draft).toBe('then deploy\nhalf-typed reply')
+  })
+})
+
+describe('useQueuedMessageActions — the card\'s own sender decides what cancel restores', () => {
+  const NOTE = '[sent by session peer-chat-1 via session_send] please dispatch the build'
+  /** Another session's note as the server lists it: its sender, no person mark. */
+  const peerNote = (queueId: string): ChatMessage =>
+    ({ role: 'queued', content: NOTE, cls: 'msg msg-queued', ts: '', meta: { queueId, relay: { senderKey: 'peer-chat-1', via: 'session_send' } } }) as ChatMessage
+  /** The person's own card after a restart: a restart keeps no sender, so no mark. */
+  const restoredCard = (queueId: string): ChatMessage =>
+    ({ role: 'queued', content: 'my own words', cls: 'msg msg-queued', ts: '', meta: { queueId, restored: true, held: true } }) as ChatMessage
+
+  it.each([
+    ['another session\'s note', peerNote('q1')],
+    ['a card restored after a restart', restoredCard('q1')],
+  ])('cancelling %s removes it and puts nothing in the composer', async (_name, row) => {
+    const restoreDraft = vi.fn()
+    const { get, store } = renderActions({ rows: [row, queued('q2', 'then deploy')], restoreDraft })
+    await act(async () => { get().onCancel('q1') })
+    expect(restoreDraft).not.toHaveBeenCalled()
+    expect(apiMocks.cancelQueuedMessage).toHaveBeenCalledWith('chat-1', 'q1')
+    expect(queueIdsIn(store)).toEqual(['q2'])
   })
 })
 

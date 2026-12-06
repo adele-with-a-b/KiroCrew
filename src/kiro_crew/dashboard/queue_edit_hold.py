@@ -243,6 +243,13 @@ async def api_chat_slot_queue_editing(request: web.Request) -> web.Response:
             {"error": "queue item not found", "code": "queue_entry_not_found"}, status=404
         )
     if editing:
+        from kiro_crew.dashboard.slot_queue_repository import queue_entry_is_person_sent
+
+        # An entry that is not the person's own send (another sender's, or a
+        # restored card) is refused as the edit refuses it. The edit's other
+        # refusal (an entry with retry callbacks) is not checked here.
+        if not queue_entry_is_person_sent(item):
+            return web.json_response({"error": "queue item not found"}, status=404)
         place_edit_hold(state, slot, item, holder)
     else:
         release_and_drain(state, slot, item, holder)

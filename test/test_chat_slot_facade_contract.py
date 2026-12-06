@@ -305,7 +305,7 @@ def test_replay_append_does_not_retire_pending_questions() -> None:
 def test_queue_meta_ownership_and_mutations_preserve_enqueue_time() -> None:
     slot = _ChatSlot("queue-contract")
     appended_meta = {"source": "append"}
-    appended_id = slot.queue_append("appended", meta=appended_meta)
+    appended_id = slot.queue_append("appended", meta=appended_meta, directive_user_origin=True)
     appended = next(item for item in slot._queue if item["id"] == appended_id)
     assert appended["meta"] is appended_meta
     appended_meta["after_enqueue"] = True

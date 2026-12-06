@@ -60,16 +60,16 @@ export function isAppMessageQueued(m: ChatMessage): boolean {
   return m.meta?.kind === 'mcp_app_message'
 }
 
-/** Queue-entry kinds whose text the server wrote: an MCP-App message and a
- *  resource wake. The same set `queue_edit_by_id` refuses to edit. */
-const SERVER_WRITTEN_QUEUED_KINDS: ReadonlySet<string> = new Set(['mcp_app_message', 'resource_wake'])
-
-/** A queued entry the server wrote, not the person. Its card offers no edit,
- *  and a cancel never puts its text in the composer: the next send would
- *  record the server's words, untrusted excerpts included, as the person's. */
-export function isServerWrittenQueued(m: ChatMessage | undefined): boolean {
-  const kind = m?.meta?.kind
-  return typeof kind === 'string' && SERVER_WRITTEN_QUEUED_KINDS.has(kind)
+/** A queued entry this chat's own person sent: the server's `meta.personSent`,
+ *  read off the entry's own origin (`queue_entry_is_person_sent`), never off who
+ *  is reading. Only its card offers Edit, and only its cancel puts the text back
+ *  in the composer. Every other card -- another session's note, a cron, app or
+ *  wake card, a channel person's message, a card restored after a restart (a
+ *  restart keeps no sender) -- can still be cancelled, sent now or moved, but
+ *  its words never become the person's next send. An allow list: a card the
+ *  server did not mark is not the person's. */
+export function isPersonSentQueued(m: ChatMessage | undefined): boolean {
+  return m?.meta?.personSent === true
 }
 
 /** Why a steer this entry fell back from could not go into the running turn, one
@@ -879,13 +879,12 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onSendA
             const held = heldRowShown(m, i)
             // Per-card actions show on the front single card or when expanded.
             const showActions = (expanded || messages.length === 1) && !!queueId
-            // Server-written entries are read-only-but-visible: the backend
-            // refuses queue_edit_by_id for them (the user's replacement words
-            // would drain server-authored), so the card must not offer the
-            // pencil. Cancel/interrupt/reorder stay: they change WHEN or
-            // WHETHER the entry runs, never who authored its text.
+            // Only the person's own card offers the pencil: the backend refuses
+            // queue_edit_by_id for any other (the editor's marks would go onto
+            // another sender's words). Cancel/interrupt/reorder stay: they change
+            // WHEN or WHETHER the entry runs, never who authored its text.
             const isAppEntry = isAppMessageQueued(m)
-            const isServerWritten = isServerWrittenQueued(m)
+            const isPersonSent = isPersonSentQueued(m)
             // Its user row is already in the conversation (the server's
             // `meta.written`): the queue refuses an edit or cancel of it, so the
             // card offers only Send now.
@@ -1059,7 +1058,7 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onSendA
                           </button>
                         </>
                       )}
-                      {onEdit && showActions && !isServerWritten && !isWritten && (
+                      {onEdit && showActions && isPersonSent && !isWritten && (
                         <button
                           className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           title={i18nT('components.queueStack.edit_queued_message')}
@@ -1086,7 +1085,7 @@ function QueueStackInner({ messages, onCancel, onCancelAll, onInterrupt, onSendA
                       {onCancel && showActions && !isWritten && (
                         <button
                           className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={i18nT(isServerWritten ? 'components.queueStack.cancel_queued_message' : 'components.queueStack.cancel_and_move_back_to_input')}
+                          title={i18nT(isPersonSent ? 'components.queueStack.cancel_and_move_back_to_input' : 'components.queueStack.cancel_queued_message')}
                           aria-label={i18nT('components.queueStack.cancel_queued_message')}
                           disabled={isPending}
                           onClick={(e) => { e.stopPropagation(); onCancel(queueId!) }}

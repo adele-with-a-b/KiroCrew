@@ -1151,7 +1151,7 @@ class TestQueueEdit:
     @pytest.mark.asyncio
     async def test_edit_replaces_content_in_place(self, _sel):
         slot = _ChatSlot("s1")
-        first = slot.queue_append("one")
+        first = slot.queue_append("one", directive_user_origin=True)
         second = slot.queue_append("two")
         state = _state(slot)
 

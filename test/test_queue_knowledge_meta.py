@@ -75,9 +75,10 @@ async def _post(state, **body):
 
 
 def _frame_meta(frame):
-    """A ``queue_push`` frame's meta without the sender stamp a person's send
-    carries (``test_queue_author_meta.py`` covers that stamp)."""
-    return {k: v for k, v in (frame.get("meta") or {}).items() if k != "author"}
+    """A ``queue_push`` frame's meta without the sender stamp and the own-send mark
+    a person's send carries (``test_queue_author_meta.py`` and
+    ``test_queued_card_sender_decides.py`` cover them)."""
+    return {k: v for k, v in (frame.get("meta") or {}).items() if k not in ("author", "personSent")}
 
 
 def _pushes(state):

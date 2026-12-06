@@ -525,14 +525,15 @@ def test_an_idle_target_under_a_hold_is_refused_and_keeps_the_entry(tmp_path, mo
     assert b in _ids(target)
 
 
-def test_an_entry_a_person_edited_loses_its_mark(tmp_path):
-    """Mutation guard: the mark ran the person's re-stamped words past the child hold."""
+def test_a_person_cannot_edit_the_sessions_entry_so_its_mark_stays(tmp_path):
+    """The entry is the calling session's, not the person's own send: the queue
+    refuses the edit, so no person's words ride the session's mark past the child hold."""
     state, caller, target = _setup(tmp_path)
     _busy(target)
     c = _mine(state, target, "the correction")
     state.sessions.stop_turn = AsyncMock(return_value="idle")
     _call(state, caller, c)
     assert run_now_chosen_id(target) == c
-    target.queue_edit_by_id(c, "the person's rewrite", directive_user_origin=True)
-    assert _entry(target, c)[RUN_NOW_CHOSEN_KEY] is True
-    assert run_now_chosen_id(target) is None
+    assert target.queue_edit_by_id(c, "the person's rewrite", directive_user_origin=True) is False
+    assert _entry(target, c)["content"] == "the correction"
+    assert run_now_chosen_id(target) == c

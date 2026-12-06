@@ -407,19 +407,19 @@ class TestRestore:
         assert state._slots["s1"].queue_persist_pending is False
 
     def test_a_restored_entry_stays_addressable(self, tmp_path) -> None:
-        # Every queue gesture the user can make (promote, edit, delete) is keyed
-        # by id, so a restored entry the user cannot name is a dead card.
+        # A restored card's gestures are keyed by id; edit is not one (no sender kept).
         state = _make_state(tmp_path)
         slot = _busy_slot(state)
-        slot.queue_append("my follow-up")
+        slot.queue_append("my follow-up", directive_user_origin=True)
         _save_slot_to_history(state, slot, closed=False)
         del state._slots["s1"]
         restored = _rehydrate_slot_from_history(state, "s1")
         assert restored is not None
 
         qid = restored._queue[0]["id"]
-        assert restored.queue_edit_by_id(qid, "edited") is True
-        assert restored.queue_remove_by_id(qid) == "edited"
+        assert restored.queue_edit_by_id(qid, "edited", directive_user_origin=True) is False
+        assert restored.queue_promote_by_id(qid) is True
+        assert restored.queue_remove_by_id(qid) == "my follow-up"
 
     def test_an_entry_with_no_id_gets_one(self) -> None:
         entries = sanitize_restored_queue([{"content": "hi"}])

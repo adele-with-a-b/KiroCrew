@@ -5960,6 +5960,73 @@ not in the native transcript: what the cut turn had done reaches a later turn on
 as the bounded reference in the owner's prompt. No setting, no wire field and no
 row meta is added.
 
+### A queued card's own sender decides
+
+A queued entry's own origin, never the person who clicks, decides what its card's
+Edit, its cancel (X) and Regenerate do: the click decides WHEN a waiting entry
+runs, never WHO wrote it. Scope: the rule covers queued cards, and Regenerate of
+a reply to a row that carries a sender mark (on the user row `meta.relay`,
+`AGENT_RUN_META`, a `meta.turnActor` other than `user`, `meta.slack_sender` or
+`meta.cardOrigin`; or a turn-opening `inject` row's `meta.injectKind`). For a
+queued card the one test is
+`slot_queue_repository.queue_entry_is_person_sent`: the entry carries the
+person's origin mark (`_directive_user_origin`), no channel mark, no `kind`, no
+gateway-set sender (`meta.relay`), and no app, cron or crew actor
+(`meta.turnActor`, read by `slot_queue_repository.names_non_person_actor`). The
+test is positive: an entry is the person's own only when its producer said so. An
+app chat slot's queued entry (`apps.chat_slot_sdk`) names the app as its actor,
+so it carries no mark even when the app's own code says the person typed it: the
+app's word is not the person's. A third loss for the owner: words typed into an
+app's chat slot and queued behind its running turn get no Edit, and X removes
+them without refilling the composer. A fourth beside it: in an app chat slot,
+Regenerate of a reply to words queued with the person's claim re-runs without
+the person's mark its first run had, because the row names the app as its actor
+(`meta.turnActor`).
+
+- The listing (`queue_entry_view`) and every `queue_push` frame
+  (`responsive_chat.mark_written_on_push`) mark such an entry
+  `meta.personSent: true`, and no other. A `queue_edit` frame says whether the
+  edited entry still is one: an edit writes the editor's origin, so an app's edit
+  takes the mark away.
+- Edit: `queue_edit_by_id` refuses any other entry (the route answers 404 `queue
+  item not found`), so the editor's marks, the owner's included, never land on
+  another sender's words. The card shows the pencil only on the mark. The editor
+  hold (`queue_edit_hold.api_chat_slot_queue_editing`) refuses, with the same
+  answer, every entry that is not the person's own send, so another sender's
+  entry never waits on an editor. It does not check the edit's other refusal: on
+  the person's own entry that carries retry callbacks (`_on_consumed`,
+  `_on_irreversibly_consumed`) the hold can still be taken where the edit
+  refuses. A refused edit frees the hold its editor took.
+- Cancel: every card can be cancelled, but only a marked card's words go back
+  into the message box (`useQueuedMessageActions.onCancel`), and only its X reads
+  "Cancel and move back to input". Another session's `session_send` note, a
+  cron, work-ledger, app or wake entry, a channel person's message and a recovery
+  requeue are removed without refilling the composer, so the next send cannot
+  carry their words as the person's own.
+- Regenerate: a reply to another session's note (`meta.relay` on the user row),
+  to an agent run (`AGENT_RUN_META`), to an app's, a script cron's or a crew
+  agent's send (`meta.turnActor` other than `user`, stamped by `chat_send` and
+  carried by the drain), or to a code channel's Slack message (the gateway-set
+  `meta.slack_sender`) re-runs with neither the person's nor the owner's mark,
+  whoever presses it (`chat_regenerate`). A Dashboard card's row (a page's
+  words, whose first run carried neither mark) and a gateway prompt (heartbeat,
+  workflow follow-up, the synthesis kick-off: the gateway's own text) re-run with
+  neither mark too. These marks are read back from the row only to take
+  rights away; nothing reads the person's mark back from disk.
+- A restart keeps no sender (`sanitize_restored_queue` drops the origin marks),
+  so a restored card carries no mark, the owner's own included. This is the first
+  loss for the owner: after a Crew restart, X on a restored card removes it
+  without putting its words back in the message box, and the card offers no Edit.
+  The sender is not persisted to avoid it: a mark read back from disk would be a
+  new source of the owner's rights.
+- The second loss for the owner: an entry of any synthetic kind carries no mark,
+  the owner's own words re-queued after a failed turn included, so X removes it
+  without refilling the composer and it offers no Edit. After a failed turn the
+  queued text can hold more than what the person typed, and Crew cannot tell the
+  parts apart: the replay is the turn's whole prompt
+  (`_message_without_merge_cards`), which can carry a cancelled turn's preamble,
+  sub-agent notices and queued context.
+
 ### Agents' rows drain as one turn
 
 While a turn runs, a conductor's queue fills with rows no person sent: other
@@ -5969,7 +6036,8 @@ the drain may run is one of these, `_dequeue_agent_run` (`chat_utils_injected_ro
 takes the whole leading run of them as ONE turn, in queue order, whatever
 `dashboard.merge_queued_messages` says. An agent row has no `kind`, no person's or
 channel's origin mark, and carries either a peer's gateway-stamped sender
-(`meta.relay`) or a requeued wake's `AUTOMATION_STEER_META`; an edit drops both.
+(`meta.relay`) or a requeued wake's `AUTOMATION_STEER_META`; neither is edited,
+because the queue edits only the person's own send.
 The run stops at the first other entry the drain may run: a person's row (the
 owner's words never share a turn with an agent's), a cron, app or sub-agent row, a
 card a person chose to send after a restart, an entry carrying attachments, a quote
@@ -6317,7 +6385,10 @@ so absence clears it.
   (`paired_window_snapshot`, `_queue_snapshot_is_stale`); the value rides the line
   that `metadata_line.build_full_line` folds.
 - **Restored entries are handed back as queue CARDS, not dispatched.** Nothing
-  drains an idle slot on boot, so the user sends, edits or deletes them. This is
+  drains an idle slot on boot, so the user sends or deletes them. A restart keeps
+  no sender, so a restored card offers no Edit and its cancel does not put its
+  words back in the message box, the owner's own included ("A queued card's own
+  sender decides"). This is
   the same rule `sendTurn.ts` follows for an indeterminate send: a prompt whose
   turn may have run un-persisted must never be auto-resent. Resume on an
   interrupted slot runs only that turn and leaves the cards waiting, so while the
@@ -6327,7 +6398,7 @@ so absence clears it.
   `turn_interrupted_restored_card`. The choice is on the count, not the plural
   category, because one card shows its Send now button without opening the stack.
   A crewmate's chat draws its queued messages as bubbles, but a held entry
-  (`meta.held`) keeps a queue card with Send now, edit and cancel, so the hint
+  (`meta.held`) keeps a queue card with Send now and cancel, so the hint
   counts those cards; an entry whose user row is already written
   (`meta.written`) offers only Send now. The crew window (read-only cards)
   keeps the plain Resume hint, since it does not let the user send a card.

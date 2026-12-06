@@ -275,6 +275,60 @@ async def test_a_composer_send_an_editor_held_keeps_its_mark_for_after_the_hold(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("sender", ["a-peer-note", "a-restored-card"])
+async def test_the_editor_hold_is_refused_on_an_entry_that_is_not_the_persons_own(
+    tmp_path, monkeypatch, sender
+):
+    """Only the person's own send may hold its turn for an editor: the edit's sender
+    test (``queue_entry_is_person_sent``), with the edit's answer."""
+    from kiro_crew.dashboard.slot_queue_repository import sanitize_restored_queue
+
+    state, slot, _ = _idle_state(tmp_path, monkeypatch)
+    slot._queue.clear()
+    if sender == "a-peer-note":
+        qid = slot.queue_append("a note", meta={"relay": {"senderKey": "peer-1"}})
+    else:
+        [entry] = sanitize_restored_queue([{"id": "r1", "content": "mine"}])
+        slot._queue.append(entry)
+        qid = entry["id"]
+
+    async with TestClient(TestServer(_app(state))) as client:
+        resp = await client.post(
+            f"/api/chat/slots/chat-1/queue/{qid}/editing", json={"editing": True}
+        )
+        body = await resp.json()
+
+    assert resp.status == 404
+    assert body == {"error": "queue item not found"}
+    assert not queue_edit_hold.edit_held(slot._queue[0])
+
+
+@pytest.mark.asyncio
+async def test_a_refused_edit_frees_the_hold_its_editor_took(tmp_path, monkeypatch):
+    """The person opened the editor on their own entry, then an app rewrote it, so
+    the person's save is refused: the hold that editor took goes with the refusal."""
+    state, slot, qid = _idle_state(tmp_path, monkeypatch)
+    spawn, run = _patched_turn_start()
+    with patch("kiro_crew.sel.sel", return_value=MagicMock()), spawn, run:
+        async with TestClient(TestServer(_app(state))) as client:
+            resp = await client.post(
+                f"/api/chat/slots/chat-1/queue/{qid}/editing",
+                json={"editing": True, "holder": "tab-1"},
+            )
+            assert resp.status == 200
+            assert slot.queue_edit_by_id(qid, "the app's words", directive_user_origin=False)
+            [entry] = slot._queue
+            resp = await client.patch(
+                f"/api/chat/slots/chat-1/queue/{qid}",
+                json={"content": "my words", "holder": "tab-1"},
+            )
+            holds = entry.get(queue_edit_hold.EDIT_HOLD_KEY) or {}
+            assert resp.status == 404
+            assert holds.get("tab-1", 0.0) <= queue_edit_hold._clock()
+            await _settle_background(state, slot, "tab-1")
+
+
+@pytest.mark.asyncio
 async def test_saving_the_edit_sends_the_edited_words(tmp_path, monkeypatch):
     state, slot, qid = _idle_state(tmp_path, monkeypatch)
     spawn, run = _patched_turn_start()

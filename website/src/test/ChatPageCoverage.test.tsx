@@ -927,7 +927,7 @@ describe('ChatPage transcript grouping — collapsed turns', () => {
 
 describe('ChatPage queued-message controls', () => {
   const queued = (id: string, content: string) =>
-    msg('queued', content, { ts: id, meta: { queueId: id } })
+    msg('queued', content, { ts: id, meta: { queueId: id, personSent: true } })
 
   it('cancelling a queued card restores its text and removes it optimistically', async () => {
     renderChatPage([queued('q1', 'run the migration'), queued('q2', 'then deploy')])
