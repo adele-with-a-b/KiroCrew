@@ -18,6 +18,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from chat_test_helpers import _make_state
 
+from kiro_crew.agent_sdk import TURN_STOP_REASON_CANCELLED
+from kiro_crew.dashboard import chat_runner
 from kiro_crew.dashboard import session_control as sc
 from kiro_crew.dashboard.chat_persistence import restore_open_slots, save_slot_off_loop
 from kiro_crew.dashboard.chat_utils import effective_session_key, slot_history_key
@@ -25,6 +27,7 @@ from kiro_crew.dashboard.handlers import session_control as handlers_sc
 from kiro_crew.mcp_dashboard import TABLE
 from kiro_crew.mcp_tools.dashboard_client import DashboardRequest, InMemoryDashboardClient
 from kiro_crew.mcp_tools.table import Caller, ToolContext
+from kiro_crew.start_priority import StartPriority
 from kiro_crew.testing.synthetic_credentials import github_classic
 
 
@@ -673,18 +676,13 @@ def test_the_turn_applies_the_pick_before_it_acquires_a_session():
 _PICK = "picked-by-the-test"
 
 
-def test_a_busy_target_gets_a_deferred_pick_committed_as_the_picker_commits_it(tmp_path):
-    """A turn in flight does not refuse the pick: the answer says it is
-    deferred, and the pick is committed as the model picker commits a mid-turn
-    pick -- the pin names it and the session the turn runs on is marked for the
-    boundary switch, while that session keeps the model it started on."""
+def test_a_busy_target_gets_a_deferred_pick_and_keeps_its_model(tmp_path):
+    """A turn in flight does not refuse the pick: it is stored and the answer
+    says it is deferred, as the model picker's own answer does."""
     state = _make_state(tmp_path)
     caller = state.get_or_create_slot("chat-1")
     target = _busy(state.get_or_create_slot("chat-2"))
-    provider = _live_provider("model-the-turn-started-on")
-    provider.client = MagicMock()
-    provider.client.set_model = AsyncMock()
-    state.sessions.get_provider = MagicMock(return_value=provider)
+    before = target.model
 
     out = _set_model(state, caller, "chat-2", _PICK)
 
@@ -695,17 +693,11 @@ def test_a_busy_target_gets_a_deferred_pick_committed_as_the_picker_commits_it(t
         "pending": True,
         "deferred": True,
     }
-    assert target.model == _PICK
-    assert target._pending_model_pick is None
-    assert target._deferred_model_switch_key == effective_session_key(target)
-    # The turn in flight finishes on its model: nothing moves the live session yet.
-    provider.client.set_model.assert_not_awaited()
+    assert target.model == before, "the turn in flight finishes on its model"
+    assert target._pending_model_pick.model == _PICK
 
 
-def test_a_busy_targets_pick_is_taken_when_its_turn_ends(tmp_path):
-    """At the end of the turn the pick arrived in, the turn's tail runs the
-    picker's own boundary function, which moves the live session to the
-    committed pick without a reset."""
+def _busy_target_with_a_live_session(tmp_path):
     state = _make_state(tmp_path)
     caller = state.get_or_create_slot("chat-1")
     target = _busy(state.get_or_create_slot("chat-2"))
@@ -714,8 +706,15 @@ def test_a_busy_targets_pick_is_taken_when_its_turn_ends(tmp_path):
     provider.client = MagicMock()
     provider.client.set_model = AsyncMock()
     state.sessions.get_provider = MagicMock(return_value=provider)
-    gen = target._model_pick_gen
+    return state, caller, target, provider
+
+
+def test_a_busy_targets_pick_is_taken_when_its_turn_ends(tmp_path):
+    """The end of the turn the pick arrived in hands it to the picker's own
+    boundary function, which moves the live session without a reset."""
+    state, caller, target, provider = _busy_target_with_a_live_session(tmp_path)
     _set_model(state, caller, "chat-2", _PICK)
+    gen = target._model_pick_gen
 
     async def _turn_ends() -> None:
         target.task = None
@@ -732,11 +731,50 @@ def test_a_busy_targets_pick_is_taken_when_its_turn_ends(tmp_path):
     provider.client.set_model.assert_awaited_once_with(_PICK)
 
 
-def test_a_busy_targets_pick_survives_a_restart_before_its_turn_ends(tmp_path, monkeypatch):
-    """The caller was told the pick lands when the turn ends, so a restart in
-    the middle of that turn must not lose it: the pick is committed and saved at
-    call time, as the model picker commits a mid-turn pick, and the store read
-    back after the restart names it."""
+@pytest.mark.parametrize(
+    "stop_reason", [None, TURN_STOP_REASON_CANCELLED], ids=["turn-ends", "stopped"]
+)
+def test_the_real_turn_tail_lands_a_waiting_pick_before_the_deferred_switch(
+    tmp_path, monkeypatch, stop_reason
+):
+    """``_end_turn_tail`` itself, run with an outcome as a turn's exit guard runs
+    it (also after a Stop), commits the waiting pick through its gate and only
+    then calls the picker's boundary function, which moves the live session to
+    it in the same tail."""
+    state, caller, target, provider = _busy_target_with_a_live_session(tmp_path)
+    _set_model(state, caller, "chat-2", _PICK)
+    seen: list[tuple] = []
+    real_switch = sc.apply_deferred_model_switch
+
+    async def _switch(st, slot, **kwargs):
+        seen.append((slot._pending_model_pick, slot.model, slot._deferred_model_switch_key))
+        return await real_switch(st, slot, **kwargs)
+
+    monkeypatch.setattr(sc, "apply_deferred_model_switch", _switch)
+    monkeypatch.setattr(chat_runner, "schedule_eager_spawn", lambda *_a, **_kw: None)
+    turn_exit = chat_runner._TurnExit()
+    turn_exit.stop_reason = stop_reason
+    turn_exit.outcome = chat_runner._TurnOutcome(
+        auth_required=False,
+        memory_admitted=True,
+        start_priority=StartPriority.BACKGROUND,
+        nudge_facts={"reply_text": ""},
+        quiet_end=False,
+    )
+    target.task = None
+
+    asyncio.run(chat_runner._end_turn_tail(state, target, turn_exit))
+
+    assert seen == [(None, _PICK, effective_session_key(target))], "committed before the switch"
+    assert target._deferred_model_switch_key == ""
+    assert target._pending_reset_history_key is None, "landed live, no reset"
+    provider.client.set_model.assert_awaited_once_with(_PICK)
+
+
+def test_a_restart_before_the_turn_ends_drops_a_waiting_pick(tmp_path, monkeypatch):
+    """The documented loss: a pick stored for a busy target lives in memory
+    until that turn ends, so the store read back after a restart still names
+    the model the turn started on, and the caller reads that model."""
     monkeypatch.setenv("KIROCREW_HOME", str(tmp_path))
     sessions = tmp_path / "sessions"
     state = _make_state(sessions)
@@ -755,7 +793,9 @@ def test_a_busy_targets_pick_survives_a_restart_before_its_turn_ends(tmp_path, m
 
     restarted = _make_state(sessions)
     assert restore_open_slots(restarted) == 2
-    assert restarted._slots["chat-2-1"].model == _PICK, "the pick is not lost by the restart"
+    restored = restarted._slots["chat-2-1"]
+    assert restored.model == "model-the-turn-started-on"
+    assert restored._pending_model_pick is None
 
 
 def test_an_effort_pick_on_a_busy_target_waits_for_the_next_turn_start(tmp_path):
@@ -897,7 +937,7 @@ def test_a_turn_starting_during_the_sub_agent_check_is_answered_deferred(tmp_pat
     out = _set_model(state, caller, "chat-2", _PICK)
 
     assert out["deferred"] is True
-    assert target.model == _PICK
+    assert target._pending_model_pick.model == _PICK
 
 
 def test_a_caller_fenced_at_call_time_stays_fenced(tmp_path, monkeypatch):
