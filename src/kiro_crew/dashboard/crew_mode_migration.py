@@ -74,10 +74,20 @@ UNDECIDED: Final[dict[str, str]] = {
 #: the pass stops waiting and leaves it undecided. The gateway awaits that pass before
 #: it accepts a request, so an unbounded wait would hold the socket closed on one
 #: stuck read. A check is a ``KiroCrewConfig.load`` plus an in-memory resolve, and an
-#: agents-folder rescan for a name no template carries; the bound is orders of
-#: magnitude above both, so only a read that is stuck rather than slow trips it. The
-#: thread the check runs on is not killed when the wait ends; it finishes unheard and
-#: the next pass asks again.
+#: agents-folder rescan for a name no template carries.
+#:
+#: The number comes from what that costs on the author's own macOS host, measured
+#: against a throwaway data home: 591 ms for the very first check of a process (its
+#: imports and the first rescan of a cold home) and 0.4 to 2.7 ms for each one after
+#: it. The bound is roughly eight times the cold call and three orders of magnitude
+#: above a warm one, so only a read that is STUCK rather than slow trips it. What those
+#: runs did not time is a check that RESOLVES: a data home only carries agent specs
+#: once a gateway boot has written them, and they answered ``agent_not_found``. A
+#: successful resolve adds one in-memory lookup in the snapshot the load already built
+#: and skips the rescan, so it is the cheaper of the two paths timed, not a third one.
+#:
+#: The thread the check runs on is not killed when the wait ends; it finishes unheard
+#: and the next pass asks again.
 CHECK_TIMEOUT_SECS: Final[float] = 5.0
 
 #: Root slot keys still owed a move onto the configured conductor: every root not on

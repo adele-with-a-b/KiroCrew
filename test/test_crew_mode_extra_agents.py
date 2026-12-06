@@ -491,14 +491,26 @@ async def test_a_check_that_does_not_answer_in_time_records_no_verdict(monkeypat
     import threading
 
     released = threading.Event()
+    #: The stub's own ceiling, so a missing production bound ends in a FAILED
+    #: assertion rather than a worker that hangs (flake class 6). It is never reached
+    #: while the bound is in place: the pass stops waiting at once and this test's
+    #: ``finally`` releases the stub.
+    stub_ceiling_secs = 10.0
+    overran = threading.Event()
 
     def _stuck(name: str) -> str:
-        released.wait(timeout=10.0)
+        if not released.wait(timeout=stub_ceiling_secs):
+            # Said, not swallowed: the pass waited out the whole ceiling, so the bound
+            # it should have stopped at is gone.
+            overran.set()
         return ""
 
     _extras(monkeypatch, LEAD)
-    # ``raising=False``: prove.py runs this against the base module, which has no bound.
-    monkeypatch.setattr(_mig, "CHECK_TIMEOUT_SECS", 0.01, raising=False)
+    # The bound is patched to ZERO, not to a small duration: the check is not done when
+    # the pass asks, so the wait trips on the first poll with no wall clock in it at
+    # all. ``raising=False``: prove.py runs this against the base module, which has no
+    # such constant to patch.
+    monkeypatch.setattr(_mig, "CHECK_TIMEOUT_SECS", 0, raising=False)
     monkeypatch.setattr(_mig, "_usable", _stuck)
 
     try:
@@ -507,6 +519,7 @@ async def test_a_check_that_does_not_answer_in_time_records_no_verdict(monkeypat
     finally:
         released.set()
 
+    assert not overran.is_set(), "the pass waited out the stub's ceiling: no bound held"
     assert LEAD not in crew_mode._extra_usable
     assert LEAD not in crew_mode.conductor_agents()
     assert crew_mode.extra_agents_to_check() == (LEAD,)
@@ -636,19 +649,42 @@ async def test_a_root_on_an_extra_whose_check_got_no_answer_is_never_migrated(sw
 
 @pytest.mark.asyncio
 async def test_a_root_stamped_on_a_configured_extra_is_never_migrated_either(switch, monkeypatch):
-    """The stamp is what says a chat runs conductor mode on that agent, and it outlives
-    the agent record a slot currently carries, so the exemption reads both."""
+    """The stamp half of the exemption, on the one root that reaches it.
+
+    A root is only a conductor mode root while its agent is a conductor or its stamp
+    names its OWN agent (``runs_crew_mode``: "the stamp counts only while the chat is
+    still on that agent"), so a slot stamped on one agent while sitting on another is
+    no root at all and no pass ever sees it. The root that does reach the stamp half is
+    this one: it sits on a conductor, so it IS a root, and its stamp names an agent the
+    setting carries, so the move the changed ``agent.crew_mode_agent`` would otherwise
+    owe it is refused. Reading the agent alone would move it.
+    """
     _mig.write_applied(CONFIGURED)
     monkeypatch.setattr(crew_mode, "_configured", "better-conductor")
     _extras(monkeypatch, LEAD)
-    lead = _slot("lead", agent="some-other-agent", crew_mode_agent=LEAD)
-    state = _State(lead)
+    lead = _slot("lead", agent=CONFIGURED, crew_mode_agent=LEAD)
+    plain = _slot("r")
+    state = _State(lead, plain)
 
     out = await _mig.reconcile(state)
 
-    assert out == {"moved": [], "pending": []}
-    assert lead.agent == "some-other-agent"
-    assert switch.calls == []
+    assert out == {"moved": ["r"], "pending": []}  # the plain root moves, this one does not
+    assert (lead.agent, lead.crew_mode_agent) == (CONFIGURED, LEAD)
+    assert switch.calls == [("r", "better-conductor")]
+    assert crew_mode.slot_is_crew_mode_root(lead)  # it really is a root, not skipped
+
+
+@pytest.mark.asyncio
+async def test_a_slot_stamped_on_an_extra_it_does_not_run_is_no_root_at_all(monkeypatch):
+    """Why the case above is the only one the stamp half can reach, pinned so a change
+    to ``runs_crew_mode`` cannot quietly turn a stale stamp into a root the migration
+    then refuses to move for good."""
+    _extras(monkeypatch, LEAD)
+    _usable(LEAD)
+    stale = _slot("stale", agent="some-other-agent", crew_mode_agent=LEAD)
+
+    assert not crew_mode.runs_crew_mode("some-other-agent", "template", "", LEAD)
+    assert not crew_mode.slot_is_crew_mode_root(stale)
 
 
 @pytest.mark.asyncio
