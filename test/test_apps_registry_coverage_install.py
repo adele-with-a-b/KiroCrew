@@ -669,6 +669,33 @@ class TestInstallFromRegistryRefusals:
         assert f"this Kiro Crew has level {APP_SDK_LEVEL}" in result["error"]
 
     @pytest.mark.asyncio
+    async def test_a_malformed_app_kit_level_refuses_before_admission_and_the_clone(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            registry,
+            "_resolve_install_entry",
+            lambda name: ({"name": "demo", "gitUrl": "https://github.com/o/demo.git"}, ""),
+        )
+
+        async def _manifest(*a, **k):
+            return {"name": "demo", "minAppSdkLevel": "42"}
+
+        def _reached(*_a, **_k):
+            raise AssertionError("a gate after the setup check ran for a refused manifest")
+
+        monkeypatch.setattr(registry, "_fetch_app_manifest", _manifest)
+        monkeypatch.setattr(registry, "get_app", lambda name: None)
+        monkeypatch.setattr(registry, "app_admission_denied", _reached)
+        monkeypatch.setattr(registry, "app_execution_denied", _reached)
+        result = await registry.install_from_registry("demo")
+        assert result == {
+            "ok": False,
+            "name": "demo",
+            "error": "invalid app.json: minAppSdkLevel must be an integer of at least 1",
+        }
+
+    @pytest.mark.asyncio
     async def test_execution_denial_carries_the_consent_error_code(self, monkeypatch):
         monkeypatch.setattr(
             registry,

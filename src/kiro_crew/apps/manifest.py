@@ -465,6 +465,9 @@ def app_endpoint_allowed(
 _MAX_CONFIG_KEYS = 200
 _MAX_CONFIG_KEY_CHARS = 200
 
+#: ``validate``'s error for a ``minAppSdkLevel`` that is not a JSON integer of at least 1.
+BAD_MIN_APP_SDK_LEVEL_ERROR = "minAppSdkLevel must be an integer of at least 1"
+
 _KNOWN_FIELDS = frozenset(
     {
         "name",
@@ -574,7 +577,7 @@ class AppManifest:
     # ``apps.version.check_min_version``; 0 when not declared. Not signed, like the
     # version floor: it only ever refuses.
     minAppSdkLevel: int = 0  # noqa: N815
-    #: ``minAppSdkLevel`` present but not a whole number of at least 1. Not serialized.
+    #: ``minAppSdkLevel`` present but not a JSON integer of at least 1. Not serialized.
     bad_min_app_sdk_level: bool = field(default=False, repr=False)
     signer: str = ""  # publisher/signer id, keyed into the fleet admission trust_keys
     signature: str = ""  # detached signature over signing_payload() (verified by admission)
@@ -703,7 +706,7 @@ class AppManifest:
             errors.append("missing required field: description")
 
         if self.bad_min_app_sdk_level:
-            errors.append("minAppSdkLevel must be an integer of at least 1")
+            errors.append(BAD_MIN_APP_SDK_LEVEL_ERROR)
         if self.config_keys_error:
             errors.append(self.config_keys_error)
         errors.extend(self.credential_masks_errors)

@@ -39,6 +39,7 @@ from kiro_crew.apps.manager import (
     update_app,
 )
 from kiro_crew.apps.manifest import (
+    BAD_MIN_APP_SDK_LEVEL_ERROR,
     RESERVED_APP_NAME_CODE,
     AppManifest,
     app_name_error,
@@ -625,10 +626,12 @@ async def install_from_registry(
     # but BEFORE the repo is cloned and setup.onInstall runs, so a banned /
     # non-allowlisted / unsigned app is never cloned nor its install script run.
     admission_manifest = AppManifest.from_dict(manifest) if manifest else None
-    # A lifecycle timeout `int()` cannot read is recorded by the parse, not raised,
-    # and refused here so nothing is cloned and no `onInstall` runs for a manifest
-    # install validation always refuses.
+    # A lifecycle timeout `int()` cannot read and a malformed `minAppSdkLevel` are
+    # recorded by the parse, not raised, and refused here so nothing is cloned and
+    # no `onInstall` runs for a manifest install validation always refuses.
     setup_errors = admission_manifest.setup.validate() if admission_manifest else []
+    if admission_manifest is not None and admission_manifest.bad_min_app_sdk_level:
+        setup_errors = [*setup_errors, BAD_MIN_APP_SDK_LEVEL_ERROR]
     if setup_errors:
         return {"ok": False, "name": name, "error": f"invalid app.json: {'; '.join(setup_errors)}"}
     # The version is not asked here: this manifest can be a stale local checkout.

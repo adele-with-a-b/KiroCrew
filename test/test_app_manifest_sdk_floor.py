@@ -95,6 +95,14 @@ class TestAFloorAboveThisCrew:
         assert len(errors) == 1, errors
         assert f"this Kiro Crew has level {level}" in errors[0]
 
+    def test_with_a_version_floor_above_too_one_refusal_names_both(self) -> None:
+        """A person updating for the version is not refused again for the level."""
+        error = check_min_version("999.0.0", min_sdk_level=APP_SDK_LEVEL + 1)
+        assert error is not None
+        assert "App requires Kiro Crew >= 999.0.0" in error, error
+        _says_both_levels(error, APP_SDK_LEVEL + 1)
+        assert error.count("Update Kiro Crew, then restart its gateway.") == 1, error
+
 
 class TestAFloorThisCrewMeets:
     @pytest.mark.parametrize("level", [1, APP_SDK_LEVEL])
@@ -119,6 +127,15 @@ class TestAMalformedFloor:
     def test_install_refuses_it_and_does_not_read_it_as_a_floor(self, tmp_path) -> None:
         errors = _validate_source_path(_make_app_source(tmp_path, minAppSdkLevel="999"))
         assert errors == [_BAD]
+
+    def test_an_update_with_it_is_the_makers_error(self, tmp_path, monkeypatch) -> None:
+        _setup_env(tmp_path, monkeypatch)
+        assert install_app(_make_app_source(tmp_path / "v1")).ok
+        result = update_app(_make_app_source(tmp_path / "v2", version="1.1.0", minAppSdkLevel="42"))
+        assert not result.ok
+        assert result.error_code == "app_update_invalid"
+        assert _BAD in result.error
+        assert _read_installed(APP).version == "1.0.0"
 
     @pytest.mark.parametrize("raw", ["999", 10**6 + 0.5, True, None])
     def test_the_floor_check_never_reads_it_as_a_level(self, raw: object) -> None:

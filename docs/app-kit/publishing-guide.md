@@ -689,9 +689,10 @@ installed one.
   Kiro Crew, then restart that gateway. `kirocrew app install` names the version
   of the gateway that decided.
 - `minAppSdkLevel` is checked at the same places against the gateway's App Kit
-  level, and the refusal names both levels. Set it to the newest seam your app
+  level, and the refusal names both levels (and the version too, when that floor
+  also fails). Set it beside `minKiroCrewVersion`, to the newest seam your app
   uses: one version can span several levels. A gateway built before the field
-  ignores it.
+  ignores it, so `minKiroCrewVersion` is what refuses there.
 - Users update from the store or via `POST /api/apps/{name}/update`. For a
   registry-sourced app the update runs its preflight, stops the backend and
   deregisters the app's resources, then re-clones, rebuilds, and re-runs

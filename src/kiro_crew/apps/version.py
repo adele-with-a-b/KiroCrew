@@ -63,11 +63,16 @@ def check_min_version(min_version: str, *, min_sdk_level: object = None) -> str 
     ``AppManifest.from_dict`` reads it, so the install preflight and the install
     itself agree; any other non-string value is no minimum.
 
-    *min_sdk_level* is the manifest's ``minAppSdkLevel``: after the version, a
-    whole number above this build's ``APP_SDK_LEVEL`` is refused, naming both
+    *min_sdk_level* is the manifest's ``minAppSdkLevel``: after the version, an
+    int above this build's ``APP_SDK_LEVEL`` is refused, naming both
     levels. Any other value is no floor here; ``AppManifest.validate`` refuses it.
+    When both floors fail, the one refusal names both.
     """
-    return _version_refusal(min_version) or _level_refusal(min_sdk_level)
+    refusals = [r for r in (_version_refusal(min_version), _level_refusal(min_sdk_level)) if r]
+    return " ".join([*refusals, _UPDATE_HINT]) if refusals else None
+
+
+_UPDATE_HINT = "Update Kiro Crew, then restart its gateway."
 
 
 def _level_refusal(min_sdk_level: object) -> str | None:
@@ -81,8 +86,7 @@ def _level_refusal(min_sdk_level: object) -> str | None:
         return None
     return (
         f"App requires App Kit level >= {min_sdk_level}, "
-        f"but this Kiro Crew has level {APP_SDK_LEVEL}. "
-        f"Update Kiro Crew, then restart its gateway."
+        f"but this Kiro Crew has level {APP_SDK_LEVEL}."
     )
 
 
@@ -99,8 +103,7 @@ def _version_refusal(min_version: str) -> str | None:
             # which can be older than the CLI until it restarts.
             return (
                 f"App requires Kiro Crew >= {min_version}, "
-                f"but this Kiro Crew is version {current}. "
-                f"Update Kiro Crew, then restart its gateway."
+                f"but this Kiro Crew is version {current}."
             )
     except (ValueError, AttributeError, ImportError):
         pass

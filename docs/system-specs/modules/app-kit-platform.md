@@ -7820,7 +7820,7 @@ No node is added to a rendered message, and the card's frame is not a child of o
 - **The step** (`website/src/linkPreview/linkPreviewStep.ts`). With an open block the step brings the next label's block into the room as it will stand with the gap under it (`centreBlockFor`), instead of centring the label; the show that follows moves the gap there in one change. `findStepLabel` skips the measure farm's copies.
 - **The bar** (`website/src/linkPreview/answering/AnsweringBar.tsx`). For a card in a block the answering bar is a portal into the box's bar root (`blockBarRoot`), in flow under the frame and as wide, so it scrolls with the chat and its height is part of the gap. The line is then inside the chat's scroller, so its keys are kept from the list: `attachUserScrollIntent` does not count a space or an arrow pressed in a field that takes it (`utils/searchScroll.ts`), and the line moves its own caret for Home and End and lets them go no further; Page Up and Page Down from the line still scroll the chat and count. Escape is unchanged. The mode line by the message box is unchanged.
 - **The card's side** (`apps/app_frame.py`). The bootstrap hands the provider `link.placement === 'block'` and `link.width` only when both arrive. The card lays out at the frame's full width, reports its height with `card.resize` (its width is ignored) and calls `card.open()` as before.
-- **On a desk screen only** (seam level 41). A block taller than the room lands top first, which on a phone puts a card's field under the message box, so a provider may declare `block: "desk"` instead of `true` (`LinkPreviewConfig.block`; any other string is refused at install as a bad value, as for the other enum fields; `ResolvedLinkPreview.block` keeps `'desk'` under the same session-key conditions). The layer's frame choice asks one function, `deskScreen` (`linkPreviewBlock.ts`), at each show: the desktop form (the layer's `useIsMobile()`, the one form signal, `website/docs/narrow-viewport.md`) and a fine primary pointer (`(pointer: fine)`). Off a desk screen a `'desk'` provider is treated as one with no block: the floating frame, and no `warmBlock` on hover. A block already standing is not asked again when the window changes. `true` is unchanged on every screen. A Crew below level 41 refuses the manifest first: its backend takes only a boolean `block` ("block must be true or false"), so an app that declares `"desk"` does not install or update there (the manifest reference tells the app to name level 41 in `minAppSdkLevel`, §32, which every Crew below 41 predates and ignores); its dashboard, had it the manifest, would test `p.block === true` and read `"desk"` as no block.
+- **On a desk screen only** (seam level 41). A block taller than the room lands top first, which on a phone puts a card's field under the message box, so a provider may declare `block: "desk"` instead of `true` (`LinkPreviewConfig.block`; any other string is refused at install as a bad value, as for the other enum fields; `ResolvedLinkPreview.block` keeps `'desk'` under the same session-key conditions). The layer's frame choice asks one function, `deskScreen` (`linkPreviewBlock.ts`), at each show: the desktop form (the layer's `useIsMobile()`, the one form signal, `website/docs/narrow-viewport.md`) and a fine primary pointer (`(pointer: fine)`). Off a desk screen a `'desk'` provider is treated as one with no block: the floating frame, and no `warmBlock` on hover. A block already standing is not asked again when the window changes. `true` is unchanged on every screen. A Crew below level 41 refuses the manifest first: its backend takes only a boolean `block` ("block must be true or false"), so an app that declares `"desk"` does not install or update there (the manifest reference tells the app to set `minKiroCrewVersion`, and `minAppSdkLevel` 41 beside it, §32, which every Crew below 41 predates and ignores); its dashboard, had it the manifest, would test `p.block === true` and read `"desk"` as no block.
 
 Limits: two providers' blocks under one block of text share its gap (the taller one's room, the boxes over each other). The box follows its row one frame late when rows above it change height. A label that is not laid out (`width` 0) gets a floating show. A click on the label of an open block whose row was remounted shows it again instead of closing it. A cold card that opens after the reader scrolled away is centred. The frame sits at the top of the scroller in document order, not after its label (tab order, a reader that walks the tree).
 
@@ -9491,25 +9491,36 @@ older host and degrade, instead of failing on a missing attribute.
 **The manifest's level floor.** This fork raises the level while `__version__` stays
 the same, so `minKiroCrewVersion` cannot refuse an app on a build that lacks a later
 seam. An app that must not run without one names it in the optional top-level
-`minAppSdkLevel`, a whole number from 1 (`AppManifest.minAppSdkLevel`, 0 when
-absent). `apps/version.check_min_version` compares it with `APP_SDK_LEVEL` after the
+`minAppSdkLevel`, a JSON integer of at least 1 (`AppManifest.minAppSdkLevel`, 0 when
+absent). `apps/version.check_min_version` compares it with `APP_SDK_LEVEL` beside the
 version, so each door that asks the version floor asks this one in the same call:
 the dashboard install preflight (`routes_lifecycle._check_min_version`, on the raw
 manifest), `install_app` and `update_app` (`manager_tree._validate_source_path`; an
-update whose only error is this one keeps `kirocrew_version_too_old`) and the
-registry preflight (`registry_pipeline/install.py`). A level above this build's is
-refused: "App requires App Kit level >= N, but this Kiro Crew has level L. Update
-Kiro Crew, then restart its gateway." A present value that is not a whole number of
-at least 1 (a string, a bool, a float, null, below 1) is a bad manifest
-(`bad_min_app_sdk_level`, "minAppSdkLevel must be an integer of at least 1") and is
-never read as a floor. The field is not in `signing_payload`, like
-`minKiroCrewVersion`: it only refuses. It starts no process, so it is one of
-`startup_modules.BROWSER_ONLY_KEYS`. Adoption does not read it: a pin's own
-`minAppSdkLevel` is that floor (§33, "The seam level"). The field adds
-no level: a build without it keeps an unknown key in `extra` and installs the app,
-so it guards only the levels after the build that has it (all levels below 41
-predate it). Tests: `test/test_app_manifest_sdk_floor.py`,
-`test/test_apps_registry_coverage_install.py`.
+update whose only error is this one keeps `kirocrew_version_too_old`), the registry
+preflight (`registry_pipeline/install.py`) and adoption's host gate (below). A level
+above this build's is refused: "App requires App Kit level >= N, but this Kiro Crew
+has level L. Update Kiro Crew, then restart its gateway." When the version floor
+fails too, the one refusal names both, the version first, with that last sentence
+once. A present value that is not a JSON integer of at least 1 (a string, a bool, a
+float such as `41.0`, null, below 1) is a bad manifest (`bad_min_app_sdk_level`,
+`manifest.BAD_MIN_APP_SDK_LEVEL_ERROR`) and is never read as a floor; the registry
+preflight refuses it with the setup errors, before the clone, admission and any
+`onInstall`. The field is not in `signing_payload`, like `minKiroCrewVersion`: it
+only refuses. It starts no process, so it is one of
+`startup_modules.BROWSER_ONLY_KEYS`. Adoption reads it at its host gate with the
+version floor (`builtin_adoption_checks.host_refusal`): a pinned tree whose
+`app.json` names a level above this build's blocks as `host_too_old`, re-checked at
+every STAGE pass, and the app page shows the notice it shows for a version floor
+(`adoption.host`: switching is on hold, that version needs a newer Kiro Crew); the pin's own `minAppSdkLevel` (§33, "The seam level") is a
+separate check, `host_sdk_too_old`. A malformed value in a pinned tree is no floor
+there and fails the swap as any other invalid manifest does: `update_app` refuses it
+(`app_update_invalid`), APPLY rolls the grant back and returns `apply_failed`, and
+the ledger stays `staged`, so the next boot tries again. The field adds no level: a
+build without it keeps an unknown key in `extra` and installs the app, so it guards
+only the levels after the build that has it (all levels below 41 predate it); an app
+sets it beside `minKiroCrewVersion`, which still refuses on every older version.
+Tests: `test/test_app_manifest_sdk_floor.py`,
+`test/test_apps_registry_coverage_install.py`, `test/test_builtin_adoption_apply.py`.
 
 Level 16 adds the SDK's `useKeepAlive`, which keeps a routed page mounted, hidden, while the
 app says it is busy. An app detects it by the export, as for every level.
@@ -10129,7 +10140,8 @@ ties the shipped pins to the structural route registry (`route_registry._route_f
 
 **Who sets `minAppSdkLevel`.** The release captain, through
 `adoption_pin.py compute --min-sdk-level N` (default 1); the tool does not read the
-manifest's own `minAppSdkLevel` (§32), so it never picks a level above 1 itself. It reads the pinned tree
+manifest's own `minAppSdkLevel` (§32), so it never picks a level above 1 itself;
+adoption's host gate asks that manifest floor beside the pin's (`host_too_old`). It reads the pinned tree
 for the seams above level 1 it uses (`_seam_level_uses`): `agentTools`,
 `permissions.agentTurns` and `permissions.workerAutoApprove` in `app.json` (level 2),
 `credentialMasks` (level 3), `agentReadOnlyDirs`, an exact `permissions.api` entry,
@@ -10406,7 +10418,7 @@ keeps is `data/`" above), while the ledger keeps its state; then:
 | E7 identity, version (= pin, = wheel, not below the record) | `manifest_identity_mismatch`, `version_mismatch` | never for this pin |
 | E8 no root build input or `.gitattributes` | `tree_requires_build` | never |
 | E10 no `ui.overlays`, `defaultEnabled: true`, nor a name a core table keys on; an `mcpServers` entry only as a stdio server started from the tree within the wheel copy's declaration (the row's frozen `mcpServers` once the copy is gone; below) | `pinned_feature_unsupported` | never |
-| E3/E5 host version, `APP_SDK_LEVEL`, `platform.os` | `host_too_old`, `host_sdk_too_old`, `platform_mismatch` | every STAGE pass |
+| E3/E5 host version and the manifest's `minAppSdkLevel` (`host_too_old`), the pin's level against `APP_SDK_LEVEL` (`host_sdk_too_old`), `platform.os` | `host_too_old`, `host_sdk_too_old`, `platform_mismatch` | every STAGE pass |
 | E4 admission (`action="update"`, no exemption) | `admission_denied` | every STAGE pass |
 | E9 permission parity: nothing held back, no new `sessionApproval` or `chatSlots`, a `chatLaunch` within the wheel copy's (the row's `deletedCopy` once the copy is gone) | `permission_widening` | every STAGE pass |
 | E6 trust: a grant to another repository is never overwritten | `trust_conflict`, `trust_overlay_owned`, `config_unreadable` | every STAGE pass |

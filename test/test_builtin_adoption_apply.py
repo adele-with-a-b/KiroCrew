@@ -19,6 +19,7 @@ from builtin_adoption_helpers import (
     REPOSITORY,
     agent_section,
     build_world,
+    host_with_seams,
     requires_git,
     seed_agent,
     write_builtin_record,
@@ -331,6 +332,61 @@ async def test_a_failed_swap_rolls_back_exactly_what_the_grant_added(world, monk
     assert manager.builtin_owns_installed(NAME)
     assert read_ledger(NAME).state == "staged", "a local failure re-applies without a fetch"
     assert audit.outcomes()[-2:] == ["rolled_back", "apply_failed"]
+
+
+# --------------------------------------------------------------------------- #
+# The pinned manifest's own minAppSdkLevel (the pin's level and the host's are 1)
+# --------------------------------------------------------------------------- #
+
+
+def _floored_world(tmp_path, monkeypatch, repo_templates, **manifest):
+    world = build_world(tmp_path, monkeypatch, templates=repo_templates, **manifest)
+    write_builtin_record()
+    _invalidate_config_cache()
+    return world
+
+
+async def test_a_pinned_level_floor_above_this_build_blocks_as_host_too_old(
+    tmp_path, monkeypatch, audit, repo_templates
+):
+    """Asked at the host gate with the version floor, never left to the swap's refusal."""
+    _floored_world(tmp_path, monkeypatch, repo_templates, minAppSdkLevel=2)
+    assert await _stage() == {NAME: "staged"}
+    assert await _boot() == {NAME: "blocked"}
+    assert read_ledger(NAME).reason == "host_too_old"
+    assert manager.builtin_owns_installed(NAME)
+    assert adoption.adoption_row(NAME, _record()) == {"state": "blocked", "reason": "host_too_old"}
+    assert "apply_failed" not in audit.outcomes()
+    host_with_seams(monkeypatch, 2)
+    assert await _stage(T0 + timedelta(days=3)) == {NAME: "staged"}, "re-checked, not fetched"
+    assert await _boot() == {NAME: "applied"}
+
+
+@pytest.mark.parametrize(
+    "invalid", [{"minAppSdkLevel": "2"}, {"description": ""}], ids=["bad-level", "no-description"]
+)
+async def test_a_malformed_pinned_level_fails_the_swap_like_any_invalid_manifest(
+    tmp_path, monkeypatch, audit, repo_templates, invalid
+):
+    _floored_world(tmp_path, monkeypatch, repo_templates, **invalid)
+    assert await _stage() == {NAME: "staged"}
+    assert await _boot() == {NAME: "apply_failed"}
+    assert read_ledger(NAME).state == "staged"
+    assert manager.builtin_owns_installed(NAME)
+    assert audit.outcomes()[-2:] == ["rolled_back", "apply_failed"]
+    assert "code=app_update_invalid" in audit.rows[-1]["resources"]
+
+
+@pytest.mark.parametrize("manifest", [{}, {"minAppSdkLevel": 1}], ids=["no-field", "met"])
+async def test_a_pinned_tree_without_a_level_above_this_build_adopts(
+    tmp_path, monkeypatch, audit, repo_templates, manifest
+):
+    world = _floored_world(tmp_path, monkeypatch, repo_templates, **manifest)
+    raw = json.loads((world.tree / "app.json").read_text(encoding="utf-8"))
+    assert raw.get("minAppSdkLevel") == manifest.get("minAppSdkLevel")
+    assert await _stage() == {NAME: "staged"}
+    assert await _boot() == {NAME: "applied"}
+    assert audit.outcomes() == ["staged", "applied"]
 
 
 # --------------------------------------------------------------------------- #
