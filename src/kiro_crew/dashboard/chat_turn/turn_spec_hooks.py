@@ -541,6 +541,21 @@ def _carried_notices_delivered(turn: Any) -> int:
         return 0
 
 
+def _refusal_notices_told(turn: Any, pending: list[str], settled: int) -> int:
+    """How many of this turn's refusals the model was already told, for the recovery gate.
+
+    Three ways one refusal can already have been explained: a notice still
+    pending its steering echo, one the echo settled, and one DELIVERED on a
+    carrier harness as the refused call's own result. The stop hook's gate and
+    its tests read this one sum, so dropping a term turns a test red rather than
+    telling every carried refusal twice. The carried count is only this turn's
+    (held for its own notice list) and taken by this read, and a notice that
+    never reached the wire is not counted, so its refusal still gets the
+    continuation.
+    """
+    return len(pending) + settled + _carried_notices_delivered(turn)
+
+
 def _spec_hooks_unread_notice(agent: str) -> str:
     """The session-start notice for a spec whose hooks could not be read."""
     return (
@@ -1374,15 +1389,7 @@ async def _turn_stop_hook(turn: _ChatTurn) -> None:
         _refusal_reasons,
         needs_session_reset,
         user_stopped=_stop_pressed(turn),
-        # Three ways one refusal can already have been explained to the model:
-        # a notice still pending its steering echo, one the echo settled, and
-        # one DELIVERED on a carrier harness as the refused call's own result.
-        # The carried count is only this turn's (held for its own notice list)
-        # and taken by this read, and a notice that never reached the wire is
-        # not counted at all -- its refusal still gets the continuation below.
-        notices_sent=(
-            len(_refusal_notices) + _refusal_notices_settled + _carried_notices_delivered(turn)
-        ),
+        notices_sent=_refusal_notices_told(turn, _refusal_notices, _refusal_notices_settled),
         notices_pending=len(_refusal_notices),
     ):
         _recovery_hint = ""
