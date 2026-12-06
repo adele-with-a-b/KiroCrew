@@ -160,6 +160,56 @@ async def test_a_real_note_left_alone_is_sent_once_to_its_target(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_a_proven_note_to_an_idle_chat_takes_its_turn_in_the_restore(tmp_path, monkeypatch):
+    """During the boot restore the note waits its turn on the boot pacer, then runs once."""
+    from kiro_crew import boot_restore
+    from kiro_crew.autonudge_service import boot_pacer
+    from kiro_crew.testing.wait import async_wait_until
+
+    monkeypatch.setattr(
+        boot_pacer, "BOOT_RESTORE_BOUND_SECS", 900.0
+    )  # flake-ok: the restore's bound is the subject here, set back to its real value
+    state, target, sender = _pair(tmp_path)
+    _queue_note(state, target, sender)
+    restored = _restart(tmp_path, _saved(target, sender))
+    pacer = boot_restore.pacer()
+    pacer.open_restore()
+    pacer.queue(["blocker"])
+    turns = await _boot(restored, monkeypatch)
+    assert turns == [], "the note waits behind the restore's earlier starts"
+    # Queued once memory preparation is out of the way, by the release that waits on it.
+    await async_wait_until(lambda: pacer.queued("chat:" + target.key), describe=pacer.waiting)
+    assert turns == []
+    pacer.forget("blocker")
+    await async_wait_until(lambda: turns == [(target.key, NOTE)], describe=lambda: turns)
+    assert restored.get_slot(target.key)._queue == []
+
+
+@pytest.mark.asyncio
+async def test_a_proven_note_to_a_running_chat_takes_no_turn_in_the_restore(tmp_path, monkeypatch):
+    """A chat already running is not held: the note is chosen, for that turn's end."""
+    from kiro_crew import boot_restore
+    from kiro_crew.autonudge_service import boot_pacer
+    from kiro_crew.dashboard.slot_queue_repository import RESTORED_SEND_CHOSEN_KEY
+
+    monkeypatch.setattr(
+        boot_pacer, "BOOT_RESTORE_BOUND_SECS", 900.0
+    )  # flake-ok: the restore's bound is the subject here, set back to its real value
+    state, target, sender = _pair(tmp_path)
+    _queue_note(state, target, sender)
+    restored = _restart(tmp_path, _saved(target, sender))
+    busy = MagicMock()
+    busy.done.return_value = False
+    restored.get_slot(target.key).task = busy
+    pacer = boot_restore.pacer()
+    pacer.open_restore()
+    assert await _boot(restored, monkeypatch) == []
+    assert not pacer.queued("chat:" + target.key)
+    [entry] = restored.get_slot(target.key)._queue
+    assert entry.get(RESTORED_SEND_CHOSEN_KEY) is True
+
+
+@pytest.mark.asyncio
 async def test_a_proven_note_keeps_restored_provenance_and_only_the_gateways_label(
     tmp_path, monkeypatch
 ):

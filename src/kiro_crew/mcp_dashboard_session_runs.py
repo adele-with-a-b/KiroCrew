@@ -970,6 +970,12 @@ def _run_session_send(args: dict[str, Any], ctx: ToolContext) -> str:
             f"\U0001f4e8 Delivered to `{target}` — it started a turn on your message. "
             "Watch the result with session_read_message." + caps
         )
+    if resp.get("heldForRestore"):
+        return (
+            f"\U0001f4e8 Queued for `{target}` — it is idle, and Kiro Crew is starting its "
+            "chats a few at a time after a restart, so it starts on your message at its "
+            "turn. Do not re-send it. Poll with session_read_message." + caps
+        )
     # A steer the gateway queued without holding it (no pending_steer) lands here:
     # say why and what it now waits for, or the caller reads "queued" as "the
     # target was busy" and never learns its steer did not cut anything.
@@ -1061,6 +1067,10 @@ def _run_session_broadcast(args: dict[str, Any], ctx: ToolContext) -> str:
             lines.append(f"  \u2705 `{target}` — cut into its running turn")
         elif row.get("started"):
             lines.append(f"  \u2705 `{target}` — started a turn on it")
+        elif row.get("heldForRestore"):
+            lines.append(
+                f"  ✅ `{target}` — idle: starts on it at its turn in the restore"  # emoji-ok: tool text, the glyph of its sibling rows
+            )
         elif row.get("pending_steer"):
             lines.append(
                 f"  ✅ `{target}` — pending-steer {str(row.get('steer_id', ''))[:16]}: injected at its next tool-call "  # emoji-ok: tool text, the glyph of its sibling rows

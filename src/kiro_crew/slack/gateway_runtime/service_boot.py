@@ -1137,6 +1137,12 @@ async def run(self: GatewayOrchestrator) -> None:
         if self.subagent_mgr is not None:
             self.subagent_mgr.release_orphan_notices()
 
+    # Every start a restore brings takes its turn on one process pacer, from before
+    # the dashboard serves, so a peer's message to a cold chat sent before the loop
+    # service starts is held too (``kiro_crew.boot_restore``).
+    from kiro_crew import boot_restore
+
+    boot_restore.open_restore()
     try:
         if not self._no_dashboard:
             await self._init_dashboard()
@@ -1578,6 +1584,9 @@ async def run(self: GatewayOrchestrator) -> None:
     # early-returns so persisted loops are harmless until a dashboard
     # process takes over.
     await self._init_autonudge()
+    # The loops due at boot are queued, or the loop service is off
+    # (KIROCREW_AUTONUDGE=0): the restore ends once the boot's own entries are gone.
+    boot_restore.pacer().boot_queued()
 
     # Per-member event-log startup reconcile. Runs AFTER AutoNudge is
     # constructed (it consults live loops to decide patrol closers) and

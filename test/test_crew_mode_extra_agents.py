@@ -44,6 +44,7 @@ from aiohttp import web
 
 from kiro_crew import conductor_step, crew_mode
 from kiro_crew.dashboard import crew_mode_migration as _mig
+from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
 #: The agent the operator runs conductor mode on beside the configured conductor.
 LEAD = "my-lead"
@@ -587,7 +588,14 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     bound exists for -- ends with every ``asyncio.to_thread`` in the gateway queued
     behind those threads. No clock: the bound is zero, so the first pass stops waiting
     on its first poll while the stub still holds its thread.
+
+    What a pass parks is read where it parks it: ``asyncio.to_thread`` is called in
+    the pass's own frame, before the pass returns, so ``parked`` is complete the moment
+    ``check_extra_agents`` returns. ``calls``, which a worker thread appends to, is
+    read only after every parked read has said it ended (``ended``), so a second
+    thread the guard failed to stop is counted however late it runs.
     """
+    import asyncio
     import threading
 
     #: The stub's own ceiling, so a guard that never let a thread go ends in a FAILED
@@ -595,21 +603,29 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     stub_ceiling_secs = 10.0
     started = threading.Event()
     released = threading.Event()
-    finished = threading.Event()
+    ended = threading.Semaphore(0)
     overran = threading.Event()
     calls: list[str] = []
+    parked: list[str] = []
+    real_to_thread = asyncio.to_thread
 
     def _stuck(name: str) -> str:
         calls.append(name)
         started.set()
         if not released.wait(timeout=stub_ceiling_secs):
             overran.set()
-        finished.set()
+        ended.release()
         return ""
+
+    def _parks(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        if func is _mig._check:
+            parked.append(args[0])
+        return real_to_thread(func, *args, **kwargs)
 
     _extras(monkeypatch, LEAD)
     monkeypatch.setattr(_mig, "CHECK_TIMEOUT_SECS", 0, raising=False)
     monkeypatch.setattr(_mig, "_usable", _stuck)
+    monkeypatch.setattr(asyncio, "to_thread", _parks)
 
     try:
         await _mig.check_extra_agents()
@@ -619,22 +635,26 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
         # Without this the two assertions below would read a list the worker thread is
         # still about to append to, and pass for the wrong reason.
         assert started.wait(stub_ceiling_secs), "the parked read never ran"
+        assert parked == [LEAD]
         assert calls == [LEAD]  # one read parked
         assert LEAD in _mig._in_flight
 
         await _mig.check_extra_agents()  # the next pass, with that read still running
 
-        assert calls == [LEAD]  # and no second thread for the same name
+        assert parked == [LEAD]  # and no second thread for the same name
         assert LEAD not in crew_mode._extra_usable  # nothing recorded by either pass
         assert crew_mode.extra_agents_to_check() == (LEAD,)  # still owed an answer
     finally:
         released.set()
 
-    # No thread of this test's is left running when it ends. Waited for here and not
-    # through ``asyncio.to_thread``: parking a blocking wait in the shared pool is the
+    # No thread of this test's is left running when it ends, and every read that ran
+    # is in ``calls``: one ``ended`` per parked read. Waited for here and not through
+    # ``asyncio.to_thread``: parking a blocking wait in the shared pool is the
     # ``K15-parked-pool-wait`` shape the Determinism contract rules out, and the wait
     # is over the moment the line above released the stub.
-    assert finished.wait(stub_ceiling_secs), "the stub's thread is still running"
+    for _ in parked:
+        assert ended.acquire(timeout=FALLBACK_TIMEOUT_SECS), "the stub's thread is still running"
+    assert calls == [LEAD]
     assert not overran.is_set(), "the pass waited out the stub's ceiling: no bound held"
 
 

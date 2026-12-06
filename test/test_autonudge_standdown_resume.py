@@ -22,6 +22,9 @@ from pathlib import Path
 import pytest
 
 from kiro_crew import autonudge as _an
+from kiro_crew import model_registry
+from kiro_crew.acp.types import ACP_BACKEND_CLAUDE, ACP_BACKEND_KAS
+from kiro_crew.agent_sdk.backends_models import model_registry_namespace
 from kiro_crew.autonudge import (
     AUTONUDGE_STOP_REASON,
     CONSECUTIVE_FAILURE_REASON,
@@ -1056,12 +1059,16 @@ async def _picked_during_the_turn(slot, session, turn) -> None:
 
 
 async def _answered_through(turn, error) -> None:
-    """The turn's client answers one request, with *error* on its response frame."""
+    """The turn's client answers one request, with *error* on its response frame.
+
+    The client sits under a real provider, and the turn holds the provider, as a
+    dashboard turn does: the predicate walks from ``turn.client`` down to it."""
     from unittest.mock import MagicMock
 
-    from kiro_crew.acp.client import AcpClient
+    from kiro_crew.providers.acp import AcpProvider
 
-    client = AcpClient(work_dir=turn.work_dir)
+    provider = AcpProvider(work_dir=turn.work_dir)
+    client = provider.client
     msg = MagicMock()
     msg.is_response_for.return_value = True
     msg.error = error
@@ -1074,7 +1081,8 @@ async def _answered_through(turn, error) -> None:
 
     client._read_message = _one_message
     assert await client._wait_for_response(7, timeout=FALLBACK_TIMEOUT_SECS) == {"sessionId": "s-1"}
-    turn.client = client
+    assert turn.client is None
+    turn.client = provider
 
 
 async def _backend_substituted(slot, session, turn) -> None:
@@ -1085,13 +1093,180 @@ async def _backend_substituted(slot, session, turn) -> None:
         "data": {"details": 'Model "model-p" is restricted. Using model-s instead.'},
     }
     await _answered_through(turn, advisory)
-    assert turn.client._last_substitution_model == "model-s" and slot.model == "model-p"
+    assert turn.client.client._last_substitution_model == "model-s" and slot.model == "model-p"
 
 
 async def _a_clean_answer(slot, session, turn) -> None:
     # The same client, with no advisory on its answer.
     await _answered_through(turn, None)
-    assert turn.client._last_substitution_model is None
+    assert turn.client.client._last_substitution_model is None
+    assert turn.client.served_model == ""
+
+
+def _claude_provider(turn, pin: str):
+    """A real claude provider pinned to *pin*, its session start's wire calls stubbed."""
+    from unittest.mock import MagicMock
+
+    from kiro_crew.providers.acp import AcpProvider
+
+    provider = AcpProvider(work_dir=turn.work_dir, model=pin, acp_backend=ACP_BACKEND_CLAUDE)
+    # The re-seed writes the session's model into the work dir's Claude settings.
+    provider.client._write_claude_local_settings = MagicMock()
+    return provider
+
+
+async def _claude_start(provider, answers) -> None:
+    """The claude client's session start against *answers*, one per ``session/new``.
+
+    An answer of ``None`` is the tier advisory with no session: the client records
+    the substitute it names, as ``_wait_for_response`` does. The start then records
+    the model the session reports, as ``AcpClient.start`` does after it."""
+    client = provider.client
+    pending = list(answers)
+
+    async def _send(method, params):
+        return len(pending)
+
+    async def _wait(req_id, timeout=0.0, *, method="", expected_mcp=None):
+        answer = pending.pop(0)
+        if answer is None:
+            client._last_substitution_model = "model-s"
+            return {}
+        return {"sessionId": "s-1", "models": {"currentModelId": answer, "availableModels": []}}
+
+    client._send_request = _send
+    client._wait_for_response = _wait
+    response = await client._new_session_following_substitution()
+    client._capture_available_models(response)
+    assert response["sessionId"] == "s-1" and not pending
+
+
+async def _started_on_a_substitute(slot, session, turn) -> None:
+    # The claude client's start: the backend refuses the pin and offers model-s,
+    # so the client starts again on model-s. That clears the substitution mark.
+    provider = _claude_provider(turn, slot.model)
+    await _claude_start(provider, [None, "model-s"])
+    assert provider.client._last_substitution_model is None
+    assert provider.served_model == "model-s" and slot.model == "model-p"
+    turn.client = provider
+
+
+async def _started_on_its_pin(slot, session, turn) -> None:
+    # The same start with no advisory: the session reports the pin it was asked for.
+    provider = _claude_provider(turn, slot.model)
+    await _claude_start(provider, [slot.model])
+    assert provider.served_model == "model-p"
+    turn.client = provider
+
+
+def _kas_provider(turn, *, set_model: str, current: str):
+    """A real KAS provider over a bare session handle, as its start leaves it: the
+    spelling ``set_model`` applied (``""``: none was applied) and the model the
+    session's own ``model`` select reports."""
+    from session_handle_helpers import bare_session_handle
+
+    from kiro_crew.acp.runtime import AcpRuntime
+    from kiro_crew.acp.session_provider import AcpSessionProvider
+    from kiro_crew.providers.acp import AcpProvider
+
+    runtime = AcpRuntime(sandbox_mode="off", acp_backend=ACP_BACKEND_KAS)
+    handle = bare_session_handle(
+        "s-kas", runtime=runtime, _model=set_model, _resolved_model_id=current
+    )
+    handle._available_models = []
+    provider = AcpProvider(work_dir=turn.work_dir, acp_backend=ACP_BACKEND_KAS)
+    provider._client = AcpSessionProvider(handle, runtime)
+    return provider
+
+
+async def _kas_on_its_pin(slot, session, turn) -> None:
+    # Set by hand, as the start leaves it: the pin applied, and the select naming it
+    # in the profile form.
+    turn.client = _kas_provider(turn, set_model=slot.model, current="global.vendor.model-p")
+    assert turn.client.served_model == "model-p"
+
+
+def _first_row_pick(backend: str) -> str:
+    """The first model row the picker lists for *backend*: a real registry key."""
+    return str(model_registry.display_list(model_registry_namespace(backend))[0]["model_name"])
+
+
+def _another_row_pick(backend: str, pick: str, wire_of) -> str:
+    """A model row the picker lists for *backend* whose id, translated by *wire_of*,
+    is not *pick*'s."""
+    rows = model_registry.display_list(model_registry_namespace(backend))
+    return next(
+        key for key in (str(row["model_name"]) for row in rows) if wire_of(key) != wire_of(pick)
+    )
+
+
+def _claude_wire(key: str) -> str:
+    """The provider id a claude session runs for the registry key *key*."""
+    return model_registry.to_provider_id(key, model_registry_namespace(ACP_BACKEND_CLAUDE))
+
+
+_CLAUDE_ROW_PICK = _first_row_pick(ACP_BACKEND_CLAUDE)
+_KAS_ROW_PICK = _first_row_pick(ACP_BACKEND_KAS)
+
+
+async def _claude_on_its_row_pick(slot, session, turn) -> None:
+    # A pin from the picker's list: the slot holds the registry key, and the session
+    # runs the key's provider id. The provider is built on that id by hand, as the
+    # provider factory builds it; the client's own start records it.
+    wire = _claude_wire(slot.model)
+    provider = _claude_provider(turn, wire)
+    await _claude_start(provider, [wire])
+    assert provider.served_model == wire != slot.model
+    turn.client = provider
+
+
+async def _kas_on_its_row_pick(slot, session, turn) -> None:
+    # The same on KAS, set by hand: ``set_model`` applied the key's kiro-cli id.
+    wire = model_registry.to_acp_id(slot.model)
+    turn.client = _kas_provider(turn, set_model=wire, current=wire)
+    assert turn.client.served_model == wire != slot.model
+
+
+async def _claude_on_another_row(slot, session, turn) -> None:
+    # The provider built by hand on the pick's provider id, as for y; the session
+    # the client's own start adopts runs another row's provider id.
+    wire = _claude_wire(slot.model)
+    other = _claude_wire(_another_row_pick(ACP_BACKEND_CLAUDE, slot.model, _claude_wire))
+    assert other != wire
+    provider = _claude_provider(turn, wire)
+    await _claude_start(provider, [other])
+    assert provider.client._last_substitution_model is None
+    assert provider.served_model == other
+    turn.client = provider
+
+
+async def _kas_on_another_row(slot, session, turn) -> None:
+    # The same on KAS, set by hand: ``set_model`` applied another row's kiro-cli id.
+    wire = model_registry.to_acp_id(slot.model)
+    other = model_registry.to_acp_id(
+        _another_row_pick(ACP_BACKEND_KAS, slot.model, model_registry.to_acp_id)
+    )
+    assert other != wire
+    turn.client = _kas_provider(turn, set_model=other, current=other)
+    assert turn.client.served_model == other
+
+
+async def _routed_by_the_preview(slot, session, turn) -> None:
+    # The routing hook's own baseline read, as it runs once the preview said yes for
+    # a slot on auto: it latches the pre-route model on the session.
+    from kiro_crew.dashboard.chat_turn.decisions_hooks import _jev_route_baseline
+    from kiro_crew.llm_helpers import pick_epoch_host, route_baseline_latch
+
+    await _answered_through(turn, None)
+    _jev_route_baseline(slot, turn.client)
+    assert route_baseline_latch(pick_epoch_host(turn.client)) is not None
+    assert slot.model == "auto" and not slot.jev_route
+
+
+async def _on_auto_and_not_routed(slot, session, turn) -> None:
+    # The same provider with no latch: the preview never routed this session.
+    await _answered_through(turn, None)
+    assert slot.model == "auto" and not slot.jev_route
 
 
 async def _routed_while_pinned(slot, session, turn) -> None:
@@ -1124,6 +1299,15 @@ async def _its_own_pick(slot, session, turn) -> None:
         ("", "auto", _routed_by_its_auto_pick, False),
         ("model-p", "model-p", _a_clean_answer, True),
         ("", "auto", _its_own_pick, True),
+        ("model-p", "model-p", _started_on_a_substitute, False),
+        ("model-p", "model-p", _started_on_its_pin, True),
+        ("model-p", "model-p", _kas_on_its_pin, True),
+        ("", "auto", _routed_by_the_preview, False),
+        ("", "auto", _on_auto_and_not_routed, True),
+        (_CLAUDE_ROW_PICK, _CLAUDE_ROW_PICK, _claude_on_its_row_pick, True),
+        (_KAS_ROW_PICK, _KAS_ROW_PICK, _kas_on_its_row_pick, True),
+        (_CLAUDE_ROW_PICK, _CLAUDE_ROW_PICK, _claude_on_another_row, False),
+        (_KAS_ROW_PICK, _KAS_ROW_PICK, _kas_on_another_row, False),
     ],
     ids=[
         "g-its-own-pick-answered",
@@ -1138,19 +1322,37 @@ async def _its_own_pick(slot, session, turn) -> None:
         "p-a-slot-on-the-routing-pick",
         "q-a-real-client-with-no-substitution",
         "r-a-slot-on-auto-that-does-not-route",
+        "s-a-claude-start-adopted-a-substitute",
+        "t-a-claude-start-on-its-pin",
+        "u-a-kas-session-on-its-pin",
+        "w-a-slot-on-auto-the-preview-routes",
+        "x-a-slot-on-auto-under-a-provider-with-no-routing",
+        "y-a-claude-session-on-a-pin-from-the-picker-list",
+        "z-a-kas-session-on-a-pin-from-the-picker-list",
+        "aa-a-claude-session-on-another-row-than-its-pick",
+        "ab-a-kas-session-on-another-row-than-its-pick",
     ],
 )
 @pytest.mark.asyncio
 async def test_an_ok_turn_another_model_answered_restarts_nothing(
-    svc, _nosleep, monkeypatch, tmp_path, charged, landed, answered, restarts
+    svc, _nosleep, monkeypatch, _floor_monkeypatch, tmp_path, charged, landed, answered, restarts
 ):
     """The ok turn counts only if its own pick answered it, whichever way another
     model came to answer it: the engine's hop, the engine's promotion of the slot
     (now or earlier in its session), Crew's refusal fallback, a withheld pin, a pick
-    made during the turn, the backend's tier substitution, or per-turn routing. Each
-    state sits on a real slot and turn, left by its writer or, where its case says
-    so, set by hand; the key would match without it. A real client with a clean
-    answer and a slot on auto that does not route still restart."""
+    made during the turn, the backend's tier substitution, a substitute the claude
+    client adopted while it started the session, a session on another row of the
+    picker's list than its pin, or per-turn routing (the routing flag, or the
+    preview's latch on a slot on auto). Each state sits on a real slot and turn,
+    left by its writer or, where its case says so, set by hand; the key would match
+    without it. A real client with a clean answer, a session on its pin under any of
+    the pin's spellings (a registry key from the picker's list included, which the
+    session runs under the id the picker translates it to), and a slot on auto that
+    does not route still restart."""
+    from claude_settings_tier_helpers import empty_claude_settings_tiers
+
+    # The claude cases start a session, which reads the host's Claude settings tiers.
+    empty_claude_settings_tiers(tmp_path, _floor_monkeypatch)
     charging = _slot(tmp_path, monkeypatch, SLOT, model=charged, backend="")
     landing = _slot(tmp_path, monkeypatch, OTHER, model=landed, backend="")
     session = _Session(landed or _SERVED_DEFAULT)

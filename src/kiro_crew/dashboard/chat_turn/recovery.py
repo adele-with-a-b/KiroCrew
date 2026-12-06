@@ -37,7 +37,12 @@ from kiro_crew.dashboard.slot_queue_repository import (
     put_owner_entries_first,
 )
 from kiro_crew.dashboard.state import SUBAGENT_SYNTHESIS_PROMPT
-from kiro_crew.llm_helpers import acp_error_is_throttle, model_road_down_cause
+from kiro_crew.llm_helpers import (
+    acp_error_is_throttle,
+    model_road_down_cause,
+    pick_epoch_host,
+    route_baseline_latch,
+)
 
 if TYPE_CHECKING:
     from kiro_crew.dashboard.chat_runner import (
@@ -322,6 +327,33 @@ def _configured_harness(session_key: str, backend_override: str | None = None) -
     return str(backend_to_stored(backend) or "")
 
 
+def _serves_another_model(slot: Any, client: Any) -> bool:
+    """Whether the turn's provider reports serving a model the slot's own pick is not.
+
+    Read only for a slot with a pick of its own and only when the provider knows
+    what it serves: an unknown model is not another one. The agent SDK reads it
+    (``agent_sdk.served_model_pick.reports_another_model``): the first agent session
+    on the walk from the turn's client. ``slot.model`` holds the dashboard's value,
+    which on the picker's list is a registry key the session never runs, so the
+    pick is first translated to the id this backend's ``set_model`` takes, by the
+    picker's own ``_wire_model_id``, handed to the SDK (a pick with no such id is
+    not judged). A model counts as the pick when it is any spelling a switch to that
+    id can record (``recorded_model_spellings``: the advertised fold, a
+    config-option rung, a pair id's bare model), the fold the picker's reset check
+    runs on the same id, so a session on its pick under the backend's own spelling
+    still reads as its pick. This is what names a substitute the claude client
+    adopted while it started the session: that re-issue clears
+    ``_last_substitution_model``, and the client then reports the substitute.
+    """
+    from kiro_crew.agent_sdk.served_model_pick import reports_another_model
+    from kiro_crew.dashboard.chat_handlers import _wire_model_id
+
+    pick = str(getattr(slot, "model", "") or "").strip()
+    if pick.lower() in _NO_MODEL_PICKS:
+        return False
+    return reports_another_model(client, pick, _wire_model_id)
+
+
 def answered_by_its_pick(slot: Any, turn: Any) -> bool:
     """Whether the slot's own pick answered *turn*: the one test of the ok turn's side.
 
@@ -334,9 +366,13 @@ def answered_by_its_pick(slot: Any, turn: Any) -> bool:
     pick made during the turn waits for its end (``_deferred_model_switch_key``:
     ``slot.model`` then names the new pick, not the one that answered), the backend
     substituted another model for the one the session asked for (the tier
-    advisory's ``_last_substitution_model`` on the turn's client), or the slot
-    routes each of its turns to a model Jev names (``jev_route``). No as well
-    when the slot or the turn cannot be read. Never raises.
+    advisory's ``_last_substitution_model`` on the turn's client), the turn's
+    provider reports serving a model the slot's own pick, translated as the model
+    picker translates it, is not (:func:`_serves_another_model`), the slot routes
+    each of its turns to a model Jev names (``jev_route``), or the routing preview
+    has taken this session's pre-route model (``route_baseline_latch`` on the
+    turn's pick-epoch host: a turn on ``auto`` the preview routes). No as well when
+    the slot or the turn cannot be read. Never raises.
 
     This list is the rule: no one fact at the landing names the model that
     answered (on a session handle ``served_model`` keeps the requested id under a
@@ -348,13 +384,16 @@ def answered_by_its_pick(slot: Any, turn: Any) -> bool:
 
     try:
         walk = getattr(turn, "_engine_fallback_walk", None)
+        client = getattr(turn, "client", None)
         return not (
             walk is None
             or bool(getattr(slot, "jev_route", False))
             or any(
                 isinstance(sub := getattr(node, "_last_substitution_model", None), str) and sub
-                for node in wrapper_chain(getattr(turn, "client", None))
+                for node in wrapper_chain(client)
             )
+            or _serves_another_model(slot, client)
+            or route_baseline_latch(pick_epoch_host(client)) is not None
             or bool(getattr(slot, "_active_fallback_model", ""))
             or bool(getattr(slot, "_refusal_fallback_primary", ""))
             or bool(getattr(slot, "_engine_promoted_model", ""))

@@ -206,6 +206,13 @@ async def _consolidate(
         metadata = await asyncio.to_thread(self._log.get_metadata, key)
         if isinstance(metadata, dict) and is_incognito_transcript(metadata.get("memory_mode")):
             return _CONSOLIDATION_REFUSED
+        # During a restore a pass starts a session too, so it takes its turn on the
+        # process's boot pacer first, behind the chats' own starts
+        # (``kiro_crew.boot_restore``). Before the gate and the lease, like the gate's
+        # own wait: a waiting pass holds no claim, and its key stays in _running.
+        from kiro_crew import boot_restore
+
+        await boot_restore.take_turn_while_restoring(f"consolidation:{key}")
         # One pass at a time in this process. Queued before the lease, so a
         # waiting pass holds no cross-process claim and its key stays in
         # _running, which keeps duplicate triggers for it a no-op.
