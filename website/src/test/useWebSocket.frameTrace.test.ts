@@ -1304,7 +1304,7 @@ const EXPECTED_FRAMES: Record<string, string[]> = {
   ],
   "queue family": [
     'action chat/appendQueuedMessage {"slot":"slot-a","content":"later","queue_id":"q-1","ts":"2026-09-01T00:00:00.000Z","queueId":"<id>"}',
-    'action chat/editQueuedMessage {"slot":"slot-a","queue_id":"q-1","content":"edited","meta":{"files":[{"name":"a"}]},"attachments":{}}',
+    'action chat/editQueuedMessage {"slot":"slot-a","queue_id":"q-1","content":"edited","meta":{"files":[{"name":"a"}]},"attachments":{},"personSent":false}',
     'action chat/reorderQueuedMessages {"slot":"slot-a","order":["q-1"]}',
     'action chat/cancelQueuedMessage {"slot":"slot-a","queue_id":"q-1"}',
     'action chat/removeQueuedMessage {"slot":"slot-a","queue_id":"q-1"}',

@@ -67,7 +67,9 @@ export function isAppMessageQueued(m: ChatMessage): boolean {
  *  wake card, a channel person's message, a card restored after a restart (a
  *  restart keeps no sender) -- can still be cancelled, sent now or moved, but
  *  its words never become the person's next send. An allow list: a card the
- *  server did not mark is not the person's. */
+ *  server did not mark is not the person's, except the Side Chat's, which
+ *  builds its own cards and sets the mark on them itself (see the comment
+ *  above `queueCards` in `pages/chat/SideChat.tsx`). */
 export function isPersonSentQueued(m: ChatMessage | undefined): boolean {
   return m?.meta?.personSent === true
 }
