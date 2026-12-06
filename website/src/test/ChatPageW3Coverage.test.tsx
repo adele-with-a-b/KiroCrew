@@ -550,9 +550,12 @@ describe('ChatPage — queued message actions', () => {
     { id: 'q1', content: 'run the tests' },
     { id: 'q2', content: 'then deploy' },
   ]
+  // Every card here is the person's own send, as the listing marks it.
+  const PERSON_SENT = { personSent: true }
 
-  async function renderWithQueue(queue = TWO) {
-    const out = renderChatPage([msg('user', 'first', { ts: '2026-08-12T07:00:00Z' })], { queue })
+  async function renderWithQueue(queue: Array<{ id: string; content: string; meta?: Record<string, unknown> }> = TWO) {
+    const listed = queue.map(q => ({ ...q, meta: { ...q.meta, ...PERSON_SENT } }))
+    const out = renderChatPage([msg('user', 'first', { ts: '2026-08-12T07:00:00Z' })], { queue: listed })
     await waitFor(() => expect(queueProps?.messages?.length).toBe(2))
     return out
   }
@@ -564,6 +567,23 @@ describe('ChatPage — queued message actions', () => {
     expect(apiMocks.cancelQueuedMessage).toHaveBeenCalledWith('chat-1', 'q1')
     // Optimistically removed rather than waiting for the WS echo.
     await waitFor(() => expect(queueProps!.messages.map(m => m.meta?.queueId)).toEqual(['q2']))
+  })
+
+  it('cancelling a card the person did not send removes it and leaves the composer as it was', async () => {
+    // The card's own sender decides: another session's note and a card restored
+    // after a restart carry no `meta.personSent`, so their words stay out.
+    renderChatPage([msg('user', 'first', { ts: '2026-08-12T07:00:00Z' })], { queue: [
+      { id: 'p1', content: '[sent by session peer-1 via session_send] dispatch it', meta: { relay: { senderKey: 'peer-1', via: 'session_send' } } },
+      { id: 'r1', content: 'restored words', meta: { restored: true, held: true } },
+    ] })
+    await waitFor(() => expect(queueProps?.messages?.length).toBe(2))
+    const before = inputProps!.value
+    act(() => { queueProps!.onCancel('p1') })
+    act(() => { queueProps!.onCancel('r1') })
+    await waitFor(() => expect(queueProps!.messages).toEqual([]))
+    expect(apiMocks.cancelQueuedMessage).toHaveBeenCalledWith('chat-1', 'p1')
+    expect(apiMocks.cancelQueuedMessage).toHaveBeenCalledWith('chat-1', 'r1')
+    expect(inputProps!.value).toBe(before)
   })
 
   it('Discard all cancels every queued card and leaves the composer as it was', async () => {
@@ -592,7 +612,7 @@ describe('ChatPage — queued message actions', () => {
     await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalled())
     // The queue_push echo carries the POSTed text as the card content.
     act(() => {
-      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1' } })
+      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1', meta: PERSON_SENT } })
     })
     await waitFor(() => expect(queueProps?.messages?.length).toBe(1))
     act(() => { queueProps!.onCancel('q1') })
@@ -619,7 +639,7 @@ describe('ChatPage — queued message actions', () => {
     await act(async () => { inputProps!.onSend() })
     await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalled())
     act(() => {
-      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1' } })
+      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1', meta: PERSON_SENT } })
     })
     await waitFor(() => expect(queueProps?.messages?.length).toBe(1))
     act(() => { queueProps!.onCancel('q1') })
@@ -644,7 +664,7 @@ describe('ChatPage — queued message actions', () => {
     await act(async () => { inputProps!.onSend() })
     await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalledTimes(1))
     act(() => {
-      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1' } })
+      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: 'q-ts', queueId: 'q1', meta: PERSON_SENT } })
     })
     await waitFor(() => expect(queueProps?.messages?.length).toBe(1))
     // Eight more queued sends — enough to overflow the old bounded stash.
@@ -677,7 +697,7 @@ describe('ChatPage — queued message actions', () => {
       await act(async () => { inputProps!.onSend() })
       await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalledTimes(i + 1))
       act(() => {
-        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: `q-ts-${i}`, queueId: `q${i + 1}` } })
+        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: `q-ts-${i}`, queueId: `q${i + 1}`, meta: PERSON_SENT } })
       })
       await waitFor(() => expect(queueProps?.messages?.length).toBe(i + 1))
     }
@@ -712,7 +732,7 @@ describe('ChatPage — queued message actions', () => {
       await act(async () => { inputProps!.onSend() })
       await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalledTimes(i + 1))
       act(() => {
-        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: `q-ts-${i}`, queueId: `q${i + 1}` } })
+        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: serialized, ts: `q-ts-${i}`, queueId: `q${i + 1}`, meta: PERSON_SENT } })
       })
       await waitFor(() => expect(queueProps?.messages?.length).toBe(i + 1))
     }
@@ -743,7 +763,7 @@ describe('ChatPage — queued message actions', () => {
     await waitFor(() => expect(apiMocks.sendChat).toHaveBeenCalled())
     // The card arrives already EDITED relative to what this tab posted.
     act(() => {
-      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: 'actually, deploy instead', ts: 'q-ts', queueId: 'q1' } })
+      store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot: 'chat-1', content: 'actually, deploy instead', ts: 'q-ts', queueId: 'q1', meta: PERSON_SENT } })
     })
     await waitFor(() => expect(queueProps?.messages?.length).toBe(1))
     act(() => { queueProps!.onCancel('q1') })

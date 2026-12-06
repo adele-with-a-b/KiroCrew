@@ -552,7 +552,7 @@ def test_queue_edit_refused_for_system_injection_kinds():
     class _Owner:
         _queue = [
             {"id": "q-app", "content": "app text", "kind": MCP_APP_MESSAGE_KIND},
-            {"id": "q-user", "content": "user text", "kind": ""},
+            {"id": "q-user", "content": "user text", "kind": "", "_directive_user_origin": True},
         ]
 
     repo = SlotQueueRepository()
@@ -572,11 +572,10 @@ def test_queue_entry_view_carries_kind():
     assert "meta" not in plain
 
 
-def test_queue_edit_still_works_for_cron_entries():
-    """The edit refusal is scoped to the app kind: queued cron notifications
-    were editable before this feature existed, and taking that away is not
-    this feature's call (round-3 Opus blocker — the set-wide refusal was a
-    silent regression behind a pencil that still rendered)."""
+def test_queue_edit_refused_for_cron_entries():
+    """A queued cron notification is not the person's own send, so it is not
+    edited either: the card's own sender decides, and the card shows no pencil
+    by the same mark (``meta.personSent``)."""
     from kiro_crew.dashboard.chat_utils import CRON_NOTIFICATION_KIND
     from kiro_crew.dashboard.slot_queue_repository import SlotQueueRepository
 
@@ -584,8 +583,8 @@ def test_queue_edit_still_works_for_cron_entries():
         _queue = [{"id": "q-cron", "content": "cron text", "kind": CRON_NOTIFICATION_KIND}]
 
     repo = SlotQueueRepository()
-    assert repo.queue_edit_by_id(_Owner(), "q-cron", "edited") is True
-    assert _Owner._queue[0]["content"] == "edited"
+    assert repo.queue_edit_by_id(_Owner(), "q-cron", "edited", directive_user_origin=True) is False
+    assert _Owner._queue[0]["content"] == "cron text"
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@ import { cancelQueuedMessage, editQueuedMessage, queueEntryAttachments, releaseH
 import { restoreQueuedContent } from '../utils/fileTokens'
 import { quoteBlock, readMessageQuote, stripQuoteBlock, type MessageQuote } from '../chat-core/composer/messageQuote'
 import { markDictated } from '../chat-core/composer/dictationProvenance'
-import { isServerWrittenQueued } from '../components/QueueStack'
+import { isPersonSentQueued } from '../components/QueueStack'
 import type { ChatMessage } from '../types'
 import type { PasteBlock } from '../utils/pasteTokens'
 import { secureRandomId } from '../utils/secureId'
@@ -272,12 +272,13 @@ export function useQueuedMessageActions({
   const onCancel = useCallback((queueId: string) => {
     if (!slot) return
     const msg = allQueuedRef.current.find(m => queueIdOf(m) === queueId)
-    // A server-written entry (an MCP-App message, a resource wake) is
-    // cancellable (that is the user's undo for an unwanted one) but never
-    // draft-restored: merging its envelope into the human composer would
-    // corrupt the draft AND launder server text into user authorship on the
-    // next send.
-    if (msg?.content && !isServerWrittenQueued(msg)) {
+    // Only the person's own card is draft-restored (`isPersonSentQueued`, the
+    // card's own sender decides). Any other card -- another session's note, a
+    // server-written entry, a card restored after a restart -- is cancellable
+    // (the person's undo for an unwanted one) but its words never go into the
+    // composer: the next send would record them as the person's own, with the
+    // person's rights.
+    if (msg?.content && isPersonSentQueued(msg)) {
       // Restore by QUEUE IDENTITY: the record was stored under the queue id
       // the send receipt returned, which is the id this cancel carries — so a
       // hit is this card's own pre-send state by construction, whatever its

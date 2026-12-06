@@ -232,9 +232,9 @@ async def test_a_live_queue_full_of_other_entries_drops_the_new_cron_report(tmp_
 
 
 @pytest.mark.asyncio
-async def test_a_cron_card_a_person_edited_is_not_evicted(tmp_path) -> None:
-    # An edit makes the card's words the person's own, though it keeps the cron
-    # kind, so the next oldest unedited report gives way instead.
+async def test_a_cron_card_is_not_edited_so_the_oldest_report_gives_way(tmp_path) -> None:
+    # A cron card is not the person's own send, so the queue refuses its edit and
+    # its words stay the report's: the oldest report gives way to the new one.
     state = _make_state(tmp_path)
     slot = _live_slot(state)
     wire = _Wire(state)
@@ -243,16 +243,14 @@ async def test_a_cron_card_a_person_edited_is_not_evicted(tmp_path) -> None:
     job = _job("SS captain watch")
     for n in range(MAX_LIVE_QUEUE_ENTRIES):
         await gw.GatewayOrchestrator._deliver_script_result(orchestrator, job, f"report {n}")
-    edited_id = slot._queue[0]["id"]
-    assert slot.queue_edit_by_id(edited_id, "do this instead", directive_user_origin=True)
-    next_oldest_id = slot._queue[1]["id"]
+    oldest_id = slot._queue[0]["id"]
+    assert not slot.queue_edit_by_id(oldest_id, "do this instead", directive_user_origin=True)
 
     await gw.GatewayOrchestrator._deliver_script_result(orchestrator, job, "report new")
 
-    assert slot._queue[0]["id"] == edited_id
-    assert next_oldest_id not in [entry["id"] for entry in slot._queue]
+    assert oldest_id not in [entry["id"] for entry in slot._queue]
     cancelled = [payload for kind, payload in wire.frames if kind == "queue_cancel"]
-    assert cancelled == [{"slot": SLOT_KEY, "queue_id": next_oldest_id}]
+    assert cancelled == [{"slot": SLOT_KEY, "queue_id": oldest_id}]
 
 
 @pytest.mark.asyncio

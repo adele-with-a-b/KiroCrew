@@ -149,6 +149,9 @@ async def api_chat_slot_queue_edit(request: web.Request) -> web.Response:
         # The replacement words are the editor's: see ``api_chat``.
         directive_owner_origin=is_owner_dashboard_request(request),
     ):
+        # A refused edit frees the hold this editor took while the entry was still
+        # editable, so the entry's turn does not wait out the hold.
+        release_and_drain(state, slot, queued, holder)
         return web.json_response({"error": "queue item not found"}, status=404)
     # The stored text is what the edit normalized to (attachment markers are
     # renumbered when the edit dropped one), so the row and the broadcast echo
@@ -172,6 +175,16 @@ async def api_chat_slot_queue_edit(request: web.Request) -> web.Response:
     _edit_attachments = attachment_meta(entry.get("meta")) if entry is not None else {}
     if _edit_attachments:
         frame["meta"] = _edit_attachments
+    from kiro_crew.dashboard.slot_queue_repository import (
+        PERSON_SENT_WIRE_KEY,
+        queue_entry_is_person_sent,
+    )
+
+    # The edit writes the editor's origin onto the entry, so whether it is still
+    # the person's own send is the server's word on this frame too: an app's edit
+    # of it takes the mark away, and an open tab's card must lose it with it.
+    if queue_entry_is_person_sent(entry):
+        frame.setdefault("meta", {})[PERSON_SENT_WIRE_KEY] = True
     edit_rev = entry.get("edit_rev") if entry is not None else None
     if isinstance(edit_rev, int):
         frame["editRev"] = edit_rev

@@ -270,7 +270,7 @@ describe('ChatPane paste sidecar', () => {
     const [wireText] = vi.mocked(api.sendChat).mock.calls[0]
     await waitFor(() => expect(box.value).toBe(''))
     // The server's queue card for that send, carrying the wire text.
-    act(() => { store.dispatch(sseChatMessage({ slot: 'pane-queued', role: 'queued', content: wireText as string, meta: { queueId: 'q-paste' } })) })
+    act(() => { store.dispatch(sseChatMessage({ slot: 'pane-queued', role: 'queued', content: wireText as string, meta: { queueId: 'q-paste', personSent: true } })) })
     fireEvent.click(await view().findByRole('button', { name: 'Cancel queued message' }))
     await waitFor(() => expect(box.value).toContain(PASTED))
     expect(box.value).not.toMatch(/\[ Paste #\d/)

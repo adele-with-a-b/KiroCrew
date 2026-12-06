@@ -666,7 +666,7 @@ describe('App SDK chat launch intent', () => {
       // A queued receipt leaves the draft untouched (asserted above). The
       // user's later button click explicitly asks to move this card to input.
       await act(async () => {
-        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot, content: message, ts: 'app-queue-ts', queueId: 'app-queue' } })
+        store.dispatch({ type: 'chat/appendQueuedMessage', payload: { slot, content: message, ts: 'app-queue-ts', queueId: 'app-queue', meta: { personSent: true } } })
       })
       const cancel = await screen.findByRole('button', { name: 'Cancel queued message' })
       expect(cancel).toHaveAttribute('title', 'Cancel and move back to input')

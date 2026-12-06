@@ -43,7 +43,7 @@ vi.mock('../api/client', () => ({
     chatSlots: vi.fn().mockResolvedValue([]),
     chatSlotDetail: vi.fn().mockResolvedValue({
       messages: [
-        { role: 'queued', content: 'queued draft', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-77' } },
+        { role: 'queued', content: 'queued draft', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-77', personSent: true } },
       ],
       running: true,
       has_more: false,
@@ -142,7 +142,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   __resetPaneDraftsForTests()
   vi.mocked(api.chatSlotDetail).mockReset().mockResolvedValue({
-    messages: [{ role: 'queued', content: 'queued draft', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-77' } }],
+    messages: [{ role: 'queued', content: 'queued draft', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-77', personSent: true } }],
     running: true, has_more: false, total: 1,
   } as never)
   vi.mocked(api.cancelQueuedMessage).mockReset().mockResolvedValue({ ok: true } as never)
@@ -202,7 +202,7 @@ describe('ChatPane queue actions (issue #5891)', () => {
     // `@a.txt` beside the first card's `x/a.txt`, or the next send binds
     // both mentions to one file.
     const queuedRow = (queueId: string, content: string, file: string) =>
-      ({ role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId, files: [file] } })
+      ({ role: 'queued', content, cls: 'msg msg-queued', ts: '', meta: { queueId, personSent: true, files: [file] } })
     vi.mocked(api.chatSlotDetail).mockResolvedValueOnce({
       messages: [
         queuedRow('q-x', 'compare [attached_file 1] /repo/x/a.txt', '/repo/x/a.txt'),
@@ -227,8 +227,8 @@ describe('ChatPane queue actions (issue #5891)', () => {
   it('Discard all cancels every card in this pane and puts none of their text in its composer', async () => {
     vi.mocked(api.chatSlotDetail).mockResolvedValueOnce({
       messages: [
-        { role: 'queued', content: 'first queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-a' } },
-        { role: 'queued', content: 'second queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-b' } },
+        { role: 'queued', content: 'first queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-a', personSent: true } },
+        { role: 'queued', content: 'second queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-b', personSent: true } },
       ],
       running: true,
       has_more: false,
@@ -248,8 +248,8 @@ describe('ChatPane queue actions (issue #5891)', () => {
   it('Discard all names a cancel the gateway refused, and that card stays queued in the pane', async () => {
     vi.mocked(api.chatSlotDetail).mockResolvedValueOnce({
       messages: [
-        { role: 'queued', content: 'first queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-a' } },
-        { role: 'queued', content: 'second queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-b' } },
+        { role: 'queued', content: 'first queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-a', personSent: true } },
+        { role: 'queued', content: 'second queued', cls: 'msg msg-queued', ts: '', meta: { queueId: 'q-b', personSent: true } },
       ],
       running: true,
       has_more: false,
@@ -274,7 +274,7 @@ describe('ChatPane queue actions (issue #5891)', () => {
     vi.mocked(api.chatSlotDetail).mockResolvedValueOnce({
       messages: [{
         role: 'queued', content: 'check [attached_file 1] /repo/main/src/a.ts', cls: 'msg msg-queued', ts: '',
-        meta: { queueId: 'q-p', files: ['/repo/main/src/a.ts'] },
+        meta: { queueId: 'q-p', personSent: true, files: ['/repo/main/src/a.ts'] },
       }],
       running: true,
       has_more: false,
@@ -294,8 +294,10 @@ import { __resetPaneDraftsForTests } from '../utils/chatPaneDrafts'
 const COLD_SLOT = 'member-cold-queue'
 const COLD_TS = '2026-10-14T08:00:00Z'
 const coldQueue = { id: 'cold-q', content: 'accepted before reload', meta: { sendId: 'cold-send' } }
-const coldDetail = { messages: [], queue: [coldQueue], running: false, has_more: false, total: 0 }
-const coldPush = { slot: COLD_SLOT, queue_id: coldQueue.id, content: coldQueue.content, meta: coldQueue.meta, ts: COLD_TS }
+// The listing and the push both mark the person's own send (`meta.personSent`).
+const coldListed = { ...coldQueue, meta: { ...coldQueue.meta, personSent: true } }
+const coldDetail = { messages: [], queue: [coldListed], running: false, has_more: false, total: 0 }
+const coldPush = { slot: COLD_SLOT, queue_id: coldQueue.id, content: coldQueue.content, meta: coldListed.meta, ts: COLD_TS }
 
 afterEach(() => vi.useRealTimers())
 

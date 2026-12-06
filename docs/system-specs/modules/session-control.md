@@ -418,10 +418,12 @@ call `notify_send_origin_discarded` with their cause (`SEND_DISCARD_QUEUE_CANCEL
 what took the message off the queue and an excerpt. The wording
 names the discard rather than a constraint, because neither changes an
 authorization. A hard stop's notice says the message will not run. A card cancel's
-does not: the cancel puts the card's text back in that chat's message box, where
-it may be dropped or sent on by hand, so its notice says the message was taken
-back from the queue at that chat, has not run, may still be sent on by hand, and
-that no further word comes. It names no person, because the app that owns a chat
+does not: its words may still be sent on by hand from that chat, so its notice
+says the message was taken back from the queue at that chat, has not run, may
+still be sent on by hand, and that no further word comes. The cancel does not put
+the note's text in that chat's message box: only the person's own queued send goes
+back there, because a queued card's own sender decides what its cancel does
+(session.md, "A queued card's own sender decides"). It names no person, because the app that owns a chat
 can cancel through the same route. A later send from that chat is not matched to
 the taken-back message: the route cannot tell a re-send from the person's own
 words, nor a send that ran from one that only queued, so a second notice would

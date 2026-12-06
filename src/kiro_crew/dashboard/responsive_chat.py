@@ -31,7 +31,11 @@ from kiro_crew.dashboard.handlers.source_providers import (
     is_host_owner_dashboard_request,
     is_owner_dashboard_request,
 )
-from kiro_crew.dashboard.slot_queue_repository import RESTORED_QUEUE_KEY
+from kiro_crew.dashboard.slot_queue_repository import (
+    PERSON_SENT_WIRE_KEY,
+    RESTORED_QUEUE_KEY,
+    queue_entry_is_person_sent,
+)
 from kiro_crew.dashboard.state import durable_row_count
 from kiro_crew.session_lifecycle import compaction_in_flight
 
@@ -328,12 +332,19 @@ def written_queue_ids(slot: Any) -> set[str]:
 
 
 def mark_written_on_push(slot: Any, queue_id: str, push: dict) -> None:
-    """Set ``meta.written`` on a ``queue_push`` frame whose entry already has its
-    user row (:func:`row_already_written`), the mark the slot-detail listing sets,
-    so a card drawn from the frame offers neither edit nor cancel."""
+    """Set the marks the slot-detail listing reads off the live entry on its
+    ``queue_push`` frame, so a card drawn from the frame offers what a reload's
+    does: ``meta.written`` when the entry already has its user row
+    (:func:`row_already_written`), so the card offers neither edit nor cancel; and
+    ``meta.personSent`` when the entry is the session's own person's send
+    (``queue_entry_is_person_sent``), without which it offers no edit and its
+    cancel puts nothing back in the composer. Every ``queue_push`` writer calls
+    this."""
     entry = next((i for i in getattr(slot, "_queue", []) if i.get("id") == queue_id), None)
     if entry is not None and row_already_written(slot, entry):
         push.setdefault("meta", {})["written"] = True
+    if queue_entry_is_person_sent(entry):
+        push.setdefault("meta", {})[PERSON_SENT_WIRE_KEY] = True
 
 
 def dequeue_waiting_run(slot: Any) -> tuple[str, list[dict]] | None:

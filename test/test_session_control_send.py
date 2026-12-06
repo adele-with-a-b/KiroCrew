@@ -1234,13 +1234,10 @@ async def test_a_requeued_peer_steer_keeps_meta_relay_on_its_queue_entry(tmp_pat
     assert relay["senderKey"]
 
 
-def test_editing_a_queued_peer_send_drops_its_sender(tmp_path):
-    """A queued peer send that someone edits loses ``meta.relay``: the new words
-    are the editor's, so the drained row must not draw as the peer's card.
-
-    Mutation guard: drop the ``relay`` pop in ``queue_edit_by_id`` and the edited
-    entry still names the peer.
-    """
+def test_a_queued_peer_send_is_not_edited_and_keeps_its_sender(tmp_path):
+    """A queued peer send is not the recipient's own send, so the queue refuses to
+    edit it: the editor's marks never land on the peer's words, and the entry keeps
+    ``meta.relay`` and no person's origin. The queued card's own sender decides."""
     state = _make_state(tmp_path)
     caller = _slot(state, "chat-1")
     target = _busy(_peer_target(state, "chat-2", caller))
@@ -1255,11 +1252,21 @@ def test_editing_a_queued_peer_send_drops_its_sender(tmp_path):
     entry = next(q for q in target._queue if "peer words" in q.get("content", ""))
     assert (entry.get("meta") or {}).get("relay"), "precondition: the queued send names the peer"
 
-    assert target.queue_edit_by_id(entry["id"], "the recipient's own words") is True
+    assert (
+        target.queue_edit_by_id(
+            entry["id"],
+            "the recipient's own words",
+            directive_user_origin=True,
+            directive_owner_origin=True,
+        )
+        is False
+    )
 
-    edited = next(q for q in target._queue if q["id"] == entry["id"])
-    assert edited["content"] == "the recipient's own words"
-    assert "relay" not in (edited.get("meta") or {})
+    kept = next(q for q in target._queue if q["id"] == entry["id"])
+    assert "peer words" in kept["content"]
+    assert (kept.get("meta") or {}).get("relay")
+    assert "_directive_user_origin" not in kept
+    assert "_directive_owner_origin" not in kept
 
 
 def test_a_drained_peer_send_carries_meta_relay_on_its_queue_pop(tmp_path):

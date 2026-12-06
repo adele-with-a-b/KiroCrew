@@ -186,30 +186,29 @@ class TestRequeuedAutomationSteer:
         assert "_directive_self_wake" not in run_chat.call_args.kwargs
 
     @pytest.mark.asyncio
-    async def test_a_human_edit_clears_automation_origin_and_drains_as_user(self, tmp_path):
+    async def test_a_human_edit_of_a_requeued_wake_is_refused_and_it_drains_as_the_wake(
+        self, tmp_path
+    ):
+        # The wake is not the person's own send, so the queue refuses the edit: no
+        # person's words ride the automation's entry, and it drains as the wake.
         state, slot = _state(tmp_path), _slot()
+        state.broadcast_ws = MagicMock()
         qid = slot.queue_append(WAKE, meta={AUTOMATION_STEER_META: dict(NUDGE), "sendId": "s-1"})
-        slot._queue[0]["_recovered_wake"] = ("loop-1", 7)
 
-        assert slot.queue_edit_by_id(qid, "my own words", directive_user_origin=True) is True
+        assert slot.queue_edit_by_id(qid, "my own words", directive_user_origin=True) is False
 
         entry = slot._queue[0]
-        assert entry["id"] == qid
-        assert entry["content"] == "my own words"
-        assert entry["meta"] == {"sendId": "s-1"}
-        assert entry["_directive_user_origin"] is True
+        assert entry["content"] == WAKE
+        assert entry["meta"][AUTOMATION_STEER_META] == NUDGE
+        assert "_directive_user_origin" not in entry
         with (
             patch.object(chat_runner, "spawn_guarded_turn", return_value=MagicMock()),
-            patch.object(chat_runner, "_run_chat", return_value=MagicMock()) as run_chat,
+            patch.object(chat_runner, "_run_chat", return_value=MagicMock()),
         ):
             assert await chat_runner._start_next_queued_turn(state, slot) is True
 
-        assert "_recovered_wake" not in run_chat.call_args.kwargs, "their words charge no loop"
-        assert "_turn_actor" not in run_chat.call_args.kwargs, "their words run as theirs"
-        rows = [m for m in slot.messages if m.get("content") == "my own words"]
-        assert [r["role"] for r in rows] == ["user"]
-        assert "nudge" not in rows[0]["meta"]
-        assert AUTOMATION_STEER_META not in rows[0]["meta"]
+        rows = [m for m in slot.messages if m.get("content") == WAKE]
+        assert [r["role"] for r in rows] == ["nudge"]
 
     @pytest.mark.asyncio
     async def test_the_drained_row_is_a_nudge_row(self, tmp_path):

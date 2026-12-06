@@ -207,9 +207,10 @@ async def _post(state, slot_key, message, meta, **extra):
 
 
 def _frame_meta(frame):
-    """A ``queue_push`` frame's meta without the sender stamp a person's send
-    carries (``test_queue_author_meta.py`` covers that stamp)."""
-    return {k: v for k, v in (frame.get("meta") or {}).items() if k != "author"}
+    """A ``queue_push`` frame's meta without the sender stamp and the own-send mark
+    a person's send carries (``test_queue_author_meta.py`` and
+    ``test_queued_card_sender_decides.py`` cover them)."""
+    return {k: v for k, v in (frame.get("meta") or {}).items() if k not in ("author", "personSent")}
 
 
 class TestQuoteThroughTheHandler:
@@ -337,7 +338,8 @@ class TestQueueEditPrunesTheQuote:
         from kiro_crew.dashboard.state import _ChatSlot
 
         slot = _ChatSlot("s1")
-        qid = slot.queue_append(content, meta=dict(meta))
+        # The person's own send: only it is edited.
+        qid = slot.queue_append(content, meta=dict(meta), directive_user_origin=True)
         return slot, qid
 
     _BLOCK = "> Three things landed.\n> — quoting an earlier message from the assistant"

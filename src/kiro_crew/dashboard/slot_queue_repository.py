@@ -171,6 +171,16 @@ OWNER_CUT_OPENER_KEY = "_owner_cut_opener"
 SENT_AFTER_TURN_STEERS_KEY = "_sent_after_turn_steers"
 
 
+def names_non_person_actor(item: Any) -> bool:
+    """Whether *item*'s ``meta.turnActor`` (``chat_delivery.TURN_ACTOR_META_KEY``)
+    names an app, a cron or a crew sender; a person's own send carries none, or
+    ``user``. Read off a queue entry or a transcript row, it only ever takes a
+    person's or the owner's rights away, never grants one.
+    """
+    meta = item.get("meta") if isinstance(item, dict) else None
+    return isinstance(meta, dict) and meta.get("turnActor") not in (None, "", "user")
+
+
 def is_owner_queue_entry(item: Any) -> bool:
     """Whether *item* is the owner's own words: the owner typed it on the
     dashboard, not through a channel, and no app, cron or crew actor sent it.
@@ -184,9 +194,7 @@ def is_owner_queue_entry(item: Any) -> bool:
         item.get("_directive_owner_origin") is True
         and item.get("_directive_user_origin") is True
         and not item.get("_directive_channel_origin")
-        # "turnActor": `chat_delivery.TURN_ACTOR_META_KEY`, stamped for an app,
-        # a cron or a crew send; a person's own carries none, or `user`.
-        and (item.get("meta") or {}).get("turnActor") in (None, "", "user")
+        and not names_non_person_actor(item)
     )
 
 
@@ -341,6 +349,54 @@ def restored_card_waits(item: Any) -> bool:
     )
 
 
+def queue_entry_is_user_origin(item: dict[str, Any] | None) -> bool:
+    """Whether a queue entry was typed by the session's own human in the dashboard.
+
+    ``_directive_user_origin`` alone does not say that: a message from an
+    allowed user in a linked Slack channel carries it TOGETHER with
+    ``_directive_channel_origin``, and that author is not the dashboard's
+    reader. So the entry must carry the user stamp and not the channel one.
+    It must also carry no producer ``kind``: a recovery requeue
+    (``chat_turn.turn_ledgers._queue_recovery``) inherits the turn's user stamp, yet its
+    text is host-built from tool titles and command input, so it is not what
+    the human typed.
+    An entry without the user stamp (a peer, an app's own message, or one restored from disk,
+    where neither stamp is kept) is not the human's and stays redacted.
+    """
+    return bool(
+        item
+        and item.get("_directive_user_origin")
+        and not item.get("_directive_channel_origin")
+        and not item.get("kind")
+    )
+
+
+#: The wire mark (``meta.personSent``) on a queued entry this session's own person
+#: sent (:func:`queue_entry_is_person_sent`). The card offers Edit, and its cancel
+#: puts the text back in the composer, only when the mark is there.
+PERSON_SENT_WIRE_KEY = "personSent"
+
+
+def queue_entry_is_person_sent(item: dict[str, Any] | None) -> bool:
+    """Whether *item* is the session's own person's send, so the person's controls
+    may hand its words back to them: the queue edit and the card's cancel.
+
+    The entry's own origin decides, never who clicks: the user stamp with no
+    channel stamp and no ``kind`` (:func:`queue_entry_is_user_origin`), no
+    gateway-set ``session_send`` sender (``meta.relay``), and no app, cron or crew
+    actor (:func:`names_non_person_actor`): an app chat slot's own code says
+    whether its text was typed (``apps.chat_slot_sdk``). An entry restored from
+    disk keeps no origin stamp (``sanitize_restored_queue``), so it is not one,
+    whoever sent it.
+    """
+    meta = (item or {}).get("meta")
+    return (
+        queue_entry_is_user_origin(item)
+        and not (isinstance(meta, dict) and meta.get("relay"))
+        and not names_non_person_actor(item)
+    )
+
+
 def is_held_queue_entry(item: dict[str, Any]) -> bool:
     """Whether *item* waits for a person: a restored card no send has let go
     (:func:`restored_card_waits`), and not a parked send the startup drain
@@ -372,9 +428,6 @@ def run_now_chosen_id(slot: Any) -> str | None:
     An entry a person has since edited carries their stamp and is theirs, so its
     mark does not run it past the hold.
     """
-    # Deferred: chat_delivery imports this module.
-    from kiro_crew.dashboard.chat_delivery import queue_entry_is_user_origin
-
     return next(
         (
             item.get("id")
@@ -1320,35 +1373,24 @@ class SlotQueueRepository:
             # moving them to replacement text would acknowledge the wrong work.
             if "_on_consumed" in item or "_on_irreversibly_consumed" in item:
                 return False
-            # A system-injection entry's kind decides how the drain writes the
-            # row (role, provenance meta, mirror suppression) — rewriting only
-            # its content would drain the USER'S OWN replacement words as
-            # machine-authored: an edited MCP-App entry, for example, would
-            # land as an `inject` row labelled with the app, actor `app`, and
-            # the linked-thread mirror suppressed, so a human on the mirrored
-            # channel never sees what the user typed. Refused, not re-kinded:
-            # the entry is not a user prompt to begin with. Scoped to the app
-            # kind, a resource wake and the gateway's own prompts (a workflow
-            # follow-up, a heartbeat prompt): other system kinds (queued cron
-            # text among them) were editable before this endpoint existed, and
-            # taking that away is not this feature's call. The frontend withholds
-            # the same set: the server-written cards' pencil
-            # (`isServerWrittenQueued`), a gateway prompt's whole card
+            # Only the session's own person's send is edited: the entry's own
+            # origin decides, never the editor's. The edit writes the EDITOR's
+            # origin onto the entry (below), so editing another sender's words
+            # -- a peer's ``session_send`` note, a cron or work-ledger card, a
+            # channel person's message, an app's message, a wake -- would run
+            # them under the editor's marks, the owner's included. A
+            # system-injection kind is refused for its own reason too: it decides
+            # how the drain writes the row, so the editor's words would drain as
+            # machine-authored. A card restored from disk keeps no origin
+            # (``sanitize_restored_queue``), so it is refused whoever sent it.
+            # The frontend withholds the pencil by the same mark
+            # (``PERSON_SENT_WIRE_KEY``), and a gateway prompt's whole card
             # (`isNonInteractiveQueued`).
-            from kiro_crew.dashboard.chat_delivery import EXPANSIONS_OFF_META_KEY
-            from kiro_crew.dashboard.chat_utils import MCP_APP_MESSAGE_KIND
-            from kiro_crew.dashboard.chat_utils_injected_rows import (
-                AUTOMATION_STEER_META,
-                GATEWAY_PROMPT_INJECT_KINDS,
-                RESOURCE_WAKE_KIND,
-            )
-
-            kind = item.get("kind")
-            if (
-                kind in (MCP_APP_MESSAGE_KIND, RESOURCE_WAKE_KIND)
-                or kind in GATEWAY_PROMPT_INJECT_KINDS
-            ):
+            if not queue_entry_is_person_sent(item):
                 return False
+            from kiro_crew.dashboard.chat_delivery import EXPANSIONS_OFF_META_KEY
+            from kiro_crew.dashboard.chat_utils_injected_rows import AUTOMATION_STEER_META
+
             # The lists index the OLD text's markers; drop only what this edit
             # removed (named before, unnamed now) and renumber the survivors
             # (prune_attachment_meta). An entry the old text never named is

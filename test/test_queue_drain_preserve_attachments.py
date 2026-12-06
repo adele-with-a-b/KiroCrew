@@ -199,9 +199,10 @@ def _queue_push_frames(state) -> list[dict]:
 
 
 def _frame_meta(frame):
-    """A ``queue_push`` frame's meta without the sender stamp a person's send
-    carries (``test_queue_author_meta.py`` covers that stamp)."""
-    return {k: v for k, v in (frame.get("meta") or {}).items() if k != "author"}
+    """A ``queue_push`` frame's meta without the sender stamp and the own-send mark
+    a person's send carries (``test_queue_author_meta.py`` and
+    ``test_queued_card_sender_decides.py`` cover them)."""
+    return {k: v for k, v in (frame.get("meta") or {}).items() if k not in ("author", "personSent")}
 
 
 class TestQueuePushFrameCarriesTheLists:
@@ -671,7 +672,8 @@ class TestQueueEditPrunesAttachmentMeta:
         from kiro_crew.dashboard.state import _ChatSlot
 
         slot = _ChatSlot("s1")
-        qid = slot.queue_append(content, meta=dict(meta))
+        # The person's own send: only it is edited.
+        qid = slot.queue_append(content, meta=dict(meta), directive_user_origin=True)
         return slot, qid
 
     def _entry(self, slot, qid):
@@ -816,7 +818,7 @@ class TestQueueEditPrunesAttachmentMeta:
         slot = state.get_or_create_slot("busy-chat")
         other = "/tmp/other.txt"
         wire = f"[attached_file 1] {other}\n[attached_file 2] {_PATH}"
-        qid = slot.queue_append(wire, meta={"files": [other, _PATH]})
+        qid = slot.queue_append(wire, meta={"files": [other, _PATH]}, directive_user_origin=True)
         slot.append("queued", wire, json.dumps({"queue_id": qid}))
 
         from aiohttp import web
@@ -847,7 +849,7 @@ class TestQueueEditPrunesAttachmentMeta:
         # replaces the row's lists from this frame can still restore the
         # survivor exactly on a later cancel. Without it the row keeps the
         # pre-edit two-entry list, which indexes nothing in the new text.
-        assert frame["meta"] == {"files": [_PATH]}
+        assert frame["meta"] == {"files": [_PATH], "personSent": True}
         row = next(m for m in slot.messages if m.get("role") == "queued")
         assert row["content"] == expected
 
@@ -856,12 +858,12 @@ class TestQueueEditPrunesAttachmentMeta:
         self, tmp_path, monkeypatch
     ):
         """An edit that drops the last marker drops the list; the frame says so
-        by carrying no ``meta`` (the client reads absence as "no lists")."""
+        by carrying no list in its ``meta`` (the client reads absence as "no lists")."""
         monkeypatch.setattr("kiro_crew.dashboard.state.config_dir", lambda: tmp_path)
         state = _make_state(tmp_path)
         state.broadcast_ws = MagicMock()
         slot = state.get_or_create_slot("busy-chat")
-        qid = slot.queue_append(_WIRE, meta={"files": [_PATH]})
+        qid = slot.queue_append(_WIRE, meta={"files": [_PATH]}, directive_user_origin=True)
         slot.append("queued", _WIRE, json.dumps({"queue_id": qid}))
 
         from aiohttp import web
@@ -884,5 +886,11 @@ class TestQueueEditPrunesAttachmentMeta:
             for c in state.broadcast_ws.call_args_list
             if c.args and c.args[0] == "queue_edit"
         )
-        assert frame == {"slot": "busy-chat", "queue_id": qid, "content": "just text", "editRev": 1}
+        assert frame == {
+            "slot": "busy-chat",
+            "queue_id": qid,
+            "content": "just text",
+            "editRev": 1,
+            "meta": {"personSent": True},
+        }
         assert "files" not in slot._queue[0]["meta"]

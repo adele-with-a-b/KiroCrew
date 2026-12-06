@@ -13,8 +13,9 @@ import notificationsReducer from '../store/notificationsSlice'
 
 /* A crewmate's chat draws a queued message as the person's own bubble with no
  * controls, because the next drain sends it. A held entry (the server's
- * `meta.held`) is never drained, so it keeps the queue card with send now, edit
- * and cancel. A restored entry the server will still drain is not held. */
+ * `meta.held`) is never drained, so it keeps the queue card with send now and
+ * cancel. It offers no edit: a restart keeps no sender, and only the person's
+ * own send is edited. A restored entry the server will still drain is not held. */
 
 vi.mock('react-virtuoso', () => ({
   Virtuoso: ({ data, itemContent }: { data?: unknown[]; itemContent: (index: number, item: unknown) => ReactNode }) => (
@@ -98,8 +99,8 @@ beforeEach(() => {
   // Drop any one-shot answer a test left unconsumed.
   for (const fn of [api.cancelQueuedMessage, api.editQueuedMessage]) (fn as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue({ ok: true })
   ;(api.interruptSlot as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue({ queue_selected: true })
-  // A cancel puts the entry's words in the composer, and an unmounted pane
-  // parks its composer per slot: each test starts with an empty one.
+  // An unmounted pane parks its composer per slot: each test starts with an
+  // empty one.
   sessionStorage.clear()
   takePaneDraft(SLOT)
   queuedSendStash.clear()
@@ -116,25 +117,24 @@ beforeEach(() => {
 
 
 describe("a held queued message in a mate's chat", () => {
-  it('keeps the queue card with send now, edit and cancel', async () => {
+  it('keeps the queue card with send now and cancel, and no edit: a restart keeps no sender', async () => {
     const view = renderPane()
     await view.findByText('held words')
     expect(view.getAllByLabelText('Send now')).toHaveLength(1)
-    expect(view.getAllByLabelText('Edit queued message')).toHaveLength(1)
+    expect(view.queryAllByLabelText('Edit queued message')).toHaveLength(0)
     expect(view.getAllByLabelText('Cancel queued message')).toHaveLength(1)
   })
 
-  it('cancels the restored entry through the queue endpoint', async () => {
+  it('cancels the restored entry through the queue endpoint and leaves the composer empty', async () => {
     const view = renderPane()
     await view.findByText('held words')
     fireEvent.click(view.getByLabelText('Cancel queued message'))
     await waitFor(() => expect(api.cancelQueuedMessage).toHaveBeenCalledWith(SLOT, 'held-1'))
+    expect(view.queryByDisplayValue('held words')).toBeNull()
   })
 
   it('sends the held entry now through the interrupt endpoint', async () => {
     const view = renderPane()
-    // Read inside the card: a cancel in another test puts the same words back
-    // in the slot's composer draft.
     const card = await view.findByTestId('queue-card')
     fireEvent.click(within(card).getByLabelText('Send now'))
     await waitFor(() => expect(api.interruptSlot).toHaveBeenCalledWith(SLOT, 'held-1'))

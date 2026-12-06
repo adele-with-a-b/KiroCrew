@@ -40,6 +40,7 @@ from kiro_crew.dashboard.slot_ownership import (
     deny_app_slot_session_access,
     slot_not_found,
 )
+from kiro_crew.dashboard.slot_queue_repository import names_non_person_actor
 from kiro_crew.dashboard.state import TURN_OPENING_INJECT_KINDS, DashboardState, _ChatSlot
 from kiro_crew.dashboard.system_notices import is_system_notice
 from kiro_crew.messaging.alternation_echo import is_stored_echo_row
@@ -364,7 +365,8 @@ async def api_chat_slot_regenerate(request: web.Request) -> web.Response:
             "vary phrasing, structure, or angle. Do not say you already answered or "
             "reference the prior reply."
         )
-        # The regenerated turn's owner mark is THIS request's (see ``api_chat``); and the
+        # The regenerated turn's owner mark is THIS request's (see ``api_chat``) for a row
+        # that carries no sender mark (``_other_sender`` below); and the
         # row being regenerated may be a Dashboard card's, so its re-run stays a card turn
         # with the same limits as the first run (no auto-approval, no person's authority
         # over session directives).
@@ -378,6 +380,21 @@ async def api_chat_slot_regenerate(request: web.Request) -> web.Response:
         # A gateway prompt or the synthesis kick-off is the gateway's text: it re-runs
         # as the synthetic payload it first ran as, never as words the person typed.
         _gateway_prompt = opener_kind is not None
+        # Another session's note (the gateway-set ``meta.relay``), an agent run of
+        # such notes and requeued wakes, an app's, a cron's or a crew agent's send
+        # (``meta.turnActor``), or a code channel's Slack sender (``meta.slack_sender``)
+        # is not the clicker's: it re-runs with neither the person's nor the
+        # owner's mark, whoever presses Regenerate.
+        _row_meta = msgs[u_idx].get("meta") or {}
+        _other_sender = (
+            run_span is not None
+            or bool(_row_meta.get("relay"))
+            or bool(_row_meta.get("slack_sender"))
+            or names_non_person_actor(msgs[u_idx])
+        )
+        # A card's or a gateway prompt's first run carried no owner mark either
+        # (``api_chat``'s card arm; an inject turn), so its re-run takes none.
+        _not_the_persons = _card_row or _gateway_prompt or _other_sender
         # A hold a restart restored into this idle slot is owed to this turn.
         # Regenerate writes no row of its own, so the notes land after the reply it
         # replaces, above the new one, and stay when the swap retires that reply:
@@ -391,13 +408,12 @@ async def api_chat_slot_regenerate(request: web.Request) -> web.Response:
                 user_msg,
                 regenerate_hint=hint,
                 _synthetic_payload=_gateway_prompt,
-                _directive_user_origin=(
-                    not bool(request.get("app", "")) and not _card_row and not _gateway_prompt
-                ),
+                _directive_user_origin=not bool(request.get("app", "")) and not _not_the_persons,
                 # A regenerated row is not new typed text (it may be an API
                 # request's flattened prompt), so it never starts an MCP sign-in.
                 _message_is_typed=False,
-                _directive_owner_origin=is_owner_dashboard_request(request),
+                _directive_owner_origin=is_owner_dashboard_request(request)
+                and not _not_the_persons,
                 # See ``api_chat``: an observed app must be NAMED, because the
                 # actor resolver's fallback is ``user``. ``""`` is the parameter's
                 # own default and reads as "not named".

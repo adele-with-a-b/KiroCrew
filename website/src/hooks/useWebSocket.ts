@@ -668,7 +668,7 @@ export function useWebSocket() {
             // The frame's `meta` is the entry's post-edit attachment lists;
             // `attachments` (present even when empty) tells the reducer this
             // is the server's word on them, not an optimistic local edit.
-            dispatch(editQueuedMessage({ ...data, attachments: queueEntryAttachments((data as { meta?: unknown }).meta) }))
+            dispatch(editQueuedMessage({ ...data, attachments: queueEntryAttachments((data as { meta?: unknown }).meta), personSent: (data as { meta?: { personSent?: unknown } }).meta?.personSent === true }))
             break
           case 'queue_reorder':
             dispatch(reorderQueuedMessages(data))

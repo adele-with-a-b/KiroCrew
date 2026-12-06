@@ -277,10 +277,13 @@ class TestRunChatTransientRetryStreamFailure:
         assert self._prompt_marks(fires) == [(text, False), (text, not synthetic)], fires
 
     @pytest.mark.asyncio
-    async def test_a_queued_re_send_the_person_edits_is_a_new_prompt(self, tmp_path, monkeypatch):
-        """The person rewrites the queued re-send before it runs: no prompt hook ever
-        saw the new words, so their fire is not marked. The next message's re-send,
-        left as it was, still is."""
+    async def test_a_queued_re_send_after_a_failed_turn_cannot_be_edited(
+        self, tmp_path, monkeypatch
+    ):
+        """The person tries to rewrite the queued re-send before it runs: the queue
+        refuses, because a re-send is not the person's own entry (its text can hold
+        more than what the person typed). It runs as it was, a replay to the prompt
+        hooks, and so does the next message's re-send."""
         from kiro_crew.acp.client import AcpError
         from kiro_crew.dashboard import chat_runner
         from kiro_crew.dashboard.chat import _run_chat
@@ -301,7 +304,7 @@ class TestRunChatTransientRetryStreamFailure:
         def _insert_then_edit(owner, index, content, kind="", *args, **kw):
             qid = real_insert(owner, index, content, kind, *args, **kw)
             if kind == SYNTHETIC_RECOVERY_KIND and not edited:
-                assert slot.queue_edit_by_id(qid, "hello, said better")
+                assert slot.queue_edit_by_id(qid, "hello, said better") is False
                 edited.append(qid)
             return qid
 
@@ -316,7 +319,7 @@ class TestRunChatTransientRetryStreamFailure:
         assert len(prompts) == 4
         assert self._prompt_marks(fires) == [
             ("hello", False),
-            ("hello, said better", False),
+            ("hello", True),
             ("again", False),
             ("again", True),
         ], fires

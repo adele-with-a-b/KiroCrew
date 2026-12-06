@@ -154,24 +154,22 @@ async def test_a_merge_run_never_folds_typed_words_into_a_tap(tmp_path) -> None:
     assert [item["content"] for item in tap] == [_LABEL]
 
 
-async def test_an_edit_that_changes_a_taps_words_lets_them_expand(tmp_path) -> None:
-    """The editor's words are typed, so the stamp goes; an edit keeping the label keeps it."""
+async def test_a_taps_queued_entry_is_not_edited_and_keeps_its_stamp(tmp_path) -> None:
+    """A channel person's tap is not the dashboard person's own send, so the queue
+    refuses its edit: its words stay the tap's, and so does the stamp."""
     state = _make_state(tmp_path)
     slot = state.get_or_create_slot("s1")
-    kept, edited = (
-        slot.queue_append(
-            _LABEL,
-            meta={**containment_meta(state, slot), _STAMP: True},
-            directive_user_origin=True,
-            directive_channel_origin=True,
-        )
-        for _ in range(2)
+    tap = slot.queue_append(
+        _LABEL,
+        meta={**containment_meta(state, slot), _STAMP: True},
+        directive_user_origin=True,
+        directive_channel_origin=True,
     )
-    assert slot.queue_edit_by_id(kept, _LABEL, directive_user_origin=True) is True
-    assert slot.queue_edit_by_id(edited, "$deploy staging", directive_user_origin=True) is True
+    assert slot.queue_edit_by_id(tap, "$deploy staging", directive_user_origin=True) is False
 
-    stamps = {item["id"]: (item.get("meta") or {}).get(_STAMP) for item in slot._queue}
-    assert stamps == {kept: True, edited: None}
+    [item] = slot._queue
+    assert item["content"] == _LABEL
+    assert item["meta"][_STAMP] is True
 
 
 @pytest.mark.parametrize("off", [True, False])

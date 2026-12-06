@@ -43,10 +43,13 @@ from kiro_crew.dashboard.chat_utils_injected_rows import (
     AUTOMATION_STEER_WIRE_KEY,
 )
 from kiro_crew.dashboard.slot_queue_repository import (
+    PERSON_SENT_WIRE_KEY,
     RESTORED_QUEUE_KEY,
     broadcast_queue_order,
     is_held_queue_entry,
     owner_front_order,
+    queue_entry_is_person_sent,
+    queue_entry_is_user_origin,
     refused_durable_ids,
     warn_if_not_durable,
 )
@@ -269,28 +272,6 @@ def queued_text_for_display(text: str, *, user_origin: bool) -> str:
     cannot get the unredacted form by omission.
     """
     return text if user_origin else _redact_for_display(text)
-
-
-def queue_entry_is_user_origin(item: dict[str, Any] | None) -> bool:
-    """Whether a queue entry was typed by the session's own human in the dashboard.
-
-    ``_directive_user_origin`` alone does not say that: a message from an
-    allowed user in a linked Slack channel carries it TOGETHER with
-    ``_directive_channel_origin``, and that author is not the dashboard's
-    reader. So the entry must carry the user stamp and not the channel one.
-    It must also carry no producer ``kind``: a recovery requeue
-    (``chat_turn.turn_ledgers._queue_recovery``) inherits the turn's user stamp, yet its
-    text is host-built from tool titles and command input, so it is not what
-    the human typed.
-    An entry without the user stamp (a peer, an app's own message, or one restored from disk,
-    where neither stamp is kept) is not the human's and stays redacted.
-    """
-    return bool(
-        item
-        and item.get("_directive_user_origin")
-        and not item.get("_directive_channel_origin")
-        and not item.get("kind")
-    )
 
 
 def _row_has_delivery_id(slot: Any, delivery_id: str) -> bool:
@@ -1963,6 +1944,10 @@ def queue_entry_view(item: dict[str, Any]) -> dict[str, Any]:
     # or the startup drain accepted is sent without another action.
     if is_held_queue_entry(item):
         view.setdefault("meta", {})["held"] = True
+    # The entry's own origin, never the reader's: only then does the card offer
+    # Edit and put its words back in the composer on a cancel.
+    if queue_entry_is_person_sent(item):
+        view.setdefault("meta", {})[PERSON_SENT_WIRE_KEY] = True
     edit_rev = item.get("edit_rev")
     if isinstance(edit_rev, int) and not isinstance(edit_rev, bool):
         view["editRev"] = edit_rev

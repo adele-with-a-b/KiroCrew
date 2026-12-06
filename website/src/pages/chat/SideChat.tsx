@@ -854,8 +854,15 @@ export default function SideChat({ slot, onFileOpen, onFolderOpen, onArtifactOpe
     return blocked
   }, [pendingQueueIds, queue, correlatedSteerIds, correlatedQueueIds, sendMutation.isPending])
 
+  // `personSent` is the mark the shared card shows its pencil on. A side-queue entry is queued
+  // by the side-turn request (`api_side_turn`), from the dashboard owner or from an app token
+  // on a slot that app owns, or is put back at the head from one. The side edit route
+  // (`api_side_queue_edit`) rewrites only the content and its `rev`, and writes no sender.
+  // This panel's edit and cancel act only on an entry whose text this tab submitted
+  // (`entry.raw`): `blockedQueueIds` holds every card without it, so its pencil and X show
+  // disabled and the `onEdit` and `onCancel` handlers return early.
   const queueCards = useMemo<ChatMessage[]>(
-    () => queue.map(e => ({ role: 'queued', content: e.content, cls: 'msg msg-q', ts: e.ts, meta: { queueId: e.id } })),
+    () => queue.map(e => ({ role: 'queued', content: e.content, cls: 'msg msg-q', ts: e.ts, meta: { queueId: e.id, personSent: true } })),
     [queue]
   )
 

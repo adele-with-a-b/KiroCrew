@@ -424,17 +424,26 @@ async def test_a_note_drained_live_is_not_sent_again_after_a_crash(tmp_path, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("leave", ["remove", "edit"])
-async def test_a_note_a_person_removed_or_edited_is_not_proven(tmp_path, monkeypatch, leave):
+async def test_a_note_a_person_removed_is_not_proven(tmp_path, monkeypatch):
     state, target, sender = _pair(tmp_path)
     queue_id = _queue_note(state, target, sender)
     before = _saved(target, sender)
-    if leave == "remove":
-        assert target.queue_remove_by_id(queue_id) == NOTE
-    else:
-        assert target.queue_edit_by_id(queue_id, "the person's own words")
+    assert target.queue_remove_by_id(queue_id) == NOTE
     restored = _restart(tmp_path, before)
     assert await _boot(restored, monkeypatch) == []
+
+
+@pytest.mark.asyncio
+async def test_a_person_cannot_edit_a_note_so_it_stays_proven(tmp_path, monkeypatch):
+    """The note is not the person's own send: the queue refuses the edit, so the
+    note and its receipt are the peer's as before."""
+    state, target, sender = _pair(tmp_path)
+    queue_id = _queue_note(state, target, sender)
+    assert not target.queue_edit_by_id(
+        queue_id, "the person's own words", directive_user_origin=True
+    )
+    restored = _restart(tmp_path, _saved(target, sender))
+    assert await _boot(restored, monkeypatch) == [(target.key, NOTE)]
 
 
 @pytest.mark.asyncio

@@ -361,31 +361,22 @@ async def test_a_merged_row_names_a_sender_only_when_all_agree(
         assert "slack_sender" not in row["meta"]  # never one person's name on two people's words
 
 
-async def test_an_edited_queued_message_drops_the_sender(
+async def test_a_queued_slack_message_is_not_edited_and_keeps_the_sender(
     drain_fixture: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The Slack sender's words are not the session's own person's send, so the
+    # queue refuses the owner's edit: they drain as the sender's, named.
     from test_responsive_chat import _busy
 
     state, slot, *_ = drain_fixture
     _busy(slot)
     await _queue_from_slack(state, slot, "add a test too", SENDER)
     entry_id = slot._queue[0]["id"]
-    assert slot.queue_edit_by_id(entry_id, "the owner's own words")
+    assert not slot.queue_edit_by_id(
+        entry_id, "the owner's own words", directive_user_origin=True, directive_owner_origin=True
+    )
     row = await _drain(state, slot, monkeypatch)
-    assert row["content"] == "the owner's own words"
-    assert "slack_sender" not in (row.get("meta") or {})  # not the Slack sender's words now
-
-
-async def test_an_unchanged_edit_keeps_the_sender(
-    drain_fixture: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from test_responsive_chat import _busy
-
-    state, slot, *_ = drain_fixture
-    _busy(slot)
-    await _queue_from_slack(state, slot, "add a test too", SENDER)
-    assert slot.queue_edit_by_id(slot._queue[0]["id"], "add a test too")
-    row = await _drain(state, slot, monkeypatch)
+    assert row["content"] == "add a test too"
     assert row["meta"]["slack_sender"] == SENDER
 
 
