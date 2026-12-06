@@ -86,10 +86,7 @@ async def _carried_credential_tool_hint(reason: str, cause: str, title: str) -> 
             _credential_tool_hint_for(reason, cause, title), timeout=_CARRIED_HINT_BOUND_SECS
         )
     except TimeoutError:
-        logger.debug(
-            "carried credential-tool hint lookup passed its %ss bound; no hint",
-            _CARRIED_HINT_BOUND_SECS,
-        )
+        logger.debug("carried credential-tool hint lookup passed its bound; no hint")
     except asyncio.CancelledError:
         if current is not None and current.cancelling() > cancels_before:
             raise
