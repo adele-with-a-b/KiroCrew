@@ -519,6 +519,11 @@ class AcpClient:
         # would otherwise abort the turn at 10s while the soft waiter blocked
         # the full budget, then hard-kill — losing the session).
         self._cancel_grace_secs: float = _CANCEL_GRACE_SECS
+        # A cancel arrived while ensure_ready was starting the session. Set by
+        # cancel_session(), cleared as a cold start begins, and deliberately not
+        # cleared by _reset_state(): a hard Stop's shutdown resets the state under
+        # the running start, and the start must still read that it was stopped.
+        self._start_stopped = False
         self._resume_session_id: str | None = None
         # (source session id, fork-point message id) for the next ensure_ready().
         self._fork_request: tuple[str, str] | None = None

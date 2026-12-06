@@ -10,8 +10,8 @@ and a patch of the method on the class or on an instance reaches every caller.
 
 Instance fields written: ``_active_run_id``, ``_cancel_grace_secs``, ``_cancel_ts``,
 ``_cancelled``, ``_last_activity``, ``_orphan_steers``, ``_orphan_steers_process``,
-``_permission_options``, ``_steer_answers``, ``_steer_turn``, ``_steering_waiter_map``,
-``_steers_awaiting_echo``, ``_turn_permission_denied``.
+``_permission_options``, ``_start_stopped``, ``_steer_answers``, ``_steer_turn``,
+``_steering_waiter_map``, ``_steers_awaiting_echo``, ``_turn_permission_denied``.
 
 Instance fields read: ``_active_tool_calls``, ``_agent``, ``_background_launches``,
 ``_batch_window``, ``_last_stop_reason``, ``_permission_gate_events``, ``_process``,
@@ -488,6 +488,9 @@ async def cancel_session(self: AcpClient, grace_secs: float = 0.0) -> None:
     # A cancelled turn's approved mediated-secret calls must not run later on
     # their delivered grants: revoke them first, whatever happens to the cancel.
     mediated_request_capability.invalidate_session(getattr(self, "_session_key", "") or "")
+    # Before the session check: a start stopped before its session exists is
+    # stopped too, and ensure_ready then takes no retry and sends no prompt.
+    self._start_stopped = True
     if not self._session_id:
         logger.debug("cancel_session: no session_id, skip")
         return
