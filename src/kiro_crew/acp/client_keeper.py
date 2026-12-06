@@ -19,7 +19,7 @@ Instance fields written: ``_keeper_adopt_spent``, ``_keeper_adopting``,
 ``_resume_session_id``, ``_session_id``, ``_resumed``, ``_next_id``, ``_buffer``,
 ``_can_load_session``, ``_agent_accepts_image``, ``_agent_version``,
 ``_agent_version_read``, ``_steering_advertised``, ``_initialize_result``,
-``_last_activity``, ``on_agent_turn``.
+``_last_activity``, ``on_agent_turn``, ``_stub_session_token`` (the kept chat's own).
 """
 
 from __future__ import annotations
@@ -259,6 +259,7 @@ async def keeper_spawn_for(client: AcpClient, launch_id: str) -> KeeperSpawn | N
         adopt_secs=chat_keeper.ADOPT_SECS,
         stdout_limit=_STDOUT_BUFFER_LIMIT,
         process_instance=launch_id,  # pid-owner-ok: keeper launch id
+        session_token=client._stub_session_token,
     )
     if not await asyncio.to_thread(spawn.prepare):
         return None
@@ -572,6 +573,8 @@ async def adopt_session(client: AcpClient) -> None:
     process = keeper_process(client)
     client._keeper_adopting = None
     assert process is not None
+    # Taken once, whatever follows: a refused adopt leaves it nowhere.
+    kept = process.take_session_token()
     state = process.state
     resume_sid = client._resume_session_id
     # The mapped id, else the one session the keeper saw created: a chat whose first
@@ -613,6 +616,10 @@ async def adopt_session(client: AcpClient) -> None:
             client._verify_session_mode(answer)
         if client._pins_starting_mode:
             await client._pin_starting_mode(answer)
+        # Last, past every step that can refuse the adopt, and nothing awaited
+        # between it and ``resume``: the kept turn's first tool call is attested.
+        if kept:
+            await _restore_kept_token(client, kept)
     except BaseException:
         client._session_id = None
         client._resumed = False
@@ -634,6 +641,46 @@ async def adopt_session(client: AcpClient) -> None:
     client._keeper_adopted_process = process
     process.resume()
     logger.info("ACP session adopted from chat keeper %s: %s", process.record.instance, sid)
+
+
+async def _restore_kept_token(client: AcpClient, kept: str) -> None:
+    """Make *kept*, the token the chat's live MCP servers carry, the client's own again.
+
+    The adopting client minted a fresh token that no live server carries. With the
+    kept one set, its signed mapping is published (with or without a gateway socket,
+    as every turn does) and claimed in the turn-start shape (work dir, backend and
+    confinement mode, ``client_lifecycle.reclaim``): a kept turn has no turn start,
+    so this claim is the one that carries the confinement guard for it. Every later
+    turn publishes and claims the same token (``session_identity_token``). Any
+    failure retracts the mapping, forgets the claim and puts the fresh token back.
+    """
+    from kiro_crew.mcp_gateway.claim import forget_agent_binding, send_claim
+    from kiro_crew.mcp_gateway.runtime_confinement import confinement_mode
+    from kiro_crew.session_token_sig import publish_session_token, retract_session_token
+
+    fresh = client._stub_session_token
+    client._stub_session_token = kept
+    try:
+        await asyncio.to_thread(publish_session_token, kept, client._session_key or "")
+        if client._mcp_gateway_socket and client._process is not None:
+            # A plain send: an agent binding to send again after it lives only in
+            # the gateway that made it, so this one has none for the kept token.
+            await send_claim(
+                client._mcp_gateway_socket,
+                client._process.pid,
+                client._session_key or "",
+                client._channel_id,
+                kept,
+                client._spawn_work_dir,
+                acp_backend=getattr(client, "_acp_backend", ""),
+                sandbox_mode=confinement_mode(client),
+            )
+    except BaseException:
+        client._stub_session_token = fresh
+        # Not offloaded: a cancelled adopt would never run an awaited retract.
+        retract_session_token(kept)
+        forget_agent_binding(kept)
+        raise
 
 
 def _sole_session(state: Any) -> str:

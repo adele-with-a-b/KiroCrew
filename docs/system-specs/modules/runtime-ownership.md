@@ -1072,8 +1072,20 @@ before, and its group dies with it.
   path therefore fails before any byte is sent. Each side then sends a nonce, and each
   answers with `HMAC-SHA256(secret, role ‖ instance ‖ wire version ‖ both nonces)`,
   compared with `hmac.compare_digest`. The keeper refuses a peer whose uid is not its
-  own, and an attach that fails the HMAC. The keeper's authenticated hello names its
-  session key, and the adopting gateway refuses a keeper whose key is not the slot's.
+  own, and an attach that fails the HMAC. The state in the keeper's authenticated
+  welcome names its session key, and the adopting gateway refuses a keeper whose key
+  is not the slot's.
+- **The chat's identity token comes back only in a welcome.** The launching gateway
+  puts the client's identity token (the one the chat's MCP servers carry in their env,
+  `docs/architecture/mcp.md` "Session token") on the bootstrap line beside the secret
+  (`KeeperSpawn.session_token`, `repr=False`). The keeper holds it in memory only and
+  sends it as the welcome's top-level `session_token`, beside `proof` and outside
+  `state`, so it reaches only a gateway that passed both proofs. Neither side accepts
+  anything but exactly 64 lowercase hex digits (`wire.session_token`); any other value,
+  or none, is no token and refuses nothing. The gateway keeps it only on a held
+  attach, off the attach state, until `adopt_session` takes it once
+  (`KeeperProcess.take_session_token`). It is never in the record, a log line, argv or
+  the environment of the keeper.
 - **What this closes, and what it does not.** A sandboxed agent cannot read the key
   or the record, cannot create a socket in the directory, and cannot pass the HMAC, so
   it can neither attach to its own chat's keeper nor to another chat's, nor stand in
@@ -1283,6 +1295,7 @@ The handshake is then `acp.client_keeper.adopt_session` in place of
 | restore | `session/load` | `session/status` must answer `open` for the mapped session id, or, when the map holds none it will resume (an unlanded first turn), for the one session the keeper saw created. No `session/load`: on a session it already holds, the adapter replays the whole transcript into the live stream |
 | mode, model, config options | `set_mode` / `set_model` / the pin | nothing is sent. claude-agent-acp answers `session/set_mode`, `session/set_model` and `session/set_config_option` without a `session/update`, so the keeper writes each one the adapter accepted into its cache itself (a `current_mode_update`; for a model, by `set_model` or by the `model` config option claude switches with, the answer's `models.currentModelId` and the `model` select's `currentValue`, taken from the `model` select the config option answer carries when it names a model, else the value written; any config option answer's `configOptions` as a `config_option_update`, as is the adapter's own `config_option_update`). The head of claude's `model` select is its pseudo-model `default`, the entry a model the adapter resolved to its own default is named by: an answer to a model write that reports it for another value keeps the value written (`keeper._accepted_model`), the id a start records (`_apply_startup_model`). The keeper keeps the model it noted per session (`Keeper.session_models`) and whether that model came from such a write (`Keeper.answered_with_head`). Each option list carries the whole `model` select naming the model the adapter runs, so after such a write a later list names `default` again: the answer to the effort write a start sends after the model, or the adapter's own update. For a session so marked, every list the keeper caches, from an option write's answer or from the adapter, is kept naming the value written where it names the head (`Keeper._settled_options`), and the cached answer and its laid-over options read back the model a cold start named. Every other list is the adapter's word, cached as sent and noted: a real id wins, and so does the head, as when the adapter moves itself onto its first entry (a fallback, a typed model command) after a write it answered with the written model's own row; the kept chat then reads `default`, the entry it runs, not the old pin. A head written on purpose is noted as the head. A select that offers no options is judged by the head of the session's own cached answer. A new session answer clears what was noted and the option list cached before it, so the answer's own model is read until a later list comes. A write the adapter refused is not noted, so a refused pin reads `default` as on a start. Known gap: a switch the adapter answers with a policy-substitution advisory is an error answer, so the keeper notes nothing and a kept chat comes back reporting the model it ran before that switch. The keeper's cached session answer and its latest mode and config updates go through `_capture_available_models`, `_store_session_config` and `_verify_session_mode`, so the picker, the mode and the switches show what the old gateway showed, and a session whose mode reads back permissive is refused just as on a load. A session that leaves a project `.claude` settings file out is checked against the deny and ask rules it was created with, which the creating gateway wrote into the record (`client_keeper.record_session_restrictions`, restored by `restore_launch_state`); a project file that gained one since stops it, as on a spawn |
 | running turn | (none) | the replay starts an agent-started turn, which ends at the old prompt's response |
+| identity token | minted by the client; its mapping is published and claimed before `session/new` or `session/load` and at every turn start | the keeper's token (the one the live MCP servers carry) replaces the client's fresh one. Last in the handshake, after `_pin_starting_mode` and with nothing awaited before `resume`, its signed mapping is published (with or without a gateway socket) and it is claimed in the turn-start shape (`reclaim`'s work dir, backend and `confinement_mode`), since a kept turn has no turn start to send the confinement flag. If that step fails or is cancelled, the mapping is retracted, the claim forgotten and the fresh token put back, and the adopt is refused as any other. A keeper that sends no well-formed token leaves the fresh token in place: the adopt goes on, and the live servers stay unattested until the chat's process starts anew |
 | meter | from `usage_update` | from the keeper's cached last `usage_update`, then from the replay |
 | queue | | already durable (session.md "Queued prompt durability"); it drains behind the adopted turn as behind any agent-started turn |
 | pending approvals | | each re-delivered request opens its card on the normal path, preceded by the `tool_call` line it names when no replay would carry that line (`Keeper._flush_backlog`): the old gateway held that call's shell kind and raw params in memory, and the new one judges and shows the request with them. While no gateway is attached the adapter waits, so a tool that needs an answer cannot run during the gap: the gap fails closed |
@@ -1459,6 +1472,13 @@ captured live in `test/fixtures/acp_frames/claude/chat-keeper-adopt-live.jsonl`
   rendered unit sets no `KillMode`, so systemd's default signals the whole cgroup on
   a stop or restart whatever `setsid` did. The keeper's SIGTERM handler then ends
   the chat as without the keeper.
+- **A kept chat's token comes back, its agent binding does not.** The adopt restores
+  the token's signed mapping and its claim, but the binding of that token to the
+  session's declared agents lived in the old gateway's memory and is built from
+  `session/new` parameters an adopt never sends. Stubs that register again then serve
+  with no declaring agent, which fails closed, so a private backend misses its declared
+  env until the chat's process starts anew. A keeper started before its gateway sent
+  the token returns none, so that chat's live servers stay unattested in the same way.
 - **The inherited-mode pin is skipped on an adopt.** With
   `KIROCREW_CC_PIN_INHERITED_MODE` or `agent.claude_guards` on,
   `_pin_claude_starting_mode` returns early

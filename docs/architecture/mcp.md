@@ -6507,6 +6507,21 @@ at teardown) and sends them again once a daemon it spawned is serving
 `claim.replay_agent_bindings`). The frame is replayed as built, with the runtime's
 start token read when the claim was made, so a recycled pid is not named.
 
+**And handed back when a new gateway adopts a kept chat.** A chat its keeper kept
+through a gateway restart keeps its process and its MCP servers, and they keep the
+token they were started with; the client the new gateway builds mints another one.
+So the launching gateway hands the chat's token to the keeper on its bootstrap line,
+the keeper returns it in its authenticated welcome, and the adopt makes it the new
+client's own: it publishes its signed mapping and claims it in the turn-start shape
+(work dir, backend and confinement mode, as `reclaim` does, since a kept turn has no
+turn start) before the kept turn resumes, and every later turn republishes and
+re-claims that same token. A missing or malformed value (anything but 64 lowercase
+hex digits) is no token and changes nothing: the client keeps its fresh one, and the
+live servers stay unattested until the chat's process starts anew. The agent binding
+is not handed back
+([runtime ownership](../system-specs/modules/runtime-ownership.md), "What the
+adopting gateway rebuilds" and Known gaps).
+
 A claim carries a session key or gatewayd discards it, so every provider is told
 which session it serves when it is CONSTRUCTED rather than only at `rekey()`: that
 is a warm-pool event, and a cold start (pool miss, pooling off, a subagent's own

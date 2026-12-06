@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import struct
 from typing import Any
 
@@ -53,6 +54,17 @@ SECRET_BYTES = 32
 
 #: The nonce's length in bytes.
 NONCE_BYTES = 32
+
+#: The shape of the welcome's optional ``session_token``: an opaque value the
+#: launching gateway hands the keeper on its bootstrap line and the keeper returns
+#: beside ``proof``. The relay never reads it; it is the chat's own identity name.
+_SESSION_TOKEN = re.compile(r"[0-9a-f]{64}")
+
+
+def session_token(value: object) -> str:
+    """*value* when it is exactly 64 lowercase hex digits, else "" (no token)."""
+    return value if isinstance(value, str) and _SESSION_TOKEN.fullmatch(value) else ""
+
 
 _HEADER = struct.Struct(">IB")
 _SEQ = struct.Struct(">Q")

@@ -4,7 +4,8 @@ Started by the gateway (``chat_keeper.spawn``) as::
 
     python -I -c <boot> --kirocrew-chat-keeper --instance ID --dir DIR --adopt-secs N
 
-It reads one bootstrap line from stdin: the secret and the session key, which never
+It reads one bootstrap line from stdin: the secret, the session key and the chat's
+identity token (returned only in an authenticated welcome), which never
 ride argv or the environment (any same-uid process can read those), and the adapter's
 argv, which stays off the keeper's own command line (see :func:`parse_args`). It forks so that it is
 no gateway's child, calls ``setsid`` so it leads a session and a group of its own,
@@ -277,7 +278,12 @@ class Keeper:
     """One keeper's state and its event loop's coroutines."""
 
     def __init__(
-        self, args: KeeperArgs, secret: bytes, session_key: str, adapter_umask: int = -1
+        self,
+        args: KeeperArgs,
+        secret: bytes,
+        session_key: str,
+        adapter_umask: int = -1,
+        session_token: str = "",
     ) -> None:
         self.args = args
         #: The umask the gateway launched the keeper with, handed back to the adapter:
@@ -285,6 +291,9 @@ class Keeper:
         self.adapter_umask = adapter_umask
         self.secret = secret
         self.session_key = session_key
+        #: The chat's identity token from the bootstrap, held in memory like the
+        #: secret and sent only in a welcome, never in :meth:`state` or a log line.
+        self.session_token = wire.session_token(session_token)
         self.sock_path = args.directory / f"{args.instance}{SOCKET_SUFFIX}"
         self.adapter: asyncio.subprocess.Process | None = None
         self.seq = 0
@@ -952,6 +961,9 @@ class Keeper:
                 ),
                 "state": self.state(),
             }
+            if self.session_token:
+                # Beside the proof, outside the state the gateway keeps and logs from.
+                welcome["session_token"] = self.session_token
             self.detached_at = None
             self._write(att, wire.json_frame(wire.K_WELCOME, welcome))
             logger.info("attached generation %d (held=%s)", att.generation, att.held)
@@ -1122,7 +1134,13 @@ def main(argv: list[str] | None = None) -> NoReturn:
         level=logging.INFO,
         format="%(asctime)s %(process)d %(levelname)s %(message)s",
     )
-    keeper = Keeper(args, secret, session_key, adapter_umask=inherited_umask)
+    keeper = Keeper(
+        args,
+        secret,
+        session_key,
+        adapter_umask=inherited_umask,
+        session_token=wire.session_token(boot.get("session_token")),
+    )
 
     async def run() -> None:
         try:

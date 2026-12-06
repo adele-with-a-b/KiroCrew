@@ -7016,7 +7016,12 @@ With `agent.chat_keeper` on, the dashboard restore is followed by the chat keepe
 adopt pass (`dashboard.chat_keeper_adopt`). For each live keeper record that names a
 restored persistent slot, the pass starts that slot's session through the eager
 spawn. `AcpClient._spawn` then attaches to the keeper instead of launching a new
-process. At shutdown, `close_all` detaches those sessions instead of shutting them
+process. The adopted client takes the chat's identity token back from the keeper's
+authenticated welcome, in place of the one it minted, and publishes and claims it
+before the kept turn resumes, so the chat's live MCP servers are attested as that chat
+again; a keeper that sends no well-formed token leaves them unattested until the
+chat's process starts anew (runtime-ownership.md, "What the adopting gateway
+rebuilds"). At shutdown, `close_all` detaches those sessions instead of shutting them
 down. A line such a session wrote to its keeper before the gateway went away
 reaches the keeper even when the keeper's own write to that gateway fails: a
 message or an answer to a permission or attachments request is then handed to the
