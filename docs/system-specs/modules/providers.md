@@ -2212,11 +2212,15 @@ catalog on a backend in kiro-cli's `acp` namespace, they also refuse a pin
 registry does not know are allowed with no live catalog because they may be
 valid regional or newly released ids; empty and `auto` continue to defer. Doctor
 applies the same correction audit to every discoverable user- and project-scoped
-spec, judged on `agent.acp_backend` (`cli_doctor_parts/model_section.py`,
-`_agent_spec_model_problems`). On a harness with its own model ids (claude,
-codex, ...: `crewmate_harness.kiro_spelling_applies` is false) a spec's `model`
-is taken as written, so the audit reports nothing there, the rule the crew editor
-and `kirocrew agent create`/`update --model` apply.
+spec (`cli_doctor_parts/model_section.py`, `_agent_spec_model_problems`). It is a
+check of kiro-cli spellings, so it runs only where
+`crewmate_harness.kiro_spelling_applies(agent.acp_backend)` is true (Kiro CLI,
+KAS, no choice), with the same rows, issue and exit status as before. On any
+other engine (claude, codex, ...) doctor gives no verdict on any pin and reads
+no model list: it prints one informational row, `model pins: not checked on
+<engine> (specs carrying a pin: <N>)`, which is not an issue and does not change
+the exit status. Known gap: every spec is judged on `agent.acp_backend`, so a Bot
+that runs on another engine than the default is not judged on its own engine.
 
 ## MCP Server Registration
 

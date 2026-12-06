@@ -17,6 +17,7 @@ each section takes are the section tests' subject.
 
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
 import sys
@@ -29,7 +30,12 @@ import pytest
 
 from kiro_crew import _llama_lib_path, cli_doctor, loopback_http
 from kiro_crew.agent_sdk import kiro_cli_release
-from kiro_crew.agent_sdk.backends import ACP_BACKEND_KAS, ACP_BACKEND_KIRO
+from kiro_crew.agent_sdk.backends import (
+    ACP_BACKEND_CLAUDE,
+    ACP_BACKEND_CODEX,
+    ACP_BACKEND_KAS,
+    ACP_BACKEND_KIRO,
+)
 from kiro_crew.config.loader import KiroCrewConfig
 from kiro_crew.doctor_checks import access, agents, install, mcp, services
 from kiro_crew.platform import PlatformCompositionError
@@ -128,6 +134,22 @@ _KIRO = "/opt/kiro/bin/kiro-cli"
 _TESTED = " (tested range 2.27.0 to 3.x)"
 _ENGINE_ROW = "               KAS engine: 0.66.40 (unpacked by this kiro-cli for its relay)\n"
 _KIRO_ROWS = f"  kiro-cli:    ✅ kiro-cli 3.1.0{_TESTED}\n{_ENGINE_ROW}"
+#: The pin audit's row where it ran and found nothing, as the base prints it.
+_PINS_CHECKED = "  model pins:  ✅ no unusable spellings in agent specs\n"
+#: The base's rows for a spec pin kiro-cli does not serve (``host.pins`` below).
+_BAD_PIN = ("kirocrew", "claude-4", "claude-sonnet-4")
+_BAD_PIN_ROWS = (
+    "  model pin:   ❌ 'kirocrew': 'claude-4' is not a model kiro-cli serves\n"
+    "                  the registry maps that spelling to 'claude-sonnet-4'\n"
+)
+
+
+def _not_checked(backend: str, pinned: int) -> str:
+    """The row doctor prints where the kiro-cli spelling audit does not apply."""
+    from kiro_crew.crewmate_harness import harness_label
+
+    label = harness_label(backend)
+    return f"  model pins:  ℹ️  not checked on {label} (specs carrying a pin: {pinned})\n"
 
 
 #: Where a section's signature puts the shared ``issues`` list, for the ones that do
@@ -584,6 +606,92 @@ def test_a_ready_host_prints_every_section_in_order_and_passes(host, capsys) -> 
     assert len(lists) == 1
 
 
+def _pin_spec(host: _Host, name: str, model: str) -> None:
+    spec = {"name": name, "description": "d", "model": model}
+    (host.agents / f"{name}.json").write_text(json.dumps(spec), encoding="utf-8")
+
+
+def _claude_family_alias() -> str:
+    """The middle of the claude engine's own family aliases, from the registry's table."""
+    from kiro_crew.model_registry import CLAUDE_CODE_PASSTHROUGH_ALIASES
+
+    aliases = sorted(CLAUDE_CODE_PASSTHROUGH_ALIASES)
+    return aliases[len(aliases) // 2]
+
+
+@pytest.mark.parametrize("backend", [ACP_BACKEND_CLAUDE, ACP_BACKEND_CODEX])
+def test_an_engine_kiro_spellings_do_not_reach_gets_no_pin_verdict(host, capsys, backend) -> None:
+    """No verdict, no issue and no rc there: one row says the pins were not checked."""
+    _ready(host)
+    host.cfg.agent.acp_backend = backend
+    host.pins = [_BAD_PIN]  # what the audit would report, were it asked
+    _pin_spec(host, "background-helper", _claude_family_alias())
+
+    out, code = host.run(capsys)
+
+    assert _not_checked(backend, 1) in out
+    assert "model pin:" not in out and _PINS_CHECKED not in out
+    assert "agent model pin" not in out
+    assert not [n for n, _a, _k in host.calls if n == "_agent_spec_model_problems"]
+    assert out.endswith("✅ Kiro Crew is ready!\n") and code is None
+
+
+@pytest.mark.parametrize("backend", ["kiro", ACP_BACKEND_KAS, ACP_BACKEND_KIRO])
+def test_where_kiro_spellings_apply_the_pin_rows_are_the_bases(host, capsys, backend) -> None:
+    """Kiro CLI, KAS and no choice: the base's rows, its issue and its rc 1."""
+    _ready(host)
+    host.cfg.agent.acp_backend = backend
+    host.pins = [_BAD_PIN]
+
+    out, code = host.run(capsys)
+
+    assert _BAD_PIN_ROWS in out
+    assert "not checked on" not in out
+    assert "agent model pin" in out.splitlines()[-1]
+    assert code == 1
+
+
+def test_the_not_checked_row_adds_no_issue_and_names_the_default_engine(host, capsys) -> None:
+    """The two engine fields differ, neither at its default: the row names acp_backend's."""
+    _ready(host)
+    host.cfg.agent.acp_backend = ACP_BACKEND_CODEX
+    host.cfg.agent.member_acp_backend = ACP_BACKEND_CLAUDE
+    _pin_spec(host, "background-helper", _claude_family_alias())
+
+    out, _code = host.run(capsys)
+
+    assert _not_checked(ACP_BACKEND_CODEX, 1) in out
+    assert _not_checked(ACP_BACKEND_CLAUDE, 1) not in out
+    assert "agent model pin" not in out
+
+
+def test_the_pin_audit_is_handed_the_default_engine_not_the_bot_engine(host, capsys) -> None:
+    """Where the audit runs, it is handed agent.acp_backend, not the Bot engine."""
+    _ready(host)
+    host.cfg.agent.acp_backend = "kiro"
+    host.cfg.agent.member_acp_backend = ACP_BACKEND_CLAUDE
+
+    host.run(capsys)
+
+    assert host.called("_agent_spec_model_problems")[1]["backend"] == "kiro"
+
+
+def test_a_claude_engine_install_passes_with_its_own_family_alias_pinned(host, capsys) -> None:
+    """Start to end, the reported symptom, through the real audit: rc 0 and the row."""
+    from kiro_crew.cli_doctor_parts.model_section import _agent_spec_model_problems
+
+    _ready(host)
+    host.mp.setattr(cli_doctor, "_agent_spec_model_problems", _agent_spec_model_problems)
+    host.cfg.agent.acp_backend = ACP_BACKEND_CLAUDE
+    _pin_spec(host, "kirocrew-lite", _claude_family_alias())
+
+    out, code = host.run(capsys)
+
+    assert code is None, f"doctor failed a healthy install: {out}"
+    assert "agent model pin" not in out
+    assert _not_checked(ACP_BACKEND_CLAUDE, 1) in out
+
+
 _LAUNCH_FAILURES = pytest.mark.parametrize(
     ("failure", "reason"),
     [
@@ -617,7 +725,8 @@ def test_a_kiro_cli_no_selected_route_runs_is_a_warning_row_and_doctor_passes(
     out, code = _run_with_launch_failure(host, capsys, failure)
 
     row = f"  kiro-cli:    ⚠  {reason} (optional backend)\n"
-    assert out == _READY.replace(_KIRO_ROWS, row)
+    # On the claude engine the kiro-cli spelling audit does not run, and says so.
+    assert out == _READY.replace(_KIRO_ROWS, row).replace(_PINS_CHECKED, _not_checked("claude", 0))
     assert code is None
 
 

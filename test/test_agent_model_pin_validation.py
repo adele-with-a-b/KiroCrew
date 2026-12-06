@@ -231,6 +231,27 @@ class TestDoctorFlagsSpecPins:
         want = [("background-helper", pin, acp_id_correction(pin))] if audited else []
         assert problems == want
 
+    def test_the_pin_list_counts_every_spec_and_judges_none(self, tmp_path, monkeypatch):
+        """What doctor counts on an engine it does not audit: names and pins, no verdict.
+
+        Reads no model list: the registry's correction is never asked.
+        """
+        from kiro_crew import cli_doctor
+        from kiro_crew.model_registry import CLAUDE_CODE_PASSTHROUGH_ALIASES
+
+        def asked(_model):
+            raise AssertionError("the pin list asked the registry for a verdict")
+
+        monkeypatch.setattr(cli_doctor, "acp_id_correction", asked)
+        alias = sorted(CLAUDE_CODE_PASSTHROUGH_ALIASES)[len(CLAUDE_CODE_PASSTHROUGH_ALIASES) // 2]
+        agents_dir = tmp_path / "agents"
+        self._spec(agents_dir, "background-helper", alias)
+        self._spec(agents_dir, "inherits", "auto")
+
+        pins = cli_doctor._agent_spec_pins(agents_dir=agents_dir)
+
+        assert pins == [("background-helper", alias), ("inherits", "")]
+
     def test_appledouble_sidecar_is_not_an_unreadable_spec(self, tmp_path):
         from kiro_crew import cli_doctor
 

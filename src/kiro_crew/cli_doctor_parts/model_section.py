@@ -371,11 +371,11 @@ def _agent_spec_model_problems(
     spec SHADOWS a user-level agent of the same name, so a global-only scan can
     miss the exact spec a session in that project runs.
 
-    *backend* is the harness the specs run on (``agent.acp_backend``). One with its
-    own model ids (claude, codex, ...) takes a spec's ``model`` as written, so it
-    has no kiro-cli spelling to correct and nothing is reported; ``None`` keeps
-    the audit. The same rule as the crew editor's and ``agent update --model``'s checks
-    (:func:`kiro_crew.crewmate_harness.kiro_spelling_applies`).
+    *backend* is the harness the specs run on (``agent.acp_backend``). This audit
+    checks kiro-cli spellings only, so it runs only where they apply
+    (:func:`kiro_crew.crewmate_harness.kiro_spelling_applies`: Kiro CLI, KAS, no
+    choice, ``None``). Elsewhere it returns an empty list: no verdict, and doctor
+    prints that the pins were not checked rather than that they are fine.
 
     Read through the hardened spec reader rather than opening files here, so a
     spec symlinked at something sensitive is refused the same way every other
@@ -396,7 +396,29 @@ def _agent_spec_model_problems(
     if not kiro_spelling_applies(backend):
         return []
 
+    pins = _agent_spec_pins(agents_dir, project_dir)
+    if pins is None:
+        return None
     problems: list[tuple[str, str, str]] = []
+    try:
+        for name, model in pins:
+            correction = acp_id_correction(model)
+            if correction:
+                problems.append((name, model, correction))
+    except Exception:
+        return None
+    return problems
+
+
+def _agent_spec_pins(
+    agents_dir: Path | None = None, project_dir: str | Path | None = None
+) -> list[tuple[str, str]] | None:
+    """``(agent name, model)`` for every user- and project-scoped spec, ``""`` for no pin.
+
+    ``None`` when any candidate spec is refused or the scan fails, so a caller never
+    counts or audits an incomplete set.
+    """
+    pins: list[tuple[str, str]] = []
     try:
         global_dir = agents_dir or _agents_dir()
         global_specs = _strict_agent_json_specs(global_dir)
@@ -423,19 +445,15 @@ def _agent_spec_model_problems(
                 if is_markdown_spec(path) and plain_markdown_document(path):
                     continue
                 return None
-            model = normalize_agent_model(data.get("model"))
-            correction = acp_id_correction(model)
-            if not correction:
-                continue
             raw_name = data.get("name")
             if project_scoped:
                 name = raw_name if isinstance(raw_name, str) and raw_name else path.stem
             else:
                 name = raw_name if isinstance(raw_name, str) else path.stem
-            problems.append((name, model, correction))
+            pins.append((name, normalize_agent_model(data.get("model"))))
     except Exception:
         return None
-    return problems
+    return pins
 
 
 def _format_model_pin_problem(name: str, pin: str, correction: str) -> tuple[str, str]:
