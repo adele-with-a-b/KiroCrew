@@ -34,7 +34,6 @@ The setting names agent templates that run conductor mode as well as
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from types import SimpleNamespace
@@ -615,8 +614,11 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     finally:
         released.set()
 
-    # No thread of this test's is left running when it ends.
-    assert await asyncio.to_thread(finished.wait, stub_ceiling_secs)
+    # No thread of this test's is left running when it ends. Waited for here and not
+    # through ``asyncio.to_thread``: parking a blocking wait in the shared pool is the
+    # ``K15-parked-pool-wait`` shape the Determinism contract rules out, and the wait
+    # is over the moment the line above released the stub.
+    assert finished.wait(stub_ceiling_secs), "the stub's thread is still running"
     assert not overran.is_set(), "the pass waited out the stub's ceiling: no bound held"
 
 
