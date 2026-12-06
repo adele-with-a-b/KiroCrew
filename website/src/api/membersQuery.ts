@@ -153,6 +153,12 @@ export const memberProjectionsQuery = (slug: string, member: string) => ({
   },
 })
 
+/** Query key for a member's permanent rules (the editor's Rules section). Keyed
+ *  by slug and exact name, and under `['kirocrew-agents']`, for the briefing's
+ *  reasons below: a second crew deriving the same slug changes what a save may do. */
+export const memberRulesQueryKey = (slug: string, member: string) =>
+  ['kirocrew-agents', 'member-rules', slug, member] as const
+
 /** Query key for a member's briefing markdown (Notes tab). Keyed by slug and
  *  exact name: slugs are lossy, so two names sharing a slug have distinct
  *  briefings. Nested under `['kirocrew-agents']` like the roster: whether the
