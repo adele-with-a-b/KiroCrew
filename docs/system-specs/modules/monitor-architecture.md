@@ -1855,7 +1855,7 @@ enforced nowhere:
   `monitor_start`, `monitor_watch` and `monitor_update` in band, naming the stop
   reason and the person's remedy (Play or Clear in the goal popover). The
   turn-boundary refusal of the same arm is a transcript `notice`, which no model
-  reads, and a line at the start of the chat's next prompt
+  reads, and a line ahead of the text of the chat's next prompt
   ([session](session.md)); neither wakes the chat, so without this the agent holds
   "requested" and is never woken. The
   agent's own `monitor_stop` of a legacy loop REMOVES the row, so it never blocks

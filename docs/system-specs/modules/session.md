@@ -2428,17 +2428,31 @@ against sweep completeness, and are torn down at `close_all`.
   answers only "requested" and the agent could not otherwise tell a stopped loop
   from a running one. Every other chat is never woken for it, and its agent reads a
   directive refused at apply (by its applier or by a dispatcher gate, any kind) as one
-  line at the start of its next prompt, `[Automation notice] <kind>: <reason>`
-  (`session_directive_apply_outcome._refusal_leads_next_prompt`). The line goes on the
-  slot's next-prompt list (`_pending_subagent_failures`), the road the restart notice
-  takes, so prompt assembly opens the next prompt with it whoever sends that prompt: a
-  person, a peer's note or the loop's wake. It holds the directive's kind and the
-  refusal the gateway wrote, redacted as the row is, and no argument of the call. One
-  line per refusal, on the asking slot alone, and a line already waiting is not added
-  again, so the list holds each distinct refusal once until a prompt reads it; a Bot's
-  chat and a Bot's worker never get it, since their queued turn carries the refusal. A failure (an `Error:` return or a
-  raise) and an applied directive add no line. The list lives in memory only, so a
-  gateway restart loses a line no prompt has read yet; the `notice` row stays.
+  line ahead of its next prompt's own text, `[Automation notice] <kind>: <reason>`
+  (`session_directive_apply_outcome._refusal_leads_next_prompt`); a Shared Crew sender
+  line or pending context can come before it. Every refusal takes one typed road: the
+  applier or gate raises or builds `_DirectiveDenied`, which carries a `RefusalLine`
+  member, and the dispatcher adds the line from that alone, never by reading the
+  text. The line goes on the slot's next-prompt list (`_pending_subagent_failures`),
+  the road the restart notice takes, so prompt assembly puts it in the next prompt
+  whoever sends that prompt: a person, a peer's note or the loop's wake. It has the
+  effects of any prepended notice: that turn is not a bare patrol wake
+  (`_turn_patrol_wake` is cleared, so its `crew=` is refused), and its tool prompts
+  go to the owner alone (`forget_turn_requester`). `<reason>` is the value of a
+  `RefusalLine` member, a closed set of fixed sentences declared in
+  `session_directive_apply_outcome`; a refusal with no sentence of its own takes
+  `GENERIC`. Nothing from the call, a file, a path or an exception's text reaches the
+  line; `test_every_refusal_line_is_a_declared_constant` walks every refusal site for
+  it. The tool card and the `notice` row keep the refusal's full text. One line per
+  kind and sentence, on the asking slot alone, and a line already waiting is not
+  added again, so retries that differ only in a number add one line. A Bot's chat and
+  a Bot's worker never get it: a refused loop directive reaches them as the queued
+  turn above, and a refusal of another kind does not reach their model. A failure the
+  applier returns (a project or title change that could not be saved) and an applied
+  directive add no line; a failure an applier raises as a refusal (a loop service
+  that could not save a change) takes the `GENERIC` line, which says only that it was
+  not applied. The list lives in memory only, so a gateway restart loses a line no
+  prompt has read yet; the `notice` row stays.
   `test_monitor_outcome_reaches_agent.py` pins all of it. That inject row is model-only machinery: the Bot chat hides it
   via `MACHINERY_ROLES` and every other surface suppresses it too
   (the app-sdk registry's `automation_notice_inject` draws nothing), so the raw

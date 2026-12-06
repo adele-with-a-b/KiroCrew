@@ -71,6 +71,7 @@ from kiro_crew.dashboard.session_directive_apply_outcome import (
     STOP_REFUSAL_NOTICE_PREFIX,
     USER_ORIGIN_REFUSAL_NOTICE_PREFIX,
     DirectiveOutcome,
+    RefusalLine,
     _deliver_refusal_to_crewmate,
     _DirectiveDenied,
     _has_user_surface,
@@ -264,12 +265,13 @@ async def apply_session_directive_outcome(
         # one. The consumer is the only layer that knows the authoritative
         # session, so the check belongs HERE.
         _audit(session_key, kind, "denied")
-        refusal = (
+        refused = _DirectiveDenied(
             f"Error: {kind} only works from a dashboard chat session "
-            f"(this turn is {session_key!r}). Nothing was changed."
+            f"(this turn is {session_key!r}). Nothing was changed.",
+            RefusalLine.DASHBOARD_ONLY,
         )
-        _refusal_leads_next_prompt(slot, session_key, kind, refusal)
-        return DirectiveOutcome(refusal)
+        _refusal_leads_next_prompt(slot, session_key, kind, refused)
+        return DirectiveOutcome(str(refused))
     if kind in _USER_SURFACE_DIRECTIVES and slot is None:
         # set_project mutates the SLOT (its project and session CWD). A
         # slot-less caller — a channel transport's TurnDriver — holds no slot
@@ -311,7 +313,8 @@ async def apply_session_directive_outcome(
             prefix=USER_ORIGIN_REFUSAL_NOTICE_PREFIX,
             session_key=session_key,
         )
-        _refusal_leads_next_prompt(slot, session_key, kind, reason)
+        refused = _DirectiveDenied(reason, RefusalLine.PERSON_ONLY)
+        _refusal_leads_next_prompt(slot, session_key, kind, refused)
         return DirectiveOutcome(reason)
     # SELF-ARM PROVENANCE: which turns count as "the session's own" for the
     # crew/member rule. Two producers, each named explicitly: a turn a HUMAN
@@ -469,10 +472,13 @@ async def apply_session_directive_outcome(
             return DirectiveOutcome(f"Error: unknown session directive {kind!r}.")
     except _DirectiveDenied as exc:
         reason = str(exc)
+        refused = exc
         if not self_arm_ok and kind in _ARMING_DIRECTIVES | _REVISION_DIRECTIVES:
             # The directive targets the session that produced it, so an "outside
             # the session" refusal here was earned by the turn's origin.
             reason = _origin_arm_refusal(reason, producer_turn_actor)
+            if reason != str(exc):
+                refused = _DirectiveDenied(reason, RefusalLine.NOT_OWN_TURN)
         _audit(session_key, kind, "denied")
         logger.warning(
             "session-directive DENIED at apply for session_key=%r kind=%r: %s",
@@ -481,7 +487,7 @@ async def apply_session_directive_outcome(
             reason,
         )
         surface_loop_failure(reason, getattr(exc, "notice_prefix", ""))
-        _refusal_leads_next_prompt(slot, session_key, kind, reason)
+        _refusal_leads_next_prompt(slot, session_key, kind, refused)
         return DirectiveOutcome(reason)
     except Exception as exc:  # never propagate into the turn loop
         logger.warning("apply_session_directive(%s) failed", kind, exc_info=True)
@@ -489,11 +495,12 @@ async def apply_session_directive_outcome(
         error_text = f"Error applying {kind}: {exc}"
         surface_loop_failure(error_text)
         return DirectiveOutcome(error_text)
-    # Some appliers RETURN a readable failure instead of raising (an invalid
-    # project dir, an absent loop, no attached client), so a blanket "success"
-    # would falsely mark those in the SEL chain. Derive the outcome from the
-    # result the same way call_tool_with_logging does (an "Error:" prefix ==
-    # failed), keeping the audit truthful for the failure paths too.
+    # Some appliers RETURN a readable failure instead of raising (a project or
+    # title change that could not be saved), so a blanket "success" would
+    # falsely mark those in the SEL chain. Derive the outcome from the result the
+    # same way call_tool_with_logging does (an "Error:" prefix == failed), keeping
+    # the audit truthful for the failure paths too. A refusal never takes this
+    # road: every applier raises ``_DirectiveDenied`` for one.
     outcome = _outcome(result)
     failed = outcome.text.startswith("Error:")
     _audit(session_key, kind, "error" if failed else "success")

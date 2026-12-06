@@ -150,16 +150,18 @@ class HandBackLeftNoLoop(_apply._DirectiveDenied):
     notice of a denial that carries ``notice_prefix`` with those words."""
 
     notice_prefix = NO_LOOP_NOTICE_PREFIX
+    line = _apply.RefusalLine.HAND_BACK_NO_LOOP
 
 
 class HandBackLeftOtherLoop(_apply._DirectiveDenied):
     """The arm failed because another loop was armed after the removal; it runs."""
 
     notice_prefix = OTHER_LOOP_NOTICE_PREFIX
+    line = _apply.RefusalLine.HAND_BACK_OTHER_LOOP
 
 
-def _denied(text: str) -> Exception:
-    return _apply._DirectiveDenied(NOT_RESTORED + text)
+def _denied(text: str, line: _apply.RefusalLine = _apply.RefusalLine.GENERIC) -> Exception:
+    return _apply._DirectiveDenied(NOT_RESTORED + text, line)
 
 
 def _outside_arm_refusal(slot: Any) -> str:
@@ -189,14 +191,20 @@ async def hand_back_default_patrol(
 
     svc = get_instance()
     if svc is None:
-        raise _denied(_REFUSALS[conductor_patrol.no_service_reason()])
+        raise _denied(
+            _REFUSALS[conductor_patrol.no_service_reason()], _apply.RefusalLine.SERVICE_OFF
+        )
     binding = _apply._binding(session_key)
     if not binding:
-        raise _denied("monitor_update is not supported from this session type.")
+        raise _denied(
+            "monitor_update is not supported from this session type.",
+            _apply.RefusalLine.UNSUPPORTED,
+        )
     if not own_turn:
         raise _denied(
             "this turn was not started by a person in this session or by this "
-            "session's own loop, so it may not give the session's loop up." + _LEFT_ALONE
+            "session's own loop, so it may not give the session's loop up." + _LEFT_ALONE,
+            _apply.RefusalLine.NOT_OWN_TURN,
         )
     conductor_key = session_ledger.ledger_key(session_key)
     if conductor_patrol.nudge_slot_for(state, conductor_key) != binding:
