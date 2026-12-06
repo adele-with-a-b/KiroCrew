@@ -342,6 +342,8 @@ async def _resume_candidates(
                 state,
                 slot,
                 directive_user_origin=True,
+                # The press's own identity (``_claims``); the boot resume passes none.
+                presser_owner=claims.get(PRESSER_OWNER_CLAIM) is True,
                 via=RESUME_ALL_VIA,
                 require_interrupted=True,
                 # The owner's press, as on the per-row Resume: an interrupted
@@ -416,9 +418,17 @@ async def _memory_preparation_settled(state: DashboardState) -> None:
     )
 
 
+#: The claim that a person the owner gate passes pressed (``continue_slot_turn``'s
+#: ``presser_owner``). Only the route sets it; the boot resume's claims leave it out.
+PRESSER_OWNER_CLAIM = "presser_owner"
+
+
 def _claims(request: web.Request) -> dict[str, Any]:
-    """The caller's ``app`` claim as a plain mapping the background run can keep."""
-    return {"app": request.get("app", "")}
+    """The caller's ``app`` claim and who pressed, as a mapping the background run can keep."""
+    from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
+
+    app = request.get("app", "")
+    return {"app": app, PRESSER_OWNER_CLAIM: not app and is_owner_dashboard_request(request)}
 
 
 def _broadcast_outcome(state: DashboardState, outcome: dict[str, Any]) -> None:

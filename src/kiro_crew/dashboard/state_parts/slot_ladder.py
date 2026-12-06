@@ -467,6 +467,11 @@ def init_ladder_fields(self: _ChatSlot) -> None:
     # (`remote_dispatch_routes._patrol_wake_admitted`), and only while
     # `work_ledger.remote_dispatch_patrol_wake` is on.
     self._turn_patrol_wake = False
+    # The standing of the turn that ended last (`dashboard.ended_turn_standing`):
+    # kept by its exit just before the marks above clear, read by a Continue of
+    # that turn, dropped by the next turn's entry, forfeited by a hard Stop.
+    # Process memory only: a restart carries nothing.
+    self._ended_turn_standing = None
     # Set by every outermost turn's open, so it describes the turn running now.
     self._turn_agent_started = False
     # Whether the turn running now has streamed reply text. Reset by every

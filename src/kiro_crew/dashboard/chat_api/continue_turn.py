@@ -170,11 +170,14 @@ async def api_chat_slot_continue(request: web.Request) -> web.Response:
                     state.push_slots_update()
                     return web.json_response({"ok": True, "slot": slot.key})
 
+        from kiro_crew.dashboard.handlers.source_providers import is_owner_dashboard_request
+
         try:
             await continue_slot_turn(
                 state,
                 slot,
                 directive_user_origin=not bool(request.get("app", "")),
+                presser_owner=not request_app and is_owner_dashboard_request(request),
                 # The dashboard Resume button is a human-initiated action: allow
                 # the recovery on a slot whose queue is fully restored. The
                 # restored cards stay queued for the user to send; the drain never
@@ -231,6 +234,7 @@ async def continue_slot_turn(
     *,
     directive_user_origin: bool,
     directive_channel_origin: bool = False,
+    presser_owner: bool = False,
     via: str = "",
     require_interrupted: bool = False,
     allow_restored_queue: bool = False,
@@ -263,7 +267,12 @@ async def continue_slot_turn(
     the event loop, and may raise it too. ``dispatch_guard`` wraps the final
     synchronous stretch (before_dispatch, containment snapshot, insert).
     ``directive_channel_origin`` stamps the recovery entry as channel text, so a
-    resumed turn keeps the channel's narrower authority. ``via`` is recorded on the
+    resumed turn keeps the channel's narrower authority. ``presser_owner`` says a
+    person the owner gate passes pressed (``is_owner_dashboard_request``: the owner or
+    a Shared Crew teammate): only then, and only for a turn that failed, does the
+    entry hold the ended turn's owner mark (``ended_turn_standing``; never a patrol
+    mark); another session's ``session_continue`` and the boot resume leave it False.
+    ``via`` is recorded on the
     ``dashboard_continue`` audit line when set. ``extra_meta`` is merged into
     the queue entry's ``meta`` (session control stamps the sending slot there,
     so a drain-time drop is reported back to it). ``replaced`` is checked after
@@ -407,6 +416,18 @@ async def continue_slot_turn(
 
             resume, resend_meta = unsent
             resume_payload = RecoveryPayload.ORIGINAL
+        # A press by a person the owner gate passes, of a turn that failed, may hold
+        # that turn's own owner mark (``ended_turn_standing``); no recovery holds a
+        # patrol mark.
+        from kiro_crew.dashboard import ended_turn_standing
+
+        hold = ended_turn_standing.press_holds(
+            slot,
+            may_hold=presser_owner
+            and directive_user_origin
+            and not directive_channel_origin
+            and interrupted,
+        )
         # ``dispatch_guard`` (when given) is entered around the final check, the
         # containment snapshot and the insert -- all synchronous -- and may raise
         # SlotContinueRefusal on entry (a caller that must not wait on a lock the
@@ -436,6 +457,10 @@ async def continue_slot_turn(
                 if card_send.latest_user_row_is_card(slot.messages)
                 else {}
             )
+            _user = directive_user_origin and not _card_meta
+            # The held owner mark. Every other press, and a slot whose standing is
+            # gone (a later turn, a hard Stop, a restart), holds no mark.
+            _owner = ended_turn_standing.held_owner_mark(slot, hold) if _user else False
             slot.queue_insert(
                 0,
                 resume,
@@ -447,8 +472,9 @@ async def continue_slot_turn(
                     **resend_meta,
                     **_card_meta,
                 },
-                directive_user_origin=directive_user_origin and not _card_meta,
+                directive_user_origin=_user,
                 directive_channel_origin=directive_channel_origin,
+                directive_owner_origin=_owner,
             )
 
     # The queue entry is already committed; audit failure must not strand it.

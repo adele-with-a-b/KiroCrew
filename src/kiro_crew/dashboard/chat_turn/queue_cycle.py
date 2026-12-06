@@ -885,6 +885,18 @@ async def _end_turn_tail(
     # gateway abort cannot leave a record behind to silence the next turn.
     slot._steer_audience_fences.clear()
     slot._steer_audience_fence_holders.clear()
+    # The turn's standing, kept before the marks below are cleared: a Continue of
+    # this turn holds its owner mark (``ended_turn_standing``). This tail runs on
+    # every exit, a depth-1 exit included, so the last keep before the next turn's
+    # entry is the one a Continue reads. Guarded: a raise must not skip the clears
+    # below, and a failed keep keeps nothing.
+    from kiro_crew.dashboard import ended_turn_standing
+
+    try:
+        ended_turn_standing.keep(slot)
+    except Exception:
+        slot._ended_turn_standing = None
+        logger.warning("ended-turn standing not kept for slot %s", slot.key, exc_info=True)
     if turn_exit.depth == 0:
         # A channel steer's narrowing of this turn's directive provenance ends
         # with the turn; the next turn's provenance is its own opener's.

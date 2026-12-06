@@ -41,6 +41,7 @@ from kiro_crew.messaging.link import is_channel_session_key
 from kiro_crew.security.credential_sources import CredentialEvidence
 
 if TYPE_CHECKING:
+    from kiro_crew.dashboard.ended_turn_standing import EndedTurnStanding
     from kiro_crew.dashboard.git_repo_touches import TouchCandidates
     from kiro_crew.dashboard.state_parts.dashboard_state import DashboardState
     from kiro_crew.dashboard.steer_retract import SteerClear, SteerRetract
@@ -396,6 +397,7 @@ class _ChatSlot:
         "_turn_user_sent",
         "_turn_owner_sent",
         "_turn_patrol_wake",
+        "_ended_turn_standing",
         "_turn_agent_started",
         "_turn_wrote_text",
         "_turn_row",
@@ -814,6 +816,8 @@ class _ChatSlot:
     _turn_user_sent: bool
     _turn_owner_sent: bool
     _turn_patrol_wake: bool
+    #: The last ended turn's standing, for its Continue (``dashboard.ended_turn_standing``).
+    _ended_turn_standing: EndedTurnStanding | None
     #: The turn running now is one the agent started on its own between prompts
     #: (``chat_turn.agent_started``); its assistant rows carry ``meta.origin``.
     _turn_agent_started: bool

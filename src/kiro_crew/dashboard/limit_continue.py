@@ -270,6 +270,8 @@ async def _continue(state: DashboardState, armed: _Armed) -> None:
             state,
             slot,
             directive_user_origin=True,
+            # Armed only by the owner-gated route, so the owner pressed.
+            presser_owner=True,
             via="usage_limit_reset",
             allow_restored_queue=True,
             before_dispatch=_still_due,
