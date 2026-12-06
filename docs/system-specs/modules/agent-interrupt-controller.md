@@ -141,6 +141,15 @@ the only reporting value. See `irq.run`,
 `test_recovered_streak_clears_blind_marker`, and
 `test_blind_probe_reports_at_threshold_not_only_at_equality`.
 
+`irq.DEFAULT_REALERT_SECS` does NOT bound how long a driver may hold a wake this
+kernel already raised. A work-ledger wake stored for a conductor that was mid-turn
+(`MonitorState.owed_wake`, monitor-architecture.md) is never dropped for its age,
+nor for what its items did since; only its delivery, a retarget or a removal ends it
+(and a load that finds the stored value unreadable or past its bound clears it):
+the work-ledger probe dedupes on its own seen token, which has no clock, so no
+later probe re-raises a report that was charged, and the stored wake is the only
+copy of that news however old it is.
+
 ## Coalescing
 
 A `WAKE` observation that is not `IMMEDIATE` opens a persisted window, and each

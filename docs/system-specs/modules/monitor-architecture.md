@@ -582,6 +582,43 @@ gated read path. `AutoNudgeService.notify_turn_complete` brings the busy-retry
 forward to `delay=0` on turn end instead of waiting for the loop deadline, and the
 per-loop wake text is held in `_pending_monitor_wake`, a `dict` keyed by loop id.
 
+That claim is in memory, so the text is ALSO stored on the watch state, in
+`MonitorState.owed_wake` with `owed_wake_at`, by the awaited snapshot write
+`poll_in_flight` uses (`autonudge_service.owed_wake.store`). The claim alone is not
+enough: `_cancel_timer` drops it, so a message the owner typed during the held turn
+took the news with it, and a restart emptied the whole claim set — while the item's
+wake token is already spent in the rate file, so the next probe reads the ledger as
+calm and raises nothing. With the field, a cancelled timer keeps the owed wake and
+only the claim goes, `notify_turn_complete` counts a stored wake as owed and brings
+the retry to `delay=0`, and a loop that loads holding one fires it WITHOUT observing
+(the gate's branch ahead of `floor_fire_pending`), re-taking the claim from the
+stored text, and spending one follow-up credit as the floor branch does (the
+refused fire that left it owed granted that credit for this very retry). It is
+discharged where a claimed wake is confirmed DELIVERED, in the write that charges
+the cycle, so a refusal, a cancel, a person's pause and a death all leave it owed:
+a loop paused while it owes a wake delivers that wake on the first tick after it
+is resumed. It is never stored when its store write fails (logged at WARNING with
+the item ids), and it goes with the watch state when the loop is retargeted or
+removed. A load that finds a stored value that is not text, or is past the
+delivered-text bound, clears it with a WARNING; the store cuts at that same bound,
+so only a corrupt or hand-edited record reaches it. Nothing else drops it: not its
+age (`owed_wake_at` is kept for the log only), and not what its items did since it
+was stored. So a delivered wake can name an item that has since closed or reported
+again; its reader acts as the wake's own footer says
+(`ledger_wake.WAKE_READ_POINTER`): for a `done`, "call accept_eval", which skips an
+item that is closed or is not done ("it is already <state>"); otherwise "read the
+ledger before acting". Two windows are not covered. A restart after the probe
+charged the item's token and before the store write lands loses the wake
+(`poll_in_flight` then buys a plain turn with no briefs). A crash after the turn was dispatched and before the
+charging write lands delivers the wake TWICE: at the next start for the default
+patrol, and when a person re-activates any other loop, which
+`_hold_interrupted_claim` holds stopped. While a wake is stored, every tick,
+pushed ticks included, fires it without observing, so a second report that lands
+meanwhile is read on a later tick: late, not lost, because its token is unspent.
+The stored text is the probe's structural briefs — item ids, statuses, counts,
+seconds, a tool name and session keys, never ledger prose — inside
+`autonudge.json`.
+
 One running turn takes no wake: a turn that holds the owner's mark
 (`_turn_owner_sent`, the owner's own request). A steer that is not the owner's ends
 that mark for the rest of the turn, so a wake steered in would have the owner's
@@ -1659,7 +1696,8 @@ worker's report, or the posture-change wake of §5.2 of rfc-host-memory-guard,
 marked in `AutoNudgeService._pushed_ticks`) runs, so a conductor can act at
 critical; the hold reads that mark and leaves it for the callback. Any tick of a
 loop that owes a wake (an entry in `AutoNudgeService._pending_monitor_wake`, such
-as the retry of a pushed report whose delivery was refused) runs as well: that
+as the retry of a pushed report whose delivery was refused, or a wake stored on the
+watch state, `owed_wake.is_owed`) runs as well: that
 wake already saw news, and the hold only reads the entry. A tick a
 person's Fire now press armed runs too: `fire_now` marks it in
 `AutoNudgeService._manual_ticks`, any other arm drops the mark, and the tick
