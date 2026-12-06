@@ -13,8 +13,10 @@ cold takes its turn on one process pacer (``kiro_crew.boot_restore``):
 * a memory consolidation pass, and each chat the boot's resume continues.
 
 A message the person types never waits. The restore ends a grace after the boot's
-own entries have gone, at once when there are none, and 900 seconds after it
-opened whatever is left; the rest then go two seconds apart.
+own entries have gone (each chat the resume names counts from then), at the loop
+service's start when there are none, and 900 seconds after it opened whatever is
+left. An entry still queued then keeps the host's gaps until the 900 seconds; past
+them the rest go two seconds apart.
 
 Every test runs the real start, delivery or pass. The pacer's clock is a fake one
 whose every sleep advances it, set as the pacer's default so the service's own
@@ -53,14 +55,17 @@ from kiro_crew.dashboard.slot_queue_repository import MAX_LIVE_QUEUE_ENTRIES
 from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS, async_wait_until
 
 #: The calm gap, the restore's bound, its grace and the drain gap after it, as the
-#: design names them. Literals, not the module's names: an older pacer has none.
+#: design names them. Literals, so a change to the module's values shows here.
 GAP = 10.0
 BOUND = 900.0
 GRACE = 60.0
 DRAIN = 2.0
 LONGEST_HOLD = 300.0
+LOADED_GAP = 60.0
 #: A calm host: a fifth of a CPU's worth of load per CPU.
 CALM_LOAD = 0.2
+#: A loaded host: nine CPUs' worth of load per CPU.
+BUSY_LOAD = 9.0
 #: The entry no one waits on, which holds everything queued behind it.
 BLOCKER = "blocker"
 
@@ -474,6 +479,128 @@ async def test_the_boot_resume_takes_each_chats_turn_before_it_starts(
     assert _queued(pacer, "resume:") == []
 
 
+def _cut_chats(state, monkeypatch, tmp_path, count: int) -> list[str]:
+    """*count* interrupted chats, recorded as a planned restart records them."""
+    names = [f"cut-{n}" for n in range(count)]
+    for name in names:
+        _interrupted(state.get_or_create_slot(name))
+    _record(monkeypatch, tmp_path, names)
+    return names
+
+
+def _turns_taken(monkeypatch, pacer: BootPacer, clock: _Clock) -> list[tuple[str, float]]:
+    """Each turn *pacer* releases through ``take_turn``, with the clock at its release."""
+    taken: list[tuple[str, float]] = []
+    real = pacer.take_turn
+
+    async def _take(entry_id: str, **kw) -> None:
+        await real(entry_id, **kw)
+        taken.append((entry_id, clock.now))
+
+    monkeypatch.setattr(pacer, "take_turn", _take)
+    return taken
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_chat_waiting_for_a_permit_keeps_the_restore_open(
+    restore, tmp_path, monkeypatch, dispatched  # noqa: F811
+):
+    """Six chats to resume, four permits. While the first four run, the last two
+    wait for a permit, not yet on the pacer: they keep the restore open past the
+    grace, and it ends only a grace after the sixth took its turn."""
+    from kiro_crew.dashboard import chat_handlers, restart_resume
+    from kiro_crew.dashboard.chat_resume_all import RESUME_ALL_MAX_RUNNING
+
+    state = _stub_state(tmp_path)
+    names = _cut_chats(state, monkeypatch, tmp_path, 6)
+    turns: dict[str, asyncio.Future] = {}
+    loop = asyncio.get_running_loop()
+
+    async def _dispatch(_state, slot) -> bool:
+        # As the queue drain does: the turn runs as the slot's own task, until ended.
+        slot._queue.clear()
+        turns[slot.key] = loop.create_future()
+        slot.task = asyncio.ensure_future(turns[slot.key])
+        return True
+
+    monkeypatch.setattr(chat_handlers, "_start_next_queued_turn", _dispatch)
+    pacer = _opened_restore()
+    taken = _turns_taken(monkeypatch, pacer, restore.clock)
+    await restart_resume.resume_after_restart(state)
+    await async_wait_until(lambda: len(turns) == RESUME_ALL_MAX_RUNNING, describe=lambda: taken)
+    # The loop service starts with no loop due while the first four run.
+    pacer.boot_queued()
+    restore.clock.now += GRACE
+    assert pacer.restoring(), "the restore ended with two resumed chats waiting for a permit"
+    for name in names[:2]:
+        turns[name].set_result(None)
+    await async_wait_until(lambda: len(turns) == len(names), describe=lambda: taken)
+    assert taken == [
+        (f"resume:{name}", at) for name, at in zip(names, (0.0, GAP, 2 * GAP, 3 * GAP, 90.0, 100.0))
+    ]
+    assert pacer.restoring(), "open through the grace after the sixth took its turn"
+    restore.clock.now += GRACE
+    assert not pacer.restoring()
+    for turn in turns.values():
+        if not turn.done():
+            turn.set_result(None)
+    await _drain_resume(state)
+
+
+@pytest.mark.asyncio
+async def test_the_loop_service_starting_before_the_first_resume_turn_keeps_the_restore_open(
+    restore, tmp_path, monkeypatch, dispatched  # noqa: F811
+):
+    """The resume names its chats, and the loop service says it queued the loops
+    due at boot (none) before the first of them reached the pacer. The named chats
+    count already, so the restore stays open and each takes its turn."""
+    from kiro_crew.dashboard import restart_resume
+
+    state = _stub_state(tmp_path)
+    names = _cut_chats(state, monkeypatch, tmp_path, 3)
+    pacer = _opened_restore()
+    taken = _turns_taken(monkeypatch, pacer, restore.clock)
+    await restart_resume.resume_after_restart(state)
+    pacer.boot_queued()
+    assert pacer.restoring(), "the restore ended before the resumed chats took their turns"
+    await _drain_resume(state)
+    assert taken == [(f"resume:{name}", n * GAP) for n, name in enumerate(names)]
+    assert dispatched.started.await_count == len(names)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leaves", ["refused", "cancelled"])
+async def test_a_resumed_chat_that_leaves_before_its_turn_no_longer_holds_the_restore(
+    leaves, restore, tmp_path, monkeypatch, dispatched  # noqa: F811
+):
+    """Memory preparation fails, or the run is cancelled, while the named chats wait
+    before their turn: each leaves the restore's count, so it ends a grace later."""
+    from kiro_crew.dashboard import chat_resume_all, restart_resume
+
+    entered: list[str] = []
+
+    async def _memory(_state) -> None:
+        entered.append("memory")
+        if leaves == "refused":
+            raise RuntimeError("memory preparation failed")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(chat_resume_all, "_memory_preparation_settled", _memory)
+    state = _stub_state(tmp_path)
+    names = _cut_chats(state, monkeypatch, tmp_path, 2)
+    pacer = _opened_restore()
+    await restart_resume.resume_after_restart(state)
+    pacer.boot_queued()
+    await async_wait_until(lambda: len(entered) == len(names), describe=lambda: entered)
+    if leaves == "cancelled":
+        state._resume_all_run[0].cancel()
+    await _drain_resume(state)
+    assert pacer.restoring(), "open through the grace after the last one left"
+    restore.clock.now += GRACE
+    assert not pacer.restoring(), "a chat that left before its turn still holds the restore"
+    assert dispatched.started.await_count == 0
+
+
 # ── a held note keeps the queue's rules ────────────────────────────────────
 
 
@@ -522,6 +649,25 @@ async def test_a_held_chat_refuses_the_send_past_the_live_queue_cap(restore, tmp
         await _send(state, caller, chat, f"note {MAX_LIVE_QUEUE_ENTRIES}")
     assert refused.value.code == "queue_full"
     assert len(chat._queue) == MAX_LIVE_QUEUE_ENTRIES
+    chat._queue.clear()
+    pacer.forget(BLOCKER)
+    await drain_background_tasks(state)
+
+
+@pytest.mark.asyncio
+async def test_a_send_to_a_chat_its_crews_pause_holds_too_is_not_told_held_for_restore(
+    restore, tmp_path, monkeypatch
+):
+    """A paused crew's chat starts when its pause ends, not at its restore turn, so
+    its sender is not told it starts at its turn in the restore."""
+    from kiro_crew import crew_pause
+
+    state, caller, (chat,), _turns = _cold_chats(tmp_path, monkeypatch, workers=1)
+    monkeypatch.setattr(crew_pause, "holds_slot", lambda slot: slot is chat)
+    pacer = _opened_restore()
+    pacer.queue([BLOCKER])
+    out = await _send(state, caller, chat, "look at test_x")
+    assert out["started"] is False and "heldForRestore" not in out, out
     chat._queue.clear()
     pacer.forget(BLOCKER)
     await drain_background_tasks(state)
@@ -591,6 +737,36 @@ async def test_a_send_once_the_boot_drained_and_the_grace_passed_is_not_held(
         await drain_background_tasks(state)
     finally:
         svc.stop()
+
+
+@pytest.mark.asyncio
+async def test_held_chats_still_queued_when_the_restore_ends_early_keep_the_load_gap(
+    restore, tmp_path, monkeypatch
+):
+    """The loop due at boot starts and the grace after it passes, so the restore
+    ends early with two held chats still queued. The host is loaded: they still
+    start one load gap apart, since the early end stops new holds, not the pacing."""
+    monkeypatch.setattr(boot_pacer, "read_host_load", _reading(BUSY_LOAD), raising=False)
+    await _persist_boot(restore.base, workers=1, conductors=0)
+    state, caller, chats, _turns = _cold_chats(tmp_path, monkeypatch, workers=2)
+    starts = _record_starts(monkeypatch, restore.clock)
+    svc = AutoNudgeService(base_dir=restore.base)
+    fired = _record_ticks(monkeypatch, svc, restore.clock)
+    _opened_restore()
+    await svc.start()
+    try:
+        for chat in chats:
+            assert (await _send(state, caller, chat, "look at test_x"))["started"] is False
+        await async_wait_until(lambda: len(starts) == len(chats), describe=lambda: starts)
+        ended = not svc._boot_pacer.restoring()
+        await _turns_end(chats)
+        await drain_background_tasks(state)
+    finally:
+        svc.stop()
+    assert [at for _, at in fired] == [0.0]
+    assert ended, "the restore ended early, a grace after the boot's one loop"
+    times = sorted(at for _, _, at in starts)
+    assert times == [LOADED_GAP, 2 * LOADED_GAP], "the held chats kept the load gap"
 
 
 # ── the restore opens before the dashboard serves ──────────────────────────

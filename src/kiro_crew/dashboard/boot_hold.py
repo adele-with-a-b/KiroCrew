@@ -22,9 +22,10 @@ of its older unread note, and its sender is told it is held.
   fallback) comes back as a card; and nothing starts while memory preparation has
   failed. An entry past ``MAX_DURABLE_QUEUE_ENTRIES`` is not written to disk, so a
   restart before it runs drops it, with a warning in the gateway log.
-* Bounded: the release waits out memory preparation, then queues and waits in one
-  call (``take_turn``), so no entry is queued with no waiter, and no waiter waits
-  past the pacer's bound (``boot_pacer``).
+* Bounded: the release first waits out memory preparation, a wait outside the
+  pacer's bound, and then queues and waits in one call (``take_turn``), so no entry
+  is queued with no waiter. That waiter gives up on a head that does not move by the
+  bound plus ``BOOT_STUCK_HEAD_SECS`` (``boot_pacer``).
 
 A chat with a live session takes the message at once: no session starts.
 """

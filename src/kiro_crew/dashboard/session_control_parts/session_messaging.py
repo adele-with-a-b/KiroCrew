@@ -1205,9 +1205,12 @@ async def send_to_target(
         from kiro_crew.dashboard import boot_hold
         from kiro_crew.dashboard.slot_queue_repository import MAX_LIVE_QUEUE_ENTRIES
 
+        paused = crew_pause.holds_slot(slot)
         # The delivery below holds on the same test, with no await between the two.
-        held_for_restore = boot_hold.holds(state, slot)
-        will_wait = slot.running or crew_pause.holds_slot(slot) or held_for_restore
+        restore_holds = boot_hold.holds(state, slot)
+        will_wait = slot.running or paused or restore_holds
+        # A chat its crew's pause holds too does not start at its restore turn.
+        held_for_restore = restore_holds and not paused
         # A broadcast that will wait replaces the caller's older unread broadcast
         # entries here instead of stacking behind them (``broadcast_supersede``).
         superseded = (

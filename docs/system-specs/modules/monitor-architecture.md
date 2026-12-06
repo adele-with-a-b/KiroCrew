@@ -1730,16 +1730,23 @@ over `BOOT_LOAD_PER_CPU_BUSY` (1.0) the gap is at least
 `BOOT_WAKE_LOADED_GAP_SECS` (60 s); where the platform has no load average,
 memory alone decides. Whatever the readings, the entry at the head is released
 once it has waited `BOOT_WAKE_MAX_HOLD_SECS` (300 s), so a host that stays
-critical slows the boot starts down but never stops them. The restore ends when
-its work is done: once the boot's own entries (the loops due at boot and the
-resumed chats) have left the queue and `BOOT_RESTORE_GRACE_SECS` (60 s) has
-passed, so the messages the last chats it woke send still take turns. A boot
-with none ends it at once, and a start or message after that is not paced.
-`BOOT_RESTORE_BOUND_SECS` (900 s) after the opening ends it whatever is left.
-Once it has ended the readings are not read, and every entry still queued goes
-`BOOT_WAKE_DRAIN_GAP_SECS` (2 s) after the one before it. A waiter behind a head
-that has not moved by the bound plus `BOOT_STUCK_HEAD_SECS` (4 s) drops that
-head, so no waiter waits past the bound for an entry nothing releases. Each loop
+critical slows the boot starts down but never stops them. The restore is open
+from the gateway's opening until the loop service's start says it has queued the
+loops due at boot, also on a boot with nothing to restore: a peer's message to a
+cold chat in that window is held. It ends when its work is done: once the boot's
+own entries (the loops due at boot, and the resumed chats, each from when the
+resume names it) have left and `BOOT_RESTORE_GRACE_SECS` (60 s) has passed since
+the last did, so the messages the last chats it woke send still take turns. A
+boot with none ends it at the loop service's start, and only from then is a start
+or message not paced, as before the pacer. `BOOT_RESTORE_BOUND_SECS` (900 s)
+after the opening ends it whatever is left. The end stops only new holds: an
+entry still queued when the restore ends early keeps waiting on the readings
+until the bound. Past the bound the readings are not read, and every entry still
+queued goes `BOOT_WAKE_DRAIN_GAP_SECS` (2 s) after the one before it. A waiter
+behind a head that has not moved by the bound plus `BOOT_STUCK_HEAD_SECS` (4 s)
+drops that head from the queue, so every waiter gives up on such a head by the
+bound plus 4 s. A dropped head is released, not lost: its own waiter, if it has
+one, returns as if released and goes on with its start. Each loop
 still ticks once; only its start moves, and a held loop only waits. A conductor's
 replay is paced because each one can wake a conductor that dispatches workers: a
 restart that replayed every conductor at once started some 30 sessions and their
@@ -1764,8 +1771,10 @@ only while the restore is open (`BootPacer.restoring`):
   send that waits, so a held note obeys the live queue cap (`queue_full`) and a
   broadcast replaces its sender's older unread note, and the reply says
   `heldForRestore` (the tool reply: it starts on the message at its turn), not
-  the busy reply. The release waits out memory preparation, then queues and waits
-  in one call, so no entry is queued with no waiter. The queue is the message's
+  the busy reply. A chat a crew pause holds too is not told `heldForRestore`: its
+  pause, not its turn, decides when it starts. The release first waits out memory
+  preparation, a wait outside the pacer's bound, then queues and waits in one
+  call, so no entry is queued with no waiter. The queue is the message's
   one owner, so a turn the chat runs meanwhile drains it and the release then
   starts nothing: it runs once. Some held notes wait for a person instead, as any
   queued message does: one whose chat was closed or replaced while held stays a
@@ -1783,9 +1792,12 @@ only while the restore is open (`BootPacer.restoring`):
 * A memory consolidation pass waits its turn before its one-pass gate
   (`history_consolidation_pass._consolidate`, `consolidation:<key>`).
 * The boot's resume of the chats a planned restart cut (`restart_resume`) takes
-  each chat's turn under its permit, before its dispatch (`resume:<name>`, one of
-  the boot's own entries). A chat it reaches after the restore ended starts
-  unpaced, under the resume's own `RESUME_ALL_MAX_RUNNING` bound.
+  each chat's turn under its permit, before its dispatch (`resume:<name>`). Every
+  candidate is one of the boot's own entries from the moment the resume names it
+  (`start_resume_all`, `BootPacer.expect`) until its turn is released or it leaves
+  unpaced (refused, failed, cancelled), so one still waiting for a permit or for
+  memory preparation keeps the restore open. Past the bound it starts unpaced,
+  under the resume's own `RESUME_ALL_MAX_RUNNING` bound.
 
 Not paced: a conductor's own start of an idle worker through the dashboard's chat
 route (an agent's `POST /api/chat`), which takes the road a person's typed message

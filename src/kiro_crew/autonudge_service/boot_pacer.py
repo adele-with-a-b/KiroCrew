@@ -20,12 +20,15 @@ sessions of its own. So one :class:`BootPacer` per process
 A message a person typed never comes here: it starts at once, ahead of all of them.
 
 The restore opens at the first :meth:`BootPacer.open_restore` (the gateway's start,
-before the dashboard serves). It ends once the boot's own entries (the loops due at
-boot and the resumed chats, queued ``boot=True``) have left the queue and
-:data:`BOOT_RESTORE_GRACE_SECS` has passed, counted from when the loop service said
-it had queued them all (:meth:`BootPacer.boot_queued`); with none, at that moment.
-:data:`BOOT_RESTORE_BOUND_SECS` from the opening ends it whatever is left. The gap
-between two releases follows two readings of the host:
+before the dashboard serves), and is open from then until the loop service says it
+has queued the loops due at boot (:meth:`BootPacer.boot_queued`), even on a boot
+with nothing to restore. It ends once the boot's own entries (the loops due at boot,
+queued ``boot=True``, and the resumed chats, each counted from when the resume names
+it, :meth:`BootPacer.expect`) have left and :data:`BOOT_RESTORE_GRACE_SECS` has
+passed since the last one did; with none, at ``boot_queued``.
+:data:`BOOT_RESTORE_BOUND_SECS` from the opening ends it whatever is left. The end
+stops new holds only. The gap between two releases follows two readings of the
+host until the bound:
 
 * memory, the ``decision_posture`` of ``resource_status.probe`` (``ample`` /
   ``tight`` / ``critical``). Memory, not disk: what a woken session costs at start
@@ -38,13 +41,15 @@ The gap is :data:`BOOT_WAKE_GAP_SECS` while memory is ``ample`` and load is belo
 is ``tight`` or unreadable; up to :data:`BOOT_WAKE_LOADED_GAP_SECS` while load is at
 or above it (released sooner once it falls); and memory ``critical`` holds the head
 until memory reads ``ample`` again. Whatever the readings, the entry at the head is
-released once it has waited :data:`BOOT_WAKE_MAX_HOLD_SECS`. Once the restore has
-ended the readings are not read: the rest drains :data:`BOOT_WAKE_DRAIN_GAP_SECS`
-apart, so past the bound entry *k* goes by the bound plus *k* drain gaps. Nothing is
-dropped: a held entry only waits. A waiter that is cancelled (a user turn, a stop, a
-replacing arm) leaves the queue, so the entries behind it move up. A waiter behind a
-head that has not moved by the bound plus :data:`BOOT_STUCK_HEAD_SECS` drops that
-head, which then has no live waiter, so no waiter waits past the bound for it.
+released once it has waited :data:`BOOT_WAKE_MAX_HOLD_SECS`. An entry still queued
+when the restore ends early keeps those gaps. Past the bound the readings are not
+read: the rest drains :data:`BOOT_WAKE_DRAIN_GAP_SECS` apart, so entry *k* goes by
+the bound plus *k* drain gaps. A held entry only waits. A waiter that is cancelled (a
+user turn, a stop, a replacing arm) leaves the queue, so the entries behind it move
+up. A waiter behind a head that has not moved by the bound plus
+:data:`BOOT_STUCK_HEAD_SECS` drops that head from the queue: the head's own waiter,
+if it has one, then returns as released, so nothing is lost, and every waiter gives
+up on a head by the bound plus that margin.
 """
 
 from __future__ import annotations
@@ -73,7 +78,7 @@ BOOT_RESTORE_BOUND_SECS = 900.0
 #: How long the restore stays open after the boot's own entries have left the queue,
 #: so the messages the last chats it woke send to idle chats still take turns.
 BOOT_RESTORE_GRACE_SECS = 60.0
-#: Gap between releases once the restore has ended.
+#: Gap between releases past the restore's bound.
 BOOT_WAKE_DRAIN_GAP_SECS = 2.0
 #: How long past the bound a waiter waits for a head that does not move.
 BOOT_STUCK_HEAD_SECS = 2 * BOOT_WAKE_DRAIN_GAP_SECS
@@ -116,7 +121,8 @@ class BootPacer:
     """A FIFO of entry ids; the head is released when the host's gap has passed.
 
     An entry id names what waits: a loop id, ``chat:<slot key>`` for a held chat,
-    ``consolidation:<session key>`` for a consolidation pass.
+    ``consolidation:<session key>`` for a consolidation pass, ``resume:<name>`` for a
+    chat the boot's resume continues.
     """
 
     def __init__(
@@ -142,7 +148,7 @@ class BootPacer:
         #: When the restore opened (or, never opened, when the first entry came).
         self._opened_at: float | None = None
         self._moved: asyncio.Event | None = None
-        #: The boot's own entries still queued (``queue(boot=True)``).
+        #: The boot's own entries still queued (``queue(boot=True)``) or expected.
         self._boot: set[str] = set()
         #: Whether the loop service has queued every boot entry (``boot_queued``).
         self._boot_known = False
@@ -158,17 +164,30 @@ class BootPacer:
         """The boot has queued its own entries: the restore ends once they are gone."""
         self._boot_known = True
 
+    def expect(self, entry_ids: Iterable[str]) -> None:
+        """Count *entry_ids* as boot entries before they queue.
+
+        Each keeps the restore open, as a queued boot entry does, until it has taken
+        its turn or is forgotten (:meth:`forget`, for one that leaves unpaced).
+        """
+        self._boot.update(entry_ids)
+
+    def _past_bound(self) -> bool:
+        return (
+            self._opened_at is not None
+            and self._clock() - self._opened_at >= BOOT_RESTORE_BOUND_SECS
+        )
+
     def _ended(self) -> bool:
         """Past the bound, or the boot's own entries gone and the grace over."""
         if self._opened_at is None:
             return False
-        now = self._clock()
-        if now - self._opened_at >= BOOT_RESTORE_BOUND_SECS:
+        if self._past_bound():
             return True
         if not self._boot_known or self._boot:
             return False
         left = self._boot_left_at
-        return left is None or now - left >= BOOT_RESTORE_GRACE_SECS
+        return left is None or self._clock() - left >= BOOT_RESTORE_GRACE_SECS
 
     def restoring(self) -> bool:
         """Whether a start that is not queued yet should take a turn here now.
@@ -241,9 +260,10 @@ class BootPacer:
 
     async def _ready(self) -> float:
         """Seconds the head still waits, or 0 when it may go now."""
-        if self._ended():
-            # The restore is over: the readings hold nothing back.
-            self._last_posture, self._last_load = "restore over", None
+        if self._past_bound():
+            # Past the bound the readings hold nothing back. An entry still queued
+            # after the restore ended early waits on them until then.
+            self._last_posture, self._last_load = "past the restore bound", None
             if self._released_at is None:
                 return 0.0
             return BOOT_WAKE_DRAIN_GAP_SECS - (self._clock() - self._released_at)
