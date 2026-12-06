@@ -16,13 +16,16 @@ from conftest_guards import per_test_guard
 def _fresh_crew_mode_conductor(_floor_monkeypatch):
     """Every test starts on the shipped conductor, with no configured name marked unusable.
 
-    ``crew_mode.remember`` keeps the ``agent.crew_mode_agent`` and the
-    ``agent.crew_mode_extra_agents`` of every config a reader is handed, and the
-    migration records an unusable configured name in ``_unusable`` and each extra's
-    usability in ``_extra_usable``. All four are module values, so a test that resolves
-    a custom conductor, or an extra agent, would otherwise move the Crew Mode lock of
-    whichever test runs next on the worker onto that name. Reset only when the module
-    is already imported.
+    ``crew_mode.remember`` keeps the ``agent.crew_mode_agent``, the
+    ``agent.crew_mode_extra_agents`` and whether the read behind them FAILED
+    (``_configured_degraded``) of every config a reader is handed, and the migration
+    records an unusable configured name in ``_unusable`` and each extra's usability in
+    ``_extra_usable``. All five are module values, so a test that resolves a custom
+    conductor, or an extra agent, would otherwise move the Crew Mode lock of whichever
+    test runs next on the worker onto that name -- and one that remembered a torn read
+    would leave the next test's migration pass holding off and moving nothing
+    (``crew_mode_migration._config_unread``). Reset only when the module is already
+    imported.
     """
     module = sys.modules.get("kiro_crew.crew_mode")
     if module is not None:
@@ -31,6 +34,7 @@ def _fresh_crew_mode_conductor(_floor_monkeypatch):
         # ``raising=False``: prove.py runs these tests against the base's module too.
         _floor_monkeypatch.setattr(module, "_configured_extras", (), raising=False)
         _floor_monkeypatch.setattr(module, "_extra_usable", {}, raising=False)
+        _floor_monkeypatch.setattr(module, "_configured_degraded", False, raising=False)
 
 
 @per_test_guard

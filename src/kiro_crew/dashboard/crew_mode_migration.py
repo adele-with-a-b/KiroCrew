@@ -84,8 +84,10 @@ UNDECIDED: Final[dict[str, str]] = {
 #: Seconds one ``agent.crew_mode_extra_agents`` name's usability check may take before
 #: the pass stops waiting and leaves it undecided. The gateway awaits that pass before
 #: it accepts a request, so an unbounded wait would hold the socket closed on one
-#: stuck read. A check is a ``KiroCrewConfig.load`` plus an in-memory resolve, and an
-#: agents-folder rescan for a name no template carries.
+#: stuck read. A check is a ``KiroCrewConfig.load`` plus a resolve of the name against
+#: the materialized agents snapshot, and the resolve SCANS the agents folder itself
+#: whenever this process has not built that snapshot yet, a name no template carries
+#: included.
 #:
 #: The number comes from what that costs on the author's own macOS host, measured
 #: against a throwaway data home: 591 ms for the very first check of a process (its
@@ -525,9 +527,11 @@ async def migrate(
 
     async with _migration_lock():
         if _config_unread():
-            # The names this pass would act on are not the person's (:func:`_config_unread`):
-            # no root moves, no verdict is recorded, nothing is owed that was not owed
-            # before. The retry loop asks again.
+            # The names this pass would act on are not what the file names now
+            # (:func:`_config_unread`: the shipped defaults at a boot, the last good
+            # read's values under a live tear), so no root moves, no verdict is
+            # recorded, nothing is owed that was not owed before. The retry loop asks
+            # again.
             return {"moved": [], "pending": sorted(_pending)}
         target = target or crew_mode.crew_mode_agent()
         roots = _roots(state)
@@ -634,8 +638,9 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
 
     Deferred (``None``, nothing read or written) until :func:`_slots_restored`; the
     retry loop asks again. Deferred the same way, ahead of every other gate, while the
-    config read the settings came from failed (:func:`_config_unread`): those names
-    are then the shipped defaults, not the person's. Every pass checks the configured
+    config read the settings came from failed (:func:`_config_unread`): at a boot those
+    names are then the shipped defaults, and under a live tear the last good read's,
+    but either way not what the file names now. Every pass checks the configured
     extras first (:func:`check_extra_agents`), on either side of the restore gate,
     whatever this one then decides about the configured name.
 
@@ -650,11 +655,19 @@ async def reconcile(state: Any, *, retry_failed: bool = True) -> dict[str, list[
     global _unreadable_logged
 
     if _config_unread():
-        # Ahead of every other gate, including the name checks: a read that failed
-        # reads both settings as empty, so this pass would check no name, DROP the
-        # verdicts a read that worked earned (``crew_mode.note_extra_agents`` forgets
-        # a name the setting does not list), and see every root as owed a move onto
-        # the default conductor.
+        # Ahead of every other gate, including the name checks. At a boot, where there
+        # is no previous snapshot to keep, a torn file is adopted as DEFAULTS, so both
+        # settings read EMPTY: this pass would check no name, DROP the verdicts a read
+        # that worked earned (``crew_mode.note_extra_agents`` forgets a name the
+        # setting does not list), and see every root as owed a move onto the default
+        # conductor. A live tear is milder -- ``config.live._keep_last_valid`` keeps
+        # the person's own values beside the torn mark -- and holds off all the same,
+        # because what the file names now is unknown and a move cannot be undone.
+        # Skipping the name checks has its own narrow cost: a name no verdict covers
+        # yet stays unverified while the tear lasts, so it is no conductor, and a chat
+        # created on it in that window is born with no Crew Mode stamp. A name already
+        # answered keeps its verdict (nothing here forgets one), and the root on an
+        # unverified name is not moved either, because the exemption reads the SETTING.
         return None
     # Ahead of the restore gate on purpose. A usable extra is a CONDUCTOR
     # (``crew_mode.conductor_agents``), so a chat created while the restore still runs

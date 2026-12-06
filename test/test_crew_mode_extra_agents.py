@@ -261,11 +261,20 @@ def _write_broken_config() -> None:
 
 
 def _boot_read() -> Any:
-    """The config read a gateway boot makes, remembered as its pre-accept pass does.
+    """A real config read a reader was handed and REMEMBERED: the ladder's last rung.
 
-    The real loader, so the flags the hold-off leans on are the ones a real boot sets
-    and not a stand-in's. The floor leaves ``crew_mode._live_cfg`` answering ``None``,
-    which is the boot's own shape: the live watcher is armed later.
+    The real loader, so the flags the hold-off leans on are the ones a real load sets
+    and not a stand-in's. The floor leaves ``crew_mode._live_cfg`` answering ``None``
+    (the ``_clean`` fixture), so the readers below fall through to what this remembered
+    -- the rung every reader handed no config uses while no watcher is armed.
+
+    It is NOT what a torn gateway boot looks like. Nothing remembers a read there: the
+    boot's pre-accept pass is skipped when the setting reads empty (``dashboard/server``
+    gates it on ``_cfg.agent.crew_mode_extra_agents``), which a torn read always does,
+    and by the time the 15 s pass runs the live watcher has been primed with that same
+    boot config (``server_runtime/config_watch._kick_config_watch``, synchronous and
+    ahead of the task), so the pass reads the snapshot instead. That path is
+    ``test_a_torn_boot_holds_off_from_the_live_snapshot_with_nothing_remembered``.
     """
     from kiro_crew.config.loader import KiroCrewConfig
 
@@ -584,6 +593,7 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     #: The stub's own ceiling, so a guard that never let a thread go ends in a FAILED
     #: assertion rather than a worker that hangs (flake class 6).
     stub_ceiling_secs = 10.0
+    started = threading.Event()
     released = threading.Event()
     finished = threading.Event()
     overran = threading.Event()
@@ -591,6 +601,7 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
 
     def _stuck(name: str) -> str:
         calls.append(name)
+        started.set()
         if not released.wait(timeout=stub_ceiling_secs):
             overran.set()
         finished.set()
@@ -603,6 +614,11 @@ async def test_a_name_whose_check_is_still_reading_is_not_asked_again(monkeypatc
     try:
         await _mig.check_extra_agents()
 
+        # The pass stopped waiting on its first poll (the bound is zero), so the thread
+        # it parked may not have run yet: the read says so itself before it blocks.
+        # Without this the two assertions below would read a list the worker thread is
+        # still about to append to, and pass for the wrong reason.
+        assert started.wait(stub_ceiling_secs), "the parked read never ran"
         assert calls == [LEAD]  # one read parked
         assert LEAD in _mig._in_flight
 
@@ -900,6 +916,49 @@ async def test_a_config_read_that_failed_moves_no_root_and_records_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_torn_boot_holds_off_from_the_live_snapshot_with_nothing_remembered(
+    switch, monkeypatch
+):
+    """The same loss, on the path production actually takes, where nothing is remembered.
+
+    A torn boot remembers no read: the pre-accept pass that would have is skipped
+    because the setting reads empty (``dashboard/server``'s gate on
+    ``_cfg.agent.crew_mode_extra_agents``), and the only other boot caller of
+    ``crew_mode.remember`` is the config watcher's applier, which a file that does not
+    parse never reaches. What the 15 s pass has instead is the live snapshot the watcher
+    was primed with -- the boot's own torn config -- so the hold-off must be read off
+    THAT read's flags. The last value remembered says the opposite here, as it does in
+    production: a fresh module means "the shipped conductor, from a read that was fine",
+    and a hold-off keyed on it hands the lead root to the switch and locks it there.
+    """
+    from kiro_crew.config.loader import KiroCrewConfig
+
+    _mig.write_applied("better-conductor")  # what the last config that read applied
+    _write_broken_config()
+    torn = KiroCrewConfig.load()  # the load the watcher primed with; nobody remembers it
+    monkeypatch.setattr(crew_mode, "_live_cfg", lambda: torn)
+
+    assert torn._base_unreadable is True  # the real loader's flag for THIS read
+    assert crew_mode._configured_degraded is False  # nothing remembered: the boot's state
+    assert crew_mode.configured_extra_agents() == ()  # empty off the snapshot
+    assert crew_mode.config_read_degraded() is True  # and torn, off the same snapshot
+
+    asked: list[str] = []
+    monkeypatch.setattr(_mig, "_usable", lambda name: asked.append(name) or "")
+    lead = _slot("lead", agent=LEAD, crew_mode_agent=LEAD)
+    state = _State(lead)
+    assert crew_mode.slot_is_crew_mode_root(lead)  # the chat the person leads their crew from
+
+    assert await _mig.reconcile(state) is None
+
+    assert switch.calls == []  # not moved onto the default conductor and locked there
+    assert (lead.agent, lead.crew_mode_agent) == (LEAD, LEAD)
+    assert _mig.read_applied() == "better-conductor"  # nothing recorded over it
+    assert asked == []  # no name checked, so no verdict recorded either
+    assert crew_mode._extra_usable == {}
+
+
+@pytest.mark.asyncio
 async def test_the_pass_after_the_file_reads_again_migrates_with_no_restart(switch, monkeypatch):
     """The hold-off is decided from THIS read's own flags, so the next pass after the
     repair does what the setting says, in the same process.
@@ -975,6 +1034,11 @@ async def test_a_half_written_agent_spec_is_recorded_as_a_no_and_moves_no_root(s
     pass, and the exemption reads the SETTING, so the root on that name is not moved
     even though the migration it owes runs in the same pass. The good spec beside it
     is the control: the same scan resolves that one.
+
+    The scan is this test's own whatever ran before it, so it needs no reset of its
+    own: the isolation floor clears the process-wide materialized-agents snapshot on
+    both sides of every test (``conftest_resets._reset_materialized_agents_snapshot``)
+    and pins the agents folder per test (``conftest_floor_home._isolate_agent_spec_home``).
     """
     from kiro_crew.config.paths import kiro_agents_dir
 
@@ -1039,6 +1103,12 @@ def test_the_hold_off_asks_this_reads_own_flags_and_not_the_process_memory(monke
         {"_base_unreadable": True},
         {"_overlay_unreadable": True},
         {"_read_degraded_sections": frozenset({"agent"})},
+        # Defensive, not a state a load reaches today: ``config/loader_pipeline`` builds
+        # a read's own set out of SECTION names, and the whole-file marker is added to
+        # the loader's process-wide set alone (``config/resolution._mark_file_degraded``)
+        # -- what catches a torn FILE for this read is ``_base_unreadable`` /
+        # ``_overlay_unreadable``, the two cases above. Pinned so the arm keeps its
+        # meaning if a loader ever does carry it (``crew_mode._degraded_of``).
         {"_read_degraded_sections": frozenset({DEGRADED_WHOLE_CONFIG})},
     )
     for flags in torn_reads:

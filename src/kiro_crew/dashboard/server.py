@@ -1353,8 +1353,9 @@ async def start_dashboard(
         # in-memory read, and an install that did not type the setting (the shipped
         # default is empty) pays no resolve and not even the import. An install that
         # did pays, per name it typed and on a thread, one `KiroCrewConfig.load` plus
-        # an in-memory `resolve_agent_bindings`, and for a name no template carries a
-        # rescan of the agents folder as well. Each of those waits is bounded by
+        # a `resolve_agent_bindings` of the name against the materialized agents
+        # snapshot, which scans the agents folder itself while this process has not
+        # built that snapshot yet. Each of those waits is bounded by
         # `crew_mode_migration.CHECK_TIMEOUT_SECS`, so a stuck read delays this start
         # by that much per name and no more; the 15 s pass picks the name up later.
         if _cfg.agent.crew_mode_extra_agents:

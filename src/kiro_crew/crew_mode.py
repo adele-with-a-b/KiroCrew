@@ -158,6 +158,13 @@ _configured_degraded: bool = False
 #: ``config.resolution.DEGRADED_WHOLE_CONFIG``, the marker a load carries for a whole
 #: config FILE it could not read. Spelled here because this module is a leaf, as
 #: :data:`MATE_SLOT_MODE` is (``test_crew_mode_extra_agents`` pins the two equal).
+#:
+#: Reading it in :func:`_degraded_of` is DEFENSIVE: no loader puts this marker in a
+#: read's own ``_read_degraded_sections`` today -- ``config/loader_pipeline`` builds
+#: that set out of SECTION names, and ``config/resolution._mark_file_degraded`` adds
+#: the marker to the loader's process-wide set alone. What catches a torn FILE for
+#: this read is ``_base_unreadable`` / ``_overlay_unreadable``. Kept so a loader that
+#: does carry it one day is not read as a config that was fine.
 DEGRADED_WHOLE_CONFIG_MARKER: Final[str] = "*"
 
 
@@ -269,6 +276,8 @@ def _degraded_of(cfg: Any) -> bool:
     if getattr(cfg, "_base_unreadable", False) or getattr(cfg, "_overlay_unreadable", False):
         return True
     sections = getattr(cfg, "_read_degraded_sections", None) or ()
+    # Only the ``"agent"`` half of this is a state a load reaches today; the marker is
+    # defensive (:data:`DEGRADED_WHOLE_CONFIG_MARKER` says why it is read anyway).
     return bool({DEGRADED_WHOLE_CONFIG_MARKER, "agent"} & set(sections))
 
 
