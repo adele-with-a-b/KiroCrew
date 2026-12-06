@@ -383,9 +383,9 @@ class KeeperProcess:
     # ── frames ───────────────────────────────────────────────────────────────
 
     def _on_frame(self, kind: int, payload: bytes) -> None:
+        if self.detached:
+            return  # past the detach ack: the keeper replays it to the next gateway
         if kind == wire.K_STDOUT:
-            if self.detached:
-                return  # past the detach ack: the next gateway is replayed it
             seq, line = wire.split_seq(payload)
             self.stdout.feed_line(seq, line)
         elif kind == wire.K_REPLAYED:
@@ -473,10 +473,21 @@ class KeeperProcess:
         if not transport.is_closing():
             transport.write(wire.seq_frame(wire.K_DETACH, max(0, ack)))
         self.detached = True
-        # ``close`` flushes what is buffered before it closes, so the detach frame
-        # leaves even when the keeper is slow to read; the wait only bounds that.
-        transport.close()
         protocol = self._protocol
+        # Only the write side ends here (after what is buffered, the detach frame
+        # last), and the socket stays open until the keeper closes its end. So the
+        # keeper reads every frame up to the detach without one of its own writes
+        # failing first. A keeper still running an earlier build needs that: its
+        # reader drops its input on a failed write. What the keeper writes meanwhile
+        # is dropped by ``_on_frame``. Without a half-close, ``close``. The wait
+        # bounds both.
+        if protocol is not None and transport.can_write_eof() and not transport.is_closing():
+            try:
+                transport.write_eof()
+            except OSError:  # the keeper closed first; macOS then refuses the half-close
+                transport.close()
+        else:
+            transport.close()
         if protocol is not None:
             try:
                 await asyncio.wait_for(asyncio.shield(protocol._closed), DETACH_DRAIN_SECS)
