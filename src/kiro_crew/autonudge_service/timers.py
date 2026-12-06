@@ -779,12 +779,13 @@ async def notify_cycle_failed(
     *road_cause* is why the cycle died when that was the model road
     (``llm_helpers.model_road_down_cause``), else "". It replaces the loop's
     ``failed_cycle_road_cause``, so the cause on a stood-down loop is its last failed
-    cycle's; *harness_model* (``recovery.harness_and_model``) replaces
+    cycle's; *harness_model*, the loop's chat's road as configured
+    (``recovery.road_as_configured``: its harness and its own model pick), replaces
     ``failed_cycle_harness_model`` beside it. Only a loop stopped for failed cycles
     whose last one was the road is restarted by an ok turn on another chat, and only
-    by one with the same harness and model (:func:`notify_cycle_landed`).
+    by one with the same harness and model pick (:func:`notify_cycle_landed`).
 
-    The increment, the cause, the harness and model and their awaited write happen
+    The increment, the cause, the harness and model pick and their awaited write happen
     under ``_lock``; a failed write rolls them back, and a ``CancelledError`` (raised
     only after the write settled) keeps them. The stand-down DECISION stays with ``_timer``; this only
     records it.
@@ -934,8 +935,8 @@ def _resume_after_standdown(
 
     *from_another_slot* is the turn that ended ok on another chat, on *harness_model*:
     it restarts only a loop stood down for failed cycles whose last one was the model
-    road on that same harness and model (the precondition reads the stop, the cause
-    and the harness and model), and on probation, since the road being back for that
+    road on that same harness and model pick (the precondition reads the stop, the
+    cause and the harness and model pick), and on probation, since the road being back for that
     chat does not prove it is back for this one.
     """
     precondition = (
@@ -1000,18 +1001,22 @@ def notify_cycle_landed(
     stopped did not. Only that restarts a loop already stopped for a failure
     stand-down (:func:`_resume_after_standdown`); unknown reads as not succeeded,
     since a loop restarted on no evidence spends five more turns failing. It also
-    proves the model road works for the harness and model it ran on
-    (*harness_model*, ``recovery.harness_and_model``), so it restarts, on probation,
-    every loop on another slot that stood down for failed cycles whose last one was
-    the model road (``failed_cycle_road_cause``) on that same harness and model
+    proves the model road works for its chat's road as configured (*harness_model*,
+    ``recovery.road_as_configured``: its harness and its own model pick, "" when a
+    fallback answered the turn), so it restarts, on probation, every loop on another
+    slot that stood down for failed cycles whose last one was the model road
+    (``failed_cycle_road_cause``) on that same harness and model pick
     (``failed_cycle_harness_model``). "" on either side restarts nothing from
     another slot. A loop whose failures were its own still waits for a turn on its
-    own slot. Two models that share one sign-in are restarted separately, each by
-    its own first ok turn or by the timed probe (``patrol_standdown_retry``).
+    own slot. A chat with another pick is restarted by its own first ok turn or by
+    the timed probe (``patrol_standdown_retry``), and an ok turn that ran on a
+    fallback restarts nothing.
 
-    Only an ok turn clears the road cause and its harness and model: a turn the
-    person stopped on the loop's own slot clears the streaks but leaves them, so a
-    later ok turn elsewhere still restarts the loop.
+    Only an ok turn clears the road cause and its harness and model pick, and only
+    while a streak counts: a turn the person stopped on the loop's own slot clears
+    the streaks but leaves them, so a later ok turn elsewhere still restarts the
+    loop, and an ok turn after that stopped turn finds no streak and leaves them too
+    until the next charge replaces them.
 
     SYNCHRONOUS and lock-free, because the turn-completion path calls it while a
     baseline commit may hold ``_lock`` mid-write (see

@@ -315,25 +315,34 @@ person stopped reaches the same hook with `succeeded=False` and restarts nothing
 The charge of a failed cycle also records why it died when that was the model road
 (`failed_cycle_road_cause`: signed out, credentials refused or credentials
 unavailable, read off the error by `llm_helpers.model_road_down_cause`; "" for any
-other death), and beside it the harness and model the cycle ran on
-(`failed_cycle_harness_model`, `recovery.harness_and_model`: the live provider's
-harness, else the slot's harness pick; the fallback model the chat runs on, else
-the slot's model pick, else, for a pick that names no model ("", `auto`,
-`default`), the model the live session resolved to; "" when either cannot be read).
-Both are replaced by each charge and cleared only by a turn on the slot that ends
-`ok` (a stopped turn clears the streaks and keeps them) and on every revival. A
-turn that ends `ok` on another chat restarts every loop stood down for
+other death), and beside it the loop's chat's road as configured
+(`failed_cycle_harness_model`, `recovery.road_as_configured`: the harness the slot
+runs on, resolved the way a session start resolves it through
+`members.select_provider_backend`, so a slot that follows the default harness reads
+the default's name; and the slot's own model pick, where a slot with no pick of its
+own ("", `auto`, `default`) reads the one word `default`; "" when the harness
+cannot be read). Nothing transient is read: neither the model a fallback walk moved
+the session to nor the model the session reports serving, so which attempt of a
+failed cycle failed last does not matter. Both are replaced by each charge, cleared
+on every revival, and cleared by a turn on the slot that ends `ok` while a streak
+counts. A stopped turn clears the streaks and keeps them; an `ok` turn after that
+finds no streak and leaves them, and the next charge replaces them. A turn that
+ends `ok` on another chat restarts every loop stood down for
 `consecutive_failures` whose recorded cause is the road and whose recorded harness
-and model equal that turn's own (read the same way), an agent-armed loop included,
-through the same writer with the stop, the cause and the harness and model read
-again under the lock. Such a restart is on probation: its streak is set one short
-of the threshold, so one failed cycle stops it again. "" on either side, another
-harness or another model restarts nothing from another chat; neither does a cause
-left from an earlier cycle on a loop stopped for `session_start_failures`. Two
-models that share one sign-in are restarted separately, each by its own first ok
-turn or by the timed probe below. A loop whose last failed cycle was not the road
-still restarts only on a turn on its own slot. Both are stored fields; a store
-without them loads with none, and an older build drops them.
+and model pick equal that chat's own (read the same way), an agent-armed loop
+included, through the same writer with the stop, the cause and the harness and
+model pick read again under the lock. That turn counts only if its own pick
+answered it: a turn that ends while a fallback serves its chat (the sticky
+throttle fallback, or a refusal fallback's replay) restarts nothing from another
+chat. Such a restart is on probation: its streak is set one short of the
+threshold, so one failed cycle stops it again. "" on either side, another harness
+or another pick restarts nothing from another chat; neither does a cause left from
+an earlier cycle on a loop stopped for `session_start_failures`. A chat with
+another pick is restarted by its own first ok turn or by the timed probe below,
+and an ok turn that ran on a fallback restarts nothing. A loop whose last failed
+cycle was not the road still restarts only on a turn on its own slot. Both are
+stored fields; a store without them, or with a value that is not a string or is
+longer than 256 characters, loads with none, and an older build drops them.
 Every other stop stays as it is: a person's pause, an app's `autonudge_stop`, a
 finished subject, the stop file, a spent cap or budget, and any reason this
 version does not know. A pause pressed on a loop that already stood down for one
@@ -360,11 +369,12 @@ instead of five. A turn that lands clears the streak and the wait starts over at
 the base. An outage stops many patrols at once, so one restarted patrol is the
 probe for all of them: at most ONE restart per wait for the whole gateway, of the
 due patrol stood down longest (first seen down; a probe that stands down again goes
-behind the others). The gateway's wait doubles with each probe from the same base to
-the same cap, and ends when any turn lands on the probe's slot (an `ok` one or not,
-since either clears its streak) or no patrol is left waiting; a probe whose turn
-ends `ok` restarts, through the hook above, every road-down loop on its own harness
-and model. The schedule is in memory: after a gateway restart a patrol read back
+behind the others). The gateway's wait after the first probe is twice the base
+(1800 s) and doubles with each probe after it up to the same cap. It ends when any
+turn lands on the probe's slot (an `ok` one or not, since either clears its streak)
+or no patrol is left waiting; a probe whose turn ends `ok`, answered by its own
+pick, restarts, through the hook above, every road-down loop on its own harness and
+model pick. The schedule is in memory: after a gateway restart a patrol read back
 stood down waits the base again. Each restart is logged at WARNING (the landed
 turn's resume logs at INFO), and neither writes an audit (SEL) entry: both are
 the service's `update`, which audits nothing, not the authorizer.

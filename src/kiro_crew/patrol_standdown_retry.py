@@ -30,11 +30,12 @@ cycle stops it again instead of five. A turn that lands clears the streak
 
 An outage stops many conductors' patrols at once, so one restarted patrol is the probe
 for all of them: at most ONE restart per wait for the whole gateway, of the due patrol
-that has been stood down longest. The gateway's wait doubles with each probe the same
-way, and ends when any turn lands on the probe's slot (which clears its streak) or no
-patrol is left waiting. A probe whose turn ends ok also restarts every loop the road
-stopped on the same harness and model (``notify_cycle_landed``); a patrol on another
-harness or model waits for its own turn as the next probe.
+that has been stood down longest. The gateway's wait after the first probe is twice
+the base, doubles with each probe after it up to the same cap, and ends when any turn lands on the probe's slot (which clears its streak) or no
+patrol is left waiting. A probe whose turn ends ok, answered by its own model pick,
+also restarts every loop the road stopped on the same harness and model pick
+(``notify_cycle_landed``); a patrol on another harness or pick waits for its own turn
+as the next probe.
 
 The waits live in memory. After a gateway restart a patrol read back stood down
 waits the base again, which is the slow direction.

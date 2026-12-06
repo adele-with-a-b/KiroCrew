@@ -45,7 +45,7 @@ if TYPE_CHECKING:
         _COMPACTION_FAILED_RETRIES,
         _should_suppress_requeue,
         _turn_retry_outcomes,
-        harness_and_model,
+        road_as_configured,
     )
     from kiro_crew.dashboard.chat_turn.steer_queue import _has_user_queued_followup
     from kiro_crew.dashboard.chat_turn.turn_context import _record_consumed_merge_contexts
@@ -644,10 +644,14 @@ async def _turn_persist_and_settle(turn: _ChatTurn) -> None:
 
             _landed_svc = _autonudge_landed_get()
             if _landed_svc is not None:
+                _landed_ok = _turn_outcome(_stop_reason) == "ok"
+                # The key is read only for an ok turn, the one it can restart from.
                 _landed_svc.notify_cycle_landed(
                     slot.key,
-                    succeeded=_turn_outcome(_stop_reason) == "ok",
-                    harness_model=harness_and_model(turn),
+                    succeeded=_landed_ok,
+                    harness_model=(
+                        road_as_configured(slot, answered_by_its_pick=True) if _landed_ok else ""
+                    ),
                 )
         except Exception:
             logger.debug("autonudge.notify_cycle_landed failed", exc_info=True)
