@@ -126,6 +126,8 @@ def _manifest_to_builtin_dict(manifest: AppManifest) -> dict[str, Any]:
         d["license"] = manifest.license
     if manifest.minKiroCrewVersion:
         d["minKiroCrewVersion"] = manifest.minKiroCrewVersion
+    if manifest.minAppSdkLevel:
+        d["minAppSdkLevel"] = manifest.minAppSdkLevel
     if manifest.signer:
         d["signer"] = manifest.signer
     if manifest.signature:

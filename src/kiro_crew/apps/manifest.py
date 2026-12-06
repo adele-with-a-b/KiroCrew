@@ -1432,7 +1432,7 @@ class AppManifest:
             else Contributes(bad_block=True)
         )
         raw_level = data.get("minAppSdkLevel")
-        level_ok = type(raw_level) is int and raw_level >= 1
+        min_level = raw_level if type(raw_level) is int and raw_level >= 1 else 0
 
         return cls(
             name=str(data.get("name", "")),
@@ -1442,8 +1442,8 @@ class AppManifest:
             author=_optional_text(data.get("author")),
             license=_optional_text(data.get("license")),
             minKiroCrewVersion=str(data.get("minKiroCrewVersion", "")),  # noqa: N815
-            minAppSdkLevel=raw_level if level_ok else 0,  # noqa: N815
-            bad_min_app_sdk_level="minAppSdkLevel" in data and not level_ok,
+            minAppSdkLevel=min_level,  # noqa: N815
+            bad_min_app_sdk_level="minAppSdkLevel" in data and min_level == 0,
             signer=str(data.get("signer", "")),
             signature=str(data.get("signature", "")),
             agents=[
