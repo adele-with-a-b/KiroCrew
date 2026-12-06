@@ -9505,7 +9505,8 @@ once. A present value that is not a JSON integer of at least 1 (a string, a bool
 float such as `41.0`, null, below 1) is a bad manifest (`bad_min_app_sdk_level`,
 `manifest.BAD_MIN_APP_SDK_LEVEL_ERROR`) and is never read as a floor; the registry
 preflight refuses it with the setup errors, before the clone, admission and any
-`onInstall`. The field is not in `signing_payload`, like `minKiroCrewVersion`: it
+`onInstall`. It refuses a self-managed registry app whose manifest carries a malformed
+level too. The field is not in `signing_payload`, like `minKiroCrewVersion`: it
 only refuses. It starts no process, so it is one of
 `startup_modules.BROWSER_ONLY_KEYS`. Adoption reads it at its host gate with the
 version floor (`builtin_adoption_checks.host_refusal`): a pinned tree whose
@@ -9517,7 +9518,8 @@ there and fails the swap as any other invalid manifest does: `update_app` refuse
 (`app_update_invalid`), APPLY rolls the grant back and returns `apply_failed`, and
 the ledger stays `staged`, so the next boot tries again. The field adds no level: a
 build without it keeps an unknown key in `extra` and installs the app, so it guards
-only the levels after the build that has it (all levels below 41 predate it); an app
+only the levels after the build that has it (level 41 and every level below it
+predate it); an app
 sets it beside `minKiroCrewVersion`, which still refuses on every older version.
 Tests: `test/test_app_manifest_sdk_floor.py`,
 `test/test_apps_registry_coverage_install.py`, `test/test_builtin_adoption_apply.py`.

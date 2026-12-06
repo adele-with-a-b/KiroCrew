@@ -358,7 +358,7 @@ async def test_a_pinned_level_floor_above_this_build_blocks_as_host_too_old(
     assert adoption.adoption_row(NAME, _record()) == {"state": "blocked", "reason": "host_too_old"}
     assert "apply_failed" not in audit.outcomes()
     host_with_seams(monkeypatch, 2)
-    assert await _stage(T0 + timedelta(days=3)) == {NAME: "staged"}, "re-checked, not fetched"
+    assert await _stage(T0 + timedelta(days=3)) == {NAME: "staged"}, "re-checked"
     assert await _boot() == {NAME: "applied"}
 
 
