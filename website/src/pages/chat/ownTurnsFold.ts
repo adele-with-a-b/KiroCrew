@@ -265,9 +265,11 @@ function sameShell(a: DisplayItem & { kind: 'turn' }, b: DisplayItem & { kind: '
   return true
 }
 
+const sameIds = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((id, i) => id === b[i])
+
 function sameFold(a: OwnTurnsFold, b: OwnTurnsFold): boolean {
   return a.id === b.id && a.count === b.count && a.open === b.open && a.needs === b.needs && a.asks === b.asks &&
-    a.members.length === b.members.length && a.members.every((m, i) => m === b.members[i])
+    sameIds(a.members, b.members) && sameIds(a.promptIds, b.promptIds)
 }
 
 /** Whether any loaded turn is one nobody typed, or a note nobody typed was
@@ -406,7 +408,8 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
       const rows = items.slice(run.from, run.to)
       const members: string[] = []
       // The prompts of the turns whose rest this line holds after a drawn row:
-      // the line opens when the line that holds that prompt does.
+      // the line opens when the line that holds that prompt does, and its
+      // "Hide" closes both (`useOwnTurnsView`'s `toggleFold`).
       const promptIds: string[] = []
       let starts = 0
       for (const row of rows) {
@@ -429,6 +432,7 @@ export function createOwnTurnsFolder(): (items: DisplayItem[], messages: readonl
         open: members.some(id => openIds.has(id)) || promptIds.some(id => openIds.has(id)),
         needs: carries ? words : null,
         ...(carries ? { asks: unplaced } : {}),
+        ...(promptIds.length ? { promptIds } : {}),
       }
       const held = fold.open ? [] : flatten(rows)
       const was = prev.get(fold.id)

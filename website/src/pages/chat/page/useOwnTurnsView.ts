@@ -103,8 +103,11 @@ export function useOwnTurnsView({ activeSlot, messages, shown, slot, revealRef }
       if (s.slot !== activeSlot) return s
       const openIds = new Set(s.openIds)
       // Every turn of the run, so the line stays open while turns join the
-      // run at either end, and closes whichever of them opened it.
+      // run at either end, and closes whichever of them opened it. Closing
+      // also drops the prompts of the turns whose rest it holds: a line open
+      // only because its turn's prompt line is closes, and that line with it.
       for (const id of fold.members) { if (fold.open) openIds.delete(id); else openIds.add(id) }
+      if (fold.open) for (const id of fold.promptIds ?? []) openIds.delete(id)
       return { ...s, openIds }
     })
   }, [activeSlot])
