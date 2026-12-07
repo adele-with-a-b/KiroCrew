@@ -2608,7 +2608,8 @@
         "watchdog_end_leftovers_mid_turn": false,
         "harness_background_hold_secs": 3600,
         "reconcile_max_kills": 5,
-        "max_per_creator": 50
+        "max_per_creator": 50,
+        "worker_chat_seats": null
       }
     },
     {
@@ -3007,6 +3008,21 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": 50
+    },
+    {
+      "path": "session.worker_chat_seats",
+      "kind": "core",
+      "type": "integer",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Worker Chat Seats",
+      "help": "How many worker chats (chats another chat opened) this computer holds before something on it refuses a new one, so the Board can say \"14 of 16 seats\". Crew enforces nothing with it: it only names the number. Unset (the default) leaves the Board showing a count alone. A whole number 1-500; anything else reads as unset. Read at each Board read, so a change needs no restart.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": null,
+      "nullable": true
     },
     {
       "path": "taskrunner",
