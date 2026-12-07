@@ -282,11 +282,17 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
        whose active patrol the owner dispatched under
        (:func:`_granted_turn_admitted`).
 
+    With ``work_ledger.remote_dispatch_bot_leads`` on, a lead of a Bot
+    (``remote_dispatch_lead.is_lead``) passes arms 3, 4 and 7, passes arm 5 on its
+    own Bot's store alone, and at arm 8 needs only the owner's mark on its turn
+    before the same two other arms are asked. Off, no arm asks.
+
     Arms 1-7 refuse first, with their own codes, so a refusal still says which
     rule a caller fails.
     """
     from kiro_crew import members as members_mod
     from kiro_crew.dashboard.guide_runs import GuideError
+    from kiro_crew.dashboard.handlers import remote_dispatch_lead
     from kiro_crew.dashboard.handlers._shared import _read_session_key
     from kiro_crew.dashboard.handlers.guide import _resolve_agent_caller
     from kiro_crew.member_memory_auth import private_memory_store_for_session
@@ -306,12 +312,13 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         raise CrewCallError(exc.status, exc.code, exc.message) from None
     state: DashboardState = request.app["state"]
     slot = state.get_slot(slot_key)
-    if (
-        slot is None
-        or bool(getattr(slot, "_lineage_minted", False))
-        or str(getattr(slot, "_created_by", "") or "")
-        or getattr(slot, "mode", "") == members_mod.DM_SLOT_MODE
-    ):
+    thread = slot is not None and getattr(slot, "mode", "") == members_mod.DM_SLOT_MODE
+    opened = slot is not None and bool(
+        getattr(slot, "_lineage_minted", False) or str(getattr(slot, "_created_by", "") or "")
+    )
+    # Asked only for a slot another chat opened, so a conductor's path reads nothing more.
+    lead = opened and not thread and await remote_dispatch_lead.is_lead(state, slot)
+    if slot is None or (opened and not lead) or thread:
         _audit(caller_key, verb, "denied", error="slot opened on another caller's behalf")
         raise CrewCallError(
             403,
@@ -327,7 +334,7 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         )
     from kiro_crew import crew_mode
 
-    if not crew_mode.slot_is_crew_mode_root(slot):
+    if not lead and not crew_mode.slot_is_crew_mode_root(slot):
         # The predicate the conductor mode agent lock uses (``crew_mode_locked``).
         _audit(caller_key, verb, "denied", error=CONDUCTOR_MODE_ONLY)
         raise CrewCallError(
@@ -337,7 +344,15 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         fenced = await asyncio.to_thread(private_memory_store_for_session, caller_key)
     except (OSError, ValueError):
         fenced = "unreadable"
-    if fenced:
+    own_store = (
+        lead
+        and bool(fenced)
+        and fenced != "unreadable"
+        and await asyncio.to_thread(
+            remote_dispatch_lead.runs_on_own_bots_memory, caller_key, slot, fenced
+        )
+    )
+    if fenced and not own_store:
         _audit(caller_key, verb, "denied", error="private-memory session")
         raise CrewCallError(
             403, "private_memory", "a private-memory session cannot drive another crew"
@@ -346,7 +361,8 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         _audit(caller_key, verb, "denied", error="non-owner identity rejected")
         raise CrewCallError(403, "owner_only", "crew= is owner-only")
     try:
-        bound = await asyncio.to_thread(caller_is_bound_worker, caller_key)
+        # A lead is its Bot's tracked worker by design; its own workers are no lead.
+        bound = not lead and await asyncio.to_thread(caller_is_bound_worker, caller_key)
     except Exception:
         logger.info("crew caller binding unreadable for %s", caller_key, exc_info=True)
         bound = True
@@ -358,7 +374,7 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
             "a session bound to a work item is a worker, and a worker cannot dispatch "
             "to a crew; only the conductor that owns the ledger can",
         )
-    reason = owner_unverifiable_reason(slot)
+    reason = _lead_turn_reason(slot) if lead else owner_unverifiable_reason(slot)
     if reason and await _patrol_wake_admitted(slot):
         _audit_patrol_wake(caller_key, verb)
         reason = ""
@@ -422,6 +438,18 @@ def owner_unverifiable_reason(slot: object) -> str:
 
     refusal = _slot_refusal(slot)
     return refusal[1] if refusal is not None else ""
+
+
+def _lead_turn_reason(slot: object) -> str:
+    """:func:`owner_unverifiable_reason` for a lead: the owner's mark on its turn alone.
+
+    That function also refuses every slot with an opener, which a lead has by
+    definition, so for a lead only the gateway's record that the owner sent the
+    running turn (``_turn_owner_sent``) is read.
+    """
+    if getattr(slot, "_turn_owner_sent", False) is not True:
+        return "the running turn was not sent by the owner"
+    return ""
 
 
 def _audit_patrol_wake(caller: str, verb: str) -> None:

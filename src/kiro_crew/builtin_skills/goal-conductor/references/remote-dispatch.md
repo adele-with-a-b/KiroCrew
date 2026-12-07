@@ -22,8 +22,18 @@ is admitted only in a turn the owner typed in their own persistent conductor mod
 chat. Anything else is refused (`not_user_turn`, `owner_only`, `conductor_mode_only`,
 `crew_owner_unverifiable`, `crew_caller_is_worker` and others): a plain chat on
 any other agent, a patrol wake, a `session_send` turn, a cron, and a conductor
-another session created. `work_ledger_read` and
+another session created (a Bot's lead excepted, below). `work_ledger_read` and
 `action=decide` need no owner turn.
+
+**A Bot's lead only when the owner turned on `work_ledger.remote_dispatch_bot_leads`.**
+A lead is a worker a Bot's own chat opened while that Bot's Workers can conduct
+switch is on. With the setting off (the default) a lead's every `crew=` call is
+refused `owner_only`. With it on, a lead follows this page as a conductor mode
+chat does: a turn the owner typed in the lead's own chat, and the two settings
+below, admit it the same way. It reaches only the chats it opened. A chat it opens
+there is a plain chat on that crew, under that crew's approvals, and not a worker
+of its Bot. Refused either way: the Bot's own chat, a lead's own workers, any
+other chat a chat opened, and a chat on a memory other than its own Bot's.
 
 **So on a patrol wake** you may read, verify, `accept`, `close` and `decide` a
 remote item, but not `session_send`, `session_read_message`, `session_stop` or

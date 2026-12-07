@@ -3,8 +3,9 @@
 ``session_create(crew=)`` without ``work_item`` opens a chat on a connected crew
 that only the hub's dispatch record knows (``remote_dispatch_routes``): no ledger
 item names it, so the ledger read behind ``GET .../crew-workers`` never lists it.
-Only a conductor mode root may open one (``authorize_remote_dispatch``), and
-:func:`untied_rows` lists each one under the root that opened it.
+Only a conductor mode root may open one (``authorize_remote_dispatch``), or a Bot's
+lead under ``work_ledger.remote_dispatch_bot_leads``, and :func:`untied_rows` lists
+each one a root opened under that root.
 
 The record is read through :func:`dispatched_slots` alone and never written here:
 ``remote_dispatch_routes`` owns it and its stored copy. A chat's title and state are its crew's own,
@@ -146,8 +147,8 @@ async def untied_rows(
     """Worker rows for the chats *root* opened on a crew that no item in *items* names.
 
     *items* is the crew's ledger facts (a bound chat is its item's row already),
-    *names* the crews' display names. A crew member is never a caller here: the
-    dispatch refuses any chat but a conductor mode root.
+    *names* the crews' display names. A crew member is never a caller here: *root*
+    is a conductor mode root, and a Bot's lead is none.
     """
     tied = {
         (facts.crew, str(getattr(facts.work_item, "worker_session_key", "") or ""))
