@@ -13,7 +13,9 @@ stubbed:
   reset, Resume all, Pause all's Resume) and the runner's own retry of one hold no
   patrol mark: the patrol arm refuses and no owner-dispatch record is written, as on
   the base; the next patrol wake can dispatch;
-* the owner's Continue of the owner's own turn holds the owner mark;
+* the owner's Continue of the owner's own turn holds the owner mark, by every road
+  that passes the presser's identity: the button, slot repair, the usage-limit
+  reset, Resume all, and Pause all's Resume of a turn the pause's dispatch gate ended;
 * nothing carries from another session's ``session_continue``, a channel's Resume, a
   dashboard login that is not the owner's, the boot resume, a peer's
   ``session_send`` turn (its Continue stays user-sent, so the granted-turns arm
@@ -317,14 +319,63 @@ async def test_the_runners_own_retry_of_a_patrol_wake_holds_no_patrol_mark(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_the_owners_continue_of_the_owners_turn_holds_the_owner_mark(tmp_path, arms):
+@pytest.mark.parametrize("press", [_button, _slot_repair, _usage_limit_reset, _resume_all])
+async def test_the_owners_continue_of_the_owners_turn_holds_the_owner_mark(tmp_path, arms, press):
+    """Every road the owner presses passes the presser's identity (``presser_owner``)."""
     seen: list[_Seen] = []
     state, slot = _chat(tmp_path, seen)
     await _owners_turn(state, slot)
-    await _button(state, slot)
+    await press(state, slot)
     await _settled(slot)
     turn, recovery = seen
     assert turn.owner and turn.owner_arm
+    assert recovery.owner is True and recovery.owner_arm is True, "crew= passes the owner arm"
+    assert recovery.user is True and recovery.patrol is False
+
+
+@pytest.fixture
+def paused(tmp_path, monkeypatch):
+    """This test's own Pause all record (``kiro_crew.crew_pause``), empty."""
+    from kiro_crew import crew_pause
+
+    path = tmp_path / "work-ledger" / "crew-pause.json"
+    monkeypatch.setattr(crew_pause, "_path", lambda: path)
+    monkeypatch.setattr(crew_pause, "_loaded_from", None)
+    monkeypatch.setattr(crew_pause, "_records", {})
+    monkeypatch.setattr(crew_pause, "_stored", {})
+    monkeypatch.setattr(crew_pause, "_memory_only", {})
+    monkeypatch.setattr(crew_pause, "_continuing", set())
+    monkeypatch.setattr(crew_pause, "_resuming", {})
+    monkeypatch.setattr(crew_pause, "_unsaved", False)
+    return crew_pause
+
+
+@pytest.mark.asyncio
+async def test_pause_alls_resume_of_the_owners_turn_the_pause_held_holds_the_owner_mark(
+    tmp_path, arms, paused
+) -> None:
+    """The owner's own turn (a Regenerate, an Edit & Resend) reaches a member Pause all
+    holds: the dispatch gate ends it before the model, owed to Resume all
+    (``crew_pause.owe_turn``), with no Stop card. Pause all's Resume is the owner's
+    press, so its Continue holds the owner mark."""
+    seen: list[_Seen] = []
+    state, slot = _chat(tmp_path, seen)
+    paused.pause("chat-root", [slot.key], [])
+    # The route writes the turn's own row before it dispatches the turn.
+    slot.append("user", "read the other crew", "msg msg-u")
+    await cr._run_chat(
+        state,
+        slot,
+        "read the other crew",
+        _directive_user_origin=True,
+        _directive_owner_origin=True,
+    )
+    assert seen == [], "the pause's dispatch gate ended the turn"
+    assert paused.record("chat-root")["stopped"] == [slot.key]
+    paused.resume("chat-root")
+    await _pause_all_resume(state, slot)
+    await _settled(slot)
+    (recovery,) = seen
     assert recovery.owner is True and recovery.owner_arm is True, "crew= passes the owner arm"
     assert recovery.user is True and recovery.patrol is False
 
@@ -375,16 +426,18 @@ async def test_another_dashboard_logins_continue_holds_no_mark(tmp_path, arms, t
 
 
 @pytest.mark.asyncio
-async def test_the_boot_resume_holds_no_mark(tmp_path, arms) -> None:
-    """Resume all reached from the boot path: no person pressed."""
+@pytest.mark.parametrize("turn", [_wake, _owners_turn], ids=["patrol wake", "owner's turn"])
+async def test_the_boot_resume_holds_no_mark(tmp_path, arms, turn) -> None:
+    """Resume all reached from the boot path: no person pressed, so its claims pass no
+    presser identity and not even the owner's own turn holds the owner mark."""
     seen: list[_Seen] = []
     state, slot = _chat(tmp_path, seen)
-    await _wake(state, slot)
+    await turn(state, slot)
     await _boot_resume(state, slot)
     await _settled(slot)
-    _wake_seen, recovery = seen
+    _first, recovery = seen
     assert recovery.patrol is False and recovery.patrol_arm is False
-    assert recovery.owner_arm is False
+    assert recovery.owner is False and recovery.owner_arm is False
 
 
 @pytest.mark.asyncio
