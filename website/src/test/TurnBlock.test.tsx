@@ -731,7 +731,9 @@ describe('TurnBlock — a reply cut short and resumed', () => {
     expect(isFolded(container, 0)).toBe(true)
   })
 
-  it('still folds stamped text that a tool call followed', () => {
+  // A stamped reply never folds: rows carry no turn id, so this cut narration
+  // looks the same as an answer a later turn the agent started followed.
+  it('keeps stamped text that a tool call followed in view, and folds the tool and recovery rows', () => {
     const items: TurnItem[] = [
       { kind: 'single', msg: { role: 'assistant', content: 'Let me check the deployment logs to see why the canary failed before I answer.', ts: '1', meta: stamped }, idx: 0 },
       { kind: 'single', msg: { role: 'tool', content: '🔧 Running: shell', ts: '2' }, idx: 1 },
@@ -740,7 +742,8 @@ describe('TurnBlock — a reply cut short and resumed', () => {
       { kind: 'single', msg: { role: 'assistant', content: 'The canary failed on a stale signing key; rotating it fixes the deploy.', ts: '5', meta: stamped }, idx: 4 },
     ]
     const { container } = render(<TurnBlock turn={makeTurn(items)} renderItem={renderItem} collapseAll={true} />)
-    expect(isFolded(container, 0)).toBe(true)
+    expect(isFolded(container, 0)).toBe(false)
+    expect(isFolded(container, 1)).toBe(true)
     expect(isFolded(container, 3)).toBe(true)
     expect(isFolded(container, 4)).toBe(false)
   })

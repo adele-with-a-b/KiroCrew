@@ -20,7 +20,7 @@ import { findContinuedReplies, isReplyEndRow, isReplyText } from './groupDisplay
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { isContinuingAfterWorkNotice } from './gatewayNotice'
-import { INJECT_KIND_OPENS_TURN, parseRecoveryMessage, type InjectKind } from './RecoveryCard'
+import { parseRecoveryMessage } from './RecoveryCard'
 import { isDiffToolMessage } from './toolDiff'
 import { isAskAnsweredToolMessage } from '../../utils/askQuestionAnswers'
 import { findOptionMarkers, stripOptionMarkers } from '../../app-sdk/protocol/optionMarker'
@@ -261,8 +261,10 @@ type FoldMode = 'interim' | 'collapseAll' | 'default'
  * - Settled, on top: the mode's own collapse. Default folds every tool row;
  *   collapseAll folds what precedes the conclusion, or every working step
  *   when the turn has none (collapseAllFoldRange); an interim fan-out folds
- *   every row, and only with "Show Thinking Inline" off (see `mode` in
- *   TurnBlock). `isVisibleInline` rows never fold.
+ *   every row but the replies its turns ended on (findEndedTurnReplies), and
+ *   only with "Show Thinking Inline" off (see `mode` in TurnBlock): the
+ *   synthesis restates the work, not the answer the person already read.
+ *   `isVisibleInline` rows never fold.
  *
  * The settled set contains the running set, so completion only ever folds
  * more rows. It never opens a row the window had folded.
@@ -275,7 +277,7 @@ function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, 
     const { end, wholeTurn } = mode === 'interim'
       ? { end: items.length, wholeTurn: false }
       : collapseAllFoldRange(items)
-    const pinned = mode === 'interim' ? NO_PINNED_ROWS : pinnedRows
+    const pinned = mode === 'interim' ? findEndedTurnReplies(items) : pinnedRows
     for (let i = 0; i < end; i++) {
       const it = items[i]
       if (wholeTurn && !isWorkingStepRow(it)) continue
@@ -418,8 +420,9 @@ function findAnsweredRefusalRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  * gets a sentence that starts mid-thought. Between the stamped reply and the
  * recovery only the rows that report on the turn (an error card, a system
  * notice) or another writer's envelope may sit, the rows `answerEndIndex`
- * passes over; text a tool call followed is working narration and still
- * folds, as above. A cut reply without the stamp (a transcript older than the
+ * passes over; past a tool call this walk pins nothing, and the recovery row
+ * folds (the stamped text above it stays in view by `findEndedTurnReplies`).
+ * A cut reply without the stamp (a transcript older than the
  * stamp) has no such signal and folds as before. The synthesis row directly
  * above the cut reply, when there is one, is pinned with it: the grouper opens
  * the answer's turn on that row (`isSynthesisInjection`), so with the two
@@ -464,41 +467,26 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
 }
 
 /**
- * A reply a run turn ended on (`isTurnEnd`, the runner's stamp), unless that
- * turn resumed. One block can hold two run turns when the second writes no row
+ * Every reply a run turn ended on (`isTurnEnd`, the runner's stamp), whatever
+ * follows it. One block can hold two run turns when the second writes no row
  * that opens one: a turn the agent started on its own (claude: a background
  * command exits and Claude Code answers the notice) or a cron row the live
  * slot refresh served without its kind. The later turn's reply is then the
  * block's conclusion, which would fold the answer above it as a step, as a
- * workflow result landing after an answer would. An inject that continues the
- * turn above it (`recovery`, `user_replay`: the grouper's rule,
- * `INJECT_KIND_OPENS_TURN`) before the next reply text means the same turn went
- * on, which `findResumedReplyRows` decides, so stamped narration a resumed
- * turn's tool calls followed still folds. Any other inject the scan passes
- * first started a later turn, so a recovery after it resumes that turn, not
- * the answer's. A stamped row that draws no text (a reply that is only a
- * steering note) hands the pin to the turn's last visible reply above it, as
- * the footer moves up to that reply (`replyTurnStats`).
- *
- * shortcut: a turn the agent started on its own writes no row, so when it
- * stalls before writing any text and then resumes, it reads as the answer's own
- * turn resuming and that answer folds. Rows carry no turn id to tell the two
- * apart; upgrade if the runner stamps one.
+ * workflow result or a fan-out's synthesis landing after an answer would. A
+ * recovery or a replay after the stamped reply does not lift the pin: rows
+ * carry no turn id, so a later turn the agent started on its own that stalls
+ * before its first text and resumes looks the same as the answer's own turn
+ * resuming. The price is that narration an error cut short, which the runner
+ * stamps too, stays in view, one row per cut. A stamped row that draws no text
+ * (a reply that is only a steering note) hands the pin to the turn's last
+ * visible reply above it, as the footer moves up to that reply
+ * (`replyTurnStats`).
  */
 function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>()
   items.forEach((it, i) => {
     if (it.kind !== 'single' || !isTurnEnd(it.msg)) return
-    let laterTurn = false
-    for (let k = i + 1; k < items.length; k++) {
-      const next = items[k]
-      if (next.kind === 'single' && next.msg.role === 'inject') {
-        if (!continuesTurn(next.msg)) laterTurn = true
-        else if (!laterTurn) return
-        continue
-      }
-      if (isReplyText(next)) break
-    }
     rows.add(it)
     if (substantiveLength(it.msg.content) > 0) return
     for (let k = i - 1; k >= 0; k--) {
@@ -509,13 +497,6 @@ function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
     }
   })
   return rows
-}
-
-/** An inject whose stamped kind the grouper reads as continuing the turn above it. */
-function continuesTurn(msg: Extract<TurnItem, { kind: 'single' }>['msg']): boolean {
-  const kind = msg.meta?.injectKind
-  return typeof kind === 'string' && Object.hasOwn(INJECT_KIND_OPENS_TURN, kind) &&
-    INJECT_KIND_OPENS_TURN[kind as InjectKind] === false
 }
 
 /** The rows a turn pins out of the collapse-all fold on top of `isVisibleInline`:

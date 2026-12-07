@@ -175,7 +175,9 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
     expect(folded(container, LATER)).toBe(false)
   })
 
-  it('still folds stamped narration a user_replay continued, as a recovery would', () => {
+  // Rows carry no turn id, so a cut turn's stamped narration looks the same as
+  // an answer a later turn followed: it stays in view, one row per cut.
+  it('keeps stamped narration a user_replay continued in view, and folds the tool row', () => {
     const msgs = [
       row('user', Q),
       row('assistant', STEP_NOTE, STATS),
@@ -184,22 +186,26 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
       row('assistant', ANSWER, STATS),
     ]
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(false)
     expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
   })
 
-  it('still folds stamped narration when a recovery resumed its turn', () => {
+  it('keeps stamped narration a recovery resumed in view, and folds the tool and recovery rows', () => {
+    const recovery = '[Interrupted turn — automatic recovery]\nContinue from where it stopped.'
     const msgs = [
       row('user', Q),
       row('assistant', STEP_NOTE, STATS),
       tool('git push'),
       row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' }),
-      row('inject', '[Interrupted turn — automatic recovery]\nContinue from where it stopped.', { injectKind: 'recovery' }),
+      row('inject', recovery, { injectKind: 'recovery' }),
       row('assistant', ANSWER, STATS),
     ]
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(false)
     expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
+    expect(folded(container, recovery)).toBe(true)
   })
 
   it('still folds the progress note of the same turn, and every tool row', () => {
@@ -210,7 +216,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
     expect(folded(container, '🔧 Running: read background output')).toBe(true)
   })
 
-  it('leaves an interim fan-out region folded whole: the synthesis restates it', () => {
+  it('folds an interim fan-out region but the reply its turn ended on: the synthesis restates the work', () => {
     const msgs = [
       row('user', Q),
       tool('spawn_run'),
@@ -219,7 +225,67 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
       row('assistant', LATER, STATS),
     ]
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, ANSWER)).toBe(true)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
+  })
+})
+
+/**
+ * A reply the runner stamped as its turn's end (`turn_stats`) that draws text
+ * never folds with "Show Thinking Inline" off: not under a fan-out's synthesis,
+ * in the interim region or once it settles, and not under a recovery or a
+ * replay that follows it.
+ */
+const SYNTHESIS = () => row('inject', 'Synthesize the results.', { injectKind: 'synthesis' })
+const STALLED = () => row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' })
+const RECOVERY = () => row('inject', '[Interrupted turn — automatic recovery]\nContinue from where it stopped.', { injectKind: 'recovery' })
+
+/** The answer, the fan-out it started and the synthesis after it, in one settled block. */
+const settledBlock = (msgs: ChatMessage[]): Extract<DisplayItem, { kind: 'turn' }> =>
+  ({ kind: 'turn', complete: true, items: msgs.map((msg, idx): TurnItem => ({ kind: 'single', msg, idx })) })
+
+describe('TurnBlock — a stamped reply with text never folds under collapse-all', () => {
+  it('keeps the answer open in a settled block a synthesis continues, and folds the fan-out tool row', () => {
+    // A guard, green at the base: the settled case already keeps the answer,
+    // because the synthesis opens a turn (`synthesis: true` in
+    // INJECT_KIND_OPENS_TURN, RecoveryCard.tsx).
+    const msgs = [row('assistant', ANSWER, STATS), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS)]
+    const { container } = render(<TurnBlock turn={settledBlock(msgs)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
+  })
+
+  it('keeps the answer open in the interim fan-out region the synthesis closes', () => {
+    const msgs = [row('user', Q), row('assistant', ANSWER, STATS), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS)]
+    const turn = blockWith(msgs, ANSWER)
+    expect(turn.interim).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
+  })
+
+  it('keeps the answer open when a turn the agent started stalls before its first text and recovers', () => {
+    const msgs = [
+      ...askedTurn(),
+      tool('read background output'), STALLED(), RECOVERY(),
+      row('assistant', LATER, { origin: { kind: 'agent' }, ...STATS }),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, LATER)).toBe(false)
+    expect(folded(container, '🔧 Running: read background output')).toBe(true)
+  })
+
+  it('hands the pin of a stamped steering-note-only row to the visible reply above it, in an interim region', () => {
+    const msgs = [
+      row('user', Q), row('assistant', ANSWER),
+      row('assistant', '[STEERING steer-a1b2: also check the docs]', STATS),
+      tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS),
+    ]
+    const turn = blockWith(msgs, ANSWER)
+    expect(turn.interim).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, ANSWER)).toBe(false)
   })
 })
 
@@ -283,7 +349,7 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
     expect(folded(container, WRAP_UP)).toBe(false)
   })
 
-  it('still folds stamped narration a stall recovery resumed before the empty end', () => {
+  it('keeps stamped narration a stall recovery resumed before the empty end in view, and folds its tool row', () => {
     const msgs = [
       row('user', Q),
       row('assistant', STEP_NOTE, STATS),
@@ -293,8 +359,9 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
       ...emptyEnd(tool('gh pr create')),
     ]
     const { container } = render(<TurnBlock turn={blockWith(msgs, WRAP_UP)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(false)
     expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
   })
 
   it('keeps the answer open past a row with no visible text before the tool call', () => {
