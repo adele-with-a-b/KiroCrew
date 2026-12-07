@@ -15532,6 +15532,7 @@
       "seats_here": "このコンピューターの枠",
       "seats_on": "{{name}} の枠",
       "seats_of_cap": "{{cap}} 枠中 {{used}} 枠",
+      "seats_of_cap_tile": "{{used}} / {{cap}}",
       "new_chats_held": "新しいチャットは保留中"
     },
     "devFleetPage": {

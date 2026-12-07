@@ -56,9 +56,10 @@ CONDUCTOR_CONTEXT_WINDOW_DEFAULT = 600_000
 CONDUCTOR_CONTEXT_WINDOW_MAX = 2_000_000
 
 # session.worker_chat_seats: how many worker chats this computer holds before
-# something on it refuses a new one. Crew enforces nothing with it; the Board says
-# "N of M seats" from it (``dashboard/handlers/crew_board_capacity.py``). The
-# ceiling is the gateway's own live-slot ceiling (``MAX_LIVE_SLOTS``).
+# something on it refuses a new one. Crew enforces nothing with it; this computer's
+# Board tile says "N of M" from it and the run line "N of M seats"
+# (``dashboard/handlers/crew_board_capacity.py``). The ceiling is the gateway's own
+# live-slot ceiling (``MAX_LIVE_SLOTS``).
 WORKER_CHAT_SEATS_MAX = 500
 
 

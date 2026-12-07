@@ -8,9 +8,9 @@
  *  rule, and the capacity read), so the two never disagree, each computer with its
  *  room in words (a linked Crew's as the patrol last read it).
  *  A count, and "of M" only where the operator set the cap: with
- *  `session.worker_chat_seats` set (the capacity read's `seat_cap`), this computer
- *  says "N of M seats", N being the worker chats open on its gateway (`seats_in_use`),
- *  and "new chats held" at the cap or while memory is held, in place of "has room"
+ *  `session.worker_chat_seats` set (the capacity read's `seat_cap`), this computer's
+ *  tile says "N of M" under its label and its run-line part "N of M seats", N being
+ *  the worker chats open on its gateway (`seats_in_use`), and "new chats held" at the cap or while memory is held, in place of "has room"
  *  (the room is not what holds them) or after any other room word. Crew itself refuses
  *  no worker chat past a count, so with no cap set the tiles and the run line say the
  *  count alone: the goal's concurrency cap bounds one project's seats, the gateway's
@@ -57,14 +57,18 @@ export function roomLine(capacity: CrewBoardCapacity | undefined, held = false):
   return { text: [free, withHeld(room.word, room, held)].filter(Boolean).join(' · '), hurts: room.hurts || held }
 }
 
-/** This computer's seats against the cap the operator set ("14 of 16 seats"), and
- *  whether new chats are held (at the cap, or memory held); null with no cap set. */
-function seatsOfCap(capacity: CrewBoardCapacity | undefined): { text: string; held: boolean } | null {
+/** This computer's seats against the cap the operator set, as the run line says them
+ *  ("14 of 16 seats") and as the tile under its "Seats on this computer" label says
+ *  them ("14 of 16"), and whether new chats are held (at the cap, or memory held);
+ *  null with no cap set. */
+function seatsOfCap(capacity: CrewBoardCapacity | undefined): { text: string; tile: string; held: boolean } | null {
   const cap = capacity?.seat_cap
   if (!capacity || cap == null) return null
   const inUse = capacity.seats_in_use ?? 0
+  const counts = { used: fmtNumber(inUse), cap: fmtNumber(cap) }
   return {
-    text: i18nT('pages.allProjectsBoard.seats_of_cap', { used: fmtNumber(inUse), cap: fmtNumber(cap) }),
+    text: i18nT('pages.allProjectsBoard.seats_of_cap', counts),
+    tile: i18nT('pages.allProjectsBoard.seats_of_cap_tile', counts),
     held: inUse >= cap || capacity.pressure_held,
   }
 }
@@ -85,7 +89,7 @@ export default function CapacityLine({ loads, capacity }: { loads: readonly Comp
           <li key={load.name} className="min-w-[10rem] crew-board-card rounded-lg border border-border px-3 py-1.5" data-testid="board-capacity-computer" data-here={load.here || undefined}>
             <div className="text-[11px] text-muted truncate" data-testid="board-capacity-name">{load.here ? i18nT('pages.allProjectsBoard.seats_here') : i18nT('pages.allProjectsBoard.seats_on', { name: load.name })}</div>
             <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="text-[15px] font-semibold text-text-strong tabular-nums" data-testid="board-capacity-chats">{load.here && seats ? seats.text : fmtNumber(load.chats)}</span>
+              <span className="text-[15px] font-semibold text-text-strong tabular-nums" data-testid="board-capacity-chats">{load.here && seats ? seats.tile : fmtNumber(load.chats)}</span>
               {room.text && <span className={`text-[12px] ${room.hurts ? 'crew-tone-danger' : 'text-muted'}`} data-testid="board-capacity-room" data-hurts={room.hurts || undefined}>{room.text}</span>}
             </div>
           </li>

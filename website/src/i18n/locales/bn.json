@@ -15984,6 +15984,7 @@
       "seats_here": "এই কম্পিউটারে আসন",
       "seats_on": "{{name}}-এ আসন",
       "seats_of_cap": "{{cap}}টির মধ্যে {{used}}টি আসন",
+      "seats_of_cap_tile": "{{cap}}টির মধ্যে {{used}}টি",
       "new_chats_held": "নতুন চ্যাট আটকে রাখা হয়েছে"
     },
     "devFleetPage": {

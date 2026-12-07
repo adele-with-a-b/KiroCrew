@@ -16888,6 +16888,7 @@
       "seats_here": "Места на этом компьютере",
       "seats_on": "Места на {{name}}",
       "seats_of_cap": "{{used}} из {{cap}} мест",
+      "seats_of_cap_tile": "{{used}} из {{cap}}",
       "new_chats_held": "новые чаты придержаны"
     },
     "devFleetPage": {

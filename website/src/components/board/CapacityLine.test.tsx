@@ -135,8 +135,9 @@ describe('seats against the cap the operator set', () => {
     const under = { ...UNSET, seat_cap: 16 }
     expect(texts([HERE, CREW], under)).toEqual(['this computer 9 of 16 seats, has room', 'demo-crew 3, has room'])
     expect(seatParts([HERE, CREW], under).map(p => p.hurts)).toEqual([false, false])
+    // The tile's label already says "Seats on this computer", so its number is "N of M" alone.
     expect(tiles([HERE, CREW], under)).toEqual([
-      { count: '9 of 16 seats', room: '10.3 GB free · has room', hurts: null },
+      { count: '9 of 16', room: '10.3 GB free · has room', hurts: null },
       { count: '3', room: 'room not reported', hurts: null },
     ])
   })
@@ -145,7 +146,7 @@ describe('seats against the cap the operator set', () => {
     const at = { ...UNSET, seat_cap: 9 }
     expect(texts([HERE, CREW], at)).toEqual(['this computer 9 of 9 seats, new chats held', 'demo-crew 3, has room'])
     expect(seatParts([HERE, CREW], at).map(p => p.hurts)).toEqual([true, false])
-    expect(tiles([HERE], at)).toEqual([{ count: '9 of 9 seats', room: '10.3 GB free · new chats held', hurts: 'true' }])
+    expect(tiles([HERE], at)).toEqual([{ count: '9 of 9', room: '10.3 GB free · new chats held', hurts: 'true' }])
     const pressed = { ...UNSET, seat_cap: 16, pressure_held: true }
     expect(texts([HERE], pressed)).toEqual(['this computer 9 of 16 seats, memory pressure reported · new chats held'])
   })

@@ -16436,6 +16436,7 @@
       "seats_here": "Places sur cet ordinateur",
       "seats_on": "Places sur {{name}}",
       "seats_of_cap": "{{used}} places sur {{cap}}",
+      "seats_of_cap_tile": "{{used}} sur {{cap}}",
       "new_chats_held": "nouvelles discussions en attente"
     },
     "devFleetPage": {
