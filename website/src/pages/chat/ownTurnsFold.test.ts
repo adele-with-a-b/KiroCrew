@@ -566,6 +566,30 @@ describe('what the person finds again, and what folds away', () => {
   })
 })
 
+describe('a workflow\'s result and the reply to it', () => {
+  /** A turn's workflow, its result row and the follow-up that answers the request. */
+  const workflowRun = () => [
+    row('tool', '🔧 Running: workflow_run'), reply('The release checks are running.'),
+    row('assistant', '[Workflow completion event]\nWorkflow `release-check` (wf_abc123) → **completed**', { kind: 'workflow_result' }),
+    row('inject', 'The workflow finished; answer the request that started it.', { injectKind: 'workflow' }),
+    reply('All three release checks passed.'),
+  ]
+
+  it('W1: in a turn the person typed, the reply to the workflow\'s result is drawn, not folded', () => {
+    const messages = [typed('run the release checks'), ...workflowRun(), typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(lines).toHaveLength(0)
+    expect(shown(out)).toEqual(messages)
+  })
+
+  it('W1: the same rows under a turn nobody typed fold, the result and its reply with them, as one turn', () => {
+    const messages = [checkIn(), ...workflowRun(), typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(lines.map(l => l.count)).toEqual([1])
+    expect(shown(out)).toEqual(messages.slice(-2))
+  })
+})
+
 describe('rows nobody typed inside the person\'s turn, a turn that ended, and a cut turn', () => {
   const terminalNote = () => row('inject', 'a note from a terminal', { noteSession: 's-1' })
 

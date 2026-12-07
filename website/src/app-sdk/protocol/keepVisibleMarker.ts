@@ -8,9 +8,11 @@
 // exemption costs no visible ink. HTML-comment control tags are an established
 // convention in this codebase (the heartbeat's `<!-- deliver:... -->` routing
 // tags). The marker keeps a message of any length out of the fold, as the
-// [OPTIONS:] hand-back does in TurnBlock.tsx. An agent text row of 200 or more
-// visible characters stays out of it without the marker (TurnBlock.tsx's
-// ANSWER_MIN_VISIBLE_CHARS), so the marker is what keeps a shorter deliverable.
+// [OPTIONS:] hand-back does in TurnBlock.tsx. In a collapse-all turn an agent
+// text row of 200 or more visible characters stays out of it without the
+// marker (TurnBlock.tsx's ANSWER_MIN_VISIBLE_CHARS), so there the marker is what
+// keeps a shorter deliverable; in an interim fan-out region no row stays by its
+// length, and the marker is what keeps a row of any length.
 //
 // g-flagged for the same reason as OPTION_MARKER_RE: `String#replace` (which
 // resets lastIndex) is the one safe direct use. Probe for presence via

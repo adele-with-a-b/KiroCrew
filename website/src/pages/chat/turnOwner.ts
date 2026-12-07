@@ -41,6 +41,10 @@ export const AUTOMATION_TURN_ACTORS: ReadonlySet<string> = new Set(['cron', 'cre
  *  person's press inside that app, so it is never read as a turn nobody typed. */
 const APP_MESSAGE_INJECT_KIND = 'mcp_app'
 
+/** The `inject` kind a workflow's result arrives as, asking the agent to answer
+ *  the request that started the workflow. */
+const WORKFLOW_RESULT_INJECT_KIND = 'workflow'
+
 /**
  * Whether `msg` is a message the person sent: a `user` row that carries no
  * mark of another sender.
@@ -74,15 +78,17 @@ export function isPersonRow(msg: ChatMessage): boolean {
  * - `'other'`: the prompt of a turn nobody typed (a check-in, a report, a note
  *   from another chat, a scheduled or automated delivery).
  * - `'continues'`: the row belongs to whatever stretch it sits in. A row that
- *   opens no turn; a sub-agent's completion and the synthesis that closes a
- *   fan-out (they answer the request that spawned them); and a row somebody
- *   else steered or parked into a running turn, which must not take the rest
- *   of the person's reply with it.
+ *   opens no turn; a sub-agent's completion, the synthesis that closes a
+ *   fan-out and a workflow's result (they answer the request that started
+ *   them, so a workflow a turn nobody typed started stays nobody's); and a row
+ *   somebody else steered or parked into a running turn, which must not take
+ *   the rest of the person's reply with it.
  */
 export function turnOpenerOwner(msg: ChatMessage): TurnOwner | 'continues' {
   if (isPersonRow(msg)) return 'person'
   if (!opensDisplayTurn(msg)) return 'continues'
   if (msg.role === 'subagent' || isSynthesisInjection(msg)) return 'continues'
+  if (msg.role === 'inject' && msg.meta?.injectKind === WORKFLOW_RESULT_INJECT_KIND) return 'continues'
   if (msg.role === 'inject' && msg.meta?.injectKind === APP_MESSAGE_INJECT_KIND) return 'person'
   if (!opensRunTurn(msg)) return 'continues'
   return 'other'

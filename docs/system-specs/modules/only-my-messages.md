@@ -26,6 +26,11 @@ this turn". Every reader imports it; none re-derives it.
 - A `nudge` row and an `inject` row that opens a turn open a turn **nobody
   typed**. An inline app's message (`injectKind: mcp_app`) is the exception: it
   is a press inside an app the person is using, and counts as theirs.
+- A sub-agent's completion, a synthesis and a workflow's result
+  (`injectKind: workflow`) answer the request that started them, so they open
+  no stretch of their own: each belongs to the stretch it lands in. A workflow
+  the person's turn started keeps its result and the reply to it with that
+  turn; one a turn nobody typed started stays nobody's.
 - `turnActor: app`, a card's reply (`meta.cardOrigin`), and any stamp the list
   does not hold count as the person's.
 
