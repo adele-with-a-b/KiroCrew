@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from kiro_crew import platform_compat
 from kiro_crew import platform_compat_cputimes as cputimes
 
 _FLAGS = ("IS_MACOS", "IS_LINUX", "IS_WINDOWS")
@@ -44,14 +45,16 @@ class _Fn:
 
 
 def _ctypes_with(monkeypatch: pytest.MonkeyPatch, **names: Any) -> None:
-    """Bind the module's ``ctypes`` to the real one with *names* replaced.
+    """Bind the family's ``ctypes`` to the real one with *names* replaced.
 
     ``byref`` hands the object itself to the fake, so a fake fills the caller's
-    structure the way the real call writes through the pointer. Only this module's
-    binding changes; the ``ctypes`` every other module reads is untouched.
+    structure the way the real call writes through the pointer. More than one member
+    of the ``platform_compat`` family binds ``ctypes``, so it is patched through the
+    facade, which sets every holder and undoes them all; the ``ctypes`` module itself
+    is untouched.
     """
     fake = SimpleNamespace(**{**vars(ctypes), "byref": lambda obj: obj, **names})
-    monkeypatch.setattr(cputimes, "ctypes", fake)
+    monkeypatch.setattr(platform_compat, "ctypes", fake)
 
 
 def _mach(
@@ -186,13 +189,18 @@ def _proc_stat(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
         "intr 1 2 3 4 5 6 7 8\n",  # not the cpu totals line
         "cpu 1 2 3\n",  # too few fields
         "cpu user nice system idle iowait\n",  # fields that are not numbers
-        "",  # an empty file
     ],
 )
 def test_linux_a_first_line_that_is_not_the_cpu_totals_is_no_reading(
     monkeypatch: pytest.MonkeyPatch, first_line: str
 ):
     _proc_stat(monkeypatch, first_line + "cpu0 1 2 3 4\n")
+    assert cputimes._linux_cpu_times() is None
+
+
+def test_linux_an_empty_file_is_no_reading(monkeypatch: pytest.MonkeyPatch):
+    # No line at all: the first read answers "".
+    _proc_stat(monkeypatch, "")
     assert cputimes._linux_cpu_times() is None
 
 
@@ -213,8 +221,9 @@ def test_linux_a_read_error_is_no_reading(monkeypatch: pytest.MonkeyPatch):
 
 
 def _pin_platform(monkeypatch: pytest.MonkeyPatch, flag: str | None) -> None:
+    # The flags are shared by the family, so they are pinned through the facade.
     for name in _FLAGS:
-        monkeypatch.setattr(cputimes, name, name == flag)
+        monkeypatch.setattr(platform_compat, name, name == flag)
 
 
 @pytest.mark.parametrize("flag, body", list(zip(_FLAGS, _BODIES)))
