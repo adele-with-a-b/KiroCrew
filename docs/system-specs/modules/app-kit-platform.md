@@ -5948,6 +5948,12 @@ The boundary:
   the chat's session key: `MarkdownRenderer` writes `data-link-preview-session`
   (`dashboard:<previewSlot>`) on the scope only when its host passes the local slot
   the rows belong to, and `LinkPreviewLayer` reads it from the hovered message's scope.
+  The chat page's reply passes its `slotKey`; a pane's reply (a Bot's thread, a
+  split pane) passes its slot through `renderAssistantBubble`'s `previewSlot`,
+  which reaches no other reader of `slotKey`, and a Bot's thread's user row passes
+  it to `renderUserContent`. The Side Chat passes none (its answers are not rows of the
+  chat's transcript), nor does the crew window (another gateway's rows) or the
+  SDK's own row (it has no slot).
   On touch a tap on a text span opens its card at once and the next tap closes it
   (`website/docs/narrow-viewport.md`, "A link-preview span opens on a tap").
 - **Mount.** Behind a reverse proxy at a sub-path the gateway never sees the mount,
