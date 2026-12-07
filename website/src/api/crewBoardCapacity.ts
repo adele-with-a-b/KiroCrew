@@ -16,6 +16,12 @@ export interface CrewBoardCapacity {
    *  name: `''` has room, else `memory`, `disk`, `cpu`, `unknown` or `unreachable`.
    *  A crew no patrol read lately is absent; an older gateway sends no list. */
   crews?: { name: string; room: string }[]
+  /** `session.worker_chat_seats`: the worker chats this computer holds before
+   *  something on it refuses a new one, as the operator set it; null (or absent,
+   *  from an older gateway) when unset, and then no "of M" is drawn. */
+  seat_cap?: number | null
+  /** Worker chats open on this gateway now: chats another chat opened. */
+  seats_in_use?: number
 }
 
 export const crewBoardCapacityQueryKey = ['crew-board-capacity'] as const

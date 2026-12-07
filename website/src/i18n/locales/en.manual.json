@@ -7938,7 +7938,10 @@
       "room_short_cpu": "CPU busy",
       "room_unreachable": "not reachable",
       "seats_here": "Seats on this computer",
-      "seats_on": "Seats on {{name}}"
+      "seats_on": "Seats on {{name}}",
+      "seats_of_cap": "{{used}} of {{cap}} seats",
+      "seats_of_cap_tile": "{{used}} of {{cap}}",
+      "new_chats_held": "new chats held"
     },
     "devFleetPage": {
       "pr_state_open": "open",

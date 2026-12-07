@@ -3,7 +3,8 @@
  * Conductor decided on each done report and kept it open; each stage's chat closed),
  * one truly stuck story, one done report the Conductor has not judged yet and one
  * working story. `?board=all` draws the all-projects page, otherwise the right bar's
- * panel (460 wide beside an empty chat pane from 900px up). The components are the real ones;
+ * panel (460 wide beside an empty chat pane from 900px up); `?cap=4` stands for a seat cap
+ * the operator set (default: none). The components are the real ones;
  * only the reads are fixtures, and every name is made up.
  */
 import { createRoot } from 'react-dom/client'
@@ -58,7 +59,11 @@ const board = { conductor, conductor_alive: 'idle', items, take_over_available: 
 Object.assign(api, {
   crewWorkers: async () => ({ root: ROOT, workers }),
   crewBoard: async () => board,
-  crewBoardCapacity: async () => ({ name: HERE, available_gb: 11.2, posture: 'ample', tight_gb: 4, critical_gb: 2, pressure_held: false }),
+  crewBoardCapacity: async () => ({
+    name: HERE, available_gb: 11.2, posture: 'ample', tight_gb: 4, critical_gb: 2, pressure_held: false,
+    // The two open worker chats here (w-price, w-sign) against the cap, when one is set.
+    seat_cap: Number(new URLSearchParams(location.search).get('cap')) || null, seats_in_use: 2,
+  }),
   crewBoardTimeline: async (_root: string, hours: number) => ({ read_at: new Date().toISOString(), since: ago(hours * 60), hours, events: {} }),
   sessionSummary: async () => ({ enabled: false, stale: false, intents: [], constraints: [], generated_at: null, user_turns: null, last_activity: null }),
 })
