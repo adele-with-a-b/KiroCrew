@@ -959,6 +959,9 @@ def inject_cron_result_to_dashboard(
             durable_rows,
             agent=job.agent_id or None,
             row_meta=durable_meta,
+            # A file lost under the open tab is created by these rows, so it
+            # names the tab's own origin.
+            origin=slot._origin,
         )
 
     if result_text:

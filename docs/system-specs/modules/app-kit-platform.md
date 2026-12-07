@@ -2939,7 +2939,9 @@ an app token was presented; background callers pass CRON/SYSTEM explicitly. `""`
 is invisible to every cross-slot scope, so a caller that forgets to declare loses
 visibility rather than leaking. The origin round-trips through session metadata:
 both the write (`_save_slot_to_history`) and the restore (the rehydrate paths) are
-required, or every slot comes back unattributed after a restart.
+required, or every slot comes back unattributed after a restart. A first line
+another writer creates for a chat still in memory names the slot's origin too
+([session](session.md), "The origin a chat keeps").
 
 **A socket's scope can only SHRINK while it stays open.** `permissions.events` is
 resolved at connect, and `disable_app` rewrites the registry without closing

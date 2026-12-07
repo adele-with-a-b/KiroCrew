@@ -7152,6 +7152,30 @@ directly by `/v1/chat/completions` for a request naming a slot id
 
 Pinned by `test/test_chat_send_session_loading.py` and `test/test_slot_list_rebuild.py`.
 
+### The origin a chat keeps
+
+A chat's `origin` (`SlotOrigin`) is declared once, by the layer that made the chat
+([App Kit platform](app-kit-platform.md), "`SlotOrigin` is declared by the layer
+that knows it"), and lives on the transcript's first line, which a restart restores
+it from. Two rules keep it the same chat's origin:
+
+- **Both doors to one key declare the same origin.** `POST /api/chat` and
+  `/v1/chat/completions` can each mint a chat under a key the caller names. A
+  person's mint is `user` on either (`request_slot_origin`). On the
+  OpenAI-compatible route an app token, an attested `cron:` caller or a sandboxed
+  internal caller declares none, as before; the plain send refuses or stamps those
+  mints itself. The route's one-request `oai-` chat declares none.
+- **A first line remade under a live chat names its origin.** When a chat's file is
+  lost while it lives, the delete-won guard refuses its full saves, and the turn's
+  binder or a workflow or cron result row creates the next first line. Each passes
+  the slot's `_origin`, written only on a line it creates ([history](history.md),
+  "A line remade under a live chat names its origin"). The close hand-over refuses
+  a lost file as the full save does, and creates a first line, with the origin,
+  only for a chat that never saved. A chat with no origin stays without one, and
+  nothing reads a missing origin as `user`.
+
+Pinned by `test/test_remade_record_keeps_origin.py`.
+
 ## Removing a session from the registry: record the end
 
 **Every path that removes an entry from `_sessions` must report that removal to

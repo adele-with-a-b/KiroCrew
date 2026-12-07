@@ -2042,6 +2042,29 @@ no longer destroy older turns.
   cleanup probes), the abort latches — every later save of new activity is
   skipped, which is why the skip logs at WARNING with the slot key.
 
+  **A line remade under a live chat names its origin.** The guard cannot tell a
+  person's delete from a file lost some other way, so it refuses both, and the
+  slot's full save — the only writer that records `origin` from the slot — never
+  runs again. The next write that finds no file creates a fresh first line
+  instead, and that line is what a restart restores the chat from. The dashboard
+  writers that do this for a chat still in memory pass the slot's own `_origin`,
+  which is written only on a line the write creates, beside the fields that write
+  already sets: the turn's binder (`chat_turn/turn_admission.py` →
+  `bind_session_execution` or `record_agent_selection`, `origin=`), and a result
+  row landing in the open tab, from a workflow (`workflow_inject.py` →
+  `append_if_absent_off_loop(..., origin=)`) or a cron run (`cron_inject.py` →
+  `append_rows_if_absent_off_loop(..., origin=)`), both reaching
+  `ConversationLog.append`. The close hand-over drain is not one of them: for a
+  slot that observed its file it refuses a missing or recreated file the way the
+  full save does (`chat_api/handover_drain.py`, `_append_window_if_absent`). Its
+  rows reach a first line only for a slot that never observed one, through
+  `write_guards.append_window_rows` → `tighten_line_for_appends`, whose created
+  line carries `origin` beside the retained `memory_mode`. A slot with no origin
+  passes `""` and its line gets none; an app's chat gets `app`; an existing line
+  is never given an origin by these writers, and nothing reads a missing origin as
+  `user`. The refusal itself is unchanged: a person's delete still wins over every
+  full save and over the drain. Pinned by `test/test_remade_record_keeps_origin.py`.
+
   The identity above is observed under ONE transcript key, and the slot records
   that key in `_disk_meta_key` at the same three sites that record
   `_disk_meta_created_at`: the two hydrate sites

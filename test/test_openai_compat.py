@@ -483,8 +483,9 @@ class TestSlotTargeting:
         with patch("kiro_crew.dashboard.openai_compat._run_chat", side_effect=fake_run_chat):
             await api_completions(request)
 
-        # Should have called get_or_create_slot with the id value
-        state.get_or_create_slot.assert_called_with("my-conversation")
+        # Should have called get_or_create_slot with the id value, declaring the
+        # person's origin as the plain send does for a key it mints
+        state.get_or_create_slot.assert_called_with("my-conversation", origin="user")
         # Named slot should NOT be cleaned up
         assert slot.key in state._slots
 

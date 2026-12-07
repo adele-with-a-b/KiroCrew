@@ -55,7 +55,12 @@ from kiro_crew.dashboard.slot_ownership import (
     app_owns_slot,
     app_owns_slot_session,
 )
-from kiro_crew.dashboard.state import DashboardState, _normalize_slot_key, load_window_off_loop
+from kiro_crew.dashboard.state import (
+    DashboardState,
+    _normalize_slot_key,
+    load_window_off_loop,
+    request_slot_origin,
+)
 from kiro_crew.dashboard.turn_dispatch import chat_turn_timeout_secs
 from kiro_crew.security import redact_credentials, redact_exfiltration_urls
 from kiro_crew.sel import sel
@@ -471,8 +476,22 @@ async def api_completions(request: web.Request) -> web.StreamResponse:
                 status=409,
             )
         freshly_created = _normalize_slot_key(slot_id) not in state._slots
+        # A chat minted under this id is the person's, USER, exactly as the plain
+        # send's mint of the same key is (``chat_send``). An app token, an attested
+        # cron or a process inside the sandbox is not the person and declares none.
+        origin = None
+        if freshly_created and not request.get("app", ""):
+            from kiro_crew.dashboard.handlers._shared_route_guards import cron_slot_creator
+            from kiro_crew.dashboard.sandboxed_internal_caller import (
+                is_sandboxed_internal_caller,
+            )
+
+            if not await cron_slot_creator(request) and not await is_sandboxed_internal_caller(
+                request
+            ):
+                origin = request_slot_origin(request.get("app", ""))
         try:
-            slot = state.get_or_create_slot(slot_id)
+            slot = state.get_or_create_slot(slot_id, origin=origin)
         except ValueError as exc:
             # The constructor's refusals (member-* key reservation,
             # memory-mode mismatch) map to a 409 in the OpenAI error shape —

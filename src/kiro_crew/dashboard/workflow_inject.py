@@ -294,8 +294,15 @@ def inject_workflow_result(
                     # after a restart. append_if_absent does the existence check
                     # under the SAME per-session lock the slot save takes, so the
                     # write collapses to a no-op when the save already landed it.
+                    # A file lost under the live chat is created by this row, so
+                    # it names the receiving slot's own origin.
                     append_if_absent_off_loop(
-                        state.conversation_log, session_key, "assistant", msg, mid=window_mid
+                        state.conversation_log,
+                        session_key,
+                        "assistant",
+                        msg,
+                        mid=window_mid,
+                        origin=getattr(slot, "_origin", ""),
                     )
             except Exception:  # noqa: BLE001
                 pass

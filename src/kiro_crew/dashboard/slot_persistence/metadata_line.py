@@ -307,9 +307,11 @@ def tighten_line_for_appends(
     the carried execution record folded to match and the store a restricted
     line must not name cleared. A merge, never a rebuild -- every other field
     (a replacement's title, folder, tag, pin) stays as the line holds it,
-    exactly as the rows-only save defers them. A persistent slot over an absent
-    line writes nothing: ``append`` mints the mode-less header a persistent
-    session has always had.
+    exactly as the rows-only save defers them. A line created here also names
+    the slot's own ``origin``, the field a restart restores the chat's origin
+    from; an existing line is never given one. A persistent slot with no origin
+    over an absent line writes nothing: ``append`` mints the mode-less header a
+    persistent session has always had.
 
     Returns the mode the line carries afterwards, CONFIRMED by re-reading the
     header under the lock -- or ``None``, and then the caller must not append:
@@ -334,10 +336,11 @@ def tighten_line_for_appends(
         line_mode = line_memory_mode(meta)
         mode["value"] = stricter_memory_mode(line_mode, retained)
         if not meta:
-            if mode["value"] == "persistent":
-                return False
-            fields["memory_mode"] = mode["value"]
-            return True
+            if slot._origin:
+                fields["origin"] = slot._origin
+            if mode["value"] != "persistent":
+                fields["memory_mode"] = mode["value"]
+            return bool(fields)
         if mode["value"] != line_mode:
             fields["memory_mode"] = mode["value"]
             # The merge codec's spelling for "names no store" (see the
@@ -352,7 +355,7 @@ def tighten_line_for_appends(
 
     if conv_log.update_metadata_if(history_key, fields, _tighten_under_lock):
         logger.info(
-            "Slot %s: tightened the %s line to %s ahead of an append-safe write",
+            "Slot %s: settled the %s line at %s ahead of an append-safe write",
             slot.key,
             history_key,
             mode["value"],

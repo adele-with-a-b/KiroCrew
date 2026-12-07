@@ -179,6 +179,7 @@ def append(
     extra_meta: dict[str, Any] | None = None,
     entry: dict | None = None,
     ingested_images: Sequence[str] = (),
+    origin: str = "",
 ) -> None:
     """Append a message with optional provenance to the session log.
 
@@ -206,9 +207,11 @@ def append(
     (they drive locking, dedup and rotation); redaction, attachment rewriting
     and ``ts`` minting are skipped.
 
-    A missing session file is created with a metadata line, recording *agent*
-    when given. *agent* has no effect on an existing file; use
-    :meth:`update_metadata`.
+    A missing session file is created with a metadata line, recording *agent*,
+    *tab_id* and *origin* when given. *origin* is the origin of the chat that
+    owns the file (a live slot's ``_origin``), so a line remade for a chat
+    still in memory restores it as the same chat. None of the three has an
+    effect on an existing file; use :meth:`update_metadata`.
     """
     # Serialize the create-if-missing + append + rotate against concurrent
     # rewrites (compaction / consolidation) so no write is lost and readers
@@ -242,6 +245,8 @@ def append(
             if tab_id:
                 meta["tab_id"] = tab_id
                 created_with_tab_id = True
+            if origin:
+                meta["origin"] = origin
             # Created 0600 and staged-then-renamed: a crash between create and
             # write would leave an unparseable first line under later rows.
             atomic_write(path, json.dumps(meta) + "\n", mode=OWNER_ONLY_FILE_MODE)
@@ -337,6 +342,7 @@ def append_if_absent(
     extra_meta: dict[str, Any] | None = None,
     entry: dict | None = None,
     include_rotated: bool = False,
+    origin: str = "",
 ) -> bool:
     """Append a message only if an identical one is not already persisted.
 
@@ -412,6 +418,7 @@ def append_if_absent(
             mid=mid,
             extra_meta=extra_meta,
             entry=entry,
+            origin=origin,
         )
         return True
 

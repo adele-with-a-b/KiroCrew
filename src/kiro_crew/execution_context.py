@@ -1617,6 +1617,7 @@ def bind_session_execution(
     replace_existing: bool = False,
     expected: ExecutionContext | None | object = ...,
     vouch: bool = False,
+    origin: str = "",
 ) -> None:
     """Publish inside the session's own record, preserving concurrent identity.
 
@@ -1642,6 +1643,11 @@ def bind_session_execution(
     execution carrier exists, it is folded into the candidate before this function
     chooses a publication branch. A persistent replacement of a restricted record
     therefore takes the live-only restricted branch and writes no store identity.
+
+    *origin* is the origin of the chat the session belongs to. It is written only
+    when this publication creates the record (the file is absent), so a chat whose
+    file was lost while it lived is restored as the same chat; an existing record
+    is never given one.
     """
     from kiro_crew.history import ConversationLog
 
@@ -1717,7 +1723,15 @@ def bind_session_execution(
         "memory_store": execution.store.legacy_name,
         "memory_mode": execution.memory_mode,
     }
-    if not log.update_metadata_if(session_key, fields, lambda meta: _carrier_still(meta, current)):
+
+    def _publishable(meta: dict) -> bool:
+        # Decided on the line read under the write's lock: an empty one is a
+        # record this write creates.
+        if origin and not meta:
+            fields["origin"] = origin
+        return _carrier_still(meta, current)
+
+    if not log.update_metadata_if(session_key, fields, _publishable):
         raise _unavailable("session changed during admission")
     # Vouch for what was just committed, AFTER the compare-and-set above, so this
     # process never vouches for an identity the durable record does not carry.
