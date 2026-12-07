@@ -141,11 +141,11 @@ describe('seats against the cap the operator set', () => {
     ])
   })
 
-  it('at the cap, or while memory is held, adds "new chats held" in red', () => {
+  it('at the cap says "new chats held" in place of "has room", and after a held memory word, in red', () => {
     const at = { ...UNSET, seat_cap: 9 }
-    expect(texts([HERE, CREW], at)).toEqual(['this computer 9 of 9 seats, has room · new chats held', 'demo-crew 3, has room'])
+    expect(texts([HERE, CREW], at)).toEqual(['this computer 9 of 9 seats, new chats held', 'demo-crew 3, has room'])
     expect(seatParts([HERE, CREW], at).map(p => p.hurts)).toEqual([true, false])
-    expect(tiles([HERE], at)).toEqual([{ count: '9 of 9 seats', room: '10.3 GB free · has room · new chats held', hurts: 'true' }])
+    expect(tiles([HERE], at)).toEqual([{ count: '9 of 9 seats', room: '10.3 GB free · new chats held', hurts: 'true' }])
     const pressed = { ...UNSET, seat_cap: 16, pressure_held: true }
     expect(texts([HERE], pressed)).toEqual(['this computer 9 of 16 seats, memory pressure reported · new chats held'])
   })
