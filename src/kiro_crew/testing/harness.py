@@ -943,6 +943,12 @@ def harness_environment(
         # its upstream, and opens "Update available" over the dashboard once that
         # branch moves. Spelled literally (``update_capability.NO_CHECKOUT_ROOT_ENV``).
         "KIROCREW_UPDATE_NO_CHECKOUT_ROOT": "1",
+        # With no checkout root the check reads the release feed instead, and the
+        # public feed offers whatever was published last. A loopback HTTPS base
+        # nothing serves keeps every feed read on this machine, so the check ends
+        # unreachable and no published release reaches a spec. Spelled literally
+        # (``update_layout.cdn_bases``).
+        "KIROCREW_CDN_BASE": "https://127.0.0.1:9",
     }
     if skip_model_download:
         # Embeddings are default-on; never let a harness-spawned gateway
