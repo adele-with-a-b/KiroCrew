@@ -156,12 +156,12 @@ const isRenderable = (it: TurnItem) =>
  * A mid-turn hand-back: an assistant message carrying an [OPTIONS:] follow-up
  * marker. The agent emits that marker ONLY when it believes it is ending the
  * turn, so a message bearing it is by construction a user-facing hand-back — a
- * direct signal of *intent*, so it keeps a hand-back of any length. (A row of
- * ANSWER_MIN_VISIBLE_CHARS or more stays in view by its length as well; the
- * marker is what keeps a shorter one.) A single turn can contain SEVERAL
- * hand-backs when the
- * agent resumes in the same turn — after a denied tool call, an auto-nudge /
- * monitor cycle, a queued message, or an injected subagent / workflow
+ * direct signal of *intent*, so it keeps a hand-back of any length. (In a
+ * collapse-all turn a row of ANSWER_MIN_VISIBLE_CHARS or more stays in view by
+ * its length as well, and the marker is what keeps a shorter one; in an interim
+ * region no row stays by its length, and the marker and `reply_end` still keep
+ * one.) A single turn can contain SEVERAL hand-backs when the agent resumes in
+ * the same turn — after a denied tool call, an auto-nudge / monitor cycle, a queued message, or an injected subagent / workflow
  * completion — but findConclusionIdx keeps only the LAST one, so every earlier
  * hand-back would otherwise be buried in the collapse pane. Surfacing each one
  * inline fixes that.
@@ -181,12 +181,13 @@ const isHandBack = (it: TurnItem) =>
  * short sign-off) carrying the invisible `<!-- keep-visible -->` marker (#7948).
  * Without it, findConclusionIdx keeps only the LAST substantive message and a
  * deliverable emitted before a terminal tool call folds into the collapse pane.
- * The marker keeps a deliverable of any length. A row of
+ * The marker keeps a deliverable of any length. In a collapse-all turn a row of
  * ANSWER_MIN_VISIBLE_CHARS or more stays in view without it, because an answer
  * folded away costs the person the answer and a long note left in view costs
- * one row; the marker is what keeps a shorter one. The marker is an HTML comment,
- * so the rendered message shows nothing extra (rehypeRaw emits a comment node,
- * which the react renderer skips).
+ * one row; the marker is what keeps a shorter one. In an interim region no row
+ * stays by its length, and the marker and `reply_end` still keep one. The
+ * marker is an HTML comment, so the rendered message shows nothing extra
+ * (rehypeRaw emits a comment node, which the react renderer skips).
  */
 const isKeepVisible = (it: TurnItem) =>
   it.kind === 'single' && isConclusion(it) && hasKeepVisibleMarker(it.msg.content)

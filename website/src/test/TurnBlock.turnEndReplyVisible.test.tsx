@@ -489,6 +489,50 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     expect(folded(container, '🔧 Running: git push')).toBe(true)
   })
 
+  it('measures a row by the visible text the conclusion rule counts, not by its raw length', () => {
+    // Pins which measure the rule uses: substantiveLength, which strips a
+    // table's bars and dashes, as findConclusionIdx counts. This note is 200
+    // or more characters as a string and under 200 visible ones, so it folds.
+    const note = [
+      'Checking the four jobs before I record the result on the board:',
+      '',
+      '| Job | State |',
+      '|-------------------------|-------------------------|',
+      '| lint | green |',
+      '| unit | green |',
+      '| browser | running |',
+      '| docs | queued |',
+    ].join('\n')
+    expect(note.length).toBeGreaterThanOrEqual(200)
+    expect(note.replace(/[#*_`>\-|]/g, '').trim().length).toBeLessThan(200)
+    const msgs = [
+      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      row('assistant', note), tool('work_report'),
+      row('assistant', CLOSING, STATS),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, note)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, note)).toBe(true)
+    expect(folded(container, CLOSING)).toBe(false)
+  })
+
+  it('does not keep another writer\'s envelope open by its length', () => {
+    // A workflow result row whose body does not parse as a completion card
+    // draws as plain text, so no card rule keeps it; it is not the agent's
+    // answer, so the long-text rule does not keep it either.
+    const envelope = `Workflow release-check finished. ${'All three checks passed on the release branch, and the notes need no change. '.repeat(3)}`
+    expect(envelope.length).toBeGreaterThanOrEqual(200)
+    const msgs = [
+      row('user', Q), tool('git push'),
+      row('assistant', envelope, { kind: 'workflow_result' }), tool('gh pr create'),
+      row('assistant', CLOSING, STATS),
+    ]
+    const turn = blockWith(msgs, CLOSING)
+    expect(turn.items.some(it => it.kind === 'single' && it.msg.content === envelope)).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, envelope)).toBe(true)
+    expect(folded(container, CLOSING)).toBe(false)
+  })
+
   it('still folds an interim fan-out region whole when it holds a long agent text row', () => {
     // The rule does not reach an interim region: its long rows are the
     // per-completion summaries the synthesis restates.
