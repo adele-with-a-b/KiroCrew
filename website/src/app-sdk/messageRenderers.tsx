@@ -590,6 +590,11 @@ export interface AssistantBubbleOptions {
    *  slot. A host drawing another gateway's rows leaves it unset; its links
    *  still draw as Blocked link chips from `meta.link_blocks`, with no Allow. */
   redactionSlot?: string
+  /** The LOCAL slot these rows belong to, for an app's link card alone: set,
+   *  the reply's message root names this chat and the row's `meta.mid`, which
+   *  an app the owner approved for `sessionKey` is told. Nothing else in the
+   *  bubble reads it. A host drawing another gateway's rows leaves it unset. */
+  previewSlot?: string
   /** The reply menu's Read aloud, for a host that can read this reply aloud
    *  (a crewmate's chat). Absent: no Read aloud item. */
   onSpeak?: (content: string) => void
@@ -705,6 +710,8 @@ export function renderAssistantBubble(
       // it. Only the card's Allow needs a local slot (`redactionSlot`).
       blockedLinks={(m.meta as Record<string, unknown> | undefined)?.link_blocks}
       redactionSlot={opts.redactionSlot}
+      previewSlot={opts.previewSlot}
+      messageMid={opts.previewSlot ? threadMidOf(m) : undefined}
       speakerName={opts.speakerName}
       suppressSteerAck={suppressSteerAck}
       bubbleClassName={bubbleClassName}
