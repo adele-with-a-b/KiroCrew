@@ -161,10 +161,11 @@ const isRenderable = (it: TurnItem) =>
  * its length as well, and the marker is what keeps a shorter one; in an interim
  * region no row stays by its length, and the marker and `reply_end` still keep
  * one.) A single turn can contain SEVERAL hand-backs when the agent resumes in
- * the same turn — after a denied tool call, an auto-nudge / monitor cycle, a queued message, or an injected subagent / workflow
- * completion — but findConclusionIdx keeps only the LAST one, so every earlier
- * hand-back would otherwise be buried in the collapse pane. Surfacing each one
- * inline fixes that.
+ * the same turn — after a denied tool call, an auto-nudge / monitor cycle, a
+ * queued message, or an injected subagent / workflow completion — but
+ * findConclusionIdx keeps only the LAST one, so every earlier hand-back would
+ * otherwise be buried in the collapse pane. Surfacing each one inline fixes
+ * that.
  *
  * Asks the marker module rather than probing a regex: a candidate whose terminator
  * belongs to an unmatched opener is NOT a marker, and only that module can tell.
