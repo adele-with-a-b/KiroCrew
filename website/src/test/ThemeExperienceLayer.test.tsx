@@ -15,6 +15,7 @@ vi.mock('../hooks/useTheme', () => ({
 
 import ThemeExperienceLayer from '../components/ThemeExperienceLayer'
 import { saveExperienceChoice } from '../utils/themeConsent'
+import { saveSoundSettings } from '../hooks/useNotificationSound'
 import { OVERLAY_Z_MAX, THEME_DECOR_SLOT_ID, registerThemeDecorBehindSlot, registerThemeDecorSlot, __resetThemeDecorSlot } from '../lib/themeDecorLayer'
 
 // The layer reads `instances.activeId` (it unmounts when a remote Crew is active),
@@ -620,6 +621,76 @@ describe('ThemeExperienceLayer', () => {
     window.dispatchEvent(new CustomEvent('mc-theme-sound', { detail: { trigger: 'message-received' } }))
     expect(AudioMock).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('plays no theme sound of any kind while the Sounds switch is off', () => {
+    localStorage.setItem('mc-theme-consent-bikini-bottom', 'consented-v2')
+    localStorage.setItem('mc-notification-sound', JSON.stringify({ enabled: false, volume: 0.35, perCategory: { all: 'chime' } }))
+    const AudioMock = vi.fn(() => ({
+      loop: false,
+      play: () => Promise.resolve(),
+      pause() {},
+      addEventListener() {},
+    }))
+    ;(globalThis as unknown as { Audio: unknown }).Audio = AudioMock
+    setTheme({
+      assets: l2Assets({
+        audio: {
+          triggers: {
+            activate: { src: 'audio/act.wav', volume: 1, maxDuration: 2 },
+            'message-received': { src: 'audio/chime.wav', volume: 0.4 },
+            notification: { src: 'audio/chime.wav', volume: 0.5 },
+          },
+          ambient: { src: 'audio/amb.wav', volume: 0.3, loop: true },
+        },
+      }),
+    })
+    const { unmount } = render(<ThemeExperienceLayer />)
+    // Activation (its cue and ambient bed), a theme sound event and a theme
+    // notification sound: none of them builds an audio element.
+    window.dispatchEvent(new CustomEvent('mc-notification', { detail: { kind: 'cron' } }))
+    window.dispatchEvent(new CustomEvent('mc-theme-sound', { detail: { trigger: 'message-received' } }))
+    expect(AudioMock).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('stops a playing ambient bed when the Sounds switch is turned off', () => {
+    localStorage.setItem('mc-theme-consent-bikini-bottom', 'consented-v2')
+    const origAudio = (globalThis as unknown as { Audio: unknown }).Audio
+    const built: string[] = []
+    const paused: string[] = []
+    class FakeAudio {
+      src: string
+      loop = false
+      volume = 1
+      ended = false
+      play = vi.fn(() => Promise.resolve())
+      addEventListener = vi.fn()
+      constructor(src: string) {
+        this.src = src
+        built.push(src)
+      }
+      pause() { paused.push(this.src) }
+    }
+    ;(globalThis as unknown as { Audio: unknown }).Audio = FakeAudio
+    try {
+      setTheme({
+        assets: l2Assets({
+          overlays: [],
+          audio: { triggers: {}, ambient: { src: 'audio/amb.wav', volume: 0.3, loop: true } },
+        }),
+      })
+      const { unmount } = render(<ThemeExperienceLayer />)
+      expect(built).toEqual([expect.stringContaining('audio/amb.wav')])
+      expect(paused).toEqual([])
+      act(() => {
+        saveSoundSettings({ enabled: false, volume: 0.35, perCategory: { all: 'chime' } })
+      })
+      expect(paused).toEqual([expect.stringContaining('audio/amb.wav')])
+      unmount()
+    } finally {
+      ;(globalThis as unknown as { Audio: unknown }).Audio = origAudio
+    }
   })
 
   // ── §3.1 manifest-driven overlay placement ──

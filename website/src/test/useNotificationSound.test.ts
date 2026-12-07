@@ -5,7 +5,7 @@ import {
   saveSoundSettings,
   playPreset,
   presetForKind,
-  isSoundMuted,
+  soundMayPlay,
   useNotificationSound,
   SOUND_PRESETS,
   __resetForTests,
@@ -111,7 +111,7 @@ describe('loadSoundSettings', () => {
     expect(load({ on: true, days })).toEqual({ on: true, days })
     expect(load({ on: false, days })).toEqual({ on: false, days })
     // Switched off, a Tuesday 3:00 outside its hours still sounds.
-    expect(isSoundMuted({ enabled: true, volume: 0.35, perCategory: {}, schedule: { on: false, days } }, new Date(2026, 10, 24, 3, 0).getTime())).toBe(false)
+    expect(soundMayPlay({ enabled: true, volume: 0.35, perCategory: {}, schedule: { on: false, days } }, new Date(2026, 10, 24, 3, 0).getTime())).toBe(true)
     for (const bad of [
       { on: true, days: days.slice(1) },
       { on: true, days: [{ from: 600, to: 600 }, ...days.slice(1)] },
@@ -130,6 +130,32 @@ describe('loadSoundSettings', () => {
     const s = loadSoundSettings()
     expect(s.perCategory.all).toBe('chime') // default
     expect(s.perCategory.cron).toBeUndefined()
+  })
+})
+
+// -- soundMayPlay --------------------------------------------------------------
+
+describe('soundMayPlay', () => {
+  const on: SoundSettings = { enabled: true, volume: 0.35, perCategory: { all: 'chime' } }
+  // A Tuesday at 3:00, outside 8:00 to 18:00 every day.
+  const at = new Date(2026, 10, 24, 3, 0).getTime()
+  const days = Array(7).fill({ from: 480, to: 1080 })
+
+  it('lets a sound play with the switch on, the volume up, no timed mute and no sound hours', () => {
+    expect(soundMayPlay(on, at)).toBe(true)
+  })
+
+  it.each([
+    ['the switch is off', { ...on, enabled: false }],
+    ['the volume is 0', { ...on, volume: 0 }],
+    ['a timed mute runs', { ...on, mutedUntil: at + 60_000 }],
+    ['the time is outside the sound hours', { ...on, schedule: { on: true, days } }],
+  ])('plays nothing while %s', (_label, settings) => {
+    expect(soundMayPlay(settings, at)).toBe(false)
+  })
+
+  it('lets a sound play again once a timed mute has run out', () => {
+    expect(soundMayPlay({ ...on, mutedUntil: at - 1 }, at)).toBe(true)
   })
 })
 

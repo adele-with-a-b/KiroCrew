@@ -369,7 +369,9 @@ dashboard load into header-only round trips.
   **client-side UX affordance**, not server-enforced authorization — see below.
 
   **Parts and the consent dialog.** An installed Level-2 pack has up to three
-  parts, each on or off on its own: **Sounds** (audio and the mute button),
+  parts, each on or off on its own: **Sounds** (audio and the mute button; the
+  audio also plays only while the dashboard's own sound settings let a sound
+  play, see `app-notifications.md` § May a sound play now),
   **Overlays** (overlays and the topbar strip) and **Persona**. The palette,
   branding and `overrides.css` always apply while the pack is selected. A pack
   that ships sounds or a persona shows a dialog on first activation with one

@@ -27,6 +27,7 @@ import { isEmbeddedPane } from './embedded'
 import { parseLoopbackOriginPort } from './tunnelOrigin'
 import { appPathname } from './basePath'
 import { isElectron } from './electron'
+import { loadSoundSettings, soundMayPlay } from '../hooks/useNotificationSound'
 
 export const NATIVE_NOTIFY_TYPE = 'mc-native-notify'
 export const NATIVE_NOTIFY_VERSION = 1
@@ -39,7 +40,8 @@ export const NATIVE_NOTIFY_MAX_TAG = 200
 export interface NativeNotifyOptions {
   body?: string
   tag?: string
-  /** OS sound. Defaults to true: WebAudio is the single source of sound. */
+  /** OS sound. Defaults to true: WebAudio is the single source of sound.
+   *  False asks for the OS sound, which plays only while `soundMayPlay`. */
   silent?: boolean
   /** Pane-local URL; not relayed (the parent shows its own app icon). */
   icon?: string
@@ -208,7 +210,7 @@ export function nativeNotificationPermitted(): boolean {
  * WebSocket message path kills the rest of the handler.
  */
 export function postNativeNotification(title: string, options: NativeNotifyOptions = {}): void {
-  const silent = options.silent ?? true
+  const silent = (options.silent ?? true) || !soundMayPlay(loadSoundSettings())
   if (isEmbeddedPane()) {
     const target = relayTargetOrigin()
     if (target === null) return
@@ -308,7 +310,10 @@ export function parseNativeNotifyEnvelope(data: unknown): NativeNotifyEnvelope |
  * never prompts -- prompting belongs to a user gesture in Settings. `onClick`
  * runs when the user clicks the banner, so the caller can bring that
  * instance's tab forward: a banner that names a crew and then lands on
- * whichever tab was last active would not keep its own promise.
+ * whichever tab was last active would not keep its own promise. The banner
+ * plays its OS sound only while the pane asked for it and this frame's own
+ * `soundMayPlay` holds: the sound is made here, so this frame's Sounds
+ * switch rules it too.
  */
 export function postRelayedNativeNotification(
   instanceName: string,
@@ -321,7 +326,7 @@ export function postRelayedNativeNotification(
     const n = new Notification(`${instanceName}: ${note.title}`, {
       body: note.body,
       tag: `${instanceId}:${note.tag}`,
-      silent: note.silent,
+      silent: note.silent || !soundMayPlay(loadSoundSettings()),
     })
     if (onClick) n.onclick = onClick
     return true

@@ -207,10 +207,12 @@ function isOutsideSoundHours(s: SoundSettings, now: number): boolean {
   return !hours || minute < hours.from || minute >= hours.to
 }
 
-/** True while no notification sound may play: a timed mute is running, or the
- *  local time is outside the weekly sound hours. */
-export const isSoundMuted = (s: SoundSettings, now = Date.now()): boolean =>
-  isTimedMuteRunning(s, now) || isOutsideSoundHours(s, now)
+/** Whether Crew may make a sound now, by any path: the Sounds switch is on,
+ *  the volume is above 0, no timed mute is running and the local time is
+ *  inside the weekly sound hours. Every sound and every OS notification's own
+ *  sound asks this one answer; a Test button the user presses does not. */
+export const soundMayPlay = (s: SoundSettings, now = Date.now()): boolean =>
+  s.enabled && s.volume > 0 && !isTimedMuteRunning(s, now) && !isOutsideSoundHours(s, now)
 
 /** A stored schedule, or undefined for anything that is not one: seven days,
  *  each `null` or whole minutes with `0 <= from < to <= MINUTES_PER_DAY`. A
@@ -642,18 +644,15 @@ export function useNotificationSound(): void {
       current = loadSoundSettings()
     }
     const onNotification = (e: Event) => {
-      if (isSoundMuted(current)) return
+      if (!soundMayPlay(current)) return
       const now = performance.now()
       if (now - lastPlayedAt < 300) return
       const kind = (e as CustomEvent<McNotificationDetail>).detail?.kind
       // The active theme plays its own sound for this event: playing the
       // built-in tone too would stack two sounds on one notification.
       if (themeTriggerForNotification(kind, current, activeThemeSoundTriggers()) !== null) return
-      // Primary switch: enabled=false yields 'none' from presetForKind, so
-      // WebAudio never plays. Kept as the single gate rather than a second
-      // check here.
       const preset = presetForKind(kind, current)
-      if (preset === 'none' || current.volume <= 0) return
+      if (preset === 'none') return
       lastPlayedAt = now
       playPreset(preset, current.volume, current.customTones ?? {}, missingFileFallback(kind, current))
     }

@@ -55,8 +55,8 @@ import {
   publishThemeSoundTriggers,
   type ThemeSoundDetail,
 } from '../hooks/themeSound'
-import { MC_NOTIFICATION_EVENT, type McNotificationDetail } from '../hooks/notificationEvent'
-import { isSoundMuted, loadSoundSettings, themeTriggerForNotification } from '../hooks/useNotificationSound'
+import { MC_NOTIFICATION_EVENT, MC_SOUND_SETTINGS_CHANGED_EVENT, type McNotificationDetail } from '../hooks/notificationEvent'
+import { loadSoundSettings, soundMayPlay, themeTriggerForNotification } from '../hooks/useNotificationSound'
 import { useIsNarrowViewport } from '../hooks/useIsMobile'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap'
@@ -387,6 +387,10 @@ export default function ThemeExperienceLayer() {
       url: string,
       opts: { volume?: number; loop?: boolean; fadeIn?: number; maxDurationMs?: number },
     ) => {
+      // Every theme sound starts here (its cues, its ambient bed and the app
+      // events below), so this is where the dashboard's Sounds switch, its
+      // volume, a timed mute and the sound hours hold it back.
+      if (!soundMayPlay(loadSoundSettings())) return
       // Prune only FINISHED one-shots; keep buffering/playing/looping tracked.
       // A freshly-created Audio is `paused===true` while it buffers, so pruning
       // on `!a.paused` would drop just-created sounds — defeating the
@@ -498,6 +502,19 @@ export default function ThemeExperienceLayer() {
     }
   }, [audioEnabled, stopAllSounds])
   useEffect(() => stopAllSounds, [stopAllSounds])
+  // A sound already playing (the ambient bed loops) stops once a settings
+  // change means no sound may play.
+  // shortcut: the bed comes back at the next theme activation, not when sound
+  // is allowed again; a change made in another tab is seen at the next start.
+  useEffect(() => {
+    const onSoundSettings = () => {
+      if (soundMayPlay(loadSoundSettings())) return
+      stopAllSounds()
+      activatedForSlugRef.current = undefined
+    }
+    window.addEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onSoundSettings)
+    return () => window.removeEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onSoundSettings)
+  }, [stopAllSounds])
   // Switching to a remote Crew unmounts this layer (see the render gate below),
   // but React runs that teardown only after the commit — and themed audio lives in
   // refs, not in the tree. Stop it as soon as a remote Crew becomes active so its
@@ -569,20 +586,18 @@ export default function ThemeExperienceLayer() {
   // resolve through themeTriggerForNotification, so exactly one of them plays a
   // given notification, and a category the user chose a sound for in Settings
   // keeps that sound. playTrigger self-gates on consent/mute/reduced-motion + a
-  // matching manifest entry, so an event with no matching trigger (or a muted
-  // theme) is a silent no-op. Only attach while Sounds is on.
+  // matching manifest entry, and enqueueAudio on `soundMayPlay`, so an event
+  // with no matching trigger (or a muted theme, or the dashboard's sound off)
+  // is a silent no-op. Only attach while Sounds is on.
   useEffect(() => {
     if (!soundsOn) return
     const onThemeSound = (e: Event) => {
-      if (isSoundMuted(loadSoundSettings())) return
       const trig = (e as CustomEvent<ThemeSoundDetail>).detail?.trigger
       if (typeof trig === 'string' && trig) playTrigger(trig)
     }
     const onNotification = (e: Event) => {
-      const settings = loadSoundSettings()
-      if (isSoundMuted(settings)) return
       const kind = (e as CustomEvent<McNotificationDetail>).detail?.kind
-      const trig = themeTriggerForNotification(kind, settings, activeThemeSoundTriggers())
+      const trig = themeTriggerForNotification(kind, loadSoundSettings(), activeThemeSoundTriggers())
       if (trig) playTrigger(trig)
     }
     window.addEventListener(MC_THEME_SOUND_EVENT, onThemeSound)

@@ -317,12 +317,14 @@ constructor (`website/src/hooks/useNativeNotification.ts`, see "OS toast"
 below) passes `silent: true`, so the OS toast never adds its own system chime
 on top of the WebAudio tone. A browser that
 ignores `silent` degrades to the prior double-sound behavior and no worse.
+Every sound, and every banner's OS sound, first asks `soundMayPlay` (see
+"May a sound play now" below).
 
 ### Theme pack sounds
 
 An active Level-2 theme pack whose sounds are on and audible (consented, not
 muted, no reduced motion) can sound a notification instead of the built-in
-tone. `ThemeExperienceLayer.tsx` publishes the pack's playable trigger names
+tone, while `soundMayPlay` holds (see "May a sound play now"). `ThemeExperienceLayer.tsx` publishes the pack's playable trigger names
 through `themeSound.ts:publishThemeSoundTriggers()`, and both listeners of
 `MC_NOTIFICATION_EVENT` resolve the same event through
 `useNotificationSound.ts:themeTriggerForNotification()`, so exactly one of them
@@ -417,23 +419,49 @@ the preset for a kind, in order:
 row, its Test button, and runtime playback always agree — notably for approval,
 whose built-in `pulse` default the naive form did not show.
 
+### May a sound play now
+
+`soundMayPlay(settings)` is the one answer every sound path asks before it
+makes a sound: the Sounds switch (`enabled`) is on, `volume` is above 0, no
+timed mute runs and the time is inside the sound hours (both below). No path
+keeps its own copy of the test. With the switch off, Crew makes no sound by any
+path:
+
+- the in-page tone (the `MC_NOTIFICATION_EVENT` listener in
+  `useNotificationSound`, approvals and the dictation cue included);
+- every theme pack sound: `ThemeExperienceLayer`'s `enqueueAudio`, which plays
+  the pack's activate and deactivate cues, its ambient bed and its app-event
+  sounds, asks it before it builds an audio element, and a settings change that
+  makes the answer no stops the sounds already playing (the bed comes back at
+  the next theme activation);
+- a crew avatar's state cue in `useCrewAvatarState`;
+- the OS sound of every dashboard banner: `nativeNotify.ts`'s
+  `postNativeNotification` posts `silent: true` while the answer is no, whatever
+  its caller asked, and the Instances hub's `postRelayedNativeNotification`
+  does the same with its own settings for a note a pane relays. The banner
+  itself still shows.
+
+Volume 0 counts as no sound because the in-page tone plays nothing at 0. A Test
+button still plays: it is the user asking for a sound. The desktop shell's own
+notices (an update found or ready, the close-to-tray notice) are posted by the
+main process, which cannot read this browser setting, and keep the OS's sound;
+so does a web push banner shown while the dashboard is closed.
+`useNotificationSound.test.ts`, `ThemeExperienceLayer.test.tsx`,
+`chatCompleteNotify.test.ts` and `lib/nativeNotify.test.ts` pin the answer and
+each path.
+
 ### Timed mute
 
 The Sound card's **Mute sounds** select silences sound for 1 hour, 2 hours or
 until the next 8:00 local time, and turns it back on by itself. It stores only
-`mutedUntil` (epoch ms), and `isSoundMuted(settings)` compares it with the clock
+`mutedUntil` (epoch ms), and `soundMayPlay(settings)` compares it with the clock
 at play time, so expiry needs no timer and no write; the panel re-renders when it
 runs out so the select reads Off again. The select reads `isTimedMuteRunning`,
 the timed half alone, so being outside the sound hours below never shows as a
-mute. While `isSoundMuted` holds, three places play
-nothing: the `MC_NOTIFICATION_EVENT` listener in `useNotificationSound`
-(approvals and the dictation cue included, as with `enabled === false`), the
-theme pack's two app-event listeners in `ThemeExperienceLayer` (its notification
-and `message-received` sounds), and a crew avatar's state cue in
-`useCrewAvatarState`. A theme's ambient loop and the sounds its own frame asks
-for follow the theme's Sounds switch, not this mute. The feed, badges, banners
-and dashboard OS toasts (already `silent`) are untouched, and a Test button
-still plays: it is the user asking for a sound. A web push banner shown while
+mute. While a timed mute runs, every path in "May a sound play now" plays
+nothing, as with the Sounds switch off. The feed, badges and banners are
+untouched (a banner only loses its OS sound), and a Test button still plays:
+it is the user asking for a sound. A web push banner shown while
 the dashboard is closed comes from the service worker, which cannot read this
 browser setting, so its sound stays the OS's.
 
@@ -446,11 +474,11 @@ list offers only times after the start and ends at "Midnight", and a later start
 pushes the end past it). A schedule starts as 8:00 to 18:00 on weekdays and no sound at the weekend,
 and a day switched on gets 8:00 to 18:00. It is stored as `schedule` (`{ on,
 days }`, seven entries of `{ from, to }` minutes after local midnight or `null`
-for a day without sound); switching it off keeps the days. `isSoundMuted` is
-also true while the schedule is on and the local time falls outside that day's
-hours, so the same three places stay silent, and so does the OS sound of the
-opt-in finished-chat toast (`turnCompletion.ts` posts it `silent` while
-`isSoundMuted` holds, during a timed mute too; the toast itself still shows).
+for a day without sound); switching it off keeps the days. `soundMayPlay` is
+also false while the schedule is on and the local time falls outside that day's
+hours, so the same paths stay silent, and so does the OS sound of the
+opt-in finished-chat toast (`postNativeNotification` posts it `silent`; the
+toast itself still shows).
 The same exceptions hold: the feed, badges and banners are untouched, a Test
 button still plays, and a web push banner shown while the dashboard is closed
 keeps the OS's sound. The check reads the clock when a sound would play, so a computer that slept
