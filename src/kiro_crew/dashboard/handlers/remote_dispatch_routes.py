@@ -248,7 +248,9 @@ async def refuse_if_disabled(caller: str, verb: str) -> web.Response | None:
     )
 
 
-async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
+async def authorize_remote_dispatch(
+    request: web.Request, verb: str, *, untied_create: bool = False
+) -> str:
     """The verified caller's slot key, or raise :class:`CrewCallError` (403/409).
 
     RFC §4: only an owner-minted dashboard session may use ``crew=``. The arms:
@@ -274,19 +276,27 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
     7. The session is not the bound worker of any work-ledger item
        (:func:`caller_is_bound_worker`, ``crew_caller_is_worker``); an unreadable
        binding refuses too.
-    8. The running turn is one the owner sent (:func:`owner_unverifiable_reason`,
-       ``crew_owner_unverifiable``), or, with
+    8. :func:`owner_arm_reason`: the running turn is one the owner sent
+       (:func:`owner_unverifiable_reason`, ``crew_owner_unverifiable``), or, with
        ``work_ledger.remote_dispatch_patrol_wake`` on, a wake of the shipped
        work-ledger patrol (:func:`_patrol_wake_admitted`), or, with
        ``work_ledger.remote_dispatch_granted_turns`` on, any turn of a conductor
        whose active patrol the owner dispatched under
        (:func:`_granted_turn_admitted`).
 
+    With ``work_ledger.remote_dispatch_bot_leads`` on, a lead of a Bot
+    (``remote_dispatch_lead.lead_bot``) passes arms 3, 4 and 7, passes arm 5 on its
+    own Bot's store alone, and at arm 8 is asked :func:`owner_arm_reason`'s lead
+    road. A lead's create without an item of its own board (*untied_create*) is then
+    refused (``crew_lead_needs_item``), so its worker there always shows on its
+    board. Off, no arm asks.
+
     Arms 1-7 refuse first, with their own codes, so a refusal still says which
     rule a caller fails.
     """
     from kiro_crew import members as members_mod
     from kiro_crew.dashboard.guide_runs import GuideError
+    from kiro_crew.dashboard.handlers import remote_dispatch_lead
     from kiro_crew.dashboard.handlers._shared import _read_session_key
     from kiro_crew.dashboard.handlers.guide import _resolve_agent_caller
     from kiro_crew.member_memory_auth import private_memory_store_for_session
@@ -306,12 +316,14 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         raise CrewCallError(exc.status, exc.code, exc.message) from None
     state: DashboardState = request.app["state"]
     slot = state.get_slot(slot_key)
-    if (
-        slot is None
-        or bool(getattr(slot, "_lineage_minted", False))
-        or str(getattr(slot, "_created_by", "") or "")
-        or getattr(slot, "mode", "") == members_mod.DM_SLOT_MODE
-    ):
+    thread = slot is not None and getattr(slot, "mode", "") == members_mod.DM_SLOT_MODE
+    opened = slot is not None and bool(
+        getattr(slot, "_lineage_minted", False) or str(getattr(slot, "_created_by", "") or "")
+    )
+    # Asked only for a slot another chat opened, so a conductor's path reads nothing more.
+    own_bot = await remote_dispatch_lead.lead_bot(state, slot) if opened and not thread else None
+    lead = own_bot is not None
+    if slot is None or (opened and not lead) or thread:
         _audit(caller_key, verb, "denied", error="slot opened on another caller's behalf")
         raise CrewCallError(
             403,
@@ -327,7 +339,7 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         )
     from kiro_crew import crew_mode
 
-    if not crew_mode.slot_is_crew_mode_root(slot):
+    if not lead and not crew_mode.slot_is_crew_mode_root(slot):
         # The predicate the conductor mode agent lock uses (``crew_mode_locked``).
         _audit(caller_key, verb, "denied", error=CONDUCTOR_MODE_ONLY)
         raise CrewCallError(
@@ -337,7 +349,17 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         fenced = await asyncio.to_thread(private_memory_store_for_session, caller_key)
     except (OSError, ValueError):
         fenced = "unreadable"
-    if fenced:
+    if own_bot is not None:
+        # A lead runs on its own Bot's memory and nothing else, a store no Bot owns included.
+        private = not (
+            fenced not in ("", "unreadable")
+            and await asyncio.to_thread(
+                remote_dispatch_lead.runs_on_own_bots_memory, caller_key, own_bot, fenced
+            )
+        )
+    else:
+        private = bool(fenced)
+    if private:
         _audit(caller_key, verb, "denied", error="private-memory session")
         raise CrewCallError(
             403, "private_memory", "a private-memory session cannot drive another crew"
@@ -346,7 +368,8 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
         _audit(caller_key, verb, "denied", error="non-owner identity rejected")
         raise CrewCallError(403, "owner_only", "crew= is owner-only")
     try:
-        bound = await asyncio.to_thread(caller_is_bound_worker, caller_key)
+        # A lead is its Bot's tracked worker by design; its own workers are no lead.
+        bound = not lead and await asyncio.to_thread(caller_is_bound_worker, caller_key)
     except Exception:
         logger.info("crew caller binding unreadable for %s", caller_key, exc_info=True)
         bound = True
@@ -358,24 +381,26 @@ async def authorize_remote_dispatch(request: web.Request, verb: str) -> str:
             "a session bound to a work item is a worker, and a worker cannot dispatch "
             "to a crew; only the conductor that owns the ledger can",
         )
-    reason = owner_unverifiable_reason(slot)
-    if reason and await _patrol_wake_admitted(slot):
-        _audit_patrol_wake(caller_key, verb)
-        reason = ""
-    if reason and await _granted_turn_admitted(state, slot, slot_key):
-        _audit_granted_turn(caller_key, verb)
-        reason = ""
+    reason = await owner_arm_reason(state, slot, slot_key, caller_key, verb, lead=lead)
     if reason:
         _audit(caller_key, verb, "denied", error=OWNER_UNVERIFIABLE)
         from kiro_crew.dashboard.chat_delivery_owner_steer import refused_for_owner_rights
 
+        refusal = f"crew= is open only to a turn the owner sent: {reason}"
+        if lead:
+            refusal = remote_dispatch_lead.with_lead_turn_notice(refusal)
+        raise CrewCallError(403, OWNER_UNVERIFIABLE, refused_for_owner_rights(state, slot, refusal))
+    if lead and untied_create:
+        _audit(caller_key, verb, "denied", error=LEAD_NEEDS_ITEM)
         raise CrewCallError(
             403,
-            OWNER_UNVERIFIABLE,
-            refused_for_owner_rights(
-                state, slot, f"crew= is open only to a turn the owner sent: {reason}"
-            ),
+            LEAD_NEEDS_ITEM,
+            "a lead's worker on another crew is always bound to an item of the lead's own "
+            "board, so it always shows there: create it with work_item= naming an item of "
+            "your board",
         )
+    if lead:
+        _audit_bot_lead(caller_key, verb)
     return slot_key
 
 
@@ -384,6 +409,9 @@ CONDUCTOR_MODE_ONLY = "conductor_mode_only"
 
 #: The refusal while a non-owner dashboard user is possible on this gateway.
 OWNER_UNVERIFIABLE = "crew_owner_unverifiable"
+
+#: The refusal for a Bot's lead creating on another crew with no item of its board.
+LEAD_NEEDS_ITEM = "crew_lead_needs_item"
 
 #: The refusal for a caller that is the bound worker of a work-ledger item.
 CALLER_IS_WORKER = "crew_caller_is_worker"
@@ -424,6 +452,41 @@ def owner_unverifiable_reason(slot: object) -> str:
     return refusal[1] if refusal is not None else ""
 
 
+async def owner_arm_reason(
+    state: "DashboardState", slot: object, slot_key: str, caller: str, verb: str, *, lead: bool
+) -> str:
+    """Rule 8 for *slot*: ``""`` when its running turn may use ``crew=``, else why not.
+
+    The one reading of rule 8, for the gate and for ``session_status``'s crew state
+    (``crew_workers_remote._may_read_crews``). The owner sent the turn: for a chat
+    :func:`owner_unverifiable_reason`; for a Bot's *lead*, whose opener that
+    function refuses, its turn arm alone (``_turn_refusal``). Or a patrol wake or a
+    granted turn the owner's settings admit, audited for *caller* under *verb*; for
+    a lead only on an owner-dispatch record written while
+    ``work_ledger.remote_dispatch_bot_leads`` was on
+    (``remote_dispatch_lead.record_counts_for_lead``).
+    """
+    from kiro_crew.dashboard.handlers import remote_dispatch_lead
+    from kiro_crew.dashboard.handlers_instances_crew_reads import _turn_refusal
+
+    if lead:
+        refusal = _turn_refusal(slot)
+        reason = refusal[1] if refusal is not None else ""
+    else:
+        reason = owner_unverifiable_reason(slot)
+    if not reason:
+        return ""
+    if lead and not await remote_dispatch_lead.record_counts_for_lead(state, slot_key):
+        return reason
+    if await _patrol_wake_admitted(slot):
+        _audit_patrol_wake(caller, verb)
+        return ""
+    if await _granted_turn_admitted(state, slot, slot_key):
+        _audit_granted_turn(caller, verb)
+        return ""
+    return reason
+
+
 def _audit_patrol_wake(caller: str, verb: str) -> None:
     """Record that rule 8 admitted *verb* on a patrol wake, not an owner turn."""
     try:
@@ -446,7 +509,7 @@ async def _patrol_wake_admitted(slot: object) -> bool:
     record that the running turn is a wake of the shipped work-ledger patrol
     (``_turn_patrol_wake``; ``slot_ladder`` documents who sets and clears it).
     Rules 1-7 have already held, so the slot is the owner's own persistent
-    conductor mode chat and no worker's. A cron, a ``session_send`` turn, a
+    conductor mode chat, or a Bot's lead, and no other worker. A cron, a ``session_send`` turn, a
     sub-agent completion and a loop carrying any other text never hold the mark.
     """
     if getattr(slot, "_turn_patrol_wake", False) is not True:
@@ -455,6 +518,20 @@ async def _patrol_wake_admitted(slot: object) -> bool:
 
     settings = await asyncio.to_thread(remote_dispatch_settings)
     return settings.enabled and settings.patrol_wake
+
+
+def _audit_bot_lead(caller: str, verb: str) -> None:
+    """Record that the gate admitted *verb* for a Bot's lead, not a conductor mode chat."""
+    try:
+        sel().log_tool_invocation(
+            session_key=caller or "unknown",
+            tool_name=f"session_control_crew_{verb}",
+            outcome="allowed",
+            source="dashboard",
+            resources="bot_lead",
+        )
+    except Exception:  # audit must never break the request path
+        logger.debug("SEL audit failed for the Bot's lead admission", exc_info=True)
 
 
 def _audit_granted_turn(caller: str, verb: str) -> None:
@@ -480,7 +557,8 @@ async def _granted_turn_admitted(state: "DashboardState", slot: object, slot_key
     dispatched from this chat under it: the same two facts a patrol wake's mark
     is built from, read here because no turn-scoped mark exists for a turn a
     message from another session opened. Rules 1-7 have already held, so the
-    slot is the owner's own persistent conductor mode chat and no worker's. A
+    slot is the owner's own persistent conductor mode chat, or a Bot's lead, and
+    no other worker. A
     turn a messaging channel opened is never admitted, and neither is a turn a
     person opened: the owner's own turn never reaches this arm, so a person's
     turn here is a dashboard login that is not the owner's, which rule 8 exists
@@ -1421,7 +1499,11 @@ async def handle_crew_call(request: web.Request, verb: str, body: dict[str, Any]
     crew_ref = clean_crew_ref(body.get("crew"))
     slot, limit, since, name, destroyed = "", 20, None, "", False
     try:
-        caller = await authorize_remote_dispatch(request, verb)
+        caller = await authorize_remote_dispatch(
+            request,
+            verb,
+            untied_create=verb == "create" and has_crew(body) and body.get("work_item") is None,
+        )
         # The turn rule 8 just admitted, read before any peer call: the record a
         # call may leave is written for that turn or not at all.
         from kiro_crew import conductor_patrol

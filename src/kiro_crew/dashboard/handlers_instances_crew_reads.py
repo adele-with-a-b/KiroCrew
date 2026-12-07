@@ -229,9 +229,28 @@ def _slot_refusal(slot: object) -> "tuple[str, str] | None":
       fences a cron to slots that still carry its own ``_created_by`` -- a blank one
       "matches no caller" (``_created_by_other``). The creator check therefore
       refuses the ordinary worker cheaply and without a second source of truth.
+
+    The turn arm is :func:`_turn_refusal` and the opener arm :func:`_opener_refusal`,
+    asked in that order.
+    """
+    return _turn_refusal(slot) or _opener_refusal(slot)
+
+
+def _turn_refusal(slot: object) -> "tuple[str, str] | None":
+    """The turn arm of :func:`_slot_refusal`: ``None`` when the owner sent the running turn.
+
+    The one reading of "the running turn is the owner's" for every ``crew=`` caller:
+    the crew reads and rule 8 reach it through :func:`_slot_refusal`, and a Bot's
+    lead, whose opener that function refuses, through
+    ``remote_dispatch_routes.owner_arm_reason`` alone.
     """
     if getattr(slot, "_turn_owner_sent", False) is not True:
         return "not_owner_turn", "the running turn was not sent by the owner"
+    return None
+
+
+def _opener_refusal(slot: object) -> "tuple[str, str] | None":
+    """The opener arm of :func:`_slot_refusal`: ``None`` when no other caller opened *slot*."""
     if bool(getattr(slot, "_lineage_minted", False)) or str(getattr(slot, "_created_by", "") or ""):
         return "owner_only", "calling slot was opened on another caller's behalf"
     return None

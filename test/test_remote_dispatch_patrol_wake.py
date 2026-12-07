@@ -396,9 +396,11 @@ async def test_an_owner_dispatch_under_anything_else_writes_no_record(
     loop.active = shape != "stopped"
     if shape == "changed_row":
         loop.message = "check the PR"
+    tried: list[tuple] = []
     if shape == "unwritable":
 
-        def _fail(*_a):
+        def _fail(*args, **kw):
+            tried.append((*args, kw))
             raise OSError("read-only")
 
         monkeypatch.setattr(autonudge_selfarm, "record_owner_patrol", _fail)
@@ -415,6 +417,9 @@ async def test_an_owner_dispatch_under_anything_else_writes_no_record(
         "",
     )
     assert autonudge_selfarm.is_recorded_owner_patrol(loop.id, loop.slot_key) is False
+    if shape == "unwritable":
+        # The write was tried, with the writer's own arguments, and its failure swallowed.
+        assert tried == [(str(loop.id), loop.slot_key, {"lead": False})]
 
 
 @pytest.mark.asyncio
