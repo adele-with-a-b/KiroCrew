@@ -1311,6 +1311,7 @@ def _build_session_config(session_data: dict) -> SessionConfig:
             _sections.MAX_PER_CREATOR_MIN,
             _sections.MAX_PER_CREATOR_MAX,
         ),
+        worker_chat_seats=_sections._worker_chat_seats(section.get("worker_chat_seats")),
     )
 
 

@@ -15530,7 +15530,9 @@
       "room_short_cpu": "CPU 사용량 높음",
       "room_unreachable": "연결할 수 없음",
       "seats_here": "이 컴퓨터의 자리",
-      "seats_on": "{{name}}의 자리"
+      "seats_on": "{{name}}의 자리",
+      "seats_of_cap": "{{cap}}자리 중 {{used}}자리",
+      "new_chats_held": "새 채팅 보류 중"
     },
     "devFleetPage": {
       "pr_state_open": "열림",

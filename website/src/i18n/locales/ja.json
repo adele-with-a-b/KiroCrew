@@ -15530,7 +15530,9 @@
       "room_short_cpu": "CPU 高負荷",
       "room_unreachable": "接続できません",
       "seats_here": "このコンピューターの枠",
-      "seats_on": "{{name}} の枠"
+      "seats_on": "{{name}} の枠",
+      "seats_of_cap": "{{cap}} 枠中 {{used}} 枠",
+      "new_chats_held": "新しいチャットは保留中"
     },
     "devFleetPage": {
       "pr_state_open": "オープン",

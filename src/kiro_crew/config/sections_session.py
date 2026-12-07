@@ -55,6 +55,23 @@ CLAUDE_PROMPT_CACHE_TTL_CHOICES = ("1h", "5m", CLAUDE_PROMPT_CACHE_TTL_AUTO)
 CONDUCTOR_CONTEXT_WINDOW_DEFAULT = 600_000
 CONDUCTOR_CONTEXT_WINDOW_MAX = 2_000_000
 
+# session.worker_chat_seats: how many worker chats this computer holds before
+# something on it refuses a new one. Crew enforces nothing with it; the Board says
+# "N of M seats" from it (``dashboard/handlers/crew_board_capacity.py``). The
+# ceiling is the gateway's own live-slot ceiling (``MAX_LIVE_SLOTS``).
+WORKER_CHAT_SEATS_MAX = 500
+
+
+def _worker_chat_seats(value: object) -> int | None:
+    """A whole number of seats in ``[1, WORKER_CHAT_SEATS_MAX]``, else ``None`` (unset).
+
+    Not clamped: a value outside the range names no point where this computer
+    refuses, so the Board shows the count alone rather than a number nobody chose.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1 <= value <= WORKER_CHAT_SEATS_MAX else None
+
 
 def _archive_retention_days(session_data: dict) -> int:
     """Resolve session.archive_retention_days, normalizing the disable sentinel.
@@ -402,6 +419,19 @@ class SessionConfig:
             "one. The chats you open yourself do not count. All sessions together "
             "still stop at 500. Read at each session create, so a change needs no "
             "restart.",
+        ),
+    )
+    worker_chat_seats: int | None = field(
+        default=None,
+        metadata=_meta(
+            "Worker Chat Seats",
+            "How many worker chats (chats another chat opened) this computer holds "
+            "before something on it refuses a new one, so the Board can say "
+            '"14 of 16 seats". Crew enforces nothing with it: it only names the '
+            "number. Unset (the default) leaves the Board showing a count alone. A "
+            "whole number 1-500; anything else reads as unset. Read at each Board "
+            "read, so a change needs no restart.",
+            nullable=True,
         ),
     )
 

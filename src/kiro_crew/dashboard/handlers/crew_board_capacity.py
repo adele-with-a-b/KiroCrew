@@ -9,9 +9,15 @@ computer, so the page can tell a story running here from one on a linked Crew.
 
 Numbers and status words only, rebuilt from the typed probe, never its text: the
 free memory, the posture and its two thresholds, and whether the macOS kernel
-reports memory pressure. Crew holds no ceiling on worker chats per computer (the
-execution cap counts subagents, the goal's concurrency cap counts one project's
-seats), so no "N of M" is invented here: the room is the memory the probe reads.
+reports memory pressure.
+
+Seats: ``seats_in_use`` is the worker chats open on this gateway now (the slot
+table's ``worker_slot_count``: slots another chat opened), and ``seat_cap`` is
+``session.worker_chat_seats``, the number the operator set for where something on
+this computer refuses a new worker chat, or ``None``. Crew enforces no such number
+itself (the execution cap counts subagents, the goal's concurrency cap counts one
+project's seats), so "N of M" is drawn only where the operator set the cap; unset,
+the page shows its count alone.
 
 A linked Crew's room is the word the patrol's ``[seats]`` line says for it, by the
 same rule (``patrol_seats.rooms_now``): ``unreachable`` once it is not connected,
@@ -26,12 +32,15 @@ a browser is its only caller.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, TypedDict
 
 from aiohttp import web
 
 from kiro_crew import resource_status
 from kiro_crew.dashboard.handlers._shared import require_owner_dashboard_request
+
+logger = logging.getLogger(__name__)
 
 
 class CrewRoom(TypedDict):
@@ -43,7 +52,8 @@ class CrewRoom(TypedDict):
 
 
 class CrewBoardCapacity(TypedDict):
-    """The route's answer. ``available_gb`` is ``None`` when memory was not measured."""
+    """The route's answer. ``available_gb`` is ``None`` when memory was not measured,
+    ``seat_cap`` when the operator set no ``session.worker_chat_seats``."""
 
     name: str
     available_gb: float | None
@@ -52,12 +62,17 @@ class CrewBoardCapacity(TypedDict):
     critical_gb: float
     pressure_held: bool
     crews: list[CrewRoom]
+    seat_cap: int | None
+    seats_in_use: int
 
 
 def capacity_payload(
     status: resource_status.ResourceStatus,
     name: str,
     crews: list[CrewRoom] | None = None,
+    *,
+    seat_cap: int | None = None,
+    seats_in_use: int = 0,
 ) -> CrewBoardCapacity:
     """The answer for one probe *status*, with this computer's board *name*."""
     measured = status.available_gb >= 0
@@ -69,7 +84,27 @@ def capacity_payload(
         "critical_gb": status.critical_gb,
         "pressure_held": status.memory_pressure_held,
         "crews": list(crews or []),
+        "seat_cap": seat_cap,
+        "seats_in_use": seats_in_use,
     }
+
+
+def seat_cap() -> int | None:
+    """``session.worker_chat_seats``, or ``None`` when unset or unreadable. BLOCKING.
+
+    The watcher's snapshot when one is armed, else a load, so a saved change shows
+    on the next read with no restart and no applier. A config that cannot be read
+    answers ``None``: the page then shows the count alone, as with no cap set.
+    """
+    from kiro_crew.config import live
+    from kiro_crew.config.loader import KiroCrewConfig
+
+    try:
+        snap = live.snapshot()
+        return (snap if snap is not None else KiroCrewConfig.load()).session.worker_chat_seats
+    except Exception:  # noqa: BLE001 -- a display is not worth failing the read over
+        logger.warning("could not read session.worker_chat_seats", exc_info=True)
+        return None
 
 
 def crew_rooms(state: Any) -> list[CrewRoom]:
@@ -91,11 +126,18 @@ def crew_rooms(state: Any) -> list[CrewRoom]:
     )
 
 
-def _read(state: Any) -> CrewBoardCapacity:
-    """One probe, the name a local story's ``runs_on`` carries, and the crews' rooms. BLOCKING."""
+def _read(state: Any, seats_in_use: int) -> CrewBoardCapacity:
+    """One probe, the name a local story's ``runs_on`` carries, the crews' rooms and
+    the seat cap. BLOCKING."""
     from kiro_crew.relay_client.lease import default_display_name
 
-    return capacity_payload(resource_status.probe(), default_display_name(), crew_rooms(state))
+    return capacity_payload(
+        resource_status.probe(),
+        default_display_name(),
+        crew_rooms(state),
+        seat_cap=seat_cap(),
+        seats_in_use=seats_in_use,
+    )
 
 
 async def api_crew_board_capacity(request: web.Request) -> web.Response:
@@ -103,5 +145,8 @@ async def api_crew_board_capacity(request: web.Request) -> web.Response:
     denied = await require_owner_dashboard_request(request, "crew_board_capacity")
     if denied is not None:
         return denied
-    payload: dict[str, Any] = dict(await asyncio.to_thread(_read, request.app["state"]))
+    state = request.app["state"]
+    # Counted on the loop, which owns the slot table; the rest is read off it.
+    seats_in_use = state.worker_slot_count()
+    payload: dict[str, Any] = dict(await asyncio.to_thread(_read, state, seats_in_use))
     return web.json_response(payload)

@@ -1351,6 +1351,26 @@ class SlotRegistry:
         )
 
     @staticmethod
+    def worker_slot_count(owner: Any) -> int:
+        """Count published slots another chat opened: this computer's worker chats.
+
+        A slot carries a creator (``_created_by``) when a session-control verb opened
+        it from another chat, or when a restore read that claim back
+        (``UNVERIFIED_CREATOR`` included: an agent made it). A person's own tab carries
+        none, and a chat a cron opened carries its ``cron:`` stamp, so neither counts.
+        A slot counts while it is open, whether or not its process runs. Construction
+        reservations carry no creator yet, as in :meth:`creator_slot_count`.
+        """
+        from kiro_crew.dashboard.slot_persistence.metadata_codec import _CRON_CREATOR_PREFIX
+
+        return sum(
+            1
+            for slot in owner._slots.values()
+            if (creator := str(getattr(slot, "_created_by", "") or ""))
+            and not creator.startswith(_CRON_CREATOR_PREFIX)
+        )
+
+    @staticmethod
     def begin_slot_construction(owner: Any, key: str) -> None:
         """Mark *key* as allocated but not yet published."""
         owner._slots_under_construction.add(key)

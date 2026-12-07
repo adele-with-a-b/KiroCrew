@@ -7,12 +7,16 @@
  *  reads (every Conductor-mode project's board under the right bar's own key and poll
  *  rule, and the capacity read), so the two never disagree, each computer with its
  *  room in words (a linked Crew's as the patrol last read it).
- *  Counts only, never "N of M": no computer refuses a worker chat past a count. The
- *  goal's concurrency cap bounds one project's seats, the gateway's live-chat ceiling
- *  counts every chat, not worker chats, and the execution cap counts subagents. The
- *  tiles say a linked Crew's room is not reported. No test line: Crew keeps no queue
- *  of checks to count. Colour only where it hurts: memory tight, critical or under
- *  kernel pressure is red. */
+ *  A count, and "of M" only where the operator set the cap: with
+ *  `session.worker_chat_seats` set (the capacity read's `seat_cap`), this computer
+ *  says "N of M seats", N being the worker chats open on its gateway (`seats_in_use`),
+ *  and adds "new chats held" at the cap or while memory is held. Crew itself refuses
+ *  no worker chat past a count, so with no cap set the tiles and the run line say the
+ *  count alone: the goal's concurrency cap bounds one project's seats, the gateway's
+ *  live-chat ceiling counts every chat, not worker chats, and the execution cap counts
+ *  subagents. The tiles say a linked Crew's room is not reported. No test line: Crew
+ *  keeps no queue of checks to count. Colour only where it hurts: memory tight,
+ *  critical or under kernel pressure, or new chats held, is red. */
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { CREW_BOARD_POLL_MS, crewBoardQueryKey, type WorkBoardResponse } from '../../api/crewBoard'
@@ -40,13 +44,32 @@ export function roomLine(capacity: CrewBoardCapacity | undefined): { text: strin
   return { text: [free, word].filter(Boolean).join(' · '), hurts }
 }
 
+/** This computer's seats against the cap the operator set ("14 of 16 seats"), and
+ *  whether new chats are held (at the cap, or memory held); null with no cap set. */
+function seatsOfCap(capacity: CrewBoardCapacity | undefined): { text: string; held: boolean } | null {
+  const cap = capacity?.seat_cap
+  if (!capacity || cap == null) return null
+  const inUse = capacity.seats_in_use ?? 0
+  return {
+    text: i18nT('pages.allProjectsBoard.seats_of_cap', { used: fmtNumber(inUse), cap: fmtNumber(cap) }),
+    held: inUse >= cap || capacity.pressure_held,
+  }
+}
+
+/** A room in words with "new chats held" after it when *held*. */
+function withHeld(room: string, held: boolean): string {
+  return [room, held ? i18nT('pages.allProjectsBoard.new_chats_held') : ''].filter(Boolean).join(' · ')
+}
+
 function roomOf(load: ComputerLoad, here: { text: string; hurts: boolean }): { text: string; hurts: boolean } {
   return load.here ? here : { text: i18nT('pages.allProjectsBoard.room_linked'), hurts: false }
 }
 
 export default function CapacityLine({ loads, capacity }: { loads: readonly ComputerLoad[]; capacity: CrewBoardCapacity | undefined }) {
   if (loads.length === 0) return null
-  const here = roomLine(capacity)
+  const line = roomLine(capacity)
+  const seats = seatsOfCap(capacity)
+  const here = seats ? { text: withHeld(line.text, seats.held), hurts: line.hurts || seats.held } : line
   return (
     <ul className="flex flex-wrap gap-2" aria-label={i18nT('pages.allProjectsBoard.capacity_label')} data-testid="board-capacity">
       {loads.map(load => {
@@ -55,7 +78,7 @@ export default function CapacityLine({ loads, capacity }: { loads: readonly Comp
           <li key={load.name} className="min-w-[10rem] crew-board-card rounded-lg border border-border px-3 py-1.5" data-testid="board-capacity-computer" data-here={load.here || undefined}>
             <div className="text-[11px] text-muted truncate" data-testid="board-capacity-name">{load.here ? i18nT('pages.allProjectsBoard.seats_here') : i18nT('pages.allProjectsBoard.seats_on', { name: load.name })}</div>
             <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="text-[15px] font-semibold text-text-strong tabular-nums" data-testid="board-capacity-chats">{fmtNumber(load.chats)}</span>
+              <span className="text-[15px] font-semibold text-text-strong tabular-nums" data-testid="board-capacity-chats">{load.here && seats ? seats.text : fmtNumber(load.chats)}</span>
               {room.text && <span className={`text-[12px] ${room.hurts ? 'crew-tone-danger' : 'text-muted'}`} data-testid="board-capacity-room" data-hurts={room.hurts || undefined}>{room.text}</span>}
             </div>
           </li>
@@ -101,21 +124,24 @@ function crewRoomWord(room: string | undefined): string {
 }
 
 /** Each computer's part of the run line, this computer first: "this computer 14,
- *  has room", "demo-crew 3, has room". This computer's room word is always said,
- *  since "has room" answers "is the machine the bottleneck" too, and is red when it
- *  hurts; an unmeasured one, or a crew with no fresh reading, shows its count alone. */
+ *  has room", "demo-crew 3, has room", or with a cap set "this computer 14 of 16
+ *  seats, has room". This computer's room word is always said, since "has room"
+ *  answers "is the machine the bottleneck" too, and is red when it hurts or new
+ *  chats are held; an unmeasured one, or a crew with no fresh reading, shows its
+ *  count alone. */
 export function seatParts(loads: readonly ComputerLoad[], capacity: CrewBoardCapacity | undefined): SeatPart[] {
   if (!capacity) return []
   const here = roomWord(capacity)
+  const seats = seatsOfCap(capacity)
   return loads.map(load => {
     const room = load.here
-      ? (here.measured ? here.word : '')
+      ? withHeld(here.measured ? here.word : '', seats?.held ?? false)
       : crewRoomWord(capacity.crews?.find(c => c.name === load.name)?.room)
-    const count = fmtNumber(load.chats)
+    const count = load.here && seats ? seats.text : fmtNumber(load.chats)
     const text = load.here
       ? (room ? i18nT('pages.allProjectsBoard.seats_here_room', { count, room }) : i18nT('pages.allProjectsBoard.seats_here_count', { count }))
       : (room ? i18nT('pages.allProjectsBoard.seats_on_room', { name: load.name, count, room }) : i18nT('pages.allProjectsBoard.seats_on_count', { name: load.name, count }))
-    return { name: load.name, here: load.here, text, hurts: load.here && here.hurts }
+    return { name: load.name, here: load.here, text, hurts: load.here && (here.hurts || (seats?.held ?? false)) }
   })
 }
 

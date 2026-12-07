@@ -16886,7 +16886,9 @@
       "room_short_cpu": "CPU загружен",
       "room_unreachable": "недоступен",
       "seats_here": "Места на этом компьютере",
-      "seats_on": "Места на {{name}}"
+      "seats_on": "Места на {{name}}",
+      "seats_of_cap": "{{used}} из {{cap}} мест",
+      "new_chats_held": "новые чаты придержаны"
     },
     "devFleetPage": {
       "pr_state_open": "открыт",
