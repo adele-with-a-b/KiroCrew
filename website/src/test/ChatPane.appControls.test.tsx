@@ -1,0 +1,378 @@
+/**
+ * A Bot's thread on the Members page has an installed app's session controls,
+ * as an ordinary chat has them: the chip under its composer with the status and
+ * the app's reply chips, the open box (from the chip and from a card's open
+ * request), and the chat's answers page, so a card's answering mode sends into
+ * that thread. Every other pane (split view, grid, embeds) has none of it.
+ *
+ * `Thread` is the Members thread's own wiring, as `MembersPageThreadColumn`
+ * writes it: `usePaneSessionControls(slot)` handed to the thread's `ChatPane`
+ * with the crew composer. `SessionControlHost` is a stub that records each
+ * mount and the session it is handed: its keying and its module are the real
+ * host's, unchanged, and out of this file's subject.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Provider } from 'react-redux'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { configureStore } from '@reduxjs/toolkit'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { RootState } from '../store'
+import { ThemeProvider } from '../hooks/useTheme'
+import chatReducer from '../store/chatSlice'
+import dashboardReducer from '../store/dashboardSlice'
+import notificationsReducer from '../store/notificationsSlice'
+import { FOLLOWUP_CHIP_DEBOUNCE_MS } from '../components/FollowUpBar'
+import { installFrameWindows } from './LinkPreviewFramesTestUtils'
+import { FrameHost, type PreviewFrame, type ShowScope } from '../linkPreview/linkPreviewFrames'
+import { readFrameMessage } from '../linkPreview/linkPreviewProtocol'
+import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
+import { AnsweringMode } from '../linkPreview/answering/answeringMode'
+import { answersPage } from '../linkPreview/answering/answersPage'
+import { sendAppNav } from '../linkPreview/linkPreviewNav'
+import { clearSessionControlRequest } from '../app-sdk/sessionControlRequest'
+
+vi.mock('react-virtuoso', () => ({
+  Virtuoso: ({ data, itemContent }: { data?: unknown[]; itemContent: (index: number, item: unknown) => ReactNode }) => (
+    <div data-testid="virtuoso">{data?.map((d: unknown, i: number) => <div key={i}>{itemContent(i, d)}</div>)}</div>
+  ),
+}))
+vi.mock('../api/client', () => ({
+  api: {
+    chatSlots: vi.fn().mockResolvedValue([]),
+    chatSlotDetail: vi.fn().mockResolvedValue({ messages: [], running: false, has_more: false, total: 0 }),
+    sendChat: vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ ok: true }) }),
+    chatHistory: vi.fn().mockResolvedValue({ sessions: [] }),
+    models: vi.fn().mockResolvedValue([]),
+    agents: vi.fn().mockResolvedValue([]),
+    agentDetail: vi.fn().mockResolvedValue({}),
+    workspaces: vi.fn().mockResolvedValue({ workspaces: [] }),
+    spawnList: vi.fn().mockResolvedValue({ agents: [] }),
+    uploadFiles: vi.fn().mockResolvedValue({ paths: [] }),
+    screenshot: vi.fn().mockResolvedValue({ path: null }),
+    fileSearch: vi.fn().mockResolvedValue({ root: '/repo', results: [] }),
+    chatSlotAgent: vi.fn().mockResolvedValue(undefined),
+    dashboardConfig: vi.fn().mockResolvedValue({ quick_send: false }),
+    kirocrewConfig: vi.fn().mockResolvedValue({ agent: {} }),
+    agentResolvedModel: vi.fn().mockResolvedValue({ pinned: false }),
+    listApps: vi.fn(),
+    appSessionStatus: vi.fn(),
+    chatFolders: vi.fn().mockResolvedValue([]),
+  },
+  SEARCH_MIN_CHARS: 2,
+  ApiError: class ApiError extends Error {
+    status: number
+    body: string
+    constructor(status: number, message: string, body = '') {
+      super(message)
+      this.name = 'ApiError'
+      this.status = status
+      this.body = body
+    }
+  },
+}))
+vi.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ recording: false, transcribing: false, toggle: vi.fn() }), voiceInputSupported: false }))
+vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Test', avatar: '' }) }))
+vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [{ name: 'default' }], defaultAgent: 'default' }) }))
+vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
+vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
+
+/** Each mount of the host: which control, and the session it was handed. */
+const hostMounts = vi.hoisted(() => [] as Array<{ key: string; sessionKey: string; member?: string }>)
+vi.mock('../components/SessionControlHost', async () => {
+  const { forwardRef, useEffect } = await import('react')
+  type Props = { control: { key: string }; session: { sessionKey: string; member?: { name: string } } }
+  function HostStub({ control, session }: Props) {
+    // Keyed on what it records: a host handed another session without a
+    // remount records it too, so the list shows every session it served.
+    useEffect(() => { hostMounts.push({ key: control.key, sessionKey: session.sessionKey, member: session.member?.name }) }, [control.key, session.sessionKey, session.member?.name])
+    return <div data-testid="sc-host" data-session-key={session.sessionKey} />
+  }
+  return {
+    default: HostStub,
+    SessionControlDockSlot: forwardRef<HTMLDivElement>(function DockSlot(_p, ref) { return <div ref={ref} data-testid="sc-dock-slot" /> }),
+  }
+})
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+})
+
+import ChatPane from '../components/ChatPane'
+import CrewComposer from '../pages/members/CrewComposer'
+import { usePaneSessionControls } from '../components/chatPaneAppControls'
+import { useAnswersPage } from '../pages/chat/page/useAnswersPage'
+import { api } from '../api/client'
+import { crewDisplayName } from '../components/AgentSelector'
+
+installFrameWindows()
+
+const A = 'chat-41'
+const B = 'chat-42'
+const KEY = 'notes-app:questions'
+const notesApp = {
+  name: 'notes-app',
+  enabled: true,
+  manifest: {
+    displayName: 'Notes',
+    contributes: { sessionControls: [{ id: 'questions', entryPoint: 'dist/questions.mjs', label: 'Questions', icon: 'Tag', width: 396, dock: true, statusPath: 'questions-status' }] },
+  },
+}
+const rowsFor = (slot: string) => [
+  { role: 'user', content: `hello ${slot}`, ts: '2026-12-01T00:00:00Z' },
+  { role: 'assistant', content: `Reply in ${slot}.`, ts: '2026-12-01T00:00:01Z' },
+]
+
+const mock = (f: unknown) => f as ReturnType<typeof vi.fn>
+
+function makeStore() {
+  const slot = (key: string, name: string) => ({ key, name, messages: 2, running: false, mode: 'member', agent: name, pending_approval: false, waiting_for_input: false, last_activity_ts: undefined })
+  return configureStore({
+    reducer: { dashboard: dashboardReducer, chat: chatReducer, notifications: notificationsReducer },
+    preloadedState: {
+      dashboard: {
+        status: null, connected: true,
+        slots: [slot(A, 'scout'), slot(B, 'pilot')],
+        unreadSlots: [], refreshTrigger: 0, approvalMode: 'normal',
+        subagentRunning: {}, subagentDetails: {}, subagentText: {},
+      } as unknown as RootState['dashboard'],
+    } as Partial<RootState>,
+  })
+}
+
+/** The Members thread's pane, wired as `MembersPageThreadColumn` wires it. */
+function Thread({ slot }: { slot: string }) {
+  const appControls = usePaneSessionControls(slot)
+  return <ChatPane slotKey={slot} agentLocked composerInput={CrewComposer} frameless crewmate={{ name: slot === A ? 'scout' : 'pilot' }} appControls={appControls} />
+}
+
+/** The ordinary chat page's answers page (`ChatPage`'s `useAnswersPage`), with its send recorded. */
+const chatPageSends = vi.hoisted(() => [] as Array<{ text?: string; slot?: string; meta?: Record<string, unknown> }>)
+function ChatRoute() {
+  useAnswersPage({
+    slot: 'chat-7', chatTitle: 'garden-log', canSend: () => true, steerFlag: () => undefined,
+    send: async (text, slot, _s, _i, _n, _u, _r, _f, rowMeta) => { chatPageSends.push({ text, slot, meta: rowMeta }); return true },
+  })
+  return <div data-testid="chat-route" />
+}
+let go: (to: string) => void = () => {}
+function Nav() { const n = useNavigate(); go = (to) => n(to); return null }
+
+async function renderThread(slot = A, { plain = false, route = '/members' }: { plain?: boolean; route?: string } = {}) {
+  const store = makeStore()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const ui = (s: string) => (
+    <Provider store={store}>
+      <QueryClientProvider client={qc}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[route]}>
+            <Nav />
+            <Routes>
+              <Route path="/members" element={plain ? <ChatPane slotKey={s} agentLocked composerInput={CrewComposer} frameless crewmate={{ name: 'scout' }} /> : <Thread slot={s} />} />
+              <Route path="/chat" element={<ChatRoute />} />
+              <Route path="/elsewhere" element={<div data-testid="elsewhere" />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </Provider>
+  )
+  let utils!: ReturnType<typeof render>
+  await act(async () => { utils = render(ui(slot)) })
+  await waitFor(() => expect(screen.getByText(`Reply in ${slot}.`)).toBeTruthy())
+  return { ...utils, switchTo: async (s: string) => { await act(async () => { utils.rerender(ui(s)) }); await waitFor(() => expect(screen.getByText(`Reply in ${s}.`)).toBeTruthy()) } }
+}
+
+const chip = () => document.querySelector<HTMLButtonElement>(`[data-session-control-key="${KEY}"]`)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  hostMounts.length = 0
+  chatPageSends.length = 0
+  sessionStorage.clear()
+  localStorage.clear()
+  mock(api.listApps).mockResolvedValue([notesApp])
+  mock(api.chatSlotDetail).mockImplementation((slot: string) => Promise.resolve({ messages: rowsFor(slot), running: false, has_more: false, total: 2 }))
+  mock(api.appSessionStatus).mockImplementation((_app: string, _path: string, params: { session_key: string }) =>
+    Promise.resolve(params.session_key === `dashboard:${A}`
+      ? { state: 'warn', tooltip: 'Two questions open', detail: 'Q4a', replyChips: { options: ['Q4a agreed', 'Q4a later'] } }
+      : { state: 'none' }))
+  mock(api.sendChat).mockResolvedValue({ ok: true, json: () => Promise.resolve({ ok: true }) })
+})
+afterEach(() => {
+  cleanup()
+  clearSessionControlRequest(`dashboard:${A}`, KEY)
+  clearSessionControlRequest(`dashboard:${B}`, KEY)
+  vi.useRealTimers()
+})
+
+describe('a Bot thread on the Members page: the app\'s chips', () => {
+  it('draws the control\'s chip under the thread\'s composer, with its status and the app\'s reply chips', async () => {
+    await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    expect(mock(api.appSessionStatus)).toHaveBeenCalledWith('notes-app', 'questions-status', { session_key: `dashboard:${A}` }, false)
+    await waitFor(() => expect(chip()!.textContent).toContain('Q4a'))
+    // The app's reply chips, in place of the reply's own.
+    expect(await screen.findByRole('button', { name: 'Q4a agreed' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Q4a later' })).toBeTruthy()
+  })
+
+  it('a click on the chip opens the box bound to the thread: `dashboard:<slot>` and the Bot\'s name', async () => {
+    await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    fireEvent.click(chip()!)
+    await waitFor(() => expect(screen.getByTestId('sc-host')).toBeTruthy())
+    expect(hostMounts).toEqual([{ key: KEY, sessionKey: `dashboard:${A}`, member: crewDisplayName({ name: 'scout' }) }])
+    // A second click closes it.
+    fireEvent.click(chip()!)
+    await waitFor(() => expect(screen.queryByTestId('sc-host')).toBeNull())
+  })
+
+  it('a card\'s open request for the thread\'s chat opens the box; one for another chat is not taken', async () => {
+    await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    let other: ReturnType<typeof sendAppNav> = true
+    act(() => { other = sendAppNav({ kind: 'open', slot: B, appName: 'notes-app', target: { kind: 'sessionControl', id: 'questions' }, payload: { label: 'Q1a' }, via: 'link' }) })
+    expect(other).toBe('not_on_screen')
+    expect(screen.queryByTestId('sc-host')).toBeNull()
+    let mine: ReturnType<typeof sendAppNav> = false
+    act(() => { mine = sendAppNav({ kind: 'open', slot: A, appName: 'notes-app', target: { kind: 'sessionControl', id: 'questions' }, payload: { label: 'Q4a' }, via: 'link' }) })
+    expect(mine).toBe(true)
+    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
+  })
+
+  it('sending one of the app\'s reply chips turns that list off until the app answers again', async () => {
+    await renderThread()
+    const agreed = await screen.findByRole('button', { name: 'Q4a agreed' })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fireEvent.doubleClick(agreed)
+    act(() => { vi.advanceTimersByTime(FOLLOWUP_CHIP_DEBOUNCE_MS + 10) })
+    vi.useRealTimers()
+    await waitFor(() => expect(mock(api.sendChat)).toHaveBeenCalledTimes(1))
+    expect(mock(api.sendChat).mock.calls[0][0]).toContain('Q4a agreed')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Q4a agreed' })).toBeNull())
+  })
+})
+
+describe('a Bot thread on the Members page: answering mode', () => {
+  const SCOPE = (slot: string): ShowScope => ({ slot, origin: { ts: 't1' }, messages: true })
+  let host: FrameHost
+  let mode: AnsweringMode
+  let stop: () => void
+  let replies: unknown[]
+  beforeEach(() => {
+    replies = []
+    mode = new AnsweringMode({
+      granted: () => true,
+      appTitle: () => 'Notes',
+      // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- a test's own frame in jsdom
+      post: (frame, msg) => frame.el.contentWindow?.postMessage({ [APP_FRAME_TAG]: 1, ...msg }, '*'),
+    })
+    stop = mode.start()
+    host = new FrameHost({
+      mint: async () => ({ frame: '/app-frame/notes-app/lp/f/tok', capability: 'cap', ttl: 3600 }),
+      theme: () => 'light',
+      onFailed() {}, onTextPatternsOff() {}, onEscape() {}, onFramesChanged() {},
+      onAnswering: (frame, msg, gate, reply) => mode.onFrameMessage(frame, msg, gate, (r) => { replies.push(r); reply(r) }),
+      onCardGone: (frame) => mode.cardGone(frame),
+    })
+  })
+  afterEach(() => {
+    stop()
+    host.disposeAll()
+    Reflect.deleteProperty(navigator, 'userActivation')
+  })
+  const fromFrame = (frame: PreviewFrame, m: Record<string, unknown>) => {
+    const msg = readFrameMessage({ [APP_FRAME_TAG]: 1, invocation: frame.invocation, ...m })
+    if (msg) host.handle(frame, msg)
+  }
+  /** A ready, shown, opened, pinned and clicked card in chat `slot`, then its `enter`. */
+  async function enterIn(slot: string) {
+    const frame = host.hoverFrame(KEY, 'notes-app')
+    host.handle(frame, { type: 'ready' })
+    await frame.ready
+    expect(await host.show(frame, { text: '[Q4a]' }, { left: 100, top: 50, width: 40, height: 16 }, undefined, { trigger: 'click', scope: SCOPE(slot) })).toBe(true)
+    host.handle(frame, { type: 'open', invocation: frame.invocation })
+    host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned: true })
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+    frame.el.tabIndex = 0
+    frame.el.focus()
+    fromFrame(frame, { type: 'answering', op: 'enter', request: 1, place: 'Q4a · 1 of 1', hint: 'go', keys: [{ key: 'Tab', label: 'go' }] })
+    return frame
+  }
+
+  it('enters in the thread\'s chat and its Shift+Enter send goes into the thread once, with `meta.answers`', async () => {
+    await renderThread()
+    expect(answersPage()?.slot).toBe(A)
+    const frame = await enterIn(A)
+    expect(replies).toEqual([true])
+    expect(mode.state?.slot).toBe(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    // What Shift+Enter in the bar calls (`AnsweringBar`'s `takeKey`).
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    const [text, slot, , , meta] = mock(api.sendChat).mock.calls[0]
+    expect(text).toBe('Q4a yes, after lunch.')
+    expect(slot).toBe(A)
+    expect(meta).toMatchObject({ answers: { count: 1, app: 'Notes' } })
+  })
+
+  it('a card for another chat is refused `not_on_screen`', async () => {
+    await renderThread()
+    await enterIn(B)
+    expect(replies).toEqual(['not_on_screen'])
+    expect(mode.state).toBeNull()
+  })
+
+  it('switching Bot A to B: no box stays open, the control is mounted again for B, and A\'s armed mode sends nothing into B', async () => {
+    const view = await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    fireEvent.click(chip()!)
+    await waitFor(() => expect(screen.getByTestId('sc-host')).toBeTruthy())
+    const frame = await enterIn(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    expect(mode.state?.slot).toBe(A)
+    await view.switchTo(B)
+    expect(screen.queryByTestId('sc-host')).toBeNull()
+    expect(answersPage()?.slot).toBe(B)
+    // The chat change ended A's mode; a press now sends nothing anywhere.
+    expect(mode.state).toBeNull()
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).not.toHaveBeenCalled()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    fireEvent.click(chip()!)
+    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${B}`))
+    expect(hostMounts.map(m => m.sessionKey)).toEqual([`dashboard:${A}`, `dashboard:${B}`])
+  })
+
+  it('leaving the Members page drops its answers page; the ordinary chat page then answers as today', async () => {
+    await renderThread()
+    expect(answersPage()?.slot).toBe(A)
+    await act(async () => { go('/elsewhere') })
+    await waitFor(() => expect(screen.getByTestId('elsewhere')).toBeTruthy())
+    expect(answersPage()).toBeNull()
+    await act(async () => { go('/chat') })
+    await waitFor(() => expect(screen.getByTestId('chat-route')).toBeTruthy())
+    expect(answersPage()?.slot).toBe('chat-7')
+    const frame = await enterIn('chat-7')
+    expect(replies).toEqual([true])
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    await act(async () => { await mode.pressSend() })
+    expect(chatPageSends).toEqual([{ text: 'Q4a yes.', slot: 'chat-7', meta: { answers: { count: 1, app: 'Notes' } } }])
+    expect(mock(api.sendChat)).not.toHaveBeenCalled()
+  })
+})
+
+describe('a pane that does not opt in', () => {
+  it('draws no chip and registers no answers page', async () => {
+    await renderThread(A, { plain: true })
+    // The app list is read by nobody here: no chip can be drawn.
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    expect(chip()).toBeNull()
+    expect(mock(api.appSessionStatus)).not.toHaveBeenCalled()
+    expect(answersPage()).toBeNull()
+    expect(screen.queryByTestId('sc-dock-slot')).toBeNull()
+  })
+})

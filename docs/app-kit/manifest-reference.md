@@ -844,6 +844,10 @@ is the reason the slot exists, because nothing else in the app surface reports
 that. `ui.pages` is routed and session-blind, so a per-chat setting placed there
 makes the user leave the conversation to configure it.
 
+The chip is drawn in the chat page's composer and in a Bot's thread on the Members
+page, which hands the control the same session (`dashboard:<slot>`) and the Bot's
+name as `member`. Split-view panes and embedded chats draw no session controls.
+
 ```json
 {
   "contributes": {

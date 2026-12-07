@@ -1,5 +1,5 @@
 import type { NavigateFunction } from 'react-router-dom'
-import { useCallback, useId, useMemo, useRef, useState, type RefObject, type Dispatch, type SetStateAction, type MutableRefObject } from 'react'
+import { useId, useMemo, useState, type RefObject, type Dispatch, type SetStateAction, type MutableRefObject } from 'react'
 import { OverlayPortal } from '../../../components/overlayRoot'
 import { Undo2 } from 'lucide-react'
 import { CrewModeComposerChip } from '../../../components/crew/CrewModeMarks'
@@ -47,7 +47,7 @@ import type { useModelPickerModels } from './sessionPicks'
 import { REFUSED_PRESS_TITLE_KEYS, type useRefusedPress } from './turnActions'
 import type { useComposerSend } from './composerSend'
 import { settleSteer, type FollowUpSendSettle } from './followUpChips'
-import { sessionControlContext, type useSessionControlChips } from './sessionControls'
+import { openControlIn, pressSessionControlChip, sessionControlContext, useOpenControlInsert, type useSessionControlChips } from './sessionControls'
 import { enclosingRepoRootOf, type useComposerChips } from './composerChips'
 import type { useSessionAutomation } from './sessionAutomation'
 import { SELECTION_INERT_ATTR } from '../useSelectionInertOverlays'
@@ -60,9 +60,6 @@ import ChatInput from '../../../components/ChatInput'
 import { useStableCallbackProps } from '../useStableCallbackProps'
 import type { ComposerTypingLock } from '../shared-crew/useComposerTypingLock'
 import SessionControlHost, { SessionControlDockSlot } from '../../../components/SessionControlHost'
-import type { AppTextInsert } from '../../../components/chat-input/composerActions'
-import { noteSessionControlAct } from '../../../app-sdk/sessionControlRequest'
-import type { ScopeComposerInsert } from '../../../app-sdk/sessionControlRequest'
 import ErrorNotice from '../../../components/ErrorNotice'
 import { Glass } from '../../../components/Glass'
 import { GUIDE_KEEP_CLEAR } from '../../../guide/trustRoot'
@@ -427,30 +424,16 @@ export default function ComposerDockView({
   // keyboard, a screen reader and a touch reader all reach it, not only a mouse
   // hovering the title. It says, while a reply runs, when the chip works again.
   const crewModeNote = crewModeOffered && crewModeBusy ? i18nT('components.crewMode.chip_hint_busy') : null
-  // The open app session control. Only the open one is mounted, so an app's
-  // control costs nothing while closed. Gated on the slot the control was
-  // opened in: on a chat switch the committed render where activeSlot has
-  // already moved would otherwise mount a fresh control (the host keys on
-  // session) bound to the NEW chat, and a control that writes per-session
-  // state on mount would write to the wrong chat. The clearing effect in
-  // `useComposerSessionControls` runs too late to prevent that render — this
-  // gate is the correctness guard. The host is rendered in one place whatever
-  // its form, so a box crossing the wide/narrow breakpoint keeps its module: a
-  // docked one (`dock`, wide form) is drawn into the status stack's slot, any
-  // other as a popover on its chip.
-  const openControl = openSessionControl && openSessionControl.slot === activeSlot
-    ? sessionControls.find(c => c.key === openSessionControl.key) ?? null
-    : null
+  // The open app session control, gated on the slot it was opened in
+  // (`openControlIn` says why that gate is the correctness guard of a chat
+  // switch). The host is rendered in one place whatever its form, so a box
+  // crossing the wide/narrow breakpoint keeps its module: a docked one (`dock`,
+  // wide form) is drawn into the status stack's slot, any other as a popover on
+  // its chip.
+  const openControl = openControlIn(openSessionControl, activeSlot, sessionControls)
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null)
-  // The composer fills this with its insert at the caret. The open box reaches
-  // the message box of the chat it was opened in through it, and only that one:
-  // the composer answers `stale` once it holds another chat.
-  const appInsertRef = useRef<AppTextInsert | null>(null)
-  const openSlot = openControl ? openSessionControl?.slot ?? null : null
-  const insertIntoComposer = useCallback<ScopeComposerInsert>(
-    text => (appInsertRef.current ? appInsertRef.current(openSlot, text) : 'stale'),
-    [openSlot],
-  )
+  // The open box writes only into the message box of the chat it was opened in.
+  const { appInsertRef, insertIntoComposer } = useOpenControlInsert(openControl ? openSessionControl?.slot ?? null : null)
   return (
     <>
             {/* Composer dock. Floats over the bottom of the transcript scroller
@@ -844,25 +827,10 @@ export default function ComposerDockView({
               }}
               sessionControls={composerSessionControls}
               composerActions={composerActions}
-              onSessionControlClick={(key, rect, trigger, byPerson) => {
-                anchorSessionControl(rect, trigger)
-                // Two independent setState calls, not one updater with a side
-                // effect: React may run an updater twice (StrictMode does in
-                // dev), which would bump the refresh token twice per toggle and
-                // fire a redundant status poll.
-                if (openSessionControl?.key === key) {
-                  setOpenSessionControl(null)
-                  refreshSessionControlStatuses()
-                } else {
-                  // Capture the slot the control is opened in: the host render
-                  // is gated on it still matching activeSlot, so a chat switch
-                  // can never mount the control against the next session.
-                  setOpenSessionControl({ key, slot: activeSlot })
-                  // The person opening the box starts its insert window; a
-                  // script's click on the chip opens it and starts none.
-                  if (byPerson) noteSessionControlAct(sessionControlKey, key)
-                }
-              }}
+              onSessionControlClick={(key, rect, trigger, byPerson) => pressSessionControlChip({
+                key, rect, trigger, byPerson, slot: activeSlot, open: openSessionControl,
+                setOpen: setOpenSessionControl, anchor: anchorSessionControl, refresh: refreshSessionControlStatuses,
+              })}
               contextPct={contextPct ?? 0}
               contextUnknown={contextPct === undefined && contextTokens?.used == null}
               contextUsedTokens={contextTokens?.used}

@@ -78,6 +78,27 @@ export function settleSteer(result: Promise<boolean> | void, settle: FollowUpSen
   else settle(connected)
 }
 
+/**
+ * A chip from an app list was sent: in which chat, from which control, when.
+ * That list stays off (`suppressed`) in that chat until its app answers a request
+ * made after the send (`askedAt`: the turn-end re-read, `app_status_changed`, a
+ * switch back in), so one answer cannot be sent twice while the turn it started
+ * runs, and an answer already in flight at the send does not bring it back.
+ * `markSent` records a send and returns its undo, for a send that never went
+ * out. The chat page's chips and a Bot's thread on the Members page both read it.
+ */
+export function useAppChipSent(app: AppReplyChipsOffer | null, activeSlot: string | null) {
+  const [sentAgainst, setSentAgainst] = useState<{ slot: string | null; key: string; sentAt: number } | null>(null)
+  const suppressed = !!app && !!sentAgainst && sentAgainst.slot === activeSlot && sentAgainst.key === app.key
+    && app.askedAt <= sentAgainst.sentAt
+  const markSent = useCallback((slot: string | null, key: string) => {
+    const note = { slot, key, sentAt: Date.now() }
+    setSentAgainst(note)
+    return () => setSentAgainst(s => (s === note ? null : s))
+  }, [])
+  return { suppressed, markSent }
+}
+
 interface FollowUpChipsOptions {
   messages: ChatMessage[]
   isStreaming: boolean
@@ -117,15 +138,8 @@ export function useFollowUpChips({
   // Swapping chats (activeSlot change) → messages change → memo recomputes fresh.
   // A pending question card suppresses them: both would offer the same choices in
   // the same band, and only the card can answer the blocked tool call.
-  // A chip from an app list was sent: in which chat, from which control, when.
-  // That list stays off in that chat until its app answers a request made after
-  // the send (`askedAt`: the turn-end re-read, `app_status_changed`, a switch
-  // back in), so one answer cannot be sent twice while the turn it started runs,
-  // and an answer already in flight at the send does not bring it back.
-  const [sentAgainst, setSentAgainst] = useState<{ slot: string | null; key: string; sentAt: number } | null>(null)
   const app = appReplyChips ?? null
-  const suppressed = !!app && !!sentAgainst && sentAgainst.slot === activeSlot && sentAgainst.key === app.key
-    && app.askedAt <= sentAgainst.sentAt
+  const { suppressed, markSent } = useAppChipSent(app, activeSlot)
   const { followUpOptions, followUpSourceKey, followUpMulti } = useMemo(
     () => deriveChips(messages, isStreaming, !!pendingQuestion, turnRunning, app, suppressed),
     [messages, isStreaming, pendingQuestion, turnRunning, app, suppressed],
@@ -181,15 +195,14 @@ export function useFollowUpChips({
     const { app: offer, suppressed: off, activeSlot: slot } = latest.current
     const picked = followUpPickedRef.current
     if (!offer || off || !isAppChipSend(offer, text, text ? '' : inputRef.current.trim())) return SETTLE_NOTHING
-    const note = { slot, key: offer.key, sentAt: Date.now() }
     const owned = followUpInsertedRef.current
-    setSentAgainst(note)
+    const unmark = markSent(slot, offer.key)
     followUpPickedRef.current = new Set()
     setFollowUpPicked(followUpPickedRef.current)
     followUpInsertedRef.current = null
     return sent => {
       if (sent) return
-      setSentAgainst(s => (s === note ? null : s))
+      unmark()
       // The picks come back only if nothing was picked since and the chat is the same.
       if (followUpPickedRef.current.size === 0 && latest.current.activeSlot === slot) {
         followUpPickedRef.current = picked
@@ -197,7 +210,7 @@ export function useFollowUpChips({
         followUpInsertedRef.current = owned
       }
     }
-  }, [inputRef])
+  }, [inputRef, markSent])
   const toggleFollowUpOption = (o: string) => {
     // Regular options: toggle. Click unpicked → append + mark; click
     // picked → try to remove text + unmark (if the user edited the
