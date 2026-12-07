@@ -222,7 +222,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
     expect(folded(container, '🔧 Running: read background output')).toBe(true)
   })
 
-  it('folds an interim fan-out region but the reply its turn ended on: the synthesis restates the work', () => {
+  it('leaves an interim fan-out region folded whole: the synthesis restates it', () => {
     const msgs = [
       row('user', Q),
       tool('spawn_run'),
@@ -231,45 +231,41 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
       row('assistant', LATER, STATS),
     ]
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, ANSWER)).toBe(false)
-    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
+    expect(folded(container, ANSWER)).toBe(true)
+  })
+
+  it('folds both stamped per-completion summaries in an interim fan-out region', () => {
+    // Each reply to a sub-agent completion ends its own run turn, so the
+    // runner stamps it; the synthesis restates them all, so none stays pinned.
+    const completion = (id: string) => row('subagent',
+      ['[Subagent completion event]', `Agent \`${id}\` (kirocrew) completed ✅`, 'Task: audit', '', 'done'].join('\n'),
+      { subagentCompletion: {} })
+    const first = 'The first agent found the retry fires before the timeout on the release path.'
+    const second = 'The second agent found the same retry order on the hotfix path as well.'
+    const msgs = [
+      row('user', Q), tool('spawn_run'),
+      completion('a1b2c3d4'), row('assistant', first, STATS),
+      completion('e5f6a7b8'), row('assistant', second, STATS),
+      row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }),
+      row('assistant', LATER, STATS),
+    ]
+    const turn = blockWith(msgs, first)
+    expect(turn.interim).toBe(true)
+    expect(turn.items.some(it => it.kind === 'single' && it.msg.content === second)).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, first)).toBe(true)
+    expect(folded(container, second)).toBe(true)
   })
 })
 
 /**
  * A reply the runner stamped as its turn's end (`turn_stats`) that draws text
- * never folds with "Show Thinking Inline" off: not under a fan-out's synthesis,
- * in the interim region or once it settles, and not under a recovery or a
- * replay that follows it.
+ * never folds under collapse-all, not even under a recovery that follows it.
  */
-const SYNTHESIS = () => row('inject', 'Synthesize the results.', { injectKind: 'synthesis' })
 const STALLED = () => row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' })
 const RECOVERY = () => row('inject', '[Interrupted turn — automatic recovery]\nContinue from where it stopped.', { injectKind: 'recovery' })
 
-/** The answer, the fan-out it started and the synthesis after it, in one settled block. */
-const settledBlock = (msgs: ChatMessage[]): Extract<DisplayItem, { kind: 'turn' }> =>
-  ({ kind: 'turn', complete: true, items: msgs.map((msg, idx): TurnItem => ({ kind: 'single', msg, idx })) })
-
 describe('TurnBlock — a stamped reply with text never folds under collapse-all', () => {
-  it('keeps the answer open in a settled block a synthesis continues, and folds the fan-out tool row', () => {
-    // A guard, green at the base: the settled case already keeps the answer,
-    // because the synthesis opens a turn (`synthesis: true` in
-    // INJECT_KIND_OPENS_TURN, RecoveryCard.tsx).
-    const msgs = [row('assistant', ANSWER, STATS), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS)]
-    const { container } = render(<TurnBlock turn={settledBlock(msgs)} renderItem={renderItem} collapseAll />)
-    expect(folded(container, ANSWER)).toBe(false)
-    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
-  })
-
-  it('keeps the answer open in the interim fan-out region the synthesis closes', () => {
-    const msgs = [row('user', Q), row('assistant', ANSWER, STATS), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS)]
-    const turn = blockWith(msgs, ANSWER)
-    expect(turn.interim).toBe(true)
-    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
-    expect(folded(container, ANSWER)).toBe(false)
-    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
-  })
-
   it('keeps the answer open when a turn the agent started stalls before its first text and recovers', () => {
     const msgs = [
       ...askedTurn(),
@@ -282,16 +278,18 @@ describe('TurnBlock — a stamped reply with text never folds under collapse-all
     expect(folded(container, '🔧 Running: read background output')).toBe(true)
   })
 
-  it('hands the pin of a stamped steering-note-only row to the visible reply above it, in an interim region', () => {
+  it('hands the pin of a stamped steering-note-only row to the visible reply above it when a later turn stalls and recovers', () => {
     const msgs = [
       row('user', Q), row('assistant', ANSWER),
       row('assistant', '[STEERING steer-a1b2: also check the docs]', STATS),
-      tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS),
+      tool('read background output'), STALLED(), RECOVERY(),
+      row('assistant', LATER, { origin: { kind: 'agent' }, ...STATS }),
     ]
     const turn = blockWith(msgs, ANSWER)
-    expect(turn.interim).toBe(true)
+    expect(turn.interim).toBeFalsy()
     const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
     expect(folded(container, ANSWER)).toBe(false)
+    expect(folded(container, LATER)).toBe(false)
   })
 })
 
@@ -462,6 +460,7 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
  * answer, not a progress note, and never folds with "Show Thinking Inline" off.
  */
 const CLOSING = 'Recorded the result on the board; nothing else is waiting on me right now.'
+const SYNTHESIS = () => row('inject', 'Synthesize the results.', { injectKind: 'synthesis' })
 
 describe('TurnBlock — an agent text row of 200 or more visible characters never folds under collapse-all', () => {
   it('keeps the answer open above a tool call and a stamped closing paragraph, and folds the tool row', () => {

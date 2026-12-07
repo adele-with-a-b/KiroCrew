@@ -263,11 +263,9 @@ type FoldMode = 'interim' | 'collapseAll' | 'default'
  *   collapseAll folds what precedes the conclusion, or every working step
  *   when the turn has none (collapseAllFoldRange), but never an agent text
  *   row of ANSWER_MIN_VISIBLE_CHARS or more (isLongAgentText); an interim
- *   fan-out folds every row but the replies its turns ended on
- *   (findEndedTurnReplies), with no long-text exemption, and
- *   only with "Show Thinking Inline" off (see `mode` in TurnBlock): the
- *   synthesis restates the work, not the answer the person already read.
- *   `isVisibleInline` rows never fold.
+ *   fan-out folds every row, with no long-text exemption, and only with
+ *   "Show Thinking Inline" off (see `mode` in TurnBlock). `isVisibleInline`
+ *   rows never fold.
  *
  * The settled set contains the running set, so completion only ever folds
  * more rows. It never opens a row the window had folded.
@@ -280,7 +278,7 @@ function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, 
     const { end, wholeTurn } = mode === 'interim'
       ? { end: items.length, wholeTurn: false }
       : collapseAllFoldRange(items)
-    const pinned = mode === 'interim' ? findEndedTurnReplies(items) : pinnedRows
+    const pinned = mode === 'interim' ? NO_PINNED_ROWS : pinnedRows
     for (let i = 0; i < end; i++) {
       const it = items[i]
       if (wholeTurn && !isWorkingStepRow(it)) continue
@@ -491,15 +489,15 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  * command exits and Claude Code answers the notice) or a cron row the live
  * slot refresh served without its kind. The later turn's reply is then the
  * block's conclusion, which would fold the answer above it as a step, as a
- * workflow result or a fan-out's synthesis landing after an answer would. A
- * recovery or a replay after the stamped reply does not lift the pin: rows
- * carry no turn id, so a later turn the agent started on its own that stalls
- * before its first text and resumes looks the same as the answer's own turn
- * resuming. The price is that narration an error cut short, which the runner
- * stamps too, stays in view, one row per cut. A stamped row that draws no text
- * (a reply that is only a steering note) hands the pin to the turn's last
- * visible reply above it, as the footer moves up to that reply
- * (`replyTurnStats`).
+ * workflow result landing after an answer would. A recovery or a replay after
+ * the stamped reply does not lift the pin: rows carry no turn id, so a later
+ * turn the agent started on its own that stalls before its first text and
+ * resumes looks the same as the answer's own turn resuming. The price is that
+ * narration an error cut short, which the runner stamps too, stays in view,
+ * one row per cut. A stamped row that draws no text (a reply that is only a
+ * steering note) hands the pin to the turn's last visible reply above it, as
+ * the footer moves up to that reply (`replyTurnStats`). An interim fan-out
+ * region reads none of these pins: it folds whole (`foldCandidates`).
  */
 function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>()
