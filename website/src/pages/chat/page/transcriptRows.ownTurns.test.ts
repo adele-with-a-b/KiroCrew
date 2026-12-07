@@ -147,7 +147,9 @@ describe('a turn nobody typed that ran while the chat was open', () => {
       const next = [...ended, msg('nudge', 'check in', 't4'), msg('assistant', 'still nothing', 't5', { turnEnded: true })]
       view.rerender({ messages: next, ownTurns: on, running: false })
       const lines = view.result.current.items.filter(isFold) as (DisplayItem & { kind: 'turn' })[]
-      expect(lines.map(l => l.ownFold?.count)).toEqual([2])
+      // Each prompt folds; the reply each turn ended on stays drawn between them.
+      expect(lines.map(l => l.ownFold?.count)).toEqual([1, 1])
+      expect(view.result.current.items.some(item => item.kind === 'single' && item.msg.ts === 't3')).toBe(true)
       const flipped = mount([...asked, wake, msg('streaming', 'looking', 't3')], on, true)
       flipped.rerender({ messages: ended, ownTurns: on, running: false })
       act(() => { vi.advanceTimersByTime(RUNNING_LATCH_MS + 100) })

@@ -39,6 +39,7 @@
  *  Pure, so the view and its tests share one reading. Times are milliseconds. */
 
 import type { TimelineKind, TimelineLine } from '../api/boardTimeline'
+import type { WorkBoardItem } from '../api/crewBoard'
 import { CONDUCTOR_WAIT_LOUD_MINUTES, type BoardMove } from './boardMoves'
 
 /** A wait on the Conductor this long is late, here as in Moves: the ONE number,
@@ -133,6 +134,33 @@ export interface RowNow {
   waitSince?: number
 }
 
+/** A stamp the row carries, as ms; `undefined` when it has none (`0` included). */
+function stamp(value: string | number | null | undefined): number | undefined {
+  const ms = typeof value === 'number' ? value : Date.parse(value ?? '')
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined
+}
+
+/**
+ * An open story's `RowNow`, read off its board row: the ONE place every caller
+ * takes `waitSince` from. A Conductor's move waits since the row's report; Needs
+ * you since the Conductor's `ask` record was written (that `ask` is also its own
+ * line, so it opens the person's stretch there already); stuck since its worker's
+ * last turn ended (`quiet_since_ms`). An approval card, a chat's close, an unread
+ * board, a linked crew's worker and a window-set `stale` carry no time on the row,
+ * so such a row has none and its whole last stretch is the row's.
+ */
+export function rowNow(
+  item: Pick<WorkBoardItem, 'has_worker' | 'last_report_at' | 'ask' | 'quiet_since_ms'>,
+  move: BoardMove,
+  late: boolean,
+): RowNow {
+  const waitSince = move === 'conductor' ? stamp(item.last_report_at)
+    : move === 'needs_you' ? stamp(item.ask?.written_at)
+      : move === 'stuck' ? stamp(item.quiet_since_ms)
+        : undefined
+  return { move, late, hasWorker: item.has_worker, waitSince }
+}
+
 /**
  * The trailing stretch of an open story, read off its row: the ONE owner of whose
  * move it is now is the row's `boardMove`, so the bar follows it both ways. `trailing`
@@ -213,11 +241,13 @@ export function timelineLane(
     const now = rowStretch(row, last.kind)
     const began = row.waitSince != null && Number.isFinite(row.waitSince) ? row.waitSince : null
     // A row that waits on the person, or is stuck, is so only from the moment that
-    // began: before it the stretch keeps the kind its own line opened.
-    if ((now.kind === 'person' || now.kind === 'stuck') && now.kind !== last.kind && began != null && began > last.from && began < last.to) {
+    // began: before it the stretch keeps the kind its own line opened. A moment at or
+    // after the lane's end began after this read, so none of the stretch is that yet.
+    const split = (now.kind === 'person' || now.kind === 'stuck') && now.kind !== last.kind && began != null && began > last.from
+    if (split && began != null && began < last.to) {
       stretches.push({ kind: now.kind, from: began, to: last.to, opened: began, late: now.late })
       last.to = began
-    } else {
+    } else if (!split) {
       last.kind = now.kind
       last.late = now.late
       if (began != null) last.lateFrom = began + LATE_MINUTES * 60_000

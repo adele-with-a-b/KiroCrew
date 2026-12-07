@@ -525,7 +525,8 @@ class WorkLedgerConfig:
             "patrol, so it can open, message, read, stop and close a worker on "
             "another crew while nobody is typing. Off (the default): only a turn the "
             "owner sent may. Every other automated turn (a cron, a message from "
-            "another session, a worker, a loop with any other text) is refused "
+            "another session, a worker other than a Bot's lead under "
+            "remote_dispatch_bot_leads, a loop with any other text) is refused "
             "either way. Used only with remote_dispatch on; read on every call.",
         ),
     )
@@ -538,9 +539,40 @@ class WorkLedgerConfig:
             "dispatched from that chat under its shipped work-ledger patrol, which "
             "is what the trust record names. Off (the default): only a turn the "
             "owner sent may, plus a patrol wake when remote_dispatch_patrol_wake is "
-            "on. A worker, a chat that is not a conductor mode chat and a conductor "
-            "whose patrol was changed, stopped or never dispatched under are "
-            "refused either way. Used only with remote_dispatch on; read on every call.",
+            "on. A worker and a chat that is not a conductor mode chat (except a "
+            "Bot's lead under remote_dispatch_bot_leads), and a conductor whose "
+            "patrol was changed, stopped or never dispatched under, are refused "
+            "either way. Used only with remote_dispatch on; read on every call.",
+        ),
+    )
+    remote_dispatch_bot_leads: bool = field(
+        default=False,
+        metadata=_meta(
+            "Remote dispatch from a lead of your Bot",
+            "Lets a lead use crew= as a conductor does. A lead is a chat a Bot's own "
+            "chat opened while that Bot's Workers can conduct switch is on. It may "
+            "then open a worker on another crew, always bound to an item of the "
+            "lead's own board so it shows there (a create without one is refused), "
+            "and send to, read, stop and close the chats it opened there: in a turn "
+            "the owner typed in the lead's own chat, and, with "
+            "remote_dispatch_patrol_wake or remote_dispatch_granted_turns on, in its "
+            "patrol's wakes or any of its turns once the owner has typed a turn in "
+            "which the lead opened a worker. A typed turn from before this setting "
+            "was turned on does not count: each lead needs one new turn the owner "
+            "typed in its own chat. Such a worker is a plain chat on that crew, "
+            "under that crew's approvals, and gets Trust when the lead is in Trust "
+            "or a YOLO grant reaches the lead. A lead starts in its Bot's Profile "
+            "posture, so with a Trust Profile every chat it opens there carries "
+            "Trust without anyone pressing Trust on it, and those chats do not "
+            "count toward the Bot's Workers at once limit (a lead may hold 64 "
+            "there). Do not turn this on for a Bot a messaging channel can reach: "
+            "with remote_dispatch_granted_turns on, a turn that a message to the "
+            "Bot's chat set off can reach the other crew once the owner has typed "
+            "one dispatch turn in that lead. Refused either way: the Bot's own "
+            "chat, a lead's own workers, any other chat a chat opened or that runs "
+            "on a memory other than its own Bot's, and a worker of a Bot whose "
+            "switch is off. Off (the default): a lead is refused as before. Used "
+            "only with remote_dispatch on; read on every call.",
         ),
     )
 

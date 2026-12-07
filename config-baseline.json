@@ -2608,7 +2608,8 @@
         "watchdog_end_leftovers_mid_turn": false,
         "harness_background_hold_secs": 3600,
         "reconcile_max_kills": 5,
-        "max_per_creator": 50
+        "max_per_creator": 50,
+        "worker_chat_seats": null
       }
     },
     {
@@ -3007,6 +3008,21 @@
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": 50
+    },
+    {
+      "path": "session.worker_chat_seats",
+      "kind": "core",
+      "type": "integer",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Worker Chat Seats",
+      "help": "How many worker chats (chats another chat opened) this computer holds before something on it refuses a new one, so the Board can say \"14 of 16 seats\". Crew enforces nothing with it: it only names the number. Unset (the default) leaves the Board showing a count alone. A whole number 1-500; anything else reads as unset. Read at each Board read, so a change needs no restart.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": null,
+      "nullable": true
     },
     {
       "path": "taskrunner",
@@ -8004,7 +8020,8 @@
         "remote_dispatch_retire_minutes": 30.0,
         "remote_dispatch_tags": [],
         "remote_dispatch_patrol_wake": false,
-        "remote_dispatch_granted_turns": false
+        "remote_dispatch_granted_turns": false,
+        "remote_dispatch_bot_leads": false
       }
     },
     {
@@ -8114,7 +8131,7 @@
       "sensitive": false,
       "tags": [],
       "label": "Remote dispatch from the conductor's patrol",
-      "help": "Lets a conductor use crew= in a wake of its own shipped work-ledger patrol, so it can open, message, read, stop and close a worker on another crew while nobody is typing. Off (the default): only a turn the owner sent may. Every other automated turn (a cron, a message from another session, a worker, a loop with any other text) is refused either way. Used only with remote_dispatch on; read on every call.",
+      "help": "Lets a conductor use crew= in a wake of its own shipped work-ledger patrol, so it can open, message, read, stop and close a worker on another crew while nobody is typing. Off (the default): only a turn the owner sent may. Every other automated turn (a cron, a message from another session, a worker other than a Bot's lead under remote_dispatch_bot_leads, a loop with any other text) is refused either way. Used only with remote_dispatch on; read on every call.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false
@@ -8128,7 +8145,21 @@
       "sensitive": false,
       "tags": [],
       "label": "Remote dispatch from any turn of a granted conductor",
-      "help": "Lets a conductor use crew= in any turn of its own chat (a message from another session, a notice, a check-in) once the owner has dispatched from that chat under its shipped work-ledger patrol, which is what the trust record names. Off (the default): only a turn the owner sent may, plus a patrol wake when remote_dispatch_patrol_wake is on. A worker, a chat that is not a conductor mode chat and a conductor whose patrol was changed, stopped or never dispatched under are refused either way. Used only with remote_dispatch on; read on every call.",
+      "help": "Lets a conductor use crew= in any turn of its own chat (a message from another session, a notice, a check-in) once the owner has dispatched from that chat under its shipped work-ledger patrol, which is what the trust record names. Off (the default): only a turn the owner sent may, plus a patrol wake when remote_dispatch_patrol_wake is on. A worker and a chat that is not a conductor mode chat (except a Bot's lead under remote_dispatch_bot_leads), and a conductor whose patrol was changed, stopped or never dispatched under, are refused either way. Used only with remote_dispatch on; read on every call.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": false
+    },
+    {
+      "path": "work_ledger.remote_dispatch_bot_leads",
+      "kind": "core",
+      "type": "boolean",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Remote dispatch from a lead of your Bot",
+      "help": "Lets a lead use crew= as a conductor does. A lead is a chat a Bot's own chat opened while that Bot's Workers can conduct switch is on. It may then open a worker on another crew, always bound to an item of the lead's own board so it shows there (a create without one is refused), and send to, read, stop and close the chats it opened there: in a turn the owner typed in the lead's own chat, and, with remote_dispatch_patrol_wake or remote_dispatch_granted_turns on, in its patrol's wakes or any of its turns once the owner has typed a turn in which the lead opened a worker. A typed turn from before this setting was turned on does not count: each lead needs one new turn the owner typed in its own chat. Such a worker is a plain chat on that crew, under that crew's approvals, and gets Trust when the lead is in Trust or a YOLO grant reaches the lead. A lead starts in its Bot's Profile posture, so with a Trust Profile every chat it opens there carries Trust without anyone pressing Trust on it, and those chats do not count toward the Bot's Workers at once limit (a lead may hold 64 there). Do not turn this on for a Bot a messaging channel can reach: with remote_dispatch_granted_turns on, a turn that a message to the Bot's chat set off can reach the other crew once the owner has typed one dispatch turn in that lead. Refused either way: the Bot's own chat, a lead's own workers, any other chat a chat opened or that runs on a memory other than its own Bot's, and a worker of a Bot whose switch is off. Off (the default): a lead is refused as before. Used only with remote_dispatch on; read on every call.",
       "hasChildren": false,
       "enumValues": null,
       "defaultValue": false

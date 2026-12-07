@@ -82,4 +82,20 @@ describe('the navigator with "Only my messages"', () => {
     for (const s of on.sections) expect(closedLine(on.items[s.displayIdx])).toBe(false)
     expect(nav(undefined, labelled).sections.map(s => s.ts)).toEqual(['t0', 't2', 't4', 't6', 't8'])
   })
+
+  // The replies the turns nobody typed ended on (t3, t5) stay drawn with the switch on.
+  const ended = () => chat.map(m => (m.ts === 't3' || m.ts === 't5' ? { ...m, meta: { turn_stats: { elapsed_ms: 900 } } } : m))
+  const drawnRow = (items: DisplayItem[], ts: string) => items.some(it => it.kind === 'single' && it.msg.ts === ts)
+
+  it('on: the reply a turn nobody typed ended on is drawn and gets no mark', () => {
+    const { sections, items } = nav({ on: true, openIds: NONE, needs: null }, ended())
+    expect(drawnRow(items, 't3') && drawnRow(items, 't5')).toBe(true)
+    expect(sections.map(s => s.ts)).toEqual(['t0', 't6', 't8'])
+  })
+
+  it('on, with ended replies drawn: no step lands on a row inside a closed line', () => {
+    const { sections, items } = nav({ on: true, openIds: NONE, needs: null }, ended())
+    expect(items.filter(closedLine).length).toBe(2)
+    for (const s of sections) expect(closedLine(items[s.displayIdx])).toBe(false)
+  })
 })

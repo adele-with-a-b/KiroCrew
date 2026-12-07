@@ -1,7 +1,9 @@
 """``GET /api/crew-board/capacity``: this computer's room for the all-projects Board.
 
-The page counts worker chats itself from the boards; this route answers only the
-probe behind ``resource_status`` and the name a local story's ``runs_on`` carries.
+The page counts worker chats itself from the boards; this route answers the probe
+behind ``resource_status``, the name a local story's ``runs_on`` carries, and the
+seats: the worker chats open on this gateway and ``session.worker_chat_seats``, the
+cap the operator set, or ``None``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,11 @@ from kiro_crew.dashboard.handlers import crew_board_capacity as capacity
 from kiro_crew.relay_client import lease
 
 OWNER = "owner-subject"
+
+
+def _plain_state() -> SimpleNamespace:
+    """A gateway state with no open worker chat."""
+    return SimpleNamespace(owner_id=OWNER, worker_slot_count=lambda: 0)
 
 
 def _status(available_gb: float, posture: str, pressure_level: int | None = None):
@@ -43,7 +50,7 @@ async def _get(monkeypatch, status, *, user: str = OWNER, app: str = "", state=N
     request = make_mocked_request(
         "GET",
         "/api/crew-board/capacity",
-        app={"state": state if state is not None else SimpleNamespace(owner_id=OWNER)},
+        app={"state": state if state is not None else _plain_state()},
     )
     request["user"] = user
     request["app"] = app
@@ -63,6 +70,8 @@ async def test_the_owner_reads_the_probe_and_this_computers_name(monkeypatch):
         "critical_gb": 2.0,
         "pressure_held": False,
         "crews": [],
+        "seat_cap": None,
+        "seats_in_use": 0,
     }
     assert calls == [1]
 
@@ -71,6 +80,9 @@ class _State:
     """A gateway state the patrol's readings can be keyed by (weakly referenceable)."""
 
     owner_id = OWNER
+
+    def worker_slot_count(self) -> int:
+        return 0
 
 
 class _Linked:
@@ -226,9 +238,7 @@ async def test_the_deferred_route_reaches_the_handler_on_cookie_auth(monkeypatch
     monkeypatch.setattr(resource_status, "probe", lambda cfg=None: _status(8.0, "ample"))
     monkeypatch.setattr(lease, "default_display_name", lambda: "this-computer")
     route = mcp_routes._deferred("crew_board_capacity", "api_crew_board_capacity")
-    request = make_mocked_request(
-        "GET", "/api/crew-board/capacity", app={"state": SimpleNamespace(owner_id=OWNER)}
-    )
+    request = make_mocked_request("GET", "/api/crew-board/capacity", app={"state": _plain_state()})
     request["user"] = OWNER
     request["app"] = ""
     response = await route(request)
@@ -236,3 +246,74 @@ async def test_the_deferred_route_reaches_the_handler_on_cookie_auth(monkeypatch
     assert json.loads(response.body.decode())["name"] == "this-computer"
     path = "/api/crew-board/capacity"
     assert not any(path == p or path.startswith(p + "/") for p in _STRICT_INTERNAL_API_PATHS)
+
+
+# -- seats: the worker chats open here, and the cap the operator set ----------------
+
+
+def _write_session(session: dict | None) -> None:
+    """This test's data home holds *session* as its ``session`` section (none: no file)."""
+    from kiro_crew.config.loader import _invalidate_config_cache, config_path
+
+    path = config_path()
+    if session is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"session": session}), encoding="utf-8")
+    # Rewritten within one mtime tick of another test's write, so drop the cached parse.
+    _invalidate_config_cache()
+
+
+def _gateway_with_workers(tmp_path, workers: int):
+    """A real gateway state holding *workers* chats another chat opened, plus the
+    chats that are not worker chats: the person's own tab, the chat that opened the
+    workers, and a chat a cron opened."""
+    from chat_test_helpers import _make_state
+
+    state = _make_state(tmp_path)
+    state.owner_id = OWNER
+    lead = state.get_or_create_slot("lead")
+    state.get_or_create_slot("mine")
+    state.get_or_create_slot("from-cron")._created_by = "cron:nightly"
+    for i in range(workers):
+        state.get_or_create_slot(f"worker-{i}")._created_by = f"dashboard:{lead.key}"
+    return state
+
+
+async def _seats(monkeypatch, state) -> tuple[object, object]:
+    monkeypatch.setattr(capacity, "crew_rooms", lambda _state: [])
+    response, _calls = await _get(monkeypatch, _status(10.0, "ample"), state=state)
+    assert response.status == 200
+    body = json.loads(response.body.decode())
+    return body["seat_cap"], body["seats_in_use"]
+
+
+@pytest.mark.asyncio
+async def test_with_no_cap_set_the_route_sends_null_and_the_count(monkeypatch, tmp_path):
+    _write_session(None)
+    assert await _seats(monkeypatch, _gateway_with_workers(tmp_path, 3)) == (None, 3)
+
+
+@pytest.mark.asyncio
+async def test_under_the_cap_the_route_sends_the_cap_and_the_count(monkeypatch, tmp_path):
+    _write_session({"worker_chat_seats": 4})
+    assert await _seats(monkeypatch, _gateway_with_workers(tmp_path, 3)) == (4, 3)
+
+
+@pytest.mark.asyncio
+async def test_at_the_cap_the_count_equals_the_cap(monkeypatch, tmp_path):
+    _write_session({"worker_chat_seats": 3})
+    assert await _seats(monkeypatch, _gateway_with_workers(tmp_path, 3)) == (3, 3)
+
+
+@pytest.mark.parametrize("stored", [0, -2, 501, "many", True, 16.5, None])
+def test_a_cap_that_names_no_seat_count_reads_as_unset(stored):
+    """Not clamped: a value outside 1-500 is not a number the operator chose."""
+    _write_session({"worker_chat_seats": stored})
+    assert capacity.seat_cap() is None
+
+
+def test_a_set_cap_is_read_again_on_the_next_read():
+    _write_session({"worker_chat_seats": 16})
+    assert capacity.seat_cap() == 16
+    _write_session({"worker_chat_seats": 500})
+    assert capacity.seat_cap() == 500

@@ -1,12 +1,14 @@
 # Only my messages
 
 A chat's title row carries a switch, **Only my messages**. On, the transcript
-keeps every message the person sent and the reply to each, and every reply that
+keeps every message the person sent and the reply to each, every reply that
 carries a label to find again (a reference or question label opening a line, or
-an `[OPTIONS:]` line's choices), whoever started its turn. It draws each run of
+an `[OPTIONS:]` line's choices), whoever started its turn, and the reply each
+turn nobody typed ended on. It draws each run of
 consecutive turns nobody typed (a check-in, a scheduled delivery, a note from
 another chat, a hook's feedback, an automatic recovery, an automation's send),
-with their errors, retry notices and stop cards, as one fold line. Off, the transcript is
+with their prompts, steps, errors, retry notices and stop cards, as one fold
+line, cut where a reply it keeps drawn sits. Off, the transcript is
 exactly what it is without the feature: the rows the page draws are the same
 array, nothing is stored, sent or loaded differently.
 
@@ -125,15 +127,29 @@ it was given when nothing folds.
 
 - A run is one or more consecutive turns nobody typed. It is one fold line,
   whatever its length, and the line's count is the number of turns.
-- A turn nobody typed folds whole: its prompt, its steps, its errors, its retry
-  notices and its stop cards. An error, a retry notice or a stop card inside
-  the answer to the person's own message stays drawn with that answer.
+- A turn nobody typed folds whole but for the replies below: its prompt, its
+  steps, its errors, its retry notices and its stop cards. An error, a retry
+  notice or a stop card inside the answer to the person's own message stays
+  drawn with that answer.
 - A reply that carries a label or choices (the one label rule above) stays
   drawn on its own, also in a turn nobody typed: its prompt and steps fold in
   the line before it, and the rows after it in a line of their own. That line
   also opens when the line that holds the turn's prompt is open, so a row that
   becomes drawn inside an open line (a card block opened on a reply there)
   closes nothing below it. The chat's order is kept.
+- So does the reply a turn nobody typed ended on, whatever its length: the
+  agent's own reply (`role: assistant`, not a system notice, not an envelope,
+  `isEnvelopeRow`) that carries the turn's end (`endsItsTurn`: the runner's
+  stamp, or the store's live mark before the refresh brings the stamp) and
+  draws text (`isHiddenInvisibleAssistantRow` with file chips and the Steered
+  chip left out). A stretch that holds more than one run turn (a sub-agent's
+  completion or a synthesis continues it) keeps each such reply. A row that
+  carries the end and draws no text (a steering note only) hands its place to
+  the visible reply above it in its turn, by the walk the reply footer moves
+  up by (`replyTurnStats`, `replyFooter.ts`), here reading the live mark too;
+  a say-nothing reply (invisible text only) does not, so a turn that ended
+  quiet has no reply and folds whole. A progress note with no end on it folds
+  with the turn's steps.
 - The line's count is the number of turns whose prompt it holds; a line that
   holds only the rows after a drawn reply (the rest of a turn whose prompt is in
   the line before) says one.
@@ -143,7 +159,7 @@ it was given when nothing folds.
   turn's prompt arrives: `useTranscriptRows` notes that turn's prompt
   (`heldTurnKey`) while it runs with the switch on, in this chat, and the fold
   holds it (`held`) while it is the newest turn. Then it folds with the next
-  turn's arrival, never at its own end. Leaving the chat drops the note. A page
+  turn's arrival, never at its own end, all but the reply it ended on. Leaving the chat drops the note. A page
   that enters the chat (from another chat too), a reload
   and a switch turned off and on noted nothing, so there an ended turn folds
   like any other turn nobody typed: a turn whose last row that is not a status
@@ -211,7 +227,7 @@ opens that line (`revealFold`, no reading place held) and lands on the message;
 the switch stays on. The reading place a chat is restored to on entry or after a
 reload opens the line it lies in from the first rows drawn
 (`foldMemberOf`), so the restore finds its row. A place on a row that is drawn
-(a reply with a label, a turn still waiting) opens nothing, then or once that
+(a reply with a label, a reply a turn ended on, a turn still waiting) opens nothing, then or once that
 turn joins a run. A place on the named ask's row or on a reply a card block
 keeps drawn is read without them, so it still names its turn, whose line then
 opens once it would fold (a shortcut: deciding from the folded rows would cover
@@ -227,7 +243,9 @@ Off, the navigator and Alt+Up / Alt+Down are as without the feature. On, they
 mark and step through the turns the person opened (`isPersonRow`) and the
 replies with a label that stay drawn outside them (the one label rule), and
 "Turn n of N" counts those: a run nobody typed has no mark, so no step lands
-inside a closed line.
+inside a closed line. A reply a turn nobody typed ended on is drawn and has no
+mark: the navigator reads the label rule itself (`hooks/useChatNavigation.ts`),
+not the fold.
 
 ## Live equals reloaded
 
@@ -238,6 +256,11 @@ row is rebuilt in the browser from the drain's `queue_pop` frame, which carries
 the entry's `turnActor` (`chat_turn/drained_rows.py`; the browser copies it in
 `store/chat/queue.ts`, as a short string only). The person's own rows need no
 mark at all, so no road by which a person's message becomes a row can lose one.
+
+The reply a turn ended on is read the same way live and reloaded: the store
+marks it when the turn ends (`meta.turnEnded`), the refresh brings the runner's
+stamp (`turn_stats`), and `endsItsTurn` reads either, so that reply stays drawn
+before the refresh and after it, a steering-note-only end's hand-up included.
 
 ## The switch and the key
 
@@ -271,7 +294,8 @@ The view folds the loaded part only, and its counts are of the loaded part. The
 transcript's own paging is unchanged: the load-earlier bar and the automatic
 load at the top work with the switch on, and a page that lands feeds the run at
 its head without renaming its line. A chat whose newest loaded page holds no
-message the person typed shows its fold lines, its replies with a label and,
+message the person typed shows its fold lines, its replies with a label, the
+replies its turns ended on and,
 while it runs, the newest turn; earlier
 messages of the person's appear as earlier pages load.
 
@@ -298,12 +322,16 @@ messages of the person's appear as earlier pages load.
   identity, a reply with a card block open, the turn a saved reading place
   names, and a chat where nearly every turn is one nobody typed while several
   asks wait (the newest reply holding them, a turn still running at the tail,
-  an unrecovered error in the middle).
+  an unrecovered error in the middle); the reply a turn nobody typed ended on
+  (three turns of three kinds with each reply drawn, a short reply, two quiet
+  ends in one line, a steering-note-only end handing its place up, a progress
+  note folding, the stamp and the live mark folding alike, the reading place,
+  and a chat with no turn nobody typed handed back as it was).
 - `website/src/pages/chat/page/transcriptRows.ownTurns.test.ts`: off is the same
   array and the same keys; on, the line's row and key, the waiting ask's row
   and a card block's reply drawn between lines, a turn that ran while the chat
   was open staying drawn until the next prompt and folding on a remount, a
-  switch flip and a return from another chat.
+  switch flip and a return from another chat, all but the reply it ended on.
 - `website/src/pages/chat/page/useOwnTurnsView.test.tsx`: the per-chat memory,
   the key, opened lines, the wait read from the sessions list, the reading place,
   the line a jump opens, the line a reload's reading place opens, a reply with a

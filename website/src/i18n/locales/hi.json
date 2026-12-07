@@ -15982,7 +15982,10 @@
       "room_short_cpu": "CPU व्यस्त",
       "room_unreachable": "पहुँच से बाहर",
       "seats_here": "इस कंप्यूटर पर सीटें",
-      "seats_on": "{{name}} पर सीटें"
+      "seats_on": "{{name}} पर सीटें",
+      "seats_of_cap": "{{cap}} में से {{used}} सीटें",
+      "seats_of_cap_tile": "{{cap}} में से {{used}}",
+      "new_chats_held": "नई चैट रोकी गईं"
     },
     "devFleetPage": {
       "pr_state_open": "खुला",

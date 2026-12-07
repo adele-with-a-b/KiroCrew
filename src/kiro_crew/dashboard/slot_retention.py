@@ -276,6 +276,19 @@ def slot_last_activity(slot: "_ChatSlot") -> float:
     return _parse_ts(slot.created_at)
 
 
+def slot_turn_ended(slot: "_ChatSlot") -> float:
+    """The epoch the slot's last turn ended, from its newest ``done`` row; 0 if unknown.
+
+    Only a turn's end writes that row (``chat_turn.queue_cycle``), so a notice, a note
+    or a restore stamp landing on an idle chat never moves it. The row is transient: a
+    chat rebuilt from disk has none until its next turn ends, and reads 0.
+    """
+    for m in reversed(summary_rows(slot) or []):
+        if m.get("role") == "done":
+            return _parse_ts(m.get("ts", ""))
+    return 0.0
+
+
 #: The longest slot key a foreground report may name (the ``slot_read`` bound).
 _MAX_FOREGROUND_KEY = 512
 

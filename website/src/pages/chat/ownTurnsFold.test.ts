@@ -82,14 +82,17 @@ describe('what folds', () => {
 })
 
 describe('what never folds', () => {
-  it('a turn the reader saw run (`held`, its prompt\'s key): it stays drawn once ended while it is the newest, and folds once the next turn\'s prompt arrives', () => {
+  it('a turn the reader saw run (`held`, its prompt\'s key): it stays drawn once ended while it is the newest, and folds once the next turn\'s prompt arrives, all but the reply it ended on', () => {
     const first = [typed('one'), reply()]
     const wake = checkIn()
-    const watched = [...first, wake, row('assistant', 'nothing new', { turnEnded: true })]
+    const answer = row('assistant', 'nothing new', { turnEnded: true })
+    const watched = [...first, wake, answer]
     expect(fold(watched, { held: msgKey(wake) }).lines).toHaveLength(0)
     expect(fold(watched, { held: null }).lines.map(l => l.count)).toEqual([1])
     const next = [...watched, checkIn('again'), row('assistant', 'still nothing', { turnEnded: true })]
-    expect(fold(next, { held: msgKey(wake) }).lines.map(l => l.count)).toEqual([2])
+    const after = fold(next, { held: msgKey(wake) })
+    expect(after.lines.map(l => l.count)).toEqual([1, 1])
+    expect(shown(after.out)).toEqual([...first, answer, next[5]])
     expect(heldTurnKey(watched.slice(0, 3), msgKey)).toBe(msgKey(wake))
     expect(heldTurnKey(watched, msgKey)).toBeNull()
   })
@@ -605,12 +608,12 @@ describe('rows nobody typed inside the person\'s turn, a turn that ended, and a 
     expect(hasTurnNobodyTyped([ask, reply(), terminalNote(), reply()])).toBe(true)
   })
 
-  it('F1: a turn whose reply says it ended is not drawn again by a running flag that comes before the next prompt', () => {
+  it('F1: a turn whose reply says it ended is not drawn again by a running flag that comes before the next prompt: it folds, all but that reply', () => {
     const first = [typed('one'), reply()]
     const ended = [checkIn(), reply('looking'), row('assistant', 'nothing new', { turn_stats: { ms: 1 } })]
     const after = fold([...first, ...ended], { running: true })
     expect(after.lines.map(l => l.count)).toEqual([1])
-    expect(shown(after.out)).toEqual(first)
+    expect(shown(after.out)).toEqual([...first, ended[2]])
     // A recovery that resumes it makes it run again: drawn while it runs.
     const resumed = fold([...first, ...ended, row('inject', 'resuming', { injectKind: 'recovery' })], { running: true })
     expect(resumed.lines).toHaveLength(0)
@@ -672,6 +675,102 @@ describe('a turn nobody typed that the person\'s message cut, run again behind i
     const { out, lines } = fold(messages)
     expect(shown(out)).toEqual([messages[0], messages[1], messages[3], messages[4]])
     expect(lines.map(l => l.count)).toEqual([1])
+  })
+})
+
+/**
+ * The reply a turn nobody typed ended on (`endsItsTurn`: the runner's stamp,
+ * or the store's live mark before the refresh brings it) stays drawn on its
+ * own, as a reply with a label does: in a chat where nearly every turn is
+ * opened by a report or a note, those replies are the answers.
+ */
+describe('the reply a turn nobody typed ended on', () => {
+  const STATS = { elapsed_ms: 1200 }
+  const ended = (content: string) => row('assistant', content, { turn_stats: STATS })
+  const endedLive = (content: string) => row('assistant', content, { turnEnded: true })
+  const agentSend = (content = 'from a crew mate') => row('user', content, { turnActor: 'crew' })
+  const tool = () => row('tool', 'ran')
+
+  it('E1: three consecutive turns nobody typed (a note, a check-in, another agent\'s send), each with a tool row and a plain reply that carries the end: each reply is drawn, each prompt and its tool row are in a fold line', () => {
+    const first = [typed('one'), reply('r1')]
+    const turns = [
+      [note('a report'), tool(), ended('Read the report.\nNothing to do.')],
+      [checkIn(), tool(), ended('Checked CI.\nAll green.')],
+      [agentSend(), tool(), ended('Answered the crew mate.\nNo change.')],
+    ]
+    const last = [typed('two'), reply('r2')]
+    const messages = [...first, ...turns.flat(), ...last]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toEqual([...first, ...turns.map(t => t[2]), ...last])
+    expect(lines.map(l => l.count)).toEqual([1, 1, 1])
+    const held = out.filter(item => lineOf(item)).map(line => drawn([line]))
+    expect(held).toEqual(turns.map(t => [t[0], t[1]]))
+  })
+
+  it('E2: a short reply that carries the end is drawn', () => {
+    const short = ended('Merged, installed.')
+    const messages = [typed(), reply(), note('merge it'), tool(), short, typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(shown(out)).toContain(short)
+    expect(lines.map(l => l.count)).toEqual([1])
+  })
+
+  it('E3: two consecutive turns that ended quiet (tool rows, no reply text) are one fold line whose count is 2', () => {
+    // The second ends on a say-nothing reply: an end with no text is quiet.
+    const quiet = [checkIn('a'), tool(), checkIn('b'), tool(), row('assistant', String.fromCharCode(0x200b), { turn_stats: STATS })]
+    const messages = [typed(), reply(), ...quiet, typed('next'), reply()]
+    const { out, lines } = fold(messages)
+    expect(lines.map(l => l.count)).toEqual([2])
+    expect(drawn(out.filter(item => lineOf(item)))).toEqual(quiet)
+  })
+
+  it('E4: a visible reply, then a row that carries the end and draws no text (a steering note only): the visible reply is drawn', () => {
+    for (const end of [ended, endedLive]) {
+      const answer = reply('Merged the fix.')
+      const steerOnly = end('[STEERING steer-a1: read the second note]')
+      const messages = [typed(), reply(), note('merge it'), tool(), answer, steerOnly, typed('next'), reply()]
+      const { out } = fold(messages)
+      expect(shown(out)).toContain(answer)
+      expect(shown(out)).not.toContain(steerOnly)
+    }
+  })
+
+  it('E5: a progress note with no end on it, before a tool row, folds; the reply the turn ended on does not', () => {
+    const progress = reply('Checking the PR.')
+    const answer = ended('The PR is green.')
+    const messages = [typed(), reply(), note('look at the PR'), progress, tool(), answer, typed('next'), reply()]
+    const { out } = fold(messages)
+    expect(shown(out)).not.toContain(progress)
+    expect(drawn(out.filter(item => lineOf(item)))).toContain(progress)
+    expect(shown(out)).toContain(answer)
+  })
+
+  it('E6: live equals reloaded: the stamp and the live mark alone fold the same way once the next turn\'s prompt has arrived', () => {
+    const build = (end: (content: string) => ChatMessage) => {
+      const prompt = note('a report')
+      const answer = end('Read it. Filed the follow-up.')
+      const messages = [typed(), reply(), prompt, tool(), answer, checkIn('next')]
+      const { out, lines } = fold(messages, { running: true, held: msgKey(prompt) })
+      return { shown: shown(out).map(m => m.content), counts: lines.map(l => l.count), answer: shown(out).includes(answer) }
+    }
+    const reloaded = build(ended)
+    const live = build(endedLive)
+    expect(live).toEqual(reloaded)
+    expect(reloaded.answer).toBe(true)
+  })
+
+  it('E7: the reading place: names nothing for the ended reply, and its turn for the prompt above it', () => {
+    const prompt = note('a report')
+    const answer = ended('Read it.')
+    const all = [typed(), reply(), prompt, tool(), answer, typed('next'), reply()]
+    const ids = (m: ChatMessage) => ({ key: `a-${msgKey(m)}`, alt: `l-${msgKey(m)}` })
+    expect(foldMemberOf(all, ids(answer), msgKey)).toBeNull()
+    expect(foldMemberOf(all, ids(prompt), msgKey)).toBe(msgKey(prompt))
+  })
+
+  it('E8: with no turn nobody typed, the folder hands back the array it was given', () => {
+    const { items, out } = fold([typed('one'), ended('r1'), typed('two'), endedLive('r2')])
+    expect(out).toBe(items)
   })
 })
 

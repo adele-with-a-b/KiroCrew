@@ -15530,7 +15530,10 @@
       "room_short_cpu": "CPU 繁忙",
       "room_unreachable": "无法连接",
       "seats_here": "此电脑上的席位",
-      "seats_on": "{{name}} 上的席位"
+      "seats_on": "{{name}} 上的席位",
+      "seats_of_cap": "{{used}} / {{cap}} 个席位",
+      "seats_of_cap_tile": "{{used}} / {{cap}}",
+      "new_chats_held": "新聊天暂缓"
     },
     "devFleetPage": {
       "pr_state_open": "已打开",
