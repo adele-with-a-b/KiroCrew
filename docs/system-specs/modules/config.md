@@ -4764,9 +4764,13 @@ the render cache every reader follows. It rides the Chat panel's own route,
 `useConfigShowThinkingInline` (mounted in the app shell, so every window runs
 it) reads the shared `['dashboardConfig']` query: a served `"on"` / `"off"` that
 is new to it (its first read included) and differs from the browser copy is
-saved into the copy with `saveChatConfig`; a refetch serving the value it last
-read changes nothing, so a stale answer cannot undo a flip just made in the tab.
-On `""` it publishes `"on"` once, and only when the RAW stored object holds
+saved into the copy with `saveChatConfig`; its effect runs only when the served
+value changes, so a refetch serving the same value cannot undo a flip just made
+in the tab. A read older than 30 s is fetched again when the tab is shown (the
+query library's `visibilitychange`) and on a window `focus` event (the hook's own
+listener, for a window that stayed visible behind another one). Settings ->
+Chat reads its copy again on `mc-config-changed`, as `ChatPane` does, so its
+rows show an adopted value and its next save keeps it. On `""` it publishes `"on"` once, and only when the RAW stored object holds
 `collapseAllSteps: false`: a stored `true` is not proof of a choice, because an
 earlier save wrote the whole default-filled object. It never writes anything
 else, and a failed read keeps the browser copy. The loader

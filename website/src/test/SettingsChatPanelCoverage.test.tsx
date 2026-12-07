@@ -111,6 +111,7 @@ import { resolveDefaultMemoryMode } from '../api/queryClient'
 import { MAX_MESSAGE_FONT_SIZE } from '../pages/chat/ChatSettings'
 import { DURABLE_PREF_KEYS } from '../lib/uiPrefs'
 import { useSettingHighlight } from '../hooks/useSettingHighlight'
+import { useConfigShowThinkingInline } from '../hooks/useConfigShowThinkingInline'
 
 import { Provider } from 'react-redux'
 import { MemoryRouter } from 'react-router-dom'
@@ -122,12 +123,19 @@ import { createTestStore } from './helpers'
 
 const LS_KEY = 'mc-chat-config'
 
-function wrap(sub = 'transcript', opts: { onCommit?: () => void } = {}) {
+/** The app shell's Show Thinking Inline hook, mounted beside the panel as every window mounts it. */
+function ShellFollows() {
+  useConfigShowThinkingInline()
+  return null
+}
+
+function wrap(sub = 'transcript', opts: { onCommit?: () => void; shell?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <MemoryRouter initialEntries={[`/settings?tab=chat&sub=${sub}`]}>
     <Provider store={createTestStore()}>
     <QueryClientProvider client={qc}>
+      {opts.shell && <ShellFollows />}
       {/* `onRender` runs in the commit phase, after the DOM is written and before
           passive effects, so a probe there sees exactly what one commit shows. */}
       <React.Profiler id="chat" onRender={() => opts.onCommit?.()}>
@@ -554,6 +562,27 @@ describe('ChatPanel — Messages', () => {
     expect(await screen.findByText(/Failed to save dashboard config/)).toBeInTheDocument()
     expect(storedChat().collapseAllSteps).toBe(false)
     expect(sw).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('shows the Show Thinking Inline value the workspace hook saves while the panel is open, with no reload', async () => {
+    let serve: (cfg: object) => void = () => {}
+    const held = new Promise(resolve => { serve = resolve })
+    dashboardConfigMock.mockImplementation(() => held as never)
+    wrap('transcript', { shell: true })
+    const sw = await screen.findByRole('switch', { name: 'Show Thinking Inline' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    await act(async () => serve({ ...BASE_DASH, show_thinking_inline: 'on' }))
+    await waitFor(() => expect(storedChat().collapseAllSteps).toBe(false))
+    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
+  })
+
+  it('keeps the served Show Thinking Inline in the browser copy when another row is flipped after the hook saved it', async () => {
+    dashboardConfigMock.mockImplementation(() => Promise.resolve({ ...BASE_DASH, show_thinking_inline: 'on' }) as never)
+    wrap('transcript', { shell: true })
+    await waitFor(() => expect(storedChat().collapseAllSteps).toBe(false))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Pin the latest turn' }))
+    await waitFor(() => expect(storedChat().pinLastPrompt).toBe(false))
+    expect(storedChat().collapseAllSteps).toBe(false)
   })
 
   it('stores the file-change chip style', async () => {

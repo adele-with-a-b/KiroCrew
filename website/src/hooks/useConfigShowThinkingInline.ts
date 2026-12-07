@@ -13,8 +13,6 @@ import { loadChatConfig, saveChatConfig, storedChatConfigField, type DashboardCo
  *
  * - A served `'on'` / `'off'` that is new to this hook (its first read included)
  *   and differs from the copy is saved into the copy. The copy is never written up.
- * - A refetch serving the value it last read changes nothing, so a stale answer
- *   cannot undo a flip just made in this tab.
  * - On `''` (never chosen) it publishes `'on'` once, and only when the RAW stored
  *   object holds `collapseAllSteps: false`. A stored `true` proves no choice: an
  *   earlier `saveChatConfig` wrote the whole default-filled object, so an old
@@ -22,6 +20,8 @@ import { loadChatConfig, saveChatConfig, storedChatConfigField, type DashboardCo
  *   everywhere. Only the Settings switch writes anything else.
  * - While loading, after a failed read and from a gateway that does not know the
  *   key, the copy holds.
+ * - A window `focus` refetches a read older than 30 s: the library refetches on
+ *   `visibilitychange` only, which a window that stayed visible never fires.
  */
 export function useConfigShowThinkingInline(): void {
   const qc = useQueryClient()
@@ -30,12 +30,16 @@ export function useConfigShowThinkingInline(): void {
     queryFn: fetchDashboardConfig,
     staleTime: 30_000,
   })
+  useEffect(() => {
+    // `prefetchQuery` fetches only when the cached read is older than its staleTime.
+    const onFocus = () => { void qc.prefetchQuery({ queryKey: ['dashboardConfig'], queryFn: fetchDashboardConfig, staleTime: 30_000 }) }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [qc])
   const served = data?.show_thinking_inline
-  const lastRead = useRef<string | undefined>(undefined)
   const published = useRef(false)
   useEffect(() => {
-    if (served === undefined || served === lastRead.current) return
-    lastRead.current = served
+    if (served === undefined) return
     if (served === 'on' || served === 'off') {
       const cfg = loadChatConfig()
       const collapse = served === 'off'

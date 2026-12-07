@@ -61,6 +61,13 @@ export function ChatPanel({ basePath }: { basePath?: string } = {}) {
   const qc = useQueryClient()
   const provider = useProvider()
   const [chatCfg, setChatCfg] = useState<ChatConfig>(loadChatConfig)
+  // Follow a copy saved elsewhere in this window (the workspace's Show Thinking
+  // Inline), as ChatPane does, so the rows show it and the next flip keeps it.
+  useEffect(() => {
+    const reload = () => { const next = loadChatConfig(); setChatCfg(prev => JSON.stringify(prev) === JSON.stringify(next) ? prev : next) }
+    window.addEventListener('mc-config-changed', reload)
+    return () => window.removeEventListener('mc-config-changed', reload)
+  }, [])
   const [saveError, rawSetSaveError] = useState('')
   // The failure banner is one shared slot written by every save on this panel,
   // so a pick may only auto-clear a failure that came from the SAME picker —

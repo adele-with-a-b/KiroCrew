@@ -157,6 +157,26 @@ describe('useConfigShowThinkingInline', () => {
     expect(writeMock).not.toHaveBeenCalled()
   })
 
+  it('follows on a window focus event once the read is 30 s old, for a window that stayed visible', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
+    gateway.value = 'off'
+    const b = openBrowser()
+    await waitFor(() => expect(b.result.current?.show_thinking_inline).toBe('off'))
+    // Clicked into before the read is 30 s old: nothing is read.
+    vi.setSystemTime(new Date('2026-12-07T12:00:29Z'))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await settle()
+    expect(readMock).toHaveBeenCalledTimes(1)
+    // Another browser turns it on; no `visibilitychange` fires, only `focus`.
+    gateway.value = 'on'
+    vi.setSystemTime(new Date('2026-12-07T12:00:31Z'))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(folds()).toBe(false))
+    expect(readMock).toHaveBeenCalledTimes(2)
+    expect(writeMock).not.toHaveBeenCalled()
+  })
+
   it('keeps this browser\'s copy when a read fails', async () => {
     gateway.failRead = true
     const b = openBrowser({ collapseAllSteps: false })
