@@ -3950,7 +3950,12 @@ A test-harness gateway (`testing.harness.harness_environment`) sets
 `KIROCREW_UPDATE_NO_CHECKOUT_ROOT=1`, which withholds that checkout fallback: the
 harness imports the package from the checkout it tests without being installed
 from it, and judging that checkout would fetch its upstream and put "Update
-available" over every browser spec once the branch moves.
+available" over every browser spec once the branch moves. With no checkout root
+the check reads the release feed instead, so the harness also sets
+`KIROCREW_CDN_BASE=https://127.0.0.1:9`, a loopback HTTPS base nothing serves: every
+feed read of a harness gateway stays on its own machine and ends unreachable, and a
+release published to the public feed never reaches a browser spec
+(`test/test_harness_offline_update.py`).
 
 On gateway startup and every 12 hours, a background task runs `git fetch` and
 reports an update when EITHER the checkout can be FAST-FORWARDED

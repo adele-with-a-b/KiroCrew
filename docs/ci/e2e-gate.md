@@ -529,6 +529,14 @@ writes: the former built-in adoption pin table is read from there instead of the
 wheel, so a harness boot never fetches a shipped app from GitHub, and a test that
 drives adoption writes a fixture pin there (app-kit-platform.md § Former built-in
 adoption). `kiro_crew.apps.builtin_adoption_pins.HARNESS_PINS_ENV` owns the name.
+It pins the update check off the network: `KIROCREW_UPDATE_NO_CHECKOUT_ROOT=1`
+keeps it from fetching the tested checkout's upstream, and
+`KIROCREW_CDN_BASE=https://127.0.0.1:9`, a loopback HTTPS base nothing serves, keeps
+the release-feed read it falls back to on the machine. So the suite's result does
+not depend on what anyone publishes: a newer release on the public feed (a full
+release or a prerelease) never opens "Update available" over a spec, which
+`test/test_harness_offline_update.py` pins through the real check
+(cli.md § Dashboard Self-Update).
 The supervisor restart test also verifies that only the download switch changes:
 all other environment values retain the initial launch snapshot. The failed
 mirror port stays bound without listening until teardown, and loopback hosts
