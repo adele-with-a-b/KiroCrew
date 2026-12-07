@@ -25,7 +25,8 @@
  *  No group on the board, whose columns are the grouping, nor while a search
  *  ranks the list. The filter chip carries the wait count (`NeedsYouOffChip`), so
  *  the funnel's badge does not; the group's header counts the rows it draws
- *  that wait. */
+ *  that wait, plus each waiting chat the list has no row for (a Bot's thread),
+ *  as the chip does. */
 import { useMemo, useRef } from 'react'
 import { Hand } from 'lucide-react'
 import type { ChatFolder, NeedsYou } from '../../types'
@@ -44,8 +45,9 @@ export interface NeedsGroup {
    *  not narrow, while a search ranks the list (the ranking is the answer) and on
    *  the board. */
   rows: Slot[]
-  /** How many of `rows` wait now: a row that stopped waiting under the pointer
-   *  keeps its place until the pointer leaves, and is not counted. */
+  /** How many of `rows` wait now, plus the waiting chats with no row in the list
+   *  (`offListWaiting`): a row that stopped waiting under the pointer keeps its
+   *  place until the pointer leaves, and is not counted. */
   waitingCount: number
   /** Chats the "Needs you" filter keeps off the list, or 0 while it does not narrow. */
   hiddenByFilter: number
@@ -123,8 +125,11 @@ export function outermostCollapsed(folderId: string, byId: ReadonlyMap<string, C
  *  `folderOf` names a local row's folder; `listOnTop` is true while a list lane
  *  draws the waiting rows on top (the owner's group, or the "Needs you" filter
  *  narrowing it), `grouped` while that is the owner's group and the filter does
- *  not narrow, `folderTree` while the folder tree is the lane shown. */
-export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop, grouped, folderTree, frozen, hiddenByFilter }: {
+ *  not narrow, `folderTree` while the folder tree is the lane shown.
+ *  `offListWaiting` is how many waiting chats have no row in any lane (the Bot
+ *  threads that wait, `selectBotThreadsWaitingOnYou`): the header counts them,
+ *  and no row is drawn for them. */
+export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop, grouped, folderTree, frozen, hiddenByFilter, offListWaiting = 0 }: {
   listRows: Slot[]
   needsOf: (slot: Slot) => NeedsYou | null
   folders: readonly ChatFolder[]
@@ -134,6 +139,7 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
   folderTree: boolean
   frozen: boolean
   hiddenByFilter: number
+  offListWaiting?: number
 }): NeedsGroup & { holding: boolean } {
   const liveList = useMemo(
     () => (listOnTop ? oldestWaitFirst(listRows.filter(s => needsOf(s) !== null), needsOf) : NO_ROWS),
@@ -168,9 +174,9 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
     // on the pointer's leave only then.
     const holding = !sameRows(rows, liveList) || !sameRows(under, liveUnder)
     const inGroup = grouped && rows.length > 0
-    const waitingCount = rows.filter(s => waitingNow.has(sessionRowIdentity(s))).length
+    const waitingCount = rows.filter(s => waitingNow.has(sessionRowIdentity(s))).length + offListWaiting
     return { rows, waitingCount, hiddenByFilter, underCollapsed, drawnElsewhere, holding, grouped: inGroup, restCount: inGroup ? listRows.length - rows.length : 0 }
-  }, [rows, under, liveList, liveUnder, waitingNow, folders, folderOf, hiddenByFilter, grouped, listRows.length])
+  }, [rows, under, liveList, liveUnder, waitingNow, folders, folderOf, hiddenByFilter, grouped, listRows.length, offListWaiting])
 }
 
 /** The "Needs you" chip while the filter is off: how many chats wait, one click
