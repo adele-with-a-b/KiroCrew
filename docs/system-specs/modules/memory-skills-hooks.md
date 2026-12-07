@@ -2536,7 +2536,20 @@ always documents, the root `AGENTS.md` and undeclared `.kiro/steering`
 documents are kiro-cli default resources: when kiro-cli serves the session and
 `chat.disableInheritingDefaultResources` opts the workspace out, the snapshot
 omits them and keeps the prompt, explicitly declared resources and `SOUL.md`,
-which is Crew's own file rather than a kiro-cli default. The native skill
+which is Crew's own file rather than a kiro-cli default. Two chats read the
+Bot's own files from the Bot's folder (`workspace_dir_for` of its record's
+workspace) instead of from the project, and only while the project is inside
+that Bot's worktrees (`<Bot folder>/worktrees/<slug>/`, `crewmate_worktree`): the
+Bot's own chat (a member DM key) and a lead, the chat that chat opened, known by
+the lineage mark `session_create` writes from its caller's key
+(`members.is_thread_born_crewmate_worker`). For them `SOUL.md` and the
+`.kiro/steering` tree come from the Bot's folder and `AGENTS.md` stays the
+worktree's (`context_assembly.member._own_folder_in_worktree`, passed to
+`documents_for_member` as `member_folder`). A worker the lead opens carries no
+mark and keeps the worktree's files, and a chat outside the Bot's worktrees
+reads all three from its project. A Bot's `SOUL.md` and a repository's
+`AGENTS.md` are often too large to fit the envelope together; the fit below
+then leaves `AGENTS.md` out whole and names it in its notice. The native skill
 projection keeps each template's declared resources unchanged. The verdict is
 computed once per normal turn, where the harness is known, and handed to the
 snapshot and the folder-steering dedup; no consumer reads the setting itself, and

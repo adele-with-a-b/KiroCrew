@@ -1197,6 +1197,11 @@ restored, possibly stale copy), `MINIMAL` (cron; none).
   instruction to call `memory_recall` with a specific question. A store that
   cannot be prepared prints `[Member memory unavailable]` and the turn continues —
   substitution with Global memory is never authorized.
+- The envelope reads `SOUL.md`, `AGENTS.md` and `.kiro/steering` from the chat's
+  project. The Bot's own chat and a lead it opened read `SOUL.md` and the
+  steering from the Bot's folder instead while they run in one of the Bot's
+  worktrees; `AGENTS.md` stays the worktree's. The rule and the fact that names a
+  lead: [memory-skills-hooks](../system-specs/modules/memory-skills-hooks.md#member-v2-essential-context).
 - Legacy and auto-discovered members stay on **Global V1** and read §1's block.
 - Isolation is routing for the built-in tools, not secrecy against arbitrary code
   running as the same OS user.

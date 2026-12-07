@@ -22,6 +22,7 @@ New member layers and envelope rules belong here.
 from __future__ import annotations
 
 import logging
+import os
 from typing import TYPE_CHECKING, Any
 
 from kiro_crew.context_assembly import inclusion as _inclusion
@@ -611,6 +612,38 @@ def build_member_section(
     return "".join(parts)
 
 
+def _own_folder_in_worktree(owner: str, session_key: str | None, project: str | None) -> str | None:
+    """The Bot's own folder when this chat reads the Bot's files from it, else ``None``.
+
+    Two chats do, and only while *project* is inside the Bot's own worktrees
+    (``crewmate_worktree``, the folder resolved as ``crewmate_worktree_scope``
+    resolves it): the Bot's own chat (a member DM key) and a chat that chat opened,
+    known by its lineage mark (``members.is_thread_born_crewmate_worker``, written
+    by ``session_create`` from its caller's key). A worker that chat opens carries
+    no mark, so it keeps the worktree's files. Anything unreadable answers
+    ``None``, which keeps the project's files. Blocking, as the readers it feeds are.
+    """
+    from kiro_crew import context as ctx  # circular import: the facade imports this owner
+    from kiro_crew import crewmate_worktree, members
+    from kiro_crew.execution_context import member_config_for_id
+
+    if not project or not (
+        members.is_member_session_key(session_key)
+        or members.is_thread_born_crewmate_worker(session_key)
+    ):
+        return None
+    try:
+        cfg = ctx.KiroCrewConfig.load()
+        name, record = member_config_for_id(cfg, owner)
+        folder = str(ctx.workspace_dir_for(getattr(record, "workspace", "") or None))
+        worktrees = crewmate_worktree._root(folder, members.member_slug(name, cfg))
+        inside = crewmate_worktree._contains(worktrees, os.path.realpath(project))
+    except Exception:  # noqa: BLE001 - an unreadable record keeps the project's files
+        logger.debug("Bot folder of member %s not resolved", owner, exc_info=True)
+        return None
+    return folder if inside else None
+
+
 def build_v2_essentials(
     builder: ContextBuilder,
     memory_store: str | None,
@@ -634,11 +667,17 @@ def build_v2_essentials(
     provider_type: str | None,
     dispatch_mounted: bool | None = None,
     briefing_out: list[str] | None = None,
+    session_key: str | None = None,
 ) -> str:
     """Refresh complete member essentials without opening learned memory.
 
     ``briefing_out``, when given, receives the member's ``[CURRENT ASSIGNMENT]``
     text as rendered inside the returned envelope.
+
+    ``session_key`` names the chat the envelope is for. A Bot's own chat, and a
+    chat that chat opened, read the Bot's ``SOUL.md`` and steering from the
+    Bot's folder while they run in one of its worktrees
+    (:func:`_own_folder_in_worktree`); every other chat reads them from *project*.
 
     ``desk_withheld`` is :func:`_desk_withheld`'s verdict for the turn being
     built and is handed to the member-section builder unchanged: the
@@ -711,6 +750,9 @@ def build_v2_essentials(
     # profile anchors and recall note appended below) is never left out; every
     # other document the readers return is a guide the fit below may drop whole.
     core_sources: set[str] = set()
+    member_folder = (
+        _own_folder_in_worktree(owner, session_key, project) if include_project else None
+    )
     documents = documents_for_member(
         template,
         project,
@@ -721,6 +763,7 @@ def build_v2_essentials(
         inherits_default_resources=inherits_default_resources,
         core_sources_out=core_sources,
         template_dir=template_dir,
+        member_folder=member_folder,
     )
     if execution_template and execution_template != template:
         sources = dict(documents)
@@ -734,6 +777,7 @@ def build_v2_essentials(
             inherits_default_resources=inherits_default_resources,
             core_sources_out=core_sources,
             template_dir=template_dir,
+            member_folder=member_folder,
         ):
             if source in sources and sources[source] != body:
                 raise MemberEssentialContextError(
