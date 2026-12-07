@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import socket
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -391,6 +393,7 @@ async def test_an_options_only_chat_never_calls_the_app(store: Store, backend: _
 
 class _Quiet(BaseHTTPRequestHandler):
     answer: bytes = b""
+    hang_up: bool = False
     seen: list[dict[str, Any]] = []
 
     def do_POST(self) -> None:  # noqa: N802 - the http.server hook's name
@@ -403,6 +406,10 @@ class _Quiet(BaseHTTPRequestHandler):
                 and bool(self.headers.get("X-KiroCrew-Proxy-V2")),
             }
         )
+        if type(self).hang_up:
+            # Close with no status line: the gateway reads no answer at all.
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Length", str(len(type(self).answer)))
         self.end_headers()
@@ -487,3 +494,63 @@ def test_a_backend_that_is_not_healthy_is_not_called(
     with pytest.raises(QuietUnavailable):
         _send()
     assert served.seen == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"not json",
+        b"\xff\xfe",
+        json.dumps({"ok": True, "shown_through": NOW - 400}).encode()
+        + b" " * waiting_asks_quiet.MAX_ANSWER_BYTES,
+    ],
+    ids=["not-json", "not-utf8", "the-contracts-answer-past-the-cap"],
+)
+def test_an_answer_that_does_not_read_as_json_changes_nothing(served: type[_Quiet], answer: bytes):
+    served.answer = answer
+    with pytest.raises(QuietUnavailable) as raised:
+        _send()
+    assert not isinstance(raised.value, QuietNoEcho)
+    assert len(served.seen) == 1
+
+
+def test_a_backend_that_hangs_up_without_an_answer_changes_nothing(served: type[_Quiet]):
+    served.hang_up = True
+    with pytest.raises(QuietUnavailable, match="no answer"):
+        _send()
+    assert len(served.seen) == 1
+
+
+def test_the_port_and_secret_come_from_the_apps_own_records(monkeypatch: pytest.MonkeyPatch):
+    from kiro_crew.apps import backend, routes
+
+    port, secret = object(), object()
+    monkeypatch.setattr(backend, "get_app_backend_port", lambda app: port if app == APP else None)
+    monkeypatch.setattr(routes, "_get_app_secret", lambda app: secret if app == APP else "")
+    assert waiting_asks_quiet._backend_port(APP) is port
+    assert waiting_asks_quiet._app_secret(APP) is secret
+
+
+# ── the whole-answer deadline's cut, called as the timer calls it ──
+
+
+class _Sock:
+    def __init__(self, error: OSError | None = None) -> None:
+        self.error = error
+        self.shutdowns: list[int] = []
+
+    def shutdown(self, how: int) -> None:
+        self.shutdowns.append(how)
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.mark.parametrize("error", [None, OSError("not connected")], ids=["open", "gone"])
+def test_the_deadline_cuts_the_socket_both_ways_and_never_raises(error: OSError | None):
+    sock = _Sock(error)
+    waiting_asks_quiet._cut(SimpleNamespace(sock=sock))  # type: ignore[arg-type]
+    assert sock.shutdowns == [socket.SHUT_RDWR]
+
+
+def test_the_deadline_before_the_connection_opens_has_nothing_to_cut():
+    waiting_asks_quiet._cut(SimpleNamespace(sock=None))  # type: ignore[arg-type]
