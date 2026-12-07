@@ -19,6 +19,7 @@ saved first line; every other caller declares none.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -557,7 +558,7 @@ async def test_a_dashboard_user_naming_a_saved_channel_conversation_relabels_not
     real.sessions.channel_key_for_stem = lambda _stem: CHANNEL_KEY
     log = real.conversation_log
     log.append(CHANNEL_KEY, "user", "hello from the thread")
-    log.update_metadata(CHANNEL_KEY, {"tab_id": "aaaabbbbcccc"})
+    await asyncio.to_thread(log.update_metadata, CHANNEL_KEY, {"tab_id": "aaaabbbbcccc"})
     saved_origin = _first_line(log._path(CHANNEL_KEY)).get("origin", "")
     route_state = _openai_state(_make_slot())
     route_state._slots = real._slots
