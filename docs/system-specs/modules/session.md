@@ -7159,20 +7159,29 @@ A chat's `origin` (`SlotOrigin`) is declared once, by the layer that made the ch
 that knows it"), and lives on the transcript's first line, which a restart restores
 it from. Two rules keep it the same chat's origin:
 
-- **Both doors to one key declare the same origin.** `POST /api/chat` and
-  `/v1/chat/completions` can each mint a chat under a key the caller names. A
-  person's mint is `user` on either (`request_slot_origin`). On the
-  OpenAI-compatible route an app token, an attested `cron:` caller or a sandboxed
-  internal caller declares none, as before; the plain send refuses or stamps those
-  mints itself. The route's one-request `oai-` chat declares none.
+- **The OpenAI-compatible route declares `user` only for a signed-in dashboard
+  user.** `/v1/chat/completions` can mint a chat under a key the caller names. It
+  declares `user` only when the request carries the dashboard user's mark — a
+  validated dashboard sign-in with no app claim (`is_dashboard_user`, no `app`, no
+  `internal_auth`) — and only when the key has no saved first line yet (a stat of
+  the file: naming a saved chat's key declares nothing). Every other caller declares
+  none: an app's token, and every caller on the internal secret, a cron's and a
+  sandboxed process's included. The marks are read from the request alone, so
+  nothing is awaited between the check that the key is free and the mint. The
+  route's one-request `oai-` chat declares none.
 - **A first line remade under a live chat names its origin.** When a chat's file is
-  lost while it lives, the delete-won guard refuses its full saves, and the turn's
-  binder or a workflow or cron result row creates the next first line. Each passes
-  the slot's `_origin`, written only on a line it creates ([history](history.md),
-  "A line remade under a live chat names its origin"). The close hand-over refuses
-  a lost file as the full save does, and creates a first line, with the origin,
-  only for a chat that never saved. A chat with no origin stays without one, and
-  nothing reads a missing origin as `user`.
+  lost while it lives, the delete-won guard refuses its full saves, and the next
+  write that finds no file creates the first line: the turn's binder, an agent
+  switch, the eager spawn, a cron fire's binding, a workflow or cron result row,
+  or any other binding. Every line the history layer creates asks the dashboard's
+  lookup by history key for the live chat's origin, and a writer that holds the
+  chat may name it itself ([history](history.md), "A line remade under a live chat
+  names its origin"). The origin is written only on a line the write creates. An
+  app's chat gets the origin `app` but no owner app. The close hand-over refuses
+  a lost file as the full save does; it creates a first line only for a chat that
+  never saved, and only under a takeover, in the file the slot that took the key
+  then holds. A chat with no origin stays without one, and nothing reads a missing
+  origin as `user`.
 
 Pinned by `test/test_remade_record_keeps_origin.py`.
 

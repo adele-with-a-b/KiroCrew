@@ -794,6 +794,11 @@ async def start_dashboard(
         slack_client=slack_client,
         owner_id=owner_id,
     )
+    # A first line the history layer creates for a chat still in memory names
+    # that chat's origin.
+    from kiro_crew.dashboard.live_origin import install_for
+
+    install_for(state)
     # Before anything can serve a request: until _restore_dashboard_sessions has
     # rebuilt the slot set, a list read here would be missing every tab it has
     # not reached yet.

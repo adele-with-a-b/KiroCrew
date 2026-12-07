@@ -136,6 +136,11 @@ async def start_api_server(
         conversation_log=conversation_log,
         context_builder=context_builder,
     )
+    # A first line the history layer creates for a chat still in memory names
+    # that chat's origin.
+    from kiro_crew.dashboard.live_origin import install_for
+
+    install_for(state)
     state._hook_store = ScriptHookStore()
     set_global_hook_store(state._hook_store)
 

@@ -714,7 +714,8 @@ def get_or_create_slot(
     # Deriving USER here would be fail-OPEN: this function cannot tell a
     # person typing in the dashboard from a background injection, so every
     # untagged caller — cron result injection, workflow inject, Slack, the
-    # OpenAI-compatible endpoint — would read as USER and hand that private
+    # OpenAI-compatible endpoint for any caller but a signed-in dashboard user
+    # (which declares USER itself) — would read as USER and hand that private
     # content to an app holding `slots:user`. Only the request layer
     # knows whether an app token was presented, so USER/APP is decided
     # there (see chat_handlers) and background callers declare CRON/SYSTEM.

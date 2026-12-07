@@ -3,21 +3,25 @@
 While a chat lives in memory its file can be lost. Every full save of it is then
 refused as a delete (the delete-won guard in ``slot_persistence/write_guards.py``),
 and the next write that finds no file creates a fresh first line: the turn's
-binder, or a row a workflow or cron result lands in the open tab. That line is
-what a restart restores the chat from, so it carries the chat's own origin. A chat
-with no origin still gets none, an app's chat still gets ``app``, and nothing
-turns a missing origin into ``user``. The close hand-over drain is not a third
-road: for a chat that saved before it refuses, as the full save does, and it
-mints a first line only for a chat that never observed a file.
+binder, an agent switch, a cron fire's binding, or a row a workflow or cron
+result lands in the open tab. That line is what a restart restores the chat from,
+so it carries the chat's own origin: a writer that holds the chat names it, and
+every other line creator asks the dashboard's lookup by history key
+(``kiro_crew/history_live_origin.py``). A chat with no origin still gets none, an
+app's chat gets ``app``, and nothing turns a missing origin into ``user``. The
+close hand-over drain is not a road: for a chat that saved before it refuses, as
+the full save does.
 
-The OpenAI-compatible route minting a chat under a caller-named id declares the
-origin the plain send declares for the same key.
+The OpenAI-compatible route declares ``user`` for a chat it mints under a
+caller-named id only for a signed-in dashboard user and only when the key has no
+saved first line; every other caller declares none.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,6 +33,7 @@ from test_openai_compat import _make_state as _openai_state
 from kiro_crew.config import loader
 from kiro_crew.cron import CronJob
 from kiro_crew.dashboard import chat_handlers, chat_runner, openai_compat
+from kiro_crew.dashboard.chat_api.slot_guards import _record_explicit_agent_selection
 from kiro_crew.dashboard.chat_persistence import (
     _rehydrate_slot_from_history,
     _save_slot_to_history,
@@ -79,6 +84,35 @@ def _live_chat_whose_file_is_lost(state, kind: str):
     return slot, path
 
 
+def _install_live_lookup(state) -> None:
+    """Install the history layer's origin lookup for *state*, as the dashboard does at start."""
+    from kiro_crew.dashboard.live_origin import install_for
+
+    install_for(state)
+
+
+TEMPLATE = "kirocrew"
+
+
+def _template_bindings():
+    """A plain template pick, the shape an agent switch records."""
+    return SimpleNamespace(
+        selection_kind="template",
+        resolved_alias=TEMPLATE,
+        requested_resolved=True,
+        kiro_agent=TEMPLATE,
+        memory_store_name="default",
+        selection_revision="",
+        execution_context=None,
+    )
+
+
+def _execution() -> ExecutionContext:
+    return ExecutionContext(
+        None, MemoryStoreRef("default"), "template", TEMPLATE, "persistent", "", TEMPLATE
+    )
+
+
 def _restored(home: Path, monkeypatch: pytest.MonkeyPatch, *, turn_state: bool = False):
     """The chat as the next restart rebuilds it from its file."""
     fresh = _turn_state(home, monkeypatch) if turn_state else _make_state(home)
@@ -125,7 +159,42 @@ async def test_the_turn_after_the_loss_remakes_the_line_with_the_chats_origin(
 
     assert path.exists()
     assert _first_line(path).get("origin", "") == ORIGINS[kind]
+    # Only the full save records the owner app; a remade line names none.
+    assert "app" not in _first_line(path)
     restored_state, restored = _restored(home, monkeypatch, turn_state=True)
+    assert restored._origin == ORIGINS[kind]
+    assert _named_to_an_app_holding_user_chats(restored_state, restored) is (kind == "user")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(ORIGINS))
+async def test_an_agent_switch_after_the_loss_remakes_the_line_with_the_chats_origin(
+    home, monkeypatch, kind
+):
+    """Lose the file, switch agent, restart: the switch's record creates the line.
+
+    The switch records through ``record_agent_selection(replace=True)`` as
+    ``chat_api/agent_switch.py`` does, naming no origin; the line it creates asks
+    the dashboard's lookup, which finds the chat in memory.
+    """
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    slot, path = _live_chat_whose_file_is_lost(state, kind)
+
+    await _record_explicit_agent_selection(
+        slot_history_key(slot),
+        TEMPLATE,
+        _template_bindings(),
+        config=SimpleNamespace(),
+        memory_mode=slot.memory_mode,
+        app=slot._app or "",
+    )
+
+    assert path.exists()
+    assert _first_line(path).get("origin", "") == ORIGINS[kind]
+    assert "app" not in _first_line(path)
+    restored_state, restored = _restored(home, monkeypatch)
     assert restored._origin == ORIGINS[kind]
     assert _named_to_an_app_holding_user_chats(restored_state, restored) is (kind == "user")
 
@@ -204,6 +273,7 @@ def test_a_workflow_result_landing_in_the_live_chat_remakes_the_line_with_its_or
     assert inject_workflow_result(state, "wf-1", snapshot) is True
 
     assert _first_line(path).get("origin", "") == ORIGINS[kind]
+    assert "app" not in _first_line(path)
     _, restored = _restored(home, monkeypatch)
     assert restored._origin == ORIGINS[kind]
 
@@ -226,6 +296,121 @@ def test_a_cron_run_landing_in_its_live_tab_remakes_the_line_with_the_tabs_origi
     inject_cron_result_to_dashboard(state, job, "the second result", history=[])
 
     assert _first_line(path).get("origin", "") == SlotOrigin.CRON
+
+
+def test_a_cron_fire_after_the_loss_remakes_the_line_named_cron_before_its_result(
+    home, monkeypatch
+):
+    """Lose the file, fire, inject, restart: the fire's binding creates the line first.
+
+    ``slack/gateway_runtime/cron_fire.py`` binds ``cron:<id>`` at every fire, before
+    the run, naming no origin; the line it creates asks the dashboard's lookup,
+    which finds the open cron tab.
+    """
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    job = CronJob(id="job42", name="job 42", message="Say hello.")
+    job.set_run_result("the first result")
+    inject_cron_result_to_dashboard(state, job, "the first result", history=[])
+    slot = state.get_slot("cron-job42")
+    assert slot is not None and slot._origin == SlotOrigin.CRON
+    assert slot_history_key(slot) == "cron:job42"
+    assert _save_slot_to_history(state, slot, force=True) is True
+    path = state.conversation_log._path("cron:job42")
+    path.unlink()
+
+    bind_session_execution("cron:job42", _execution())
+    assert _first_line(path).get("origin", "") == SlotOrigin.CRON
+    job.set_run_result("the second result")
+    inject_cron_result_to_dashboard(state, job, "the second result", history=[])
+
+    # A restart rebuilds the tab from this line, reading ``origin`` off it as every
+    # restore does (``slot_persistence/metadata_codec.py``, ``slot_args``).
+    assert _first_line(path).get("origin", "") == SlotOrigin.CRON
+
+
+def test_a_workflow_result_for_a_transcript_the_live_chat_does_not_hold_names_no_origin(home):
+    """The originating chat now reads another transcript: the row it creates names nothing."""
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    slot = state.get_or_create_slot(KEY, origin=SlotOrigin.USER)
+    slot.linked_session_key = "dashboard:another-chat"
+    session_key = f"dashboard:{KEY}"
+    snapshot = {
+        "run_id": "wf-1",
+        "name": "flow-1",
+        "status": "finished",
+        "result": {"ok": True},
+        "session_key": session_key,
+    }
+
+    assert inject_workflow_result(state, "wf-1", snapshot) is True
+
+    assert "origin" not in _first_line(state.conversation_log._path(session_key))
+
+
+def test_a_workflow_result_whose_chat_is_gone_lands_in_a_fallback_with_no_origin(home):
+    """The fallback tab is not the chat the transcript belongs to: the row names nothing."""
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    session_key = f"dashboard:{KEY}"
+    snapshot = {
+        "run_id": "wf-1",
+        "name": "flow-1",
+        "status": "finished",
+        "result": {"ok": True},
+        "session_key": session_key,
+    }
+
+    assert inject_workflow_result(state, "wf-1", snapshot) is True
+
+    fallback = state.get_slot("workflow-wf-1")
+    assert fallback is not None and fallback._origin == ""
+    assert "origin" not in _first_line(state.conversation_log._path(session_key))
+
+
+# -- the lookup by history key -------------------------------------------------
+
+
+def test_with_no_dashboard_installed_a_created_line_names_no_origin(home):
+    log = ConversationLog()
+
+    log.append("dashboard:fresh", "user", "hello")
+    bind_session_execution("dashboard:bound", _execution())
+
+    assert "origin" not in _first_line(log._path("dashboard:fresh"))
+    assert "origin" not in _first_line(log._path("dashboard:bound"))
+
+
+def test_two_live_chats_of_different_origins_on_one_transcript_name_none(home):
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    person = state.get_or_create_slot(KEY, origin=SlotOrigin.USER)
+    other = state.get_or_create_slot("chat-2", app=APP)
+    other.linked_session_key = slot_history_key(person)
+
+    bind_session_execution(slot_history_key(person), _execution())
+
+    assert "origin" not in _first_line(state.conversation_log._path(slot_history_key(person)))
+
+
+def test_a_live_chat_with_no_origin_adds_none_and_a_named_origin_wins(home):
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    log = state.conversation_log
+    state.get_or_create_slot(KEY)
+    state.get_or_create_slot("chat-2", origin=SlotOrigin.USER)
+
+    log.append(f"dashboard:{KEY}", "user", "hello")
+    log.append("dashboard:chat-2", "user", "hello", origin=SlotOrigin.APP)
+
+    assert "origin" not in _first_line(log._path(f"dashboard:{KEY}"))
+    assert _first_line(log._path("dashboard:chat-2"))["origin"] == SlotOrigin.APP
 
 
 # -- the history layer names the origin only on a line it creates -------------
@@ -261,16 +446,27 @@ def test_the_binder_names_the_origin_only_on_the_line_it_creates(home):
 # -- the OpenAI-compatible route ----------------------------------------------
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("caller", "declared"),
-    [("person", SlotOrigin.USER), ("cron", None), ("sandboxed", None)],
-)
-async def test_the_openai_route_declares_the_origin_the_plain_send_declares(caller, declared):
-    """A person's mint is USER; a cron or a sandboxed process declares nothing, as before."""
+# The marks the auth layer leaves on a request (``dashboard/token_auth.py``): a
+# validated dashboard sign-in, the internal secret (a cron and a sandboxed process
+# arrive on it), and an app's token.
+DASHBOARD_USER = {"app": "", "is_dashboard_user": True}
+INTERNAL_SECRET = {"internal_auth": True}
+APP_TOKEN = {"app": APP, "is_dashboard_user": False}
+
+# What the sandboxed-caller and cron-creator checks would say for each caller. The
+# route asks neither now; they are patched so a call to them could not decide.
+CALLERS = {
+    "dashboard-user": (DASHBOARD_USER, "", False, SlotOrigin.USER),
+    "internal-secret": (INTERNAL_SECRET, "", False, None),
+    "cron": (INTERNAL_SECRET, "cron:job-1", False, None),
+    "sandboxed": (INTERNAL_SECRET, "", True, None),
+    "app-token": (APP_TOKEN, "", False, None),
+}
+
+
+async def _openai_mint(state, marks: dict, *, cron: str = "", sandboxed: bool = False):
+    """One blocking completion under the caller-named id ``KEY``, with *marks* on it."""
     slot = _make_slot()
-    state = _openai_state(slot)
-    state._slots = {}
     request = _make_request(
         {
             "id": KEY,
@@ -280,6 +476,8 @@ async def test_the_openai_route_declares_the_origin_the_plain_send_declares(call
         },
         state,
     )
+    request.get = MagicMock(side_effect=lambda k, d="": marks.get(k, d))
+    state.get_or_create_slot.return_value = slot
 
     async def fake_run_chat(_state, _slot, _prompt, **_kwargs):
         slot._pending.append({"role": "assistant", "content": "hi"})
@@ -290,15 +488,46 @@ async def test_the_openai_route_declares_the_origin_the_plain_send_declares(call
         patch.object(openai_compat, "_run_chat", side_effect=fake_run_chat),
         patch(
             "kiro_crew.dashboard.handlers._shared_route_guards.cron_slot_creator",
-            new=AsyncMock(return_value="cron:job-1" if caller == "cron" else ""),
+            new=AsyncMock(return_value=cron),
         ),
         patch(
             "kiro_crew.dashboard.sandboxed_internal_caller.is_sandboxed_internal_caller",
-            new=AsyncMock(return_value=caller == "sandboxed"),
+            new=AsyncMock(return_value=sandboxed),
         ),
     ):
         await openai_compat.api_completions(request)
 
     state.get_or_create_slot.assert_called_once()
     assert state.get_or_create_slot.call_args.args == (KEY,)
-    assert state.get_or_create_slot.call_args.kwargs.get("origin") == declared
+    return state.get_or_create_slot.call_args.kwargs.get("origin")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller", list(CALLERS))
+async def test_the_openai_route_declares_user_only_for_a_signed_in_dashboard_user(tmp_path, caller):
+    """A dashboard user's mint is USER; the internal secret's, a cron's, a sandboxed
+    process's and an app's are none."""
+    marks, cron, sandboxed, declared = CALLERS[caller]
+    state = _openai_state(_make_slot())
+    state._slots = {}
+    state.conversation_log = ConversationLog(base_dir=tmp_path)
+
+    assert await _openai_mint(state, marks, cron=cron, sandboxed=sandboxed) == declared
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_origin", [SlotOrigin.APP, ""])
+async def test_naming_the_key_of_a_saved_chat_on_the_openai_route_relabels_nothing(
+    tmp_path, saved_origin
+):
+    """A saved chat of another origin, or of none, keeps its line: no origin is declared."""
+    log = ConversationLog(base_dir=tmp_path)
+    log.append(f"dashboard:{KEY}", "user", "an older question", origin=saved_origin)
+    before = log._path(f"dashboard:{KEY}").read_text()
+    state = _openai_state(_make_slot())
+    state._slots = {}
+    state.conversation_log = log
+
+    assert await _openai_mint(state, DASHBOARD_USER) is None
+    assert log._path(f"dashboard:{KEY}").read_text() == before
+    assert _first_line(log._path(f"dashboard:{KEY}")).get("origin", "") == saved_origin

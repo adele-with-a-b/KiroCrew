@@ -29,6 +29,7 @@ from kiro_crew.chat_attachments import (
     same_text_modulo_images,
     store_image_file,
 )
+from kiro_crew.history_live_origin import live_origin
 from kiro_crew.history_schema import (
     _parse_transcript_ts,
     metadata_now_iso,
@@ -245,6 +246,9 @@ def append(
             if tab_id:
                 meta["tab_id"] = tab_id
                 created_with_tab_id = True
+            # A caller that holds the chat names its origin; any other asks which
+            # chat in memory the key belongs to (``history_live_origin``).
+            origin = origin or live_origin(key)
             if origin:
                 meta["origin"] = origin
             # Created 0600 and staged-then-renamed: a crash between create and

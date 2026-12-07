@@ -355,7 +355,7 @@ def tighten_line_for_appends(
 
     if conv_log.update_metadata_if(history_key, fields, _tighten_under_lock):
         logger.info(
-            "Slot %s: settled the %s line at %s ahead of an append-safe write",
+            "Slot %s: tightened the %s line to %s ahead of an append-safe write",
             slot.key,
             history_key,
             mode["value"],

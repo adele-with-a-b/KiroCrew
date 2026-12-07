@@ -53,6 +53,7 @@ from kiro_crew.history_files import (
     restore_staged_archive,
     stage_archive_removal,
 )
+from kiro_crew.history_live_origin import live_origin
 from kiro_crew.history_metadata_line import (  # noqa: F401 - facade surface
     METADATA_LINE_CORRUPT,
     METADATA_LINE_READABLE,
@@ -679,6 +680,11 @@ class SessionMetadataProjection:
                 "created_at": _history_facade().metadata_now_iso(),
                 "last_consolidated": 0,
             }
+            # A line created for a chat still in memory names that chat's origin
+            # (``history_live_origin``); *fields* may name it too, and win.
+            origin = live_origin(key)
+            if origin:
+                metadata["origin"] = origin
             lines = [""]
 
         metadata = metadata_record_for_update(
