@@ -2040,7 +2040,8 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "occurrence": 1,
     "params": {
       "sub": "transcript"
-    }
+    },
+    "configKey": "dashboard.show_thinking_inline"
   },
   {
     "id": "chat.show-timestamps",

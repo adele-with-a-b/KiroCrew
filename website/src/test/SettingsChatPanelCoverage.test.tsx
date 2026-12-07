@@ -535,6 +535,27 @@ describe('ChatPanel — Messages', () => {
     await waitFor(() => expect(storedChat().collapseAllSteps).toBe(false))
   })
 
+  it('also sends Show Thinking Inline to the workspace: on when turned on, off when turned off', async () => {
+    wrap()
+    const sw = await screen.findByRole('switch', { name: 'Show Thinking Inline' })
+    fireEvent.click(sw)
+    await waitFor(() => expect(updateDashboardConfigMock).toHaveBeenCalledWith({ show_thinking_inline: 'on' }))
+    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'))
+    fireEvent.click(sw)
+    await waitFor(() => expect(updateDashboardConfigMock).toHaveBeenCalledWith({ show_thinking_inline: 'off' }))
+    expect(storedChat().collapseAllSteps).toBe(true)
+  })
+
+  it('keeps this browser\'s Show Thinking Inline and shows the save error when the workspace send fails', async () => {
+    rejectOnce(updateDashboardConfigMock)
+    wrap()
+    const sw = await screen.findByRole('switch', { name: 'Show Thinking Inline' })
+    fireEvent.click(sw)
+    expect(await screen.findByText(/Failed to save dashboard config/)).toBeInTheDocument()
+    expect(storedChat().collapseAllSteps).toBe(false)
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+  })
+
   it('stores the file-change chip style', async () => {
     wrap()
     await pickOption('File Change Chips', 1)

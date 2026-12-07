@@ -1175,8 +1175,9 @@
       "id": "chat.show-thinking-inline",
       "label": "Show Thinking Inline",
       "tab": "chat",
-      "route": "/settings/chat/transcript?highlight=chat.show-thinking-inline",
-      "hint": "Show intermediate reasoning text between tool calls instead of collapsing everything"
+      "route": "/settings/chat/transcript?highlight=key%3Adashboard.show_thinking_inline",
+      "hint": "Show intermediate reasoning text between tool calls instead of collapsing everything",
+      "configKey": "dashboard.show_thinking_inline"
     },
     {
       "id": "chat.show-timestamps",

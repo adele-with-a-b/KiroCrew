@@ -400,6 +400,8 @@ from kiro_crew.config.sections_limits import (  # noqa: F401
     SESSION_START_TIMEOUT_MIN,
     SESSION_TIMEOUT_MAX,
     SESSION_TIMEOUT_MIN,
+    SHOW_THINKING_INLINE_HELP,
+    SHOW_THINKING_INLINE_VALUES,
     SOFT_STOP_BUDGET_MAX,
     SOFT_STOP_BUDGET_MIN,
     SUBAGENT_AUTO_MAX_CEILING,
@@ -423,6 +425,7 @@ from kiro_crew.config.sections_limits import (  # noqa: F401
     crew_autocompact_pct_refusal,
     parse_autocompact_pct,
     read_warm_task_brief_away_minutes,
+    show_thinking_inline_from,
     tab_title_count_from,
     unread_dot_style_from,
 )

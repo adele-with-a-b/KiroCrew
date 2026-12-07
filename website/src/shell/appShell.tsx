@@ -28,6 +28,7 @@ import { useDashboardHealthProbe } from '../hooks/useDashboardHealthProbe'
 import { useGatewayConnecting } from '../hooks/useConnected'
 import { useConfigAutolinkRules } from '../hooks/useConfigAutolinkRules'
 import { useConfigFileLinkTarget } from '../hooks/useConfigFileLinkTarget'
+import { useConfigShowThinkingInline } from '../hooks/useConfigShowThinkingInline'
 import { usePreviewFlagServerSync } from '../hooks/usePreviewFlagServerSync'
 import { useInternalNavHandler } from '../hooks/useInternalNavHandler'
 import { useOpenInAppPath } from './nav/openInAppPath'
@@ -226,6 +227,8 @@ export function useAppShell() {
   useConfigAutolinkRules()
   // Where a click on a chat file link opens it (dashboard.file_links_open_default_app).
   useConfigFileLinkTarget()
+  // This browser's Show Thinking Inline copy follows dashboard.show_thinking_inline.
+  useConfigShowThinkingInline()
   // The slice also carries the slot list and the subagent maps, so selecting all of
   // it would re-render the root on dashboard traffic neither of these fields reads.
   const connected = useAppSelector(s => s.dashboard.connected)
