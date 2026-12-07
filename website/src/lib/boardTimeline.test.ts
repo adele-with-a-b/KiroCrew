@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { TimelineKind, TimelineLine } from '../api/boardTimeline'
 import type { WorkReportStatus } from '../api/crewBoard'
 import {
-  axisHours, conductorLane, LATE_MINUTES, mark, place, rowStretch, timelineLane, type RowNow,
+  axisHours, conductorLane, LATE_MINUTES, mark, place, rowNow, rowStretch, timelineLane, type RowNow,
 } from './boardTimeline'
 
 const NOW = Date.parse('2026-11-25T12:00:00Z')
@@ -183,6 +183,47 @@ describe('timelineLane', () => {
       expect(timelineLane(lines, { ...WINDOW, row: { ...row('stuck'), waitSince } }).spans.map(s => [s.kind, s.from]))
         .toEqual([['working', NOW - 10 * HOUR], ['stuck', NOW - 3 * HOUR]])
     }
+  })
+
+  describe('rowNow: the moment a row carries', () => {
+    const iso = (ms: number) => new Date(ms).toISOString()
+    const ask = (writtenAt: number) => ({ what: 'pick one', why: '', options: [], pick: '', pick_why: '', written_at: iso(writtenAt) })
+    const bare = { has_worker: true, last_report_at: iso(NOW - 3 * HOUR) }
+
+    it('splits a Needs you row where its Conductor wrote the ask down', () => {
+      const asked = { ...bare, ask: ask(NOW - 60_000) }
+      expect(rowNow(asked, 'needs_you', false).waitSince).toBe(NOW - 60_000)
+      const lane = timelineLane([line('bind', 6)], { ...WINDOW, row: rowNow(asked, 'needs_you', false) })
+      expect(lane.spans.map(s => [s.kind, s.from, s.to])).toEqual([
+        ['working', NOW - 6 * HOUR, NOW - 60_000], ['person', NOW - 60_000, NOW],
+      ])
+      // The ask is also its own line, which opens the person's stretch there already.
+      const own = timelineLane([line('bind', 6), { ...line('ask', 0), ts: iso(NOW - 60_000) }], { ...WINDOW, row: rowNow(asked, 'needs_you', false) })
+      expect(own.spans.map(s => [s.kind, s.from])).toEqual([['working', NOW - 6 * HOUR], ['person', NOW - 60_000]])
+    })
+
+    it('splits a stuck row where its worker went quiet', () => {
+      const quiet = { ...bare, quiet_since_ms: NOW - HOUR }
+      expect(rowNow(quiet, 'stuck', false).waitSince).toBe(NOW - HOUR)
+      const lines = [line('bind', 10), line('report', 3, 'progress')]
+      expect(timelineLane(lines, { ...WINDOW, row: rowNow(quiet, 'stuck', false) }).spans.map(s => [s.kind, s.from, s.to])).toEqual([
+        ['working', NOW - 10 * HOUR, NOW - 3 * HOUR], ['working', NOW - 3 * HOUR, NOW - HOUR], ['stuck', NOW - HOUR, NOW],
+      ])
+    })
+
+    it('carries no moment it does not have, and keeps the report time for a Conductor\'s move', () => {
+      // A card's approval, a closed chat, an unread board, an older gateway: no time,
+      // so the whole last stretch is the row's.
+      expect(rowNow(bare, 'needs_you', false).waitSince).toBeUndefined()
+      expect(rowNow({ ...bare, quiet_since_ms: 0 }, 'stuck', false).waitSince).toBeUndefined()
+      expect(rowNow(bare, 'stuck', false).waitSince).toBeUndefined()
+      // Each moment belongs to its own move only.
+      expect(rowNow({ ...bare, quiet_since_ms: NOW - HOUR, ask: ask(NOW - 60_000) }, 'working', false).waitSince).toBeUndefined()
+      expect(rowNow({ ...bare, quiet_since_ms: NOW - HOUR }, 'needs_you', false).waitSince).toBeUndefined()
+      expect(rowNow({ ...bare, ask: ask(NOW - 60_000) }, 'stuck', false).waitSince).toBeUndefined()
+      expect(rowNow(bare, 'conductor', true)).toEqual({ move: 'conductor', late: true, hasWorker: true, waitSince: NOW - 3 * HOUR })
+      expect(rowNow({ ...bare, last_report_at: null }, 'conductor', false).waitSince).toBeUndefined()
+    })
   })
 
   it('draws a working row working, though its last line was a question and an ask', () => {

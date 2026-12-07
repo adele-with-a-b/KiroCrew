@@ -178,6 +178,8 @@ async def test_a_row_is_the_conductor_item_shape_minus_the_masked_field():
     derived = {
         "orphaned",
         "stale",
+        # When the worker went quiet, while that is what holds it; 0 otherwise.
+        "quiet_since_ms",
         "looping",
         "acceptance_concrete",
         "report_undelivered",
@@ -457,6 +459,45 @@ async def test_an_unreadable_activity_probe_does_not_hide_a_stale_worker(monkeyp
     body, _ = await _call(state, CONDUCTOR)
     assert body["items"][0]["alive"] == "idle"
     assert body["items"][0]["stale"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_row_carries_when_its_worker_went_idle_and_no_other_row_does(monkeypatch):
+    """``quiet_since_ms`` is the idle moment the ``stale`` flag itself read, and only
+    while that silence holds the item: the Timeline turns its last stretch stuck there.
+    """
+    item_id = _item()
+    _bind(item_id)
+    _report(item_id, "progress")
+    went_idle = 1_700_000_000.25
+    monkeypatch.setattr(board, "_item_idle_since", lambda _state, _item: went_idle)
+    real = wl.is_stale
+    seen: list[float | None] = []
+
+    def _spy(item, **kwargs):
+        seen.append(kwargs.get("worker_idle_since"))
+        return real(item, **{**kwargs, "window_secs": 0})
+
+    monkeypatch.setattr(board.work_ledger, "is_stale", _spy)
+    # Its board is read (the conductor's slot is open): the quiet worker holds it.
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: _slot()}), CONDUCTOR)
+    row = body["items"][0]
+    assert row["stale"] is True and row["orphaned"] is False
+    assert row["quiet_since_ms"] == 1_700_000_000_250
+    assert went_idle in seen
+    # An unread board holds it instead: no moment of the worker's is its stuck one.
+    body, _ = await _call(_state({WORKER: _slot()}), CONDUCTOR)
+    assert body["items"][0]["orphaned"] is True
+    assert body["items"][0]["quiet_since_ms"] == 0
+    # Not stale: nothing is held, so no moment.
+    monkeypatch.setattr(board.work_ledger, "is_stale", lambda item, **kwargs: False)
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: _slot()}), CONDUCTOR)
+    assert body["items"][0]["quiet_since_ms"] == 0
+    # Idle since unknown: none, never the read's own clock.
+    monkeypatch.setattr(board, "_item_idle_since", lambda _state, _item: None)
+    monkeypatch.setattr(board.work_ledger, "is_stale", lambda item, **kwargs: True)
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: _slot()}), CONDUCTOR)
+    assert body["items"][0]["quiet_since_ms"] == 0
 
 
 @pytest.mark.asyncio

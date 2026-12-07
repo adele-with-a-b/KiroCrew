@@ -981,13 +981,23 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
         worker_key = item.worker_session_key or ""
         pending = False if item.worker_instance_id else _slot_pending(state, worker_key)
         turn_running = running if item.worker_instance_id else _slot_turn_running(state, worker_key)
+        idle_since = _item_idle_since(state, item)
         row["stale"] = work_ledger.is_stale(
             item,
             worker_running=running or pending,
             worker_closed=closed,
             worker_looping=looping,
             worker_loop_held=held,
-            worker_idle_since=_item_idle_since(state, item),
+            worker_idle_since=idle_since,
+        )
+        # Epoch ms its worker's chat went idle with nothing to wake it, while that
+        # silence is what holds the item (``stale``, on a board still read): when its
+        # Quiet began, where the Timeline's last stretch turns stuck. ``0`` when
+        # unknown, or when a closed chat or an unread board holds it instead.
+        row["quiet_since_ms"] = (
+            int(idle_since * 1000)
+            if row["stale"] and idle_since is not None and not row["orphaned"]
+            else 0
         )
         # Idle, and its worker's own loop will wake it (waiting on CI): the Crew panel
         # reads it as running, not waiting. A running turn keeps its own reading.

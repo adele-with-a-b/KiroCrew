@@ -86,6 +86,10 @@ export interface WorkBoardItem {
   orphaned: boolean
   /** The move is with the worker and it has gone quiet. */
   stale: boolean
+  /** Epoch ms its worker's chat went idle with nothing to wake it, while that is
+   *  what holds it (`stale`, on a board still read): when its Quiet began. `0` when
+   *  unknown or held by something else; absent from an older gateway. */
+  quiet_since_ms?: number
   /** Its worker's own loop will wake it (waiting on CI): idle, yet running.
    *  Absent from an older gateway. */
   looping?: boolean

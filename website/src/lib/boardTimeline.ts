@@ -39,6 +39,7 @@
  *  Pure, so the view and its tests share one reading. Times are milliseconds. */
 
 import type { TimelineKind, TimelineLine } from '../api/boardTimeline'
+import type { WorkBoardItem } from '../api/crewBoard'
 import { CONDUCTOR_WAIT_LOUD_MINUTES, type BoardMove } from './boardMoves'
 
 /** A wait on the Conductor this long is late, here as in Moves: the ONE number,
@@ -131,6 +132,33 @@ export interface RowNow {
    *  late Conductor's move turns red; the stretch's own line when absent. On a
    *  Needs you or stuck row, when that state began: the last stretch is split there. */
   waitSince?: number
+}
+
+/** A stamp the row carries, as ms; `undefined` when it has none (`0` included). */
+function stamp(value: string | number | null | undefined): number | undefined {
+  const ms = typeof value === 'number' ? value : Date.parse(value ?? '')
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined
+}
+
+/**
+ * An open story's `RowNow`, read off its board row: the ONE place every caller
+ * takes `waitSince` from. A Conductor's move waits since the row's report; Needs
+ * you since the Conductor's `ask` record was written (that `ask` is also its own
+ * line, so it opens the person's stretch there already); stuck since its worker went
+ * quiet (`quiet_since_ms`). An approval card, a chat's close and an unread board
+ * carry no time on the row, so such a row has none and its whole last stretch is
+ * the row's.
+ */
+export function rowNow(
+  item: Pick<WorkBoardItem, 'has_worker' | 'last_report_at' | 'ask' | 'quiet_since_ms'>,
+  move: BoardMove,
+  late: boolean,
+): RowNow {
+  const waitSince = move === 'conductor' ? stamp(item.last_report_at)
+    : move === 'needs_you' ? stamp(item.ask?.written_at)
+      : move === 'stuck' ? stamp(item.quiet_since_ms)
+        : undefined
+  return { move, late, hasWorker: item.has_worker, waitSince }
 }
 
 /**
