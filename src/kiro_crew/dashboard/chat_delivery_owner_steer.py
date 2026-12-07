@@ -118,7 +118,8 @@ OWNER_RIGHTS_REFUSAL_SITES: dict[str, str] = {
 #: The modules that read a mark for anything but a refusal, and what for.
 OTHER_MARK_READERS: dict[str, str] = {
     "kiro_crew.dashboard.handlers_instances_crew_reads": (
-        "_slot_refusal: the predicate _authorize_crew_read and rule 8 refuse on"
+        "_turn_refusal: the turn arm of _slot_refusal, the predicate _authorize_crew_read "
+        "and rule 8 refuse on"
     ),
     "kiro_crew.dashboard.handlers.remote_dispatch_routes": (
         "_granted_turn_admitted: an admission arm, never a refusal"

@@ -748,8 +748,14 @@ async def _record_owner_dispatch(
             # Another turn runs on the slot now: its mark is not the dispatch's.
             return
         from kiro_crew import autonudge_selfarm
+        from kiro_crew.dashboard.handlers import remote_dispatch_lead
 
-        await asyncio.to_thread(autonudge_selfarm.record_owner_patrol, str(loop.id), slot)
+        # A Bot's lead's record counts on another crew only when written while the
+        # owner lets leads use crew= (``work_ledger.remote_dispatch_bot_leads``).
+        lead = await remote_dispatch_lead.lead_bot(state, current) is not None
+        await asyncio.to_thread(
+            autonudge_selfarm.record_owner_patrol, str(loop.id), slot, lead=lead
+        )
     except Exception:  # noqa: BLE001 - the dispatch already committed
         logger.warning("owner-dispatch record not written for %s", conductor_key, exc_info=True)
 

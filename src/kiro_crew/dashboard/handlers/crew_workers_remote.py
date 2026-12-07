@@ -3,9 +3,10 @@
 ``session_create(crew=)`` without ``work_item`` opens a chat on a connected crew
 that only the hub's dispatch record knows (``remote_dispatch_routes``): no ledger
 item names it, so the ledger read behind ``GET .../crew-workers`` never lists it.
-Only a conductor mode root may open one (``authorize_remote_dispatch``), or a Bot's
-lead under ``work_ledger.remote_dispatch_bot_leads``, and :func:`untied_rows` lists
-each one a root opened under that root.
+Only a conductor mode root may open one (``authorize_remote_dispatch``), and
+:func:`untied_rows` lists each one a root opened under that root. A Bot's lead under
+``work_ledger.remote_dispatch_bot_leads`` opens none: its create there is refused
+without an item of its own board, so each of its chats there is that item's row.
 
 The record is read through :func:`dispatched_slots` alone and never written here:
 ``remote_dispatch_routes`` owns it and its stored copy. A chat's title and state are its crew's own,
@@ -148,7 +149,7 @@ async def untied_rows(
 
     *items* is the crew's ledger facts (a bound chat is its item's row already),
     *names* the crews' display names. A crew member is never a caller here: *root*
-    is a conductor mode root, and a Bot's lead is none.
+    is a conductor mode root, and a Bot's lead opens no untied chat.
     """
     tied = {
         (facts.crew, str(getattr(facts.work_item, "worker_session_key", "") or ""))
@@ -214,25 +215,21 @@ CREW_STATE_OWNER_TURN_ONLY = "owner_turn_only"
 async def _may_read_crews(state: Any, caller: str) -> bool:
     """Whether *caller*'s running turn may read another crew: the ``crew=`` owner arm.
 
-    The rule every crew-scoped read keeps (``authorize_remote_dispatch``, arm 8):
-    a turn the owner sent, or one the owner's patrol-wake or granted-turns setting
-    admits, audited as that arm audits it. Nothing is refused here: a turn that
-    may not read a crew still gets its rows, without their state.
+    The rule every crew-scoped read keeps (``authorize_remote_dispatch``, arm 8,
+    through its own ``owner_arm_reason``): a turn the owner sent, or one the
+    owner's patrol-wake or granted-turns setting admits, audited as that arm audits
+    it, with a Bot's lead (``remote_dispatch_lead.lead_bot``) asked the lead's
+    road, as the gate asks it. Nothing is refused here: a turn that may not read a
+    crew still gets its rows, without their state.
     """
+    from kiro_crew.dashboard.handlers import remote_dispatch_lead
     from kiro_crew.dashboard.handlers import remote_dispatch_routes as routes
 
     slot = state.get_slot(caller)
     if slot is None:
         return False
-    if not routes.owner_unverifiable_reason(slot):
-        return True
-    if await routes._patrol_wake_admitted(slot):
-        routes._audit_patrol_wake(caller, "status")
-        return True
-    if await routes._granted_turn_admitted(state, slot, caller):
-        routes._audit_granted_turn(caller, "status")
-        return True
-    return False
+    lead = await remote_dispatch_lead.lead_bot(state, slot) is not None
+    return not await routes.owner_arm_reason(state, slot, caller, caller, "status", lead=lead)
 
 
 async def status_rows(state: Any, caller: str) -> tuple[list[dict[str, Any]], str]:

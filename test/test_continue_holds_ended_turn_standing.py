@@ -94,7 +94,7 @@ def arms(monkeypatch) -> _Patrol:
     monkeypatch.setattr(
         autonudge_selfarm,
         "record_owner_patrol",
-        lambda loop_id, _slot: patrol.written.append(str(loop_id)),
+        lambda loop_id, _slot, **_kw: patrol.written.append(str(loop_id)),
     )
     return patrol
 

@@ -452,7 +452,6 @@
     "{merge_lines}",
     "{reuse_worker}",
     "{plan_reviewer}",
-    "**Another crew only when your Bot's owner says so.** While remote dispatch is on, `crew=` on the session tools is refused to you unless your Bot's owner turned on `work_ledger.remote_dispatch_bot_leads`. With it on, the goal-conductor skill's remote-dispatch reference applies to you as to a conductor mode chat, and a chat you open on another crew is a plain chat there, not your Bot's worker.",
     "A bound worker reports blocked, question or done through your ledger. A child's turn end does not wake you; only those three reports do, through the patrol below.",
     "Patrol: {patrol_watch} Leave gate at its default. Never pass gate:false on a patrol. {patrol_bounds} {patrol_requested} If arming is refused, say so in a `progress` report and read your ledger at each of your own turns. {patrol_final_report}",
     "{dependent_calls}",

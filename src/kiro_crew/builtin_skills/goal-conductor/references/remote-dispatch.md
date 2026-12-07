@@ -30,10 +30,16 @@ A lead is a worker a Bot's own chat opened while that Bot's Workers can conduct
 switch is on. With the setting off (the default) a lead's every `crew=` call is
 refused `owner_only`. With it on, a lead follows this page as a conductor mode
 chat does: a turn the owner typed in the lead's own chat, and the two settings
-below, admit it the same way. It reaches only the chats it opened. A chat it opens
-there is a plain chat on that crew, under that crew's approvals, and not a worker
-of its Bot. Refused either way: the Bot's own chat, a lead's own workers, any
-other chat a chat opened, and a chat on a memory other than its own Bot's.
+below, admit it the same way, the two settings only after the owner has typed a
+turn in which the lead dispatched while the setting was on. It reaches only the
+chats it opened. Every create there names an item of the lead's own board
+(`work_item=`): one without is refused `crew_lead_needs_item`, so the worker always
+shows on the board. A chat it opens there is a plain chat on that crew, under that
+crew's approvals, and not a worker of its Bot. Refused either way: the Bot's own
+chat, a lead's own workers, any other chat a chat opened, and a chat on a memory
+other than its own Bot's. A message the owner types while a lead is working joins
+the running turn and does not open `crew=`: when a lead is refused at the owner
+check, ask the owner to send it again once the turn has ended.
 
 **So on a patrol wake** you may read, verify, `accept`, `close` and `decide` a
 remote item, but not `session_send`, `session_read_message`, `session_stop` or
@@ -60,7 +66,8 @@ case the next wake can try again. The patrol's own `[work-ledger wake]` line
 for one of your items is not such a message: a worker's report that lands
 while the wake runs leaves `crew=` open. A loop you
 armed yourself with your own text does not count, so keep the default patrol.
-A cron, a `session_send` turn and a worker are refused either way.
+A cron, a `session_send` turn and a worker (a Bot's lead excepted) are refused
+either way.
 
 **Dispatch a remote item** (`work_dispatch` is local only). Call `crew_list`
 first (read-only): it shows each registered crew's id, state, version match,
