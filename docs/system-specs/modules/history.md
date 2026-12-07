@@ -2042,6 +2042,55 @@ no longer destroy older turns.
   cleanup probes), the abort latches — every later save of new activity is
   skipped, which is why the skip logs at WARNING with the slot key.
 
+  **A line remade under a live chat names its origin.** The guard cannot tell a
+  person's delete from a file lost some other way, so it refuses both, and the
+  slot's full save — the only writer that records `origin` from the slot — never
+  runs again. The next write that finds no file creates a fresh first line
+  instead, and that line is what a restart restores the chat from. A line remade
+  for a chat the delete could not remove now restores with its origin.
+
+  The history layer creates a first line in two places, and both name the origin:
+  `history_append.append` when the file is missing (every `ConversationLog.append`
+  and `append_if_absent`: a workflow or cron result row, the offload helpers in
+  `history_offload.py`, a channel transcript row), and
+  `history_projection._metadata_replacement` when there is no line yet (every
+  `update_metadata`, `update_metadata_if` and `_update_metadata_locked`: each
+  `bind_session_execution` — the turn's binder, an agent switch through
+  `record_agent_selection(replace=True)`, the eager spawn, a cron fire's `cron:<id>`
+  binding before its run, a member pin, a hook, a background turn, a task run —
+  and `bind_session_memory_mode` and a title set). Each asks, for its key, the
+  lookup in `history_live_origin.py`, which the dashboard installs at start
+  (`dashboard/live_origin.py`, `install_for`): the one non-empty `_origin` among
+  the live slots whose `slot_history_key` is that key, compared as strings (a key
+  spelled another way, such as a legacy alias or one the key folding changes,
+  matches nothing). Two live chats of different origins on one key, a key no live
+  chat holds, and a process the dashboard did not start (the command-line client,
+  the MCP gateway daemon) all give `""`. A writer that holds the chat may name the
+  origin itself, and that
+  wins over the lookup: the turn's binder (`chat_turn/turn_admission.py`,
+  `origin=`), a workflow result in the originating chat when that chat's
+  transcript is the key written (`workflow_inject.py`; the fallback tab names
+  none), and a cron result in its tab (`cron_inject.py`). Either way the origin is
+  written only on a line the write creates; an existing line is never given one.
+
+  A slot with no origin adds none. An app's chat gets the origin `app` but not
+  its owner app: `app` is written only by the full save, so the remade line of an
+  app's chat names no owner. Nothing reads a missing origin as `user`.
+
+  The close hand-over drain refuses a missing or recreated file for a slot that
+  observed its file, the way the full save does (`chat_api/handover_drain.py`,
+  `_append_window_if_absent`). Its rows create a first line only for a slot that
+  never observed one, through `write_guards.append_window_rows` →
+  `tighten_line_for_appends`, whose created line carries `origin` beside the
+  retained `memory_mode`. That arm runs only under a takeover (a pending rewrite
+  whose key another slot took, `_drain_append_safely`), so the line lands in the
+  closed slot's transcript, `slot_history_key` of the closed slot, which is the
+  file the slot that took the key now holds, and it names the closed chat's
+  origin: the drain names it explicitly, so it wins over the lookup's answer for
+  the slot that took the key, until that slot's own full save writes its own. The
+  refusal itself is unchanged: a person's delete still wins over every
+  full save and over the drain. Pinned by `test/test_remade_record_keeps_origin.py`.
+
   The identity above is observed under ONE transcript key, and the slot records
   that key in `_disk_meta_key` at the same three sites that record
   `_disk_meta_created_at`: the two hydrate sites

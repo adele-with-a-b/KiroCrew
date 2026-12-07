@@ -7152,6 +7152,42 @@ directly by `/v1/chat/completions` for a request naming a slot id
 
 Pinned by `test/test_chat_send_session_loading.py` and `test/test_slot_list_rebuild.py`.
 
+### The origin a chat keeps
+
+A chat's `origin` (`SlotOrigin`) is declared once, by the layer that made the chat
+([App Kit platform](app-kit-platform.md), "`SlotOrigin` is declared by the layer
+that knows it"), and lives on the transcript's first line, which a restart restores
+it from. Two rules keep it the same chat's origin:
+
+- **The OpenAI-compatible route declares `user` only for a signed-in dashboard
+  user.** `/v1/chat/completions` can mint a chat under a key the caller names. It
+  declares `user` only when the request carries the dashboard user's mark — a
+  validated dashboard sign-in with no app claim (`is_dashboard_user`, no `app`, no
+  `internal_auth`) — and only for a key that is not a channel session key (a
+  channel-stem name is bound to the channel's own transcript by
+  `get_or_create_slot`) and has no saved first line yet (a stat of the
+  `dashboard:` file). Naming a saved chat's key, or a channel conversation's,
+  declares nothing. Every other caller declares
+  none: an app's token, and every caller on the internal secret, a cron's and a
+  sandboxed process's included. The marks are read from the request alone, so
+  nothing is awaited between the check that the key is free and the mint. The
+  route's one-request `oai-` chat declares none.
+- **A first line remade under a live chat names its origin.** When a chat's file is
+  lost while it lives, the delete-won guard refuses its full saves, and the next
+  write that finds no file creates the first line: the turn's binder, an agent
+  switch, the eager spawn, a cron fire's binding, a workflow or cron result row,
+  or any other binding. Every line the history layer creates asks the dashboard's
+  lookup by history key for the live chat's origin, and a writer that holds the
+  chat may name it itself ([history](history.md), "A line remade under a live chat
+  names its origin"). The origin is written only on a line the write creates. An
+  app's chat gets the origin `app` but no owner app. The close hand-over refuses
+  a lost file as the full save does; it creates a first line only for a chat that
+  never saved, and only under a takeover, in the file the slot that took the key
+  then holds. A chat with no origin stays without one, and nothing reads a missing
+  origin as `user`.
+
+Pinned by `test/test_remade_record_keeps_origin.py`.
+
 ## Removing a session from the registry: record the end
 
 **Every path that removes an entry from `_sessions` must report that removal to

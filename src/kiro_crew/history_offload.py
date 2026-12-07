@@ -196,6 +196,7 @@ def append_rows_if_absent_off_loop(
     *,
     agent: str | None = None,
     row_meta: "Sequence[dict[str, Any] | None] | None" = None,
+    origin: str = "",
 ) -> Any:
     """Persist SEVERAL rows of one turn as one indivisible off-loop write.
 
@@ -209,7 +210,8 @@ def append_rows_if_absent_off_loop(
     order. Each row keeps ``append_if_absent``'s idempotence, so a row the slot
     save already wrote is skipped alone. ``row_meta``, when given, aligns with
     *rows* by index and adds display fields to that row's ``meta`` (see
-    :meth:`ConversationLog.append`).
+    :meth:`ConversationLog.append`). *origin* is recorded only on a first line
+    the group creates, as :meth:`ConversationLog.append` records it.
 
     Returns the executor future, or None when written inline (no running loop).
     Best-effort like its siblings.
@@ -220,7 +222,14 @@ def append_rows_if_absent_off_loop(
             for i, (role, content, cls, mid) in enumerate(rows):
                 extra = row_meta[i] if row_meta and i < len(row_meta) else None
                 conversation_log.append_if_absent(
-                    key, role, content, agent=agent, cls=cls, mid=mid, extra_meta=extra
+                    key,
+                    role,
+                    content,
+                    agent=agent,
+                    cls=cls,
+                    mid=mid,
+                    extra_meta=extra,
+                    origin=origin,
                 )
 
     try:
@@ -261,6 +270,7 @@ def append_if_absent_off_loop(
     agent: str | None = None,
     cls: str = "",
     mid: str | None = None,
+    origin: str = "",
 ) -> Any:
     """Idempotent, loop-safe variant of :func:`append_off_loop`.
 
@@ -272,10 +282,15 @@ def append_if_absent_off_loop(
     message to the in-memory slot, so the periodic slot save may persist it
     first. :meth:`ConversationLog.append_if_absent` checks the disk under the
     lock, so the second write is a no-op. Best-effort: failures are logged.
+
+    *origin* is the receiving chat's own origin, written only on a line this
+    append creates (see :meth:`ConversationLog.append`).
     """
 
     def _do() -> None:
-        conversation_log.append_if_absent(key, role, content, agent=agent, cls=cls, mid=mid)
+        conversation_log.append_if_absent(
+            key, role, content, agent=agent, cls=cls, mid=mid, origin=origin
+        )
 
     try:
         loop = asyncio.get_running_loop()

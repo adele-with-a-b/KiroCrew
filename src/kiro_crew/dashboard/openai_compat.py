@@ -29,6 +29,7 @@ from kiro_crew.context_assembly.markers import _apply_marker_spans, _marker_span
 from kiro_crew.dashboard.chat_handlers import _retract_failed_newborn, write_sse_or_abort
 from kiro_crew.dashboard.chat_runner import TURN_FAILED_META, _run_chat
 from kiro_crew.dashboard.chat_utils import TRANSIENT_RETRY_KIND, _sync_dashboard_slots
+from kiro_crew.dashboard.chat_utils_slots import _history_key_for
 from kiro_crew.dashboard.kiro_readiness import (
     KAS_TURN_REFUSED_CODE,
     reject_if_kiro_unverified,
@@ -55,8 +56,14 @@ from kiro_crew.dashboard.slot_ownership import (
     app_owns_slot,
     app_owns_slot_session,
 )
-from kiro_crew.dashboard.state import DashboardState, _normalize_slot_key, load_window_off_loop
+from kiro_crew.dashboard.state import (
+    DashboardState,
+    SlotOrigin,
+    _normalize_slot_key,
+    load_window_off_loop,
+)
 from kiro_crew.dashboard.turn_dispatch import chat_turn_timeout_secs
+from kiro_crew.messaging.link import is_channel_session_key
 from kiro_crew.security import redact_credentials, redact_exfiltration_urls
 from kiro_crew.sel import sel
 from kiro_crew.tracing import inbound as trace_inbound
@@ -470,9 +477,34 @@ async def api_completions(request: web.Request) -> web.StreamResponse:
                 },
                 status=409,
             )
-        freshly_created = _normalize_slot_key(slot_id) not in state._slots
+        # A chat minted under this id is the person's, USER, only for a request
+        # carrying the dashboard user's mark: a validated dashboard sign-in with no
+        # app claim, not the internal secret. Every other caller declares none.
+        # Read from the request alone, so nothing is awaited between the freshness
+        # check below and the mint.
+        dashboard_user = (
+            request.get("is_dashboard_user") is True
+            and not request.get("app", "")
+            and request.get("internal_auth") is not True
+        )
+        normalized_key = _normalize_slot_key(slot_id)
+        freshly_created = normalized_key not in state._slots
+        origin = None
+        if (
+            freshly_created
+            and dashboard_user
+            # A channel-stem name is bound to the channel's own transcript by
+            # get_or_create_slot, a file the stat below does not see: that chat is
+            # the channel's, so nothing is declared for it.
+            and not is_channel_session_key(normalized_key)
+            and state.conversation_log is not None
+            # A stat, not a read: a key whose saved first line exists keeps what
+            # that line says, so naming it relabels nothing.
+            and not state.conversation_log.has_log(_history_key_for(normalized_key))
+        ):
+            origin = SlotOrigin.USER
         try:
-            slot = state.get_or_create_slot(slot_id)
+            slot = state.get_or_create_slot(slot_id, origin=origin)
         except ValueError as exc:
             # The constructor's refusals (member-* key reservation,
             # memory-mode mismatch) map to a 409 in the OpenAI error shape —

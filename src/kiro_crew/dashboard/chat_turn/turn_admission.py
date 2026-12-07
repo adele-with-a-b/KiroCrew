@@ -816,6 +816,8 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
         slot.memory_store = execution_context.store.legacy_name
         selected_binding = _current_binding(turn)
         turn.selected_binding = selected_binding
+        # A record this publication creates (the chat's file was lost while it
+        # lived) names the chat's own origin, so a restart restores the same chat.
         if selected_binding[0] or bindings.resolved_alias:
             await asyncio.to_thread(
                 record_agent_selection,
@@ -823,6 +825,7 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
                 selected_binding[0],
                 bindings,
                 memory_mode=slot.memory_mode,
+                origin=slot._origin,
             )
         else:
             await asyncio.to_thread(
@@ -831,6 +834,7 @@ async def _turn_admit(turn: _ChatTurn) -> _Flow | None:
                 execution_context,
                 expected=previous_execution,
                 replace_existing=previous_execution is not None,
+                origin=slot._origin,
             )
         _require_current_binding(turn)
         tightened_execution = await asyncio.to_thread(

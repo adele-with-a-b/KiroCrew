@@ -1238,6 +1238,11 @@ def _reset_live_execution_records():
         if execution is not None:
             execution._vouched_overflow_reported = False
             execution._vouched_overflow_count = 0
+        # The history layer's live-origin lookup answers from a dashboard state a
+        # test built; the next test must not read another test's slots.
+        live_origin = sys.modules.get("kiro_crew.history_live_origin")
+        if live_origin is not None:
+            live_origin._lookup = None
 
     clear()
     try:

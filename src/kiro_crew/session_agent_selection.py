@@ -270,7 +270,7 @@ def _template_selection(bindings, kind: str) -> str:
 
 
 def record_agent_selection(
-    session_key, agent_name, bindings, *, replace=False, memory_mode=None, vouch=False
+    session_key, agent_name, bindings, *, replace=False, memory_mode=None, vouch=False, origin=""
 ):
     kind = getattr(bindings, "selection_kind", "")
     selected = agent_name or bindings.resolved_alias or _template_selection(bindings, kind)
@@ -339,7 +339,7 @@ def record_agent_selection(
     legacy = _legacy_binding(session_key) if prior is None else None
     # The comparison above is backed by the session record CAS during publication.
     bind_session_execution(
-        session_key, execution, replace_existing=True, expected=prior, vouch=vouch
+        session_key, execution, replace_existing=True, expected=prior, vouch=vouch, origin=origin
     )
     bindings.execution_context = execution
     return SelectionChange(prior.to_record() if prior else None, execution.to_record(), legacy)
