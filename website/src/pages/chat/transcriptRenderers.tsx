@@ -806,6 +806,9 @@ export function createTranscriptRenderers(
               activeSession: o.activeSession,
               messageTs: m.ts,
               redactionSlot: o.revealSlot,
+              // The chat these rows are in, for an app's link card, as the
+              // thread's user rows pass theirs.
+              previewSlot: o.revealSlot,
               onSpeak: o.onSpeak,
               revealActions: o.revealActions,
               copyOnSelect: o.copyOnSelect,
@@ -1017,7 +1020,7 @@ export function createTranscriptRenderers(
           id: 'assistant',
           roles: ['assistant', 'streaming'],
           render: (m: ChatMessage, ctx: MessageRenderContext) => {
-            const bubble = renderAssistantBubble(m, ctx, undefined, { redactionSlot: o.revealSlot, messageTs: m.ts, copyOnSelect: o.copyOnSelect, linkPreviews: o.linkPreviews })
+            const bubble = renderAssistantBubble(m, ctx, undefined, { redactionSlot: o.revealSlot, previewSlot: o.revealSlot, messageTs: m.ts, copyOnSelect: o.copyOnSelect, linkPreviews: o.linkPreviews })
             if (bubble === null) return null
             // Workers under the pane's latest conductor reply (Feature Preview, off
             // by default), read from this pane's own rows: split view is one of
