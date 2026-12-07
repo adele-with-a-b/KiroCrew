@@ -737,6 +737,11 @@ async def _record_owner_dispatch(
         if not is_fixed_patrol_payload(loop):
             return
         current = state.get_slot(slot)
+        from kiro_crew import autonudge_selfarm
+        from kiro_crew.dashboard.handlers import remote_dispatch_lead
+
+        # Looked up first, so nothing awaits between the turn checks below and the write.
+        bot = await remote_dispatch_lead.lead_bot(state, current)
         if (
             getattr(current, "_turn_owner_sent", False) is not True
             and getattr(current, "_turn_patrol_wake", False) is not True
@@ -747,12 +752,10 @@ async def _record_owner_dispatch(
         ):
             # Another turn runs on the slot now: its mark is not the dispatch's.
             return
-        from kiro_crew import autonudge_selfarm
-        from kiro_crew.dashboard.handlers import remote_dispatch_lead
-
-        # A Bot's lead's record counts on another crew only when written while the
-        # owner lets leads use crew= (``work_ledger.remote_dispatch_bot_leads``).
-        lead = await remote_dispatch_lead.lead_bot(state, current) is not None
+        # A Bot's lead's record counts on another crew only when a turn the owner typed
+        # wrote it while the owner lets leads use crew= (``remote_dispatch_bot_leads``).
+        # A wake's write passes no mark, and the entry keeps the one it has.
+        lead = bot is not None and getattr(current, "_turn_owner_sent", False) is True
         await asyncio.to_thread(
             autonudge_selfarm.record_owner_patrol, str(loop.id), slot, lead=lead
         )

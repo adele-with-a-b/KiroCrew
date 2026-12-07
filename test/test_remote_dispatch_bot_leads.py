@@ -71,7 +71,7 @@ from kiro_crew.execution_context import MemoryStoreRef
 from kiro_crew.mate_worker import MATE_WORKER_AGENT
 from kiro_crew.member_memory_auth import private_memory_store_for_session
 
-BOT = "pixel"
+BOT = "fern"
 OTHER_BOT = "bolt"
 ITEM = "it_0000abcd"
 
@@ -362,8 +362,9 @@ def test_any_other_opened_chat_or_private_memory_stays_refused(leads, monkeypatc
         _make_lead(leads, monkeypatch, other, opener=UNVERIFIED_CREATOR)
         other._lineage_minted = False
     elif shape == "opened_by_a_chat_with_a_stale_mark":
-        # The thread-born mark and the kit held, the opener a plain chat: only the
-        # opener test refuses it.
+        # The thread-born mark and the kit held, the opener a plain chat: no lead, by
+        # lead_bot's opener test and by its opener's Bot lookup too (a plain chat has
+        # no Bot binding), so arm 3 refuses it as any chat another chat opened.
         _make_lead(leads, monkeypatch, other)
         other._created_by = "dashboard_chat-9"
     elif shape == "opened_by_a_bot_with_no_binding":
@@ -424,9 +425,16 @@ def test_any_other_opened_chat_or_private_memory_stays_refused(leads, monkeypatc
 @pytest.mark.parametrize("shape", ["forked_by_the_bots_chat", "restored_with_its_creator"])
 def test_a_fork_or_restore_holding_a_leads_facts_is_a_lead(leads, monkeypatch, shape: str):
     """A fork stamps its caller, the Bot's chat here, as a create does (session_tree
-    ``_stamp``); a restore re-marks the creator the crew log confirms, with no mint mark."""
+    ``_stamp``), and also carries its source's link, the creator's session id and its
+    Profile's posture; a restore re-marks the creator the crew log confirms, with no
+    mint mark."""
     other = _make_lead(leads, monkeypatch, _owner_tab(leads, "chat-o"))
-    if shape == "restored_with_its_creator":
+    if shape == "forked_by_the_bots_chat":
+        # What a fork sets that a create does not (chat_fork ``forked_from``, ``_stamp``).
+        other.forked_from = _key(leads.caller)
+        other._created_by_sid = "sid-of-the-bots-chat"
+        other._posture_inherited = False
+    else:
         other._lineage_minted = False
     _admitted(leads, key=_key(other))
 
@@ -516,6 +524,11 @@ def test_only_a_leads_owner_arm_refusal_says_to_send_again(leads, monkeypatch):
     assert (status, body["code"]) == (403, crew.OWNER_UNVERIFIABLE), body
     assert body["error"].endswith(remote_dispatch_lead.LEAD_TURN_NOTICE)
     assert body["error"].startswith("crew= is open only to a turn the owner sent: ")
+    # One sentence for both cases: a turn nobody typed, and a typed one another message joined.
+    assert remote_dispatch_lead.LEAD_TURN_NOTICE.startswith(
+        "This turn was not started by a message the owner typed, or another message has "
+        "joined it since, so it may not reach another crew. "
+    )
 
     conductor = _conductor_mode(_owner_tab(leads))
     conductor._turn_owner_sent = False
@@ -674,16 +687,86 @@ async def test_a_leads_record_from_before_the_setting_was_on_grants_nothing(lead
     assert await _lead_drive(lead_world) == ADMITTED
 
 
-async def _local_dispatch(env) -> None:  # noqa: F811
-    """A turn the owner typed in the lead's chat, in which it opens a worker here: the
-    patrol arm a local ``session_create`` runs once its create committed."""
-    _turn(env, owner=True)
+async def _local_dispatch(
+    env, source: str = "session-create", *, typed: bool = True  # noqa: F811
+) -> None:
+    """A dispatch here in the lead's running turn, a turn the owner typed unless *typed*
+    is false: the patrol arm a local ``session_create`` (or a ledger bind, *source*)
+    runs once it committed, with the turn the route read at its entry."""
+    if typed:
+        _turn(env, owner=True)
     key = session_ledger.ledger_key(_key(env.caller))
     turn = conductor_patrol.dispatching_turn(env.state, key)
+    assert turn is not None, "the route's own entry check admits this turn"
     outcome, _reason = await conductor_patrol.ensure_patrol(
-        env.state, key, source="session-create", turn=turn
+        env.state, key, source=source, turn=turn
     )
     assert outcome == conductor_patrol.EXISTING
+
+
+def _lead_marked(loop: Any) -> bool:
+    return autonudge_selfarm.is_recorded_lead_patrol(loop.id, loop.slot_key)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["work-ledger-bind", "session-create"])
+async def test_a_wakes_local_dispatch_never_makes_an_old_record_count(lead_world, source: str):
+    """A record from before the setting gives the patrol's wake its mark; a ledger bind
+    or local create in that wake writes the record but not the lead's mark."""
+    patrol = await _default_patrol(lead_world)
+    lead_world.settings["bot_leads"] = False
+    await _local_dispatch(lead_world)
+    lead_world.settings["bot_leads"] = True
+    await _wake(lead_world, "patrol")
+    assert lead_world.caller._turn_patrol_wake is True, "the old record marks the wake"
+    await _local_dispatch(lead_world, source, typed=False)
+    assert _recorded(patrol) and not _lead_marked(patrol)
+    await _wake(lead_world, "patrol")
+    assert await _lead_drive(lead_world) == UNVERIFIABLE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["work-ledger-bind", "session-create"])
+async def test_a_mark_a_typed_turn_gave_survives_a_wakes_local_dispatch(lead_world, source: str):
+    patrol = await _default_patrol(lead_world)
+    await _local_dispatch(lead_world)
+    assert _lead_marked(patrol)
+    await _wake(lead_world, "patrol")
+    await _local_dispatch(lead_world, source, typed=False)
+    assert _lead_marked(patrol)
+    await _wake(lead_world, "patrol")
+    assert await _lead_drive(lead_world) == ADMITTED
+
+
+def test_a_write_with_no_lead_mark_keeps_the_one_the_entry_has(record_home):  # noqa: F811
+    """The upsert neither raises a lead's mark nor drops it when *lead* is false."""
+    selfarm = autonudge_selfarm
+    selfarm.record_owner_patrol("plain", "chat-1")
+    selfarm.record_owner_patrol("plain", "chat-1", lead=False)
+    assert selfarm.is_recorded_owner_patrol("plain", "chat-1")
+    assert not selfarm.is_recorded_lead_patrol("plain", "chat-1"), "never raised"
+    selfarm.record_owner_patrol("marked", "chat-2", lead=True)
+    selfarm.record_owner_patrol("marked", "chat-2", lead=False)
+    assert selfarm.is_recorded_lead_patrol("marked", "chat-2"), "never dropped"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_ends_during_the_lead_lookup_writes_no_record(lead_world, monkeypatch):
+    """The writer looks the lead's Bot up before it checks the turn, so a turn that
+    ends while the lookup awaits is seen as over and writes nothing."""
+    patrol = await _default_patrol(lead_world)
+    looked_up: list[str] = []
+    real = remote_dispatch_lead.lead_bot
+
+    async def ends_the_turn(state, slot):
+        looked_up.append(slot.key)
+        owner_grant._next_turn(lead_world, owner=True)
+        return await real(state, slot)
+
+    monkeypatch.setattr(remote_dispatch_lead, "lead_bot", ends_the_turn)
+    await _local_dispatch(lead_world)
+    assert looked_up == [lead_world.caller.key]
+    assert not _recorded(patrol) and not _lead_marked(patrol)
 
 
 def test_a_leads_mark_goes_with_its_grant_to_a_new_patrol(record_home):  # noqa: F811

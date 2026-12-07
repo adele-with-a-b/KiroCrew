@@ -32,13 +32,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: What a lead's refusal at the owner arm adds after its reason, true in every such
-#: case: the owner's message typed while the lead's turn ran joins that turn and is
-#: not run again as the owner's own (a conductor's is), and the gate cannot tell.
+#: What a lead's refusal at the owner arm adds after its reason. Its first sentence
+#: holds in every such case: the turn has no owner mark because the owner did not type
+#: the message that started it, or because another message joined it since. Its
+#: second is what to do: the owner's message typed while the lead's turn ran joins
+#: that turn and is not run again as the owner's own (a conductor's is), and the gate
+#: cannot tell whether one came.
 LEAD_TURN_NOTICE = (
-    "This turn was not started by a message the owner typed, so it may not reach "
-    "another crew. If the owner typed while this chat was already working, that "
-    "message joined the running turn: send it again once the turn has ended."
+    "This turn was not started by a message the owner typed, or another message has "
+    "joined it since, so it may not reach another crew. If the owner typed while this "
+    "chat was already working, that message joined the running turn: send it again "
+    "once the turn has ended."
 )
 
 
@@ -122,10 +126,10 @@ async def record_counts_for_lead(state: Any, slot_key: str) -> bool:
 
     A lead's patrol wake and granted turn reach another crew only on the record of
     its active patrol that ``conductor_patrol._record_owner_dispatch`` wrote in a
-    turn the owner typed, or a wake that record admitted, while
-    ``work_ledger.remote_dispatch_bot_leads`` was on
-    (``autonudge_selfarm.is_recorded_lead_patrol``). A record from before carries
-    no such mark, so the lead needs one new turn the owner typed. Total.
+    turn the owner typed while ``work_ledger.remote_dispatch_bot_leads`` was on
+    (``autonudge_selfarm.is_recorded_lead_patrol``). A wake's write never adds the
+    mark, and a record from before carries none, so the lead needs one new turn the
+    owner typed. Total.
     """
     from kiro_crew import autonudge_selfarm, conductor_patrol
 

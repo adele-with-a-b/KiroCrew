@@ -27,7 +27,8 @@ optional booleans ``default_patrol`` (a crewmate thread's fixed patrol),
 ``owner_patrol`` (the owner dispatched under this conductor patrol,
 :func:`record_owner_patrol`; read by the loop fire through
 :func:`is_recorded_owner_patrol`), ``lead_patrol`` (that dispatch was a Bot's
-lead's while ``work_ledger.remote_dispatch_bot_leads`` was on, which a lead's
+lead's, in a turn the owner typed while ``work_ledger.remote_dispatch_bot_leads``
+was on, which a lead's
 patrol wake and granted turn need, :func:`is_recorded_lead_patrol`; a Conductor's
 entry never carries it) and ``grant_only`` (the entry exists for
 ``owner_patrol`` alone and is no self-arm). An entry is written by the authorizer
@@ -252,8 +253,9 @@ def record_owner_patrol(loop_id: str, slot_key: str, *, lead: bool = False) -> N
     only: after a dispatch (``ensure_patrol``) and after a ``crew=`` call that
     turn made. It is what lets that patrol's wake use ``crew=`` when
     ``work_ledger.remote_dispatch_patrol_wake`` is on. *lead* (the slot is a Bot's
-    lead and ``work_ledger.remote_dispatch_bot_leads`` is on now) also marks the
-    entry ``lead_patrol``, once. An upsert that keeps a
+    lead, the owner typed the turn, and ``work_ledger.remote_dispatch_bot_leads`` is
+    on now) also marks the entry ``lead_patrol``, once; without it the entry keeps
+    the mark it has, neither raised nor dropped. An upsert that keeps a
     self-arm entry's other fields; a crewmate thread's default-patrol grant is
     left as it is and gains nothing. Raises ``OSError`` on a failed write, and on
     a record that exists and cannot be opened (the entries on disk are then left
