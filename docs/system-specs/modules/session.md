@@ -7163,8 +7163,11 @@ it from. Two rules keep it the same chat's origin:
   user.** `/v1/chat/completions` can mint a chat under a key the caller names. It
   declares `user` only when the request carries the dashboard user's mark — a
   validated dashboard sign-in with no app claim (`is_dashboard_user`, no `app`, no
-  `internal_auth`) — and only when the key has no saved first line yet (a stat of
-  the file: naming a saved chat's key declares nothing). Every other caller declares
+  `internal_auth`) — and only for a key that is not a channel session key (a
+  channel-stem name is bound to the channel's own transcript by
+  `get_or_create_slot`) and has no saved first line yet (a stat of the
+  `dashboard:` file). Naming a saved chat's key, or a channel conversation's,
+  declares nothing. Every other caller declares
   none: an app's token, and every caller on the internal secret, a cron's and a
   sandboxed process's included. The marks are read from the request alone, so
   nothing is awaited between the check that the key is free and the mint. The

@@ -464,12 +464,14 @@ CALLERS = {
 }
 
 
-async def _openai_mint(state, marks: dict, *, cron: str = "", sandboxed: bool = False):
-    """One blocking completion under the caller-named id ``KEY``, with *marks* on it."""
+async def _openai_mint(
+    state, marks: dict, *, cron: str = "", sandboxed: bool = False, key: str = KEY
+):
+    """One blocking completion under the caller-named id *key*, with *marks* on it."""
     slot = _make_slot()
     request = _make_request(
         {
-            "id": KEY,
+            "id": key,
             "model": "kiro",
             "messages": [{"role": "user", "content": "hello"}],
             "stream": False,
@@ -498,7 +500,7 @@ async def _openai_mint(state, marks: dict, *, cron: str = "", sandboxed: bool = 
         await openai_compat.api_completions(request)
 
     state.get_or_create_slot.assert_called_once()
-    assert state.get_or_create_slot.call_args.args == (KEY,)
+    assert state.get_or_create_slot.call_args.args == (key,)
     return state.get_or_create_slot.call_args.kwargs.get("origin")
 
 
@@ -531,3 +533,78 @@ async def test_naming_the_key_of_a_saved_chat_on_the_openai_route_relabels_nothi
     assert await _openai_mint(state, DASHBOARD_USER) is None
     assert log._path(f"dashboard:{KEY}").read_text() == before
     assert _first_line(log._path(f"dashboard:{KEY}")).get("origin", "") == saved_origin
+
+
+# The route's id grammar refuses a '.', so a Slack thread's stem never reaches the
+# mint; a stem of digits, as another channel's is, does.
+CHANNEL_KEY = "discord:1783733803877979"
+
+
+@pytest.mark.asyncio
+async def test_a_dashboard_user_naming_a_saved_channel_conversation_relabels_nothing(home):
+    """A channel-stem id is the channel's conversation, whose transcript is another file.
+
+    ``get_or_create_slot`` binds a slot named by the stem to the channel's own
+    session key, so the route declares nothing, and the slot's own full save leaves
+    the channel line's origin as it was. The mint and the save are the real ones,
+    fed what the route declared.
+    """
+    from kiro_crew.history import _safe_key
+
+    stem = _safe_key(CHANNEL_KEY)
+    real = _make_state(home)
+    real.conversation_log = ConversationLog()
+    real.sessions.channel_key_for_stem = lambda _stem: CHANNEL_KEY
+    log = real.conversation_log
+    log.append(CHANNEL_KEY, "user", "hello from the thread")
+    log.update_metadata(CHANNEL_KEY, {"tab_id": "aaaabbbbcccc"})
+    saved_origin = _first_line(log._path(CHANNEL_KEY)).get("origin", "")
+    route_state = _openai_state(_make_slot())
+    route_state._slots = real._slots
+    route_state.conversation_log = log
+
+    declared = await _openai_mint(route_state, DASHBOARD_USER, key=stem)
+
+    assert declared is None
+    slot = real.get_or_create_slot(stem, origin=declared)
+    assert slot_history_key(slot) == CHANNEL_KEY
+    slot.append("user", "a question from the dashboard")
+    assert _save_slot_to_history(real, slot, force=True) is True
+    assert _first_line(log._path(CHANNEL_KEY)).get("origin", "") == saved_origin
+
+
+# -- each side of the lookup, and only where a line is created -----------------
+
+
+@pytest.mark.parametrize("kind", ["user", "app"])
+def test_an_append_naming_no_origin_remakes_a_lost_line_with_the_live_chats_origin(home, kind):
+    """A writer that holds no chat names none; the line its append creates asks."""
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    slot, path = _live_chat_whose_file_is_lost(state, kind)
+
+    state.conversation_log.append(slot_history_key(slot), "assistant", "a row from elsewhere")
+
+    assert _first_line(path).get("origin", "") == ORIGINS[kind]
+
+
+def test_the_lookup_never_gives_an_existing_line_an_origin(home):
+    """A line saved with no origin keeps none, whatever the live chat on its key is."""
+    from kiro_crew.history_live_origin import live_origin
+
+    state = _make_state(home)
+    state.conversation_log = ConversationLog()
+    _install_live_lookup(state)
+    log = state.conversation_log
+    key = f"dashboard:{KEY}"
+    log.append(key, "user", "an older question")
+    state.get_or_create_slot(KEY, origin=SlotOrigin.USER)
+    assert live_origin(key) == SlotOrigin.USER
+
+    log.append(key, "assistant", "a reply")
+    log.append_if_absent(key, "assistant", "another reply")
+    log.update_metadata(key, {"title": "a title"})
+    bind_session_execution(key, _execution())
+
+    assert "origin" not in _first_line(log._path(key))

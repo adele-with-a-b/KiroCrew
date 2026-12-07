@@ -63,6 +63,7 @@ from kiro_crew.dashboard.state import (
     load_window_off_loop,
 )
 from kiro_crew.dashboard.turn_dispatch import chat_turn_timeout_secs
+from kiro_crew.messaging.link import is_channel_session_key
 from kiro_crew.security import redact_credentials, redact_exfiltration_urls
 from kiro_crew.sel import sel
 from kiro_crew.tracing import inbound as trace_inbound
@@ -492,6 +493,10 @@ async def api_completions(request: web.Request) -> web.StreamResponse:
         if (
             freshly_created
             and dashboard_user
+            # A channel-stem name is bound to the channel's own transcript by
+            # get_or_create_slot, a file the stat below does not see: that chat is
+            # the channel's, so nothing is declared for it.
+            and not is_channel_session_key(normalized_key)
             and state.conversation_log is not None
             # A stat, not a read: a key whose saved first line exists keeps what
             # that line says, so naming it relabels nothing.

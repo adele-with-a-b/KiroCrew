@@ -1214,6 +1214,18 @@ class TestStartDashboardWiring:
             assert runner.app["port"] == 0
             assert state.resume_channel_agents is None
 
+    @pytest.mark.asyncio
+    async def test_the_start_gives_the_history_layer_this_states_origin_lookup(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A first line remade for a chat in memory names its origin only through it."""
+        from kiro_crew.dashboard import live_origin
+
+        install = MagicMock(wraps=live_origin.install_for)
+        monkeypatch.setattr(live_origin, "install_for", install)
+        async with _dashboard(tmp_path, monkeypatch) as (_runner, state, _spies):
+            install.assert_called_once_with(state)
+
     @staticmethod
     def _seed_closed_note(tmp_path: Path) -> list[tuple[str, str | None]]:
         """Store what an earlier run left: its closed-port note and two others.
