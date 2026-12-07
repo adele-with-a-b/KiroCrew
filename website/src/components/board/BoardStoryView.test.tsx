@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Provider } from 'react-redux'
@@ -131,6 +131,26 @@ describe('a click on a story opens its story view', () => {
     expect(within(view).getByTestId('board-story-epic')).toHaveTextContent('Edits alone')
     expect(within(view).getByTestId('board-story-last-report').querySelector('q')).toHaveTextContent('Rows fixed, PR is up.')
     expect(api.crewBoardTimeline).toHaveBeenCalledWith('root-s', 12)
+  })
+
+  it('splits a stuck story\'s lane where its worker last ended a turn, and only when the row says when', async () => {
+    const lines = [{ ts: ago(400), kind: 'create', status: null }, { ts: ago(360), kind: 'bind', status: null }, { ts: ago(180), kind: 'report', status: 'progress' }]
+    const kinds = async (quiet: number) => {
+      const stuck = ITEM({ item_id: 'it_s', title: 'Quiet rows', stale: true, last_report_at: ago(180), created_at: ago(400), quiet_since_ms: quiet })
+      api.crewBoard.mockResolvedValue({ ...BOARD, items: [stuck] })
+      api.crewBoardTimeline.mockResolvedValue({ ...TIMELINE, events: { it_s: lines } })
+      renderPanel()
+      fireEvent.click(await screen.findByRole('button', { name: 'Quiet rows' }))
+      const view = await screen.findByTestId('board-story-view')
+      expect(within(view).getByTestId('board-story-state')).toHaveTextContent('Stuck')
+      await waitFor(() => expect(within(view).getByTestId('board-story-lane').querySelector('[data-span="stuck"]')).not.toBeNull())
+      return [...within(view).getByTestId('board-story-lane').querySelectorAll('[data-span]')].map(s => s.getAttribute('data-span'))
+    }
+    // Quiet since an hour ago: working up to there, stuck since.
+    expect(await kinds(NOW - 60 * 60_000)).toEqual(['idle', 'working', 'working', 'stuck'])
+    cleanup()
+    // No moment: the whole last stretch is the row's, as before.
+    expect(await kinds(0)).toEqual(['idle', 'working', 'stuck'])
   })
 
   it('says "no record" where the ledger keeps nothing, and offers no chat a story does not have', async () => {

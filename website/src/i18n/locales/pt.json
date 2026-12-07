@@ -16434,7 +16434,10 @@
       "room_short_cpu": "CPU ocupada",
       "room_unreachable": "inacessível",
       "seats_here": "Vagas neste computador",
-      "seats_on": "Vagas em {{name}}"
+      "seats_on": "Vagas em {{name}}",
+      "seats_of_cap": "{{used}} de {{cap}} vagas",
+      "seats_of_cap_tile": "{{used}} de {{cap}}",
+      "new_chats_held": "novos chats em espera"
     },
     "devFleetPage": {
       "pr_state_open": "aberta",

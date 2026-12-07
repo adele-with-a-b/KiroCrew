@@ -86,6 +86,12 @@ export interface WorkBoardItem {
   orphaned: boolean
   /** The move is with the worker and it has gone quiet. */
   stale: boolean
+  /** Epoch ms its worker's last turn ended, only while the idle spell is what made
+   *  it `stale` (on a board still read): when its Quiet began. `0` when the window
+   *  set the flag, the turn's end is unknown (a chat rebuilt from disk), or a closed
+   *  chat, an unread board or a linked crew's worker holds it; absent from an older
+   *  gateway. */
+  quiet_since_ms?: number
   /** Its worker's own loop will wake it (waiting on CI): idle, yet running.
    *  Absent from an older gateway. */
   looping?: boolean

@@ -2,7 +2,8 @@
  * Capture page: the conductor mode Board's Overview line on a project with worker
  * chats here and on a linked Crew, beside a second project that holds more of this
  * computer's chats. The panel is the real component; only the reads are fixtures,
- * and every name is made up. `?w=390` sets the frame's width (default: the window's).
+ * and every name is made up. `?w=390` sets the frame's width (default: the window's);
+ * `?cap=16` stands for a seat cap the operator set (default: none, so a count alone).
  */
 import { createRoot } from 'react-dom/client'
 import { Provider } from 'react-redux'
@@ -44,6 +45,7 @@ const boards: Record<string, { conductor: unknown; items: unknown[] }> = {
   kettle: { conductor: conductor('kettle', 'Kettle builds, one at a time. Done when: build 9 is green.'), items: kettle },
 }
 const room = new URLSearchParams(location.search).get('room')
+const cap = Number(new URLSearchParams(location.search).get('cap')) || null
 Object.assign(api, {
   crewWorkers: async () => ({ root: 'root', workers: [] }),
   crewBoard: async (root: string) => ({ ...boards[root], conductor_alive: 'idle', take_over_available: false, run: { settled: '', open: 6, accepted: 4, not_done: 0, at_limit: false } }),
@@ -51,6 +53,7 @@ Object.assign(api, {
   crewBoardCapacity: async () => ({
     name: 'box-here', available_gb: room === 'tight' ? 3.1 : 10.3, posture: room === 'tight' ? 'tight' : 'ample', tight_gb: 4, critical_gb: 2, pressure_held: false,
     crews: [{ name: 'demo-crew', room: room === 'tight' ? 'memory' : '' }],
+    seat_cap: cap, seats_in_use: 14,
   }),
 })
 const slot = (key: string, title: string) => ({ key, title, crew_mode_root: true, messages: 1, running: false }) as unknown as ChatSlot

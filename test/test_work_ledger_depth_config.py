@@ -85,6 +85,7 @@ def test_the_setting_round_trips_through_to_dict(tmp_path: Path):
         "remote_dispatch_tags": [],
         "remote_dispatch_patrol_wake": False,
         "remote_dispatch_granted_turns": False,
+        "remote_dispatch_bot_leads": False,
     }
 
 

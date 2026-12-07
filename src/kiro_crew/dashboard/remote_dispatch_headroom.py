@@ -74,6 +74,8 @@ class RemoteDispatchSettings:
     patrol_wake: bool = False
     #: Whether any turn of a conductor holding the owner's patrol grant may use ``crew=``.
     granted_turns: bool = False
+    #: Whether a lead of a Bot may use ``crew=`` as a conductor does (``remote_dispatch_lead``).
+    bot_leads: bool = False
 
 
 _DISABLED = RemoteDispatchSettings(enabled=False, memory_gb=0.0, disk_gb=0.0)
@@ -102,6 +104,7 @@ def remote_dispatch_settings() -> RemoteDispatchSettings:
         tags=_shareable_tags(section.remote_dispatch_tags),
         patrol_wake=section.remote_dispatch_patrol_wake is True,
         granted_turns=section.remote_dispatch_granted_turns is True,
+        bot_leads=section.remote_dispatch_bot_leads is True,
     )
 
 

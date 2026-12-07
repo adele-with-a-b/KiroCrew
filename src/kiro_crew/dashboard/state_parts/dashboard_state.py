@@ -1392,6 +1392,7 @@ class DashboardState:
     get_or_create_slot = _slot_directory.get_or_create_slot
     live_slot_count = _slot_directory.live_slot_count
     creator_slot_count = _slot_directory.creator_slot_count
+    worker_slot_count = _slot_directory.worker_slot_count
     begin_slot_construction = _slot_directory.begin_slot_construction
     end_slot_construction = _slot_directory.end_slot_construction
     reseed_slot_counter = _slot_directory.reseed_slot_counter

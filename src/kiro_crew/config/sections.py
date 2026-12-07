@@ -437,6 +437,7 @@ from kiro_crew.config.sections_session import (  # noqa: F401
     CONDUCTOR_CONTEXT_WINDOW_MAX,
     DEFAULT_KIRO_TEMPLATE,
     STAR_ORDER_MAX,
+    WORKER_CHAT_SEATS_MAX,
     KiroCrewAgentConfig,
     ResolvedBindings,
     SessionConfig,
@@ -445,6 +446,7 @@ from kiro_crew.config.sections_session import (  # noqa: F401
     WorkspaceConfig,
     _archive_retention_days,
     _migrate_workspaces,
+    _worker_chat_seats,
 )
 from kiro_crew.config.sections_shared_crew import (  # noqa: F401
     CHILD_DEADLINE_SECONDS,

@@ -1,10 +1,12 @@
 /**
  * The run line's computer parts: the worker chats each computer holds across every
  * Conductor-mode project, read from every project's board and the capacity read, so
- * they say what the all-projects page's tiles say. A count, never "N of M"; this
- * computer's room always said in words, red only when memory hurts; a linked Crew's
- * room as the patrol last read it, else its count alone; nothing read while the tab
- * is not on screen. The api client is mocked at the module boundary; the clock is pinned.
+ * they say what the all-projects page's tiles say. A count, and "N of M seats" only
+ * where the operator set the cap (`seat_cap`), with "new chats held" at it; this
+ * computer's room always said in words, red only when memory hurts or new chats are
+ * held; a linked Crew's room as the patrol last read it, else its count alone; nothing
+ * read while the tab is not on screen. The api client is mocked at the module
+ * boundary; the clock is pinned.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
@@ -15,7 +17,7 @@ import type { WorkBoardItem, WorkBoardResponse } from '../../api/crewBoard'
 import type { CrewBoardCapacity } from '../../api/crewBoardCapacity'
 import type { ComputerLoad } from '../../lib/allProjectsBoard'
 import { resetPollRule } from '../../lib/pollRule'
-import { seatParts, useSeatParts } from './CapacityLine'
+import CapacityLine, { seatParts, useSeatParts } from './CapacityLine'
 
 const crewBoard = vi.fn()
 const crewBoardCapacity = vi.fn()
@@ -100,6 +102,53 @@ describe('seatParts', () => {
     expect(texts([CREW], older)).toEqual(['demo-crew 3'])
     // The shared count is unknown until the capacity read names this computer: no part at all.
     expect(seatParts([HERE, CREW], undefined)).toEqual([])
+  })
+})
+
+/** The tiles' text, one string per computer: its name line, its count, its room. */
+function tiles(loads: ComputerLoad[], capacity: CrewBoardCapacity | undefined) {
+  render(<CapacityLine loads={loads} capacity={capacity} />)
+  const out = screen.getAllByTestId('board-capacity-computer').map(li => ({
+    count: li.querySelector('[data-testid="board-capacity-chats"]')?.textContent,
+    room: li.querySelector('[data-testid="board-capacity-room"]')?.textContent,
+    hurts: li.querySelector('[data-testid="board-capacity-room"]')?.getAttribute('data-hurts') ?? null,
+  }))
+  cleanup()
+  return out
+}
+
+describe('seats against the cap the operator set', () => {
+  // The gateway counts 9 worker chats open here; the boards count 14 stories here.
+  const UNSET: CrewBoardCapacity = { ...CAPACITY, seat_cap: null, seats_in_use: 9 }
+
+  it('with no cap set, says exactly what it says today, a count alone', () => {
+    expect(texts([HERE, CREW], UNSET)).toEqual(texts([HERE, CREW], CAPACITY))
+    expect(texts([HERE, CREW], UNSET)).toEqual(['this computer 14, has room', 'demo-crew 3, has room'])
+    expect(tiles([HERE, CREW], UNSET)).toEqual(tiles([HERE, CREW], CAPACITY))
+    expect(tiles([HERE, CREW], UNSET)).toEqual([
+      { count: '14', room: '10.3 GB free · has room', hurts: null },
+      { count: '3', room: 'room not reported', hurts: null },
+    ])
+  })
+
+  it('under the cap, says this computer\'s worker chats of the cap and leaves the crew alone', () => {
+    const under = { ...UNSET, seat_cap: 16 }
+    expect(texts([HERE, CREW], under)).toEqual(['this computer 9 of 16 seats, has room', 'demo-crew 3, has room'])
+    expect(seatParts([HERE, CREW], under).map(p => p.hurts)).toEqual([false, false])
+    // The tile's label already says "Seats on this computer", so its number is "N of M" alone.
+    expect(tiles([HERE, CREW], under)).toEqual([
+      { count: '9 of 16', room: '10.3 GB free · has room', hurts: null },
+      { count: '3', room: 'room not reported', hurts: null },
+    ])
+  })
+
+  it('at the cap says "new chats held" in place of "has room", and after a held memory word, in red', () => {
+    const at = { ...UNSET, seat_cap: 9 }
+    expect(texts([HERE, CREW], at)).toEqual(['this computer 9 of 9 seats, new chats held', 'demo-crew 3, has room'])
+    expect(seatParts([HERE, CREW], at).map(p => p.hurts)).toEqual([true, false])
+    expect(tiles([HERE], at)).toEqual([{ count: '9 of 9', room: '10.3 GB free · new chats held', hurts: 'true' }])
+    const pressed = { ...UNSET, seat_cap: 16, pressure_held: true }
+    expect(texts([HERE], pressed)).toEqual(['this computer 9 of 16 seats, memory pressure reported · new chats held'])
   })
 })
 

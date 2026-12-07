@@ -347,6 +347,24 @@ describe('Board Timeline', () => {
     expect(spansOf('it_run').at(-1)).toEqual({ kind: 'stuck', late: false })
   })
 
+  it('splits a stuck row\'s last stretch where its worker last ended a turn, beside one with no moment', async () => {
+    const items = [
+      ITEM({ item_id: 'it_quiet', title: 'Draft the menu', stale: true, last_report_at: stamp(3), quiet_since_ms: NOW - HOUR }),
+      ITEM({ item_id: 'it_bare', title: 'Ship the fix', stale: true, last_report_at: stamp(3), quiet_since_ms: 0 }),
+    ]
+    const lines = [line('bind', 10), line('report', 3, 'progress')]
+    await renderTimeline(items, { ...TIMELINE, events: { it_quiet: lines, it_bare: lines } })
+    const stuck = (item: string) => laneOf(item).querySelector('[data-span="stuck"]') as HTMLElement
+    for (const item of ['it_quiet', 'it_bare']) {
+      expect(document.querySelector(`[data-item="${item}"][data-move]`)).toHaveAttribute('data-move', 'stuck')
+    }
+    // Stuck for its last hour only; with no moment, its whole last stretch.
+    expect(spansOf('it_quiet').map(s => s.kind)).toEqual(['working', 'working', 'stuck'])
+    expect(pctOf(stuck('it_quiet').style.width)).toBeCloseTo((1 / 12) * 100, 3)
+    expect(spansOf('it_bare').map(s => s.kind)).toEqual(['working', 'stuck'])
+    expect(pctOf(stuck('it_bare').style.width)).toBeCloseTo((3 / 12) * 100, 3)
+  })
+
   it('draws a row that owes its Conductor as owed, though a re-bind came last', async () => {
     // Blocked, then bound again, nobody answered: the row owes the Conductor.
     const items = [ITEM({ item_id: 'it_done', title: 'Ship the fix', status: 'blocked', reason: null, last_report_at: stamp(3) })]

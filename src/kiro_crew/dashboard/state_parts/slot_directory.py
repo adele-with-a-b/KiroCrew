@@ -878,6 +878,11 @@ def creator_slot_count(self: DashboardState, creator_key: str) -> int:
     return _registry_for(self).creator_slot_count(self, creator_key)
 
 
+def worker_slot_count(self: DashboardState) -> int:
+    """Count live slots another chat opened: this computer's worker chats."""
+    return _registry_for(self).worker_slot_count(self)
+
+
 def begin_slot_construction(self: DashboardState, key: str) -> None:
     """Mark a slot key as allocated but not yet published."""
     _registry_for(self).begin_slot_construction(self, key)

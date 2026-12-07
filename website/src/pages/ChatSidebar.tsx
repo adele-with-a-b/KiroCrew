@@ -124,6 +124,7 @@ import { SIDEBAR_MIN } from './chat/sidebarWidth'
 import { askAppConfirm } from '../lib/appConfirm'
 import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
+import { selectBotThreadsWaitingOnYou } from '../lib/needsYouCount'
 import { needsYouSettingsOf } from '../lib/needsYouSettings'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
 export { SIDEBAR_MIN, SIDEBAR_MAX } from './chat/sidebarWidth'
@@ -636,7 +637,14 @@ function ChatSidebarBody({
     main: laneSlots, crew: shownCrewRows, crewRowCount: shownCrewRowCount,
     flat: flatSlots, ungrouped: ungroupedSlots, boardPeerCount,
   } = sidebarRows.lanes
-  const filterCounts = sidebarRows.statusCounts
+  // A Bot's thread is no row here, so the "Needs you" numbers add each one that
+  // waits, once, through the reader the tab title counts with (lib/needsYouCount).
+  const botThreadsWaiting = useAppSelector(state => selectBotThreadsWaitingOnYou(state).length)
+  const rowCounts = sidebarRows.statusCounts
+  const filterCounts = useMemo(
+    () => (botThreadsWaiting > 0 ? { ...rowCounts, needs_you: rowCounts.needs_you + botThreadsWaiting } : rowCounts),
+    [rowCounts, botThreadsWaiting],
+  )
   const [collapsedCrews, toggleCrewCollapsed, expandCrew] = useCollapsedCrews()
   const [collapsedSpaces, toggleSpaceCollapsed, expandSpaces] = useCollapsedCrewSpaces()
   const enableCrew = useCallback((id: string) => setCrewEnabled(dispatch, id, true)
@@ -698,8 +706,9 @@ function ChatSidebarBody({
   // tree; and in the oldest-first list while the "Needs you" filter narrows a list
   // lane. No list on the board, whose columns are the grouping, nor while a search
   // ranks the list. Every row the rule calls waiting joins the list, a code-channel
-  // crew's folded worker included, so the list counts what the tab title and the
-  // filter chip count.
+  // crew's folded worker included, and its header adds the waiting Bot threads,
+  // which have no row here (`offListWaiting`), so it counts what the tab title and
+  // the filter chip count.
   const needsNarrows = activeFilters.has('needs_you') && !pausedFilters.has('needs_you')
   const needsGroup = useNeedsGroup({
     listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
@@ -709,7 +718,8 @@ function ChatSidebarBody({
     // The pointer is read from its ref: a chat that starts waiting re-renders the
     // list itself, and with the unread-first option off a hover sets no state.
     frozen: listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null,
-    hiddenByFilter: needsNarrows ? allRows.length - filterCounts.needs_you : 0,
+    hiddenByFilter: needsNarrows ? allRows.length - rowCounts.needs_you : 0,
+    offListWaiting: botThreadsWaiting,
   })
   // The pointer's leave draws the rows the join hold kept back, and re-renders
   // nothing when it kept none.

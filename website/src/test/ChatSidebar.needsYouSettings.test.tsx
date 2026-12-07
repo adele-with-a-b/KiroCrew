@@ -68,6 +68,7 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 import ChatSidebar from '../pages/ChatSidebar'
+import { chatPageSlots } from '../pages/chat/page/pageEnvironment'
 import { sseSlots } from '../store/dashboardSlice'
 import type { RootState } from '../store'
 import type { ChatSlot } from '../types'
@@ -115,8 +116,9 @@ function renderSidebar(list: ChatSlot[] = slots, opts: { folders?: unknown[]; un
       <Provider store={store}>
         <ThemeProvider>
           <MemoryRouter>
+            {/* The chat page's rows, as the page passes them: a Bot's thread stays in the store only. */}
             <ChatSidebar
-              slots={rows as never} activeSlot={null} unreadSlots={unread}
+              slots={chatPageSlots(rows) as never} activeSlot={null} unreadSlots={unread}
               history={[]} historyHasMore={false} defaultAgent="" installedAgents={[]}
             />
           </MemoryRouter>
@@ -269,6 +271,62 @@ describe('the Needs you group on top of Sessions, on by default', () => {
     leave(view.container)
     await waitFor(() => expect(groupKeys(view.container)).toEqual(['train', 'flaky', 'docs', 'trip']))
     expect(rowOf(view.container, 'trip')).toHaveLength(1)
+  })
+})
+
+describe("a Bot's thread, which has no row in this list, on the Needs you numbers", () => {
+  // A Bot's thread (the Bots page's `member` slot) asking a labelled question, the
+  // same thread with nothing open, and a session that Bot dispatched, waiting on a
+  // tool approval. The page passes none of the thread's rows to the list.
+  const pebble = { ...asks('member-pebble', 'Pebble', 30, 'Q1a Seal the pebble path before the rain?'), mode: 'member', agent: 'pebble', agent_kind: 'member' }
+  const pebbleQuiet = { ...pebble, needs_you: null }
+  const pebbleWorker = { ...asks('pebble-work', 'Path survey', 4, 'Bash · list the path'), mate_root: 'member-pebble', pending_approval: true }
+  const fern = asks('fern', 'Fern bed', 11, 'Q1a Water the ferns before the frost?')
+  const chip = (c: HTMLElement) => c.querySelector('[data-testid="needs-you-off-chip"]')?.textContent
+  const header = (c: HTMLElement) => c.querySelector('[data-testid="needs-you-group-count"]')?.textContent
+  // Each place that draws a number of waiting chats, as the number reads.
+  const PLACES: [string, (c: HTMLElement) => string | undefined, (n: number) => string][] = [
+    ['the chip under the search field', chip, n => `Needs you${n}`],
+    ["the group's header", header, n => String(n)],
+  ]
+  const shown = async (list: unknown[], waiting: string[]) => {
+    const view = renderSidebar(list as ChatSlot[])
+    await waitFor(() => expect(groupKeys(view.container)).toEqual(waiting))
+    return view.container
+  }
+
+  it.each(PLACES)("counts a Bot's thread whose row says it waits, on %s", async (_place, read, says) => {
+    const c = await shown([fern, quiet('trip', 'Trip planner', 8), pebble], ['fern'])
+    expect(read(c)).toBe(says(2))
+    // The number counts the thread; the list draws no row for it.
+    expect(rowOf(c, 'member-pebble')).toHaveLength(0)
+  })
+
+  it.each(PLACES)("does not count a Bot's thread that does not wait, on %s", async (_place, read, says) => {
+    const c = await shown([fern, quiet('trip', 'Trip planner', 8), pebbleQuiet], ['fern'])
+    expect(read(c)).toBe(says(1))
+  })
+
+  it.each(PLACES)("with no Bot's thread waiting, reads what it reads today, on %s", async (_place, read, says) => {
+    // A quiet Bot whose session waits: that session is no row of the list, so it
+    // counts on neither number, as before.
+    const c = await shown([...slots, pebbleQuiet, pebbleWorker], ['train', 'flaky', 'docs'])
+    expect(read(c)).toBe(says(3))
+    expect(rowOf(c, 'pebble-work')).toHaveLength(0)
+  })
+
+  it.each(PLACES)("counts a Bot's thread that waits, and whose session waits too, as one chat, on %s", async (_place, read, says) => {
+    const c = await shown([fern, pebble, pebbleWorker], ['fern'])
+    expect(read(c)).toBe(says(2))
+  })
+
+  it("lands a click on the chip, with only a Bot's thread waiting, on the filter's empty list", async () => {
+    const view = renderSidebar([quiet('trip', 'Trip planner', 8), pebble] as unknown as ChatSlot[])
+    await waitFor(() => expect(chip(view.container)).toBe('Needs you1'))
+    fireEvent.click(view.getByTestId('needs-you-off-chip'))
+    await waitFor(() => expect(view.container.querySelector('[data-testid="filter-chip-needs_you"]')?.textContent).toContain('Needs you · 1'))
+    expect(groupKeys(view.container)).toEqual([])
+    expect(view.getByText('No sessions match')).toBeTruthy()
   })
 })
 

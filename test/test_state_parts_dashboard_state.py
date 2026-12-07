@@ -854,6 +854,7 @@ _BASE_STATE_MEMBERS: dict[str, tuple[str, bool, bool, str]] = {
         False,
         "(self, ask_id: 'str', session_key: 'str') -> 'bool'",
     ),
+    "worker_slot_count": ("function", False, False, "(self) -> 'int'"),
     "ws_client_count": ("function", False, False, "(self) -> 'int'"),
     "yolo_reaches": (
         "function",

@@ -178,6 +178,8 @@ async def test_a_row_is_the_conductor_item_shape_minus_the_masked_field():
     derived = {
         "orphaned",
         "stale",
+        # When the worker went quiet, while that is what holds it; 0 otherwise.
+        "quiet_since_ms",
         "looping",
         "acceptance_concrete",
         "report_undelivered",
@@ -457,6 +459,104 @@ async def test_an_unreadable_activity_probe_does_not_hide_a_stale_worker(monkeyp
     body, _ = await _call(state, CONDUCTOR)
     assert body["items"][0]["alive"] == "idle"
     assert body["items"][0]["stale"] is True
+
+
+def _after_report(item_id: str) -> float:
+    """A whole second after the item's own report (its quiet reference, after its bind),
+    read off the ledger, so every moment built on it is exact in ms."""
+    stamp = wl.parse_stamp(wl.read_work_item(CONDUCTOR, item_id).last_report_at)
+    assert stamp is not None
+    return float(int(stamp.timestamp()) + 1)
+
+
+def _quiet_worker(monkeypatch, now: float, *rows: tuple[str, float]):
+    """A worker chat holding *rows* (role, epoch), with every board read's clock at *now*.
+
+    The real idle read runs on it (``slot_retention.worker_idle_since``), with nothing
+    of its own to wake it, so the ``stale`` flag and the moment read the same chat.
+    """
+    from datetime import datetime, timezone
+
+    from kiro_crew import work_ledger_rules
+    from kiro_crew.dashboard import chat_utils, slot_retention
+
+    monkeypatch.setattr(slot_retention, "has_pending_approval", lambda _st, _s: False)
+    monkeypatch.setattr(chat_utils, "background_wake_pending_now", lambda _st, _s: False)
+    at = datetime.fromtimestamp(now, tz=timezone.utc)
+    for name in ("is_stale", "idle_spell"):
+        # The rules' own function, so a second chat in one test re-freezes the clock.
+        real = getattr(work_ledger_rules, name)
+        monkeypatch.setattr(
+            board.work_ledger, name, lambda item, _real=real, **kw: _real(item, **{**kw, "now": at})
+        )
+    slot = _slot()
+    slot.title = ""
+    slot.messages = [
+        {"role": role, "content": "", "ts": datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()}
+        for role, ts in rows
+    ]
+    return slot
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_row_carries_when_its_worker_last_ended_a_turn(monkeypatch):
+    """``quiet_since_ms`` is the end of the worker's last turn, sent only while the idle
+    spell made the row stale: a note landing later moves the flag's own reading, not it.
+    """
+    item_id = _item()
+    _bind(item_id)
+    _report(item_id, "progress")
+    bound = _after_report(item_id)
+    now = bound + 480
+    worker = _quiet_worker(
+        monkeypatch,
+        now,
+        ("user", bound + 30),
+        ("assistant", bound + 110),
+        ("done", bound + 120),
+        ("inject", bound + 300),
+    )
+    item = wl.read_work_item(CONDUCTOR, item_id)
+    # Eight minutes since the report: the window alone does not flag it.
+    assert not wl.is_stale(item, worker_running=False)
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: worker}), CONDUCTOR)
+    row = body["items"][0]
+    assert row["stale"] is True and row["orphaned"] is False
+    assert row["quiet_since_ms"] == int((bound + 120) * 1000)
+    # An unread board holds it instead: no moment of the worker's is its stuck one.
+    body, _ = await _call(_state({WORKER: worker}), CONDUCTOR)
+    assert body["items"][0]["orphaned"] is True
+    assert body["items"][0]["quiet_since_ms"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_row_sends_no_moment_the_idle_spell_does_not_hold(monkeypatch):
+    """The window set ``stale`` (a note 30 s ago keeps the idle spell short), or the
+    chat was rebuilt from disk and ended no turn since: ``0``, never a guessed moment."""
+    item_id = _item()
+    _bind(item_id)
+    _report(item_id, "progress")
+    bound = _after_report(item_id)
+    late = bound + 7200
+    noted = _quiet_worker(monkeypatch, late, ("done", bound + 120), ("inject", late - 30))
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: noted}), CONDUCTOR)
+    row = body["items"][0]
+    assert row["stale"] is True
+    assert (
+        wl.idle_spell(
+            wl.read_work_item(CONDUCTOR, item_id), worker_running=False, worker_idle_since=late - 30
+        )
+        is None
+    )
+    assert row["quiet_since_ms"] == 0
+    # Rebuilt from disk: its rows hold no turn's end, though the idle spell is real.
+    restored = _quiet_worker(
+        monkeypatch, bound + 480, ("user", bound + 30), ("assistant", bound + 110)
+    )
+    body, _ = await _call(_state({CONDUCTOR: _slot(), WORKER: restored}), CONDUCTOR)
+    row = body["items"][0]
+    assert row["stale"] is True
+    assert row["quiet_since_ms"] == 0
 
 
 @pytest.mark.asyncio
