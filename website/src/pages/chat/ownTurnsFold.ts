@@ -1,16 +1,17 @@
 /**
  * The "Only my messages" view of a transcript: every run of consecutive turns
- * nobody typed becomes ONE fold line; the person's messages and the reply to
- * each stay as they are.
+ * nobody typed becomes ONE fold line, cut where a reply stays drawn; the
+ * person's messages and the reply to each stay as they are.
  *
  * Pure, and applied to the display rows AFTER grouping, so with the switch off
  * the caller never calls it and the rows are the ones the grouper made.
  *
  * What never goes into a fold, whoever started the turn:
  * - a reply that carries a reference label, a question label or `[OPTIONS:]`
- *   choices (`replyAsks.ts`), the row of the ask the record names, and a reply
- *   a label's card block is open on: that row alone is drawn, and the rest of
- *   its turn folds on either side of it;
+ *   choices (`replyAsks.ts`), the reply a run turn ended on (`endsItsTurn`,
+ *   handed up past a row that draws no text), the row of the ask the record
+ *   names, and a reply a label's card block is open on: that row alone is
+ *   drawn, and the rest of its turn folds on either side of it;
  * - while the transcript is running, the newest turn and everything after it,
  *   so nothing folds under the reader's eyes while it is written; and a turn
  *   the reader saw being written, until the next turn's prompt arrives;
@@ -40,8 +41,11 @@
  */
 import { msgIdentityKey } from '../../chat-core/transcript/rowKeys'
 import type { ChatMessage } from '../../types'
+import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { endsItsTurn } from '../../lib/turnEnd'
-import { isTurnStatusRow, opensRunTurn } from './groupDisplayItems'
+import { isHiddenInvisibleAssistantRow } from '../../utils/invisibleText'
+import { isEnvelopeRow, isTurnStatusRow, opensRunTurn } from './groupDisplayItems'
+import { opensTurn } from './RecoveryCard'
 import { carriesFindableAsk } from './replyAsks'
 import { isOtherRowInTurn, isRerunOfTurnNobodyTyped, turnOpenerOwner, turnStretches } from './turnOwner'
 import type { DisplayItem, OwnTurnsFold, TurnItem } from './types'
@@ -88,14 +92,57 @@ function waitsForAnAnswer(m: ChatMessage): boolean {
   return (m.role === 'permission' || m.role === 'elicitation') && !m.meta?.resolved
 }
 
+const noText = new WeakMap<ChatMessage, boolean>()
+
+/** Whether an agent row draws no text: invisible text only, or only a steering
+ *  note, file chips aside (how `TurnBlock.tsx` counts the agent's text rows).
+ *  Remembered per row object, as `carriesFindableAsk` is, so a streaming flush
+ *  reads no settled row's text again. */
+function drawsNoText(m: ChatMessage): boolean {
+  let known = noText.get(m)
+  if (known === undefined) noText.set(m, known = isHiddenInvisibleAssistantRow(m, { fileChips: false, steerChip: false }))
+  return known
+}
+
+/**
+ * Whether the row at `i` is the reply a run turn ended on: the agent's own
+ * reply (not a system notice, not an envelope) that draws text and carries the
+ * turn's end (`endsItsTurn`: the runner's stamp or the store's live mark), or
+ * sits above a row of its turn that carries the end and draws no text (a
+ * steering note only), as the reply footer moves up. A say-nothing reply
+ * (invisible text only) hands nothing up: that turn ended quiet.
+ *
+ * shortcut: the walk below is `replyTurnStats`'s (`replyFooter.ts`), which
+ * reads the runner's stamp only; repeated here so the live mark counts too and
+ * live equals reloaded. Upgrade: one walk in `replyFooter.ts` that takes the
+ * end test, read by both.
+ */
+function endedTurnOn(messages: readonly ChatMessage[], i: number): boolean {
+  const m = messages[i]
+  if (m.role !== 'assistant' || isSystemNoticeRow(m) || isEnvelopeRow(m) || drawsNoText(m)) return false
+  if (endsItsTurn(m)) return true
+  for (let j = i + 1; j < messages.length; j++) {
+    const later = messages[j]
+    if (later.role === 'user' || opensTurn(later)) return false
+    if (isSystemNoticeRow(later)) continue
+    if (later.role === 'assistant' && drawsNoText(later)) {
+      if (endsItsTurn(later) && !isHiddenInvisibleAssistantRow(later)) return true
+      continue
+    }
+    if (later.role === 'assistant' || later.role === 'streaming') return false
+  }
+  return false
+}
+
 /**
  * Which messages may sit inside a fold, and which of them names a turn nobody
  * typed (one per turn, so their number is the line's count).
  *
  * - A turn nobody typed folds whole (its prompt, steps, errors, retry notices
  *   and stop cards), except the replies that carry a label or choices
- *   (`replyAsks.ts`) and the rows `stays` names (the named ask's row, a reply a
- *   card block is open on): each such row stays drawn on its own.
+ *   (`replyAsks.ts`), the reply each run turn in it ended on (`endedTurnOn`)
+ *   and the rows `stays` names (the named ask's row, a reply a card block is
+ *   open on): each such row stays drawn on its own.
  * - A turn that holds an approval or a form still waiting for an answer stays
  *   drawn whole.
  * - While `running`, the newest turn and what follows it stay drawn: nothing
@@ -148,7 +195,7 @@ export function foldableRows(messages: readonly ChatMessage[], stays?: (m: ChatM
     let afterDrawn = false
     for (let i = stretch.start; i < stretch.end; i++) {
       const m = messages[i]
-      if (carriesFindableAsk(m) || stays?.(m)) { afterDrawn = true; continue }
+      if (carriesFindableAsk(m) || endedTurnOn(messages, i) || stays?.(m)) { afterDrawn = true; continue }
       if (afterDrawn) { member = i; afterDrawn = false }
       foldable[i] = true
       memberAt[i] = member
@@ -235,8 +282,9 @@ export function hasTurnNobodyTyped(messages: readonly ChatMessage[]): boolean {
 /** The fold member (`OwnTurnsFold.members`) of the turn that holds the row a
  *  saved reading place names (`ScrollAnchor`: the row's last message, or its
  *  first), when `foldableRows` folds that row (read as if no turn were
- *  running); else null. A row drawn (a reply with a label, a turn still
- *  waiting) names nothing, so it opens no run it joins later.
+ *  running); else null. A row drawn (a reply with a label, a reply a turn
+ *  ended on, a turn still waiting) names nothing, so it opens no run it joins
+ *  later.
  *  shortcut: a row the named ask or a card block keeps drawn is still named,
  *  so its line opens once it would fold; deciding from the folded rows would
  *  cover it. */
