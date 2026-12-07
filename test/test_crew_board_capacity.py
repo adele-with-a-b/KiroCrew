@@ -238,9 +238,7 @@ async def test_the_deferred_route_reaches_the_handler_on_cookie_auth(monkeypatch
     monkeypatch.setattr(resource_status, "probe", lambda cfg=None: _status(8.0, "ample"))
     monkeypatch.setattr(lease, "default_display_name", lambda: "this-computer")
     route = mcp_routes._deferred("crew_board_capacity", "api_crew_board_capacity")
-    request = make_mocked_request(
-        "GET", "/api/crew-board/capacity", app={"state": _plain_state()}
-    )
+    request = make_mocked_request("GET", "/api/crew-board/capacity", app={"state": _plain_state()})
     request["user"] = OWNER
     request["app"] = ""
     response = await route(request)
