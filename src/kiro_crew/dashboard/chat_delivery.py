@@ -677,8 +677,7 @@ async def steer_into_running_turn(
     )
     if without_owner_rights and responsive:
         # A Bot conversation's queue arm queues the message as the owner's own turn with
-        # their rights, and stops the running turn so it runs at once unless that turn is
-        # protected, already being stopped or has no owner (``responsive_chat.accept``).
+        # their rights, and stops the running turn when it may (``responsive_chat.accept``).
         logger.info("slot %s runs a turn its owner did not send; queueing first", slot.key)
         return SteerUnavailable(steer_refusal.NOT_OWNERS_TURN)
     # His own turn, a note joined: his row says nothing unusual, but the steer is still

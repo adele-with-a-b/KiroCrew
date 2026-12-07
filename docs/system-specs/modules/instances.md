@@ -4649,10 +4649,12 @@ for the turn's duration, as `_turn_owner_sent` on the slot (`slot_ladder`):
   the queue instead, because going in is worse for the owner
   there: a Bot conversation (the responsive path), where `NOT_OWNERS_TURN` takes
   that path's queue arm, which queues their message with the mark and stops the
-  running turn so it runs at once, unless that turn is protected (one the agent
-  started), already being stopped or has no owner, and then it waits for the turn's
-  end (`responsive_chat.accept`); and a manual `/compact` (`COMPACTING`, checked
-  first). The steer is
+  running turn so it runs at once, except a turn already stopping or asked to stop,
+  waiting for the owner's input, compacting, with no owner, or protected (the agent
+  started it, it drains a message queued behind another turn, or it carries a
+  person's steer put back in the queue); then, or if the stop fails, the message
+  waits for the turn's end (`responsive_chat.accept`); and a manual `/compact`
+  (`COMPACTING`, checked first). The steer is
   also queued, as any steer is, where it cannot go in: a backend in none of the steer
   sets (`NO_STEER`: strands, deepseek, copilot and mimocode, and a steering-request
   member whose adapter did not advertise `_session/steering`; `supports_steer`), the
