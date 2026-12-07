@@ -93,7 +93,8 @@ def seat_cap() -> int | None:
     """``session.worker_chat_seats``, or ``None`` when unset or unreadable. BLOCKING.
 
     The watcher's snapshot when one is armed, else a load, so a saved change shows
-    on the next read with no restart and no applier. A config that cannot be read
+    once the watcher's next poll has read it (two seconds), with no restart and no
+    applier. A config that cannot be read
     answers ``None``: the page then shows the count alone, as with no cap set.
     """
     from kiro_crew.config import live
