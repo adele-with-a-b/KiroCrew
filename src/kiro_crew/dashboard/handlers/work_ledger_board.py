@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -805,6 +806,22 @@ def _remote_alive(running: bool, closed: bool) -> str:
     return "closed" if closed else "idle"
 
 
+def _item_turn_ended(state: DashboardState, item: work_ledger.WorkItem) -> float | None:
+    """When *item*'s local worker last ended a turn (``slot_retention.slot_turn_ended``).
+
+    ``None`` when unknown: a linked crew's worker, whose chat is on its peer, a slot
+    not found, or a chat rebuilt from disk that has ended no turn since.
+    """
+    if item.worker_instance_id:
+        return None
+    slot = _find_slot(state, item.worker_session_key or "")
+    if slot is None:
+        return None
+    from kiro_crew.dashboard import slot_retention  # circular: slot_retention -> handlers
+
+    return slot_retention.slot_turn_ended(slot) or None
+
+
 async def api_work_ledger_board(request: web.Request) -> web.Response:
     """GET /api/crew-board?conductor=KEY — the Crew page's masked read.
 
@@ -990,15 +1007,25 @@ async def _build_board(state: DashboardState, requested: str, key: str, caller: 
             worker_loop_held=held,
             worker_idle_since=idle_since,
         )
-        # Epoch ms its worker's chat went idle with nothing to wake it, while that
-        # silence is what holds the item (``stale``, on a board still read): when its
-        # Quiet began, where the Timeline's last stretch turns stuck. ``0`` when
-        # unknown, or when a closed chat or an unread board holds it instead.
-        row["quiet_since_ms"] = (
-            int(idle_since * 1000)
-            if row["stale"] and idle_since is not None and not row["orphaned"]
-            else 0
+        # Epoch ms its worker's last turn ended, only while the idle spell is what
+        # made the row stale (``idle_spell`` accepts the flag's own reading) on a board
+        # still read, and the spell accepts that end too: when its Quiet began, where
+        # the Timeline's last stretch turns stuck. ``0`` otherwise: the window set the
+        # flag, the turn's end is not known (a chat rebuilt from disk), or a closed
+        # chat, an unread board or a linked crew's worker holds it.
+        spell = functools.partial(
+            work_ledger.idle_spell,
+            item,
+            worker_running=running or pending,
+            worker_closed=closed,
+            worker_looping=looping,
         )
+        quiet = (
+            spell(worker_idle_since=_item_turn_ended(state, item))
+            if not row["orphaned"] and spell(worker_idle_since=idle_since) is not None
+            else None
+        )
+        row["quiet_since_ms"] = int(quiet * 1000) if quiet else 0
         # Idle, and its worker's own loop will wake it (waiting on CI): the Crew panel
         # reads it as running, not waiting. A running turn keeps its own reading.
         row["looping"] = looping and not running

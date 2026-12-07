@@ -171,15 +171,15 @@ describe('timelineLane', () => {
       .toEqual([['person', NOW - 6 * HOUR]])
   })
 
-  it('paints a stuck row stuck only from when that began, and wholly when the moment is unknown or outside it', () => {
+  it('paints a stuck row stuck only from when that began, and wholly when the moment is unknown or before the stretch', () => {
     const lines = [line('bind', 10), line('report', 3, 'progress')]
     const stuck = timelineLane(lines, { ...WINDOW, row: { ...row('stuck'), waitSince: NOW - HOUR } })
     expect(stuck.spans.map(s => [s.kind, s.from, s.to])).toEqual([
       ['working', NOW - 10 * HOUR, NOW - 3 * HOUR], ['working', NOW - 3 * HOUR, NOW - HOUR], ['stuck', NOW - HOUR, NOW],
     ])
-    // Unknown, unreadable, before the stretch opened or past the read time: the whole
-    // last stretch is the row's.
-    for (const waitSince of [undefined, NaN, NOW - 5 * HOUR, NOW + 60_000]) {
+    // Unknown, unreadable or before the stretch opened: the whole last stretch is the
+    // row's. A moment past the read time keeps the line's kind (tested under rowNow).
+    for (const waitSince of [undefined, NaN, NOW - 5 * HOUR]) {
       expect(timelineLane(lines, { ...WINDOW, row: { ...row('stuck'), waitSince } }).spans.map(s => [s.kind, s.from]))
         .toEqual([['working', NOW - 10 * HOUR], ['stuck', NOW - 3 * HOUR]])
     }
@@ -193,13 +193,25 @@ describe('timelineLane', () => {
     it('splits a Needs you row where its Conductor wrote the ask down', () => {
       const asked = { ...bare, ask: ask(NOW - 60_000) }
       expect(rowNow(asked, 'needs_you', false).waitSince).toBe(NOW - 60_000)
-      const lane = timelineLane([line('bind', 6)], { ...WINDOW, row: rowNow(asked, 'needs_you', false) })
+      // The server writes the ask record and its line in one call, so the lane has both.
+      const lane = timelineLane([line('bind', 6), { ...line('ask', 0), ts: iso(NOW - 60_000) }], { ...WINDOW, row: rowNow(asked, 'needs_you', false) })
       expect(lane.spans.map(s => [s.kind, s.from, s.to])).toEqual([
         ['working', NOW - 6 * HOUR, NOW - 60_000], ['person', NOW - 60_000, NOW],
       ])
-      // The ask is also its own line, which opens the person's stretch there already.
-      const own = timelineLane([line('bind', 6), { ...line('ask', 0), ts: iso(NOW - 60_000) }], { ...WINDOW, row: rowNow(asked, 'needs_you', false) })
-      expect(own.spans.map(s => [s.kind, s.from])).toEqual([['working', NOW - 6 * HOUR], ['person', NOW - 60_000]])
+    })
+
+    it('keeps a stuck row\'s last stretch its line\'s kind when the moment is at or after the lane\'s end', () => {
+      // The board read is newer than the Timeline's: its worker went quiet after this
+      // lane ends, so none of the stretch is stuck yet. Never the whole stretch stuck.
+      const lines = [line('bind', 10), line('report', 3, 'progress')]
+      for (const moment of [NOW, NOW + 30_000]) {
+        const quiet = { ...bare, quiet_since_ms: moment }
+        expect(timelineLane(lines, { ...WINDOW, row: rowNow(quiet, 'stuck', false) }).spans.map(s => [s.kind, s.from, s.to])).toEqual([
+          ['working', NOW - 10 * HOUR, NOW - 3 * HOUR], ['working', NOW - 3 * HOUR, NOW],
+        ])
+      }
+      // With no moment at all, the whole stretch is the row's, as before.
+      expect(timelineLane(lines, { ...WINDOW, row: rowNow(bare, 'stuck', false) }).spans.map(s => s.kind)).toEqual(['working', 'stuck'])
     })
 
     it('splits a stuck row where its worker went quiet', () => {
