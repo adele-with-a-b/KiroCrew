@@ -42,11 +42,13 @@ PERMISSION_WAIT = "permission_wait"
 TOO_LONG = "too_long"
 #: The agent answered that it did not take it, or the write did not go out.
 REFUSED = "refused"
-#: The owner typed it in a Bot conversation while a turn the owner did not send was
-#: running (a note from another session, a wake or an automation opened it, or text
-#: of theirs joined it). Inside that turn it would run without the owner's standing,
-#: so the conversation's queue arm stops the turn and runs it at once, as the owner's
-#: own turn. Every other chat steers it in (``chat_delivery_owner_steer``).
+#: The owner's own words would run without the owner's standing inside the running
+#: turn, so they are queued as the owner's next turn. In a Bot conversation: a turn the
+#: owner did not send (a note from another session, a wake or an automation opened it,
+#: or text of theirs joined it); the queue arm also stops that turn so the words run at
+#: once when it may, else they wait for its end (``responsive_chat.accept``). In any
+#: chat: a turn whose opening announced no owner mark
+#: (``chat_delivery_owner_steer.unannounced``). Other turns take them as a steer.
 NOT_OWNERS_TURN = "not_owners_turn"
 
 #: Every code, in the order the table below gives them.
