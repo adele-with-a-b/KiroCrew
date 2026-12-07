@@ -163,8 +163,9 @@ describe('TurnBlock — file role visibility', () => {
   })
 
   it('keep-visible marked report mid-turn stays visible in collapseAll mode (#7948)', () => {
+    // Under ANSWER_MIN_VISIBLE_CHARS, so the marker is what keeps it.
     const report =
-      'Fleet synthesis: 44/44 runs banked, all routing gates PASS, medians in the artifact. '.repeat(3) +
+      'Fleet synthesis: 44/44 runs banked, all routing gates PASS, medians in the artifact. '.repeat(2) +
       '\n\n<!-- keep-visible -->'
     const items: TurnItem[] = [
       { kind: 'single', msg: { role: 'assistant', content: report, ts: '1' }, idx: 0 },
@@ -189,8 +190,9 @@ describe('TurnBlock — file role visibility', () => {
   })
 
   it('unmarked mid-turn report folds into the collapse pane (control for #7948)', () => {
+    // Under ANSWER_MIN_VISIBLE_CHARS: a longer row stays in view by its length.
     const report =
-      'Fleet synthesis: 44/44 runs banked, all routing gates PASS, medians in the artifact. '.repeat(3)
+      'Fleet synthesis: 44/44 runs banked, all routing gates PASS, medians in the artifact. '.repeat(2)
     const items: TurnItem[] = [
       { kind: 'single', msg: { role: 'assistant', content: report, ts: '1' }, idx: 0 },
       { kind: 'single', msg: { role: 'tool', content: '🔧 Running: autonudge_stop', ts: '2' }, idx: 1 },
@@ -204,9 +206,8 @@ describe('TurnBlock — file role visibility', () => {
         collapseAll={true}
       />
     )
-    // Without the marker the report is intermediate reasoning: it either does
-    // not render or sits inside a collapsed overflow section. This pins the
-    // user-preference contract the marker deliberately opts OUT of.
+    // Without the marker a report this short is intermediate reasoning: it
+    // either does not render or sits inside a collapsed overflow section.
     const reportItem = container.querySelector('[data-testid="item-0"]')
     expect(reportItem === null || reportItem.closest('[data-collapsed="true"]') !== null).toBe(true)
     // The conclusion is the visible survivor.

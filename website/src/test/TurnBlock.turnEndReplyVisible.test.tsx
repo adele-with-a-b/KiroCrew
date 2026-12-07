@@ -26,6 +26,12 @@ const Q = 'Open the release PR and tell me when CI is green.'
 const STEP_NOTE = 'Pushing the branch first, then I will open the pull request against main.'
 const ANSWER = 'PR 64 is open and CI is green. Should I merge it now, or wait for the review?'
 const LATER = 'The background build I started earlier also finished cleanly; nothing else to do here.'
+// An answer the agent writes before a tool call: 200 or more visible characters.
+const REPORT = [
+  'PR 64 is open and CI is green on all four jobs. The lint job took two minutes and the unit tests took six.',
+  'The browser tests passed on the second shard. Nothing in the diff touches the release scripts, so the notes need no change.',
+  'Should I merge it now, or wait for the review?',
+].join('\n\n')
 const STATS = { turn_stats: { elapsed_ms: 4200 } }
 
 let ts = 0
@@ -375,13 +381,30 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
   })
 
   it('keeps the narration the walk reaches open, and folds the answer above it', () => {
-    // Known limit: the walk keeps the agent text it reaches first, here the narration, not the answer.
+    // Known limit: the walk keeps the agent text it reaches first, here the narration, not an answer under 200 visible characters.
     const narration = 'The checks are still running, so I will read the PR page once more before answering.'
     const msgs = [...askedTurn({}), tool('gh pr checks'), row('assistant', narration), ...emptyEnd(tool('gh pr view'))]
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
     expect(folded(container, narration)).toBe(false)
     expect(folded(container, ANSWER)).toBe(true)
     expect(folded(container, WRAP_UP)).toBe(false)
+  })
+
+  it('keeps an answer of 200 or more visible characters open when the walk pins the narration after it', () => {
+    const narration = 'The checks are still running, so I will read the PR page once more before answering.'
+    const msgs = [
+      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      row('assistant', REPORT), tool('gh pr checks'), row('assistant', narration),
+      ...emptyEnd(tool('gh pr view')),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, REPORT)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, REPORT)).toBe(false)
+    expect(folded(container, narration)).toBe(false)
+    expect(folded(container, WRAP_UP)).toBe(false)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, '🔧 Running: gh pr checks')).toBe(true)
+    expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
+    expect(folded(container, CONTINUE)).toBe(true)
   })
 
   it('reads an older notice row with no token by its text', () => {
@@ -427,6 +450,83 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
     expect(folded(container, ANSWER)).toBe(false)
     expect(folded(container, short)).toBe(false)
     expect(folded(container, STEP_NOTE)).toBe(true)
+  })
+})
+
+/**
+ * The agent writes its answer, makes a tool call (records it on a board, runs
+ * one more check), then writes a closing paragraph. The model message the
+ * answer came from went on to that tool call, so it carries no `reply_end`,
+ * and the runner stamps only the closing paragraph, which is the turn's
+ * conclusion. An agent text row of 200 or more visible characters is an
+ * answer, not a progress note, and never folds with "Show Thinking Inline" off.
+ */
+const CLOSING = 'Recorded the result on the board; nothing else is waiting on me right now.'
+
+describe('TurnBlock — an agent text row of 200 or more visible characters never folds under collapse-all', () => {
+  it('keeps the answer open above a tool call and a stamped closing paragraph, and folds the tool row', () => {
+    expect(CLOSING.length).toBeGreaterThanOrEqual(50)
+    const msgs = [
+      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      row('assistant', REPORT), tool('work_report'),
+      row('assistant', CLOSING, STATS),
+    ]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, REPORT)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, REPORT)).toBe(false)
+    expect(folded(container, CLOSING)).toBe(false)
+    expect(folded(container, '🔧 Running: work_report')).toBe(true)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+  })
+
+  it.each([
+    [199, true],
+    [200, false],
+  ])('a row of %i visible characters before a tool call folds: %s', (n, folds) => {
+    const text = 'x'.repeat(n)
+    const msgs = [row('user', Q), row('assistant', text), tool('git push'), row('assistant', CLOSING, STATS)]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, text)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, text)).toBe(folds)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
+  })
+
+  it('still folds an interim fan-out region whole when it holds a long agent text row', () => {
+    // The rule does not reach an interim region: its long rows are the
+    // per-completion summaries the synthesis restates.
+    const msgs = [
+      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      row('assistant', REPORT), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS),
+    ]
+    const turn = blockWith(msgs, REPORT)
+    expect(turn.interim).toBe(true)
+    expect(REPORT.length).toBeGreaterThanOrEqual(200)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, REPORT)).toBe(true)
+    expect(folded(container, STEP_NOTE)).toBe(true)
+    expect(folded(container, '🔧 Running: git push')).toBe(true)
+    expect(folded(container, '🔧 Running: spawn_run')).toBe(true)
+  })
+
+  it('does not keep a system notice of 200 or more characters open by its length', () => {
+    const notice = `Context compacted: ${'the earlier steps were summarised to free room for the rest of the turn. '.repeat(4)}`
+    expect(notice.trim().length).toBeGreaterThanOrEqual(200)
+    const msgs = [
+      row('user', Q), row('assistant', notice, { kind: 'compaction' }), tool('git push'),
+      row('assistant', CLOSING, STATS),
+    ]
+    const turn = blockWith(msgs, CLOSING)
+    expect(turn.items.some(it => it.kind === 'single' && it.msg.content === notice)).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, notice)).toBe(true)
+    expect(folded(container, CLOSING)).toBe(false)
+  })
+
+  it('with Show Thinking Inline on, keeps the answer in view and folds the tool row as before', () => {
+    const msgs = [row('user', Q), row('assistant', REPORT), tool('work_report'), row('assistant', CLOSING, STATS)]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, REPORT)} renderItem={renderItem} />)
+    expect(folded(container, REPORT)).toBe(false)
+    expect(folded(container, CLOSING)).toBe(false)
+    expect(folded(container, '🔧 Running: work_report')).toBe(true)
   })
 })
 

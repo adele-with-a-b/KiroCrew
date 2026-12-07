@@ -156,10 +156,9 @@ const isRenderable = (it: TurnItem) =>
  * A mid-turn hand-back: an assistant message carrying an [OPTIONS:] follow-up
  * marker. The agent emits that marker ONLY when it believes it is ending the
  * turn, so a message bearing it is by construction a user-facing hand-back — a
- * direct signal of *intent*, not a proxy for importance. (Gating on [OPTIONS:]
- * rather than a length / size heuristic is deliberate: the collapse setting is
- * literally "hide intermediate reasoning", so gating on size would override a
- * preference the user set on purpose.) A single turn can contain SEVERAL
+ * direct signal of *intent*, so it keeps a hand-back of any length. (A row of
+ * ANSWER_MIN_VISIBLE_CHARS or more stays in view by its length as well; the
+ * marker is what keeps a shorter one.) A single turn can contain SEVERAL
  * hand-backs when the
  * agent resumes in the same turn — after a denied tool call, an auto-nudge /
  * monitor cycle, a queued message, or an injected subagent / workflow
@@ -182,9 +181,10 @@ const isHandBack = (it: TurnItem) =>
  * short sign-off) carrying the invisible `<!-- keep-visible -->` marker (#7948).
  * Without it, findConclusionIdx keeps only the LAST substantive message and a
  * deliverable emitted before a terminal tool call folds into the collapse pane.
- * Same design rule as isHandBack above: gate on an explicit intent marker, not
- * on size — the collapse setting is a user preference, so only a direct signal
- * of agent intent may exempt a message from it. The marker is an HTML comment,
+ * The marker keeps a deliverable of any length. A row of
+ * ANSWER_MIN_VISIBLE_CHARS or more stays in view without it, because an answer
+ * folded away costs the person the answer and a long note left in view costs
+ * one row; the marker is what keeps a shorter one. The marker is an HTML comment,
  * so the rendered message shows nothing extra (rehypeRaw emits a comment node,
  * which the react renderer skips).
  */
@@ -199,8 +199,9 @@ const isKeepVisible = (it: TurnItem) =>
  * blocked it) the agent keeps going and writes a correction, so the answer is
  * no longer the LAST message and findConclusionIdx alone would fold it. A
  * mid-turn progress note is always followed by a tool call in its own model
- * message, so it never carries the flag and keeps folding. Same rule as
- * isKeepVisible: an explicit signal, never size.
+ * message, so it never carries the flag and keeps folding when it is shorter
+ * than ANSWER_MIN_VISIBLE_CHARS. Like isKeepVisible, the flag keeps a row of
+ * any length.
  */
 const isReplyEnd = isReplyEndRow
 
@@ -260,8 +261,10 @@ type FoldMode = 'interim' | 'collapseAll' | 'default'
  *   newest five never shifts an older one into view.
  * - Settled, on top: the mode's own collapse. Default folds every tool row;
  *   collapseAll folds what precedes the conclusion, or every working step
- *   when the turn has none (collapseAllFoldRange); an interim fan-out folds
- *   every row but the replies its turns ended on (findEndedTurnReplies), and
+ *   when the turn has none (collapseAllFoldRange), but never an agent text
+ *   row of ANSWER_MIN_VISIBLE_CHARS or more (isLongAgentText); an interim
+ *   fan-out folds every row but the replies its turns ended on
+ *   (findEndedTurnReplies), with no long-text exemption, and
  *   only with "Show Thinking Inline" off (see `mode` in TurnBlock): the
  *   synthesis restates the work, not the answer the person already read.
  *   `isVisibleInline` rows never fold.
@@ -281,6 +284,7 @@ function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, 
     for (let i = 0; i < end; i++) {
       const it = items[i]
       if (wholeTurn && !isWorkingStepRow(it)) continue
+      if (mode === 'collapseAll' && isLongAgentText(it)) continue
       if (isCountedRow(it, isDismissedNotice) && !isVisibleInline(it, appToolCallIds, pinned)) out.add(i)
     }
   }
@@ -383,6 +387,20 @@ const collapseAllFoldRange = (items: TurnItem[]): { end: number; wholeTurn: bool
 /** The agent's own text (a system notice is the gateway's, not the agent's). */
 const isAgentTextRow = (it: TurnItem): boolean =>
   it.kind === 'single' && (it.msg.role === 'assistant' || it.msg.role === 'streaming') && !isSystemNoticeRow(it.msg)
+
+/** The visible length that separates an answer from a progress note. A note
+ *  says in a line or two what the next tool call does; an answer the agent
+ *  wrote before a tool call (a report it then records, before one closing
+ *  paragraph that becomes the conclusion) runs longer, and folding it away
+ *  costs the person the answer, where leaving a long note in view costs one
+ *  row. */
+const ANSWER_MIN_VISIBLE_CHARS = 200
+
+/** The agent's own text row (not another writer's envelope) long enough to be
+ *  an answer: the collapse-all fold never takes it. */
+const isLongAgentText = (it: TurnItem): boolean =>
+  isAgentTextRow(it) && it.kind === 'single' && !isEnvelopeRow(it.msg) &&
+  substantiveLength(it.msg.content) >= ANSWER_MIN_VISIBLE_CHARS
 
 /** A row the agent produced while working: a tool call, a reasoning burst, or
  *  its own text. */
