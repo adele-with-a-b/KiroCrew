@@ -60,10 +60,11 @@ export function isAppMessageQueued(m: ChatMessage): boolean {
   return m.meta?.kind === 'mcp_app_message'
 }
 
-/** A queued entry this chat's own person sent: the server's `meta.personSent`,
- *  read off the entry's own origin (`queue_entry_is_person_sent`), never off who
- *  is reading. Only its card offers Edit, and only its cancel puts the text back
- *  in the composer. Every other card -- another session's note, a cron, app or
+/** A queued entry this chat's own person sent: its `meta.personSent`, which the
+ *  server sets from the entry's own origin (`queue_entry_is_person_sent`), never
+ *  from who is reading, and the Side Chat sets on its own cards. Only its card
+ *  offers Edit, and only its cancel puts the text back in the composer. Every
+ *  other card -- another session's note, a cron, app or
  *  wake card, a channel person's message, a card restored after a restart (a
  *  restart keeps no sender) -- can still be cancelled, sent now or moved, but
  *  its words never become the person's next send. An allow list: a card the
