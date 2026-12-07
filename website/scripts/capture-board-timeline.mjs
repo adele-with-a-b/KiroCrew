@@ -64,6 +64,10 @@ const BOARD = {
     item('it_menu', 'Draft the menu', { alive: 'running', summary: 'All twelve drafted, checking the counts.', last_report_at: at(1.1) }),
     item('it_copy', 'Trim the copy', { status: 'done', verdict: 'pending', summary: 'Copy trimmed, PR is up.', pr: 119, last_report_at: at(4.2) }),
     item('it_list', 'Join the lists', { status: null, has_worker: false, last_report_at: null, created_at: at(5.9) }),
+    // Two Stuck stories: one whose worker's last turn ended an hour ago (the row
+    // carries that moment), one whose row carries none (a chat rebuilt from disk).
+    item('it_tags', 'Sort the tags', { stale: true, summary: 'Tags grouped, writing the merge.', last_report_at: at(3), quiet_since_ms: NOW - HOUR }),
+    item('it_links', 'Check the links', { stale: true, summary: 'Half the links checked.', last_report_at: at(3), quiet_since_ms: 0 }),
   ],
 }
 
@@ -82,6 +86,8 @@ const EVENTS = {
   it_menu: [line('create', 10.2), line('bind', 9.6), line('report', 1.1, 'progress')],
   it_copy: [line('create', 9.1), line('bind', 8.4), line('report', 7, 'blocked'), line('decision', 6.6), line('report', 4.2, 'done'), { ...line('verdict', 4.1), verdict: 'pending' }],
   it_list: [line('create', 5.9)],
+  it_tags: [line('bind', 7.5), line('report', 3, 'progress')],
+  it_links: [line('bind', 7.5), line('report', 3, 'progress')],
   it_files: [line('report', 11.5, 'done'), { ...line('verdict', 10.2), verdict: 'pass' }, line('close', 10.1)],
 }
 

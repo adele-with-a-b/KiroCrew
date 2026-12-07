@@ -33,7 +33,7 @@ import {
   type TimelineLine, type TimelineResponse,
 } from '../../../api/boardTimeline'
 import {
-  axisHours, conductorLane, LATE_MINUTES, mark as markAt, place, timelineLane,
+  axisHours, conductorLane, LATE_MINUTES, mark as markAt, place, rowNow, timelineLane,
   type SpanKind, type TimelineLane,
 } from '../../../lib/boardTimeline'
 import { BOARD_MOVES, longestWaitingFirst } from '../../../lib/boardMoves'
@@ -271,11 +271,7 @@ export default function BoardTimelineView({ root, stories, closed = [], active =
   // Each lane once: the open ones end as their row reads (its move and lateness, the
   // one owner), and the Conductor's lane reads what every lane says was owed it.
   const openLanes = useMemo(() => lanes.map(story => timelineLane(events[story.item.item_id] ?? [], {
-    since, until, reason: story.item.reason,
-    row: {
-      move: story.move, late: story.late, hasWorker: story.item.has_worker,
-      waitSince: story.move === 'conductor' ? Date.parse(story.item.last_report_at ?? '') : undefined,
-    },
+    since, until, reason: story.item.reason, row: rowNow(story.item, story.move, story.late),
   })), [lanes, events, since, until])
   const endedLanes = useMemo(() => ended.map(item => timelineLane(events[item.item_id] ?? [], {
     since, until, closedAt: Date.parse(item.closed_at ?? ''), reason: item.reason,

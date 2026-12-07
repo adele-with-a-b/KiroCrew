@@ -18,7 +18,7 @@ import { api } from '../../api/client'
 import type { CrewPrFacts, WorkBoardItem } from '../../api/crewBoard'
 import { boardTimelineQueryKey, TIMELINE_DEFAULT_WINDOW, TIMELINE_POLL_MS, type TimelineResponse } from '../../api/boardTimeline'
 import { isNotFoundError } from '../../api/apiError'
-import { axisHours, mark as markAt, place, timelineLane, type SpanKind, type TimelineLane, type TimelineSpan } from '../../lib/boardTimeline'
+import { axisHours, mark as markAt, place, rowNow, timelineLane, type SpanKind, type TimelineLane, type TimelineSpan } from '../../lib/boardTimeline'
 import { storyStep } from '../../lib/boardMoves'
 import { childProgress, estimateMinutes, levelOf, planOf, type BoardPlan } from '../../lib/crewPlan'
 import { fmtMinutes } from '../../lib/crewWork'
@@ -162,10 +162,7 @@ export default function BoardStoryView({ root, item, story, project, door, facts
   const until = data ? Date.parse(data.read_at) : 0
   const since = data ? Date.parse(data.since) : 0
   const lane = useMemo(() => data ? timelineLane(data.events[item.item_id] ?? [], story
-    ? {
-        since, until, reason: item.reason,
-        row: { move: story.move, late: story.late, hasWorker: item.has_worker, waitSince: story.move === 'conductor' ? Date.parse(item.last_report_at ?? '') : undefined },
-      }
+    ? { since, until, reason: item.reason, row: rowNow(item, story.move, story.late) }
     : { since, until, reason: item.reason, closedAt: Date.parse(item.closed_at ?? '') }) : null, [data, item, story, since, until])
   const held = lane ? storyHeld(lane, until, story?.move) : null
   // The window holds the story's whole life only when it was made inside it.
