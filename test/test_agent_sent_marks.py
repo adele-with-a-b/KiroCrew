@@ -24,8 +24,7 @@ from session_control_helpers import (  # noqa: F401 -- the autouse fixtures regi
 )
 
 from kiro_crew.dashboard import chat_delivery as cd
-from kiro_crew.dashboard import relay_spans
-from kiro_crew.dashboard import responsive_chat
+from kiro_crew.dashboard import relay_spans, responsive_chat
 from kiro_crew.dashboard import session_control as sc
 
 
