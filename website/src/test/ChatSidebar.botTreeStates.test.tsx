@@ -1,6 +1,7 @@
 /**
  * When a Bot's folder is its tree, and how the tree keeps every chat in it within
- * reach: a home whose thread is not found stays the flat folder; a reveal or the
+ * reach: a home whose thread is not found stays the flat folder; while no tree is
+ * drawn the trees' answer stays one object and its path reads the latest list; a reveal or the
  * mark's own road unfolds the rows above its chat; a folded row says an unread
  * chat is below it; the mark keeps still under the pointer; the pinned rows
  * below a marked root sit under its real height; a marked root's count reads on
@@ -36,8 +37,11 @@ import {
   BOT, GARDEN, HOME, WREN_ROSTER_ROW, at, botChat, chipOf, faceOf, folders, groupKeys, hover, isLoud, leave, markOf, nodeOf,
   ready, renderSidebar, rowOf, rowsOf, scene, setUpBotTreeRig, shown, thread, toggleOf,
 } from './botTreeRig'
+import { renderHookWithProviders } from './helpers'
+import { useBotTrees } from '../pages/chat-sidebar/botTree'
+import type { Slot } from '../pages/chat-sidebar/types'
 import { requestSlotReveal } from '../store/chatSlice'
-import type { ChatSlot } from '../types'
+import type { ChatFolder, ChatSlot } from '../types'
 
 setUpBotTreeRig()
 
@@ -117,6 +121,56 @@ describe('the trees are off where the list keeps its own shape', () => {
     fireEvent.change(view.getByPlaceholderText('Search sessions…'), { target: { value: 'Atlas' } })
     await waitFor(() => expect(view.container.querySelector('[data-testid^="bot-tree-node-"]')).toBeNull())
     expect(shown(rowOf(view.container, 'atlas-build'))).toBe(true)
+  })
+})
+
+describe('while no tree is drawn the trees are one unchanging answer', () => {
+  const NO_WAITS: readonly string[] = []
+  const NO_APPROVALS: Readonly<Record<string, number>> = {}
+  const noNeeds = () => null
+  const asSlots = (rows: ChatSlot[]) => rows as unknown as Slot[]
+  const filed = (rows: ChatSlot[]) =>
+    Object.fromEntries(asSlots(rows).flatMap(s => (s.folder_id ? [[s.key, s.folder_id]] : []))) as Record<string, string>
+  const homeFolders = () => folders() as unknown as ChatFolder[]
+  /** The same two folders with the Bot's home a plain folder. */
+  const plainFolders = () => homeFolders().map(f => ({ ...f, mate_home: false }))
+  /** A chat Parser: grammar check opened, two rows below the lead. */
+  const late = botChat('parser-late', 'Parser: late pass', 4, 'parser-helper') as unknown as Slot
+  const withLate = () => [...scene(), late] as unknown as ChatSlot[]
+  const mount = (on: boolean, rows: ChatSlot[], list: ChatFolder[]) => {
+    let input = {
+      on, headerOnly: false, rows: asSlots(rows), live: asSlots(rows), folders: list as readonly ChatFolder[],
+      folderOf: filed(rows), needsOf: noNeeds, subagentApprovals: NO_APPROVALS, threadsWaiting: NO_WAITS, frozen: false,
+    }
+    const view = renderHookWithProviders(() => useBotTrees(input))
+    const change = (next: Partial<typeof input>) => { input = { ...input, ...next }; view.rerender() }
+    return { result: view.result, change }
+  }
+
+  it('keeps the off value one object across changes of rows, live rows, folders and the folder map with no Bot home', () => {
+    const { result, change } = mount(true, scene(), plainFolders())
+    const off = result.current
+    expect(off.on).toBe(false)
+    change({ rows: asSlots(withLate()), live: asSlots(withLate()) })
+    expect(result.current).toBe(off)
+    change({ folders: plainFolders().map(f => ({ ...f, name: `${f.name} 2` })) })
+    expect(result.current).toBe(off)
+    change({ folderOf: { ...filed(withLate()), 'parser-late': GARDEN } })
+    expect(result.current).toBe(off)
+    expect(off.pathTo(late)).toEqual([])
+  })
+
+  it('keeps the off value one object while the lane draws no tree, its path read from the rows and folders of the call', () => {
+    const { result, change } = mount(false, scene(), homeFolders())
+    const off = result.current
+    expect(off.on).toBe(false)
+    expect(off.pathTo(late)).toEqual([])
+    change({ rows: asSlots(withLate()), live: asSlots(withLate()), folderOf: filed(withLate()) })
+    expect(result.current).toBe(off)
+    expect(off.pathTo(late)).toEqual(['lead-atlas', 'atlas-build', 'parser-helper'])
+    change({ folders: plainFolders() })
+    expect(result.current).toBe(off)
+    expect(off.pathTo(late)).toEqual([])
   })
 })
 

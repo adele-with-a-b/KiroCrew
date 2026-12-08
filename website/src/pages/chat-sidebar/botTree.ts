@@ -17,7 +17,7 @@
  *  are a set of opened rows stored in the browser (`useBotTreeOpen`,
  *  `BOT_TREE_OPEN_LS_KEY`): a row starts folded,
  *  and a fold the person set survives a reload. */
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { membersRosterQuery } from '../../api/membersQuery'
 import type { MemberRosterRow } from '../../api/client'
@@ -310,14 +310,21 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
   const held = useRef<Marks | null>(built?.marks ?? null)
   if (!frozen || !built || !held.current) held.current = built?.marks ?? null
   const marks = held.current
+  // `pathTo` reads the inputs of the last commit, so it keeps one identity and the
+  // off value below stays one object while rows, folders and the folder map change.
+  // Its callers (the reveal's effect, the mark's click) run after that commit.
+  const inputs = useRef({ built, rows, live, folders, folderOf })
+  useLayoutEffect(() => { inputs.current = { built, rows, live, folders, folderOf } }, [built, rows, live, folders, folderOf])
   // Placed on the call while the trees are not drawn, so an undrawn list costs nothing.
   const pathTo = useCallback((s: Slot): string[] => {
-    const { liveByKey, rowsOfFolder } = built?.placed ?? placeHomeRows(rows, live, folders, folderOf)
-    const list = isPeerRow(s) ? undefined : rowsOfFolder.get(folderOf[s.key] ?? '')
+    const now = inputs.current
+    const { liveByKey, rowsOfFolder } = now.built?.placed ?? placeHomeRows(now.rows, now.live, now.folders, now.folderOf)
+    const list = isPeerRow(s) ? undefined : rowsOfFolder.get(now.folderOf[s.key] ?? '')
     return list ? pathIn(buildBotTree(list, liveByKey), s.key) ?? [] : []
-  }, [built, rows, live, folders, folderOf])
+  }, [])
+  const off = useMemo(() => ({ ...NO_TREES, pathTo }), [pathTo])
   return useMemo(() => {
-    if (!built || !marks) return { ...NO_TREES, pathTo }
+    if (!built || !marks) return off
     const { placed, homeOf, threads, rowsLeaving, treesWaiting } = built
     return {
       on: true,
@@ -332,7 +339,7 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
       rowsLeaving,
       treesWaiting,
     }
-  }, [built, marks, headerOnly, folderOf, pathTo])
+  }, [built, marks, headerOnly, folderOf, pathTo, off])
 }
 
 /** The rows of the Bot trees the person has unfolded, kept in the browser under
