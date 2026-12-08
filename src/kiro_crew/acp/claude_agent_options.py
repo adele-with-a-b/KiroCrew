@@ -33,7 +33,9 @@ reads the home folder's memory index or the user's own MCP servers (fork only).
 
 The owner's ``agent.claude_chat_tools`` map narrows ONE chat's built-ins the same
 way, keyed on the chat rather than its spec (:func:`apply_chat_claude_options`):
-its list is intersected with whatever the session already keeps.
+its list is intersected with whatever the session already keeps, and the
+built-ins it leaves out of a list already set are also denied
+(``disallowedTools``), so a resumed conversation does not keep them.
 """
 
 from __future__ import annotations
@@ -206,10 +208,29 @@ def chat_claude_tools(session_key: str | None) -> list[str] | None:
 
 
 def apply_chat_claude_options(options: dict[str, Any], session_key: str | None) -> None:
-    """Narrow *options*' built-ins to the chat's ``agent.claude_chat_tools`` entry, if any."""
+    """Narrow *options*' built-ins to the chat's ``agent.claude_chat_tools`` entry, if any.
+
+    The built-ins the entry leaves out of a ``tools`` list already set also go into
+    ``disallowedTools``: on a resume Claude Code keeps the conversation's earlier
+    tools whatever ``tools`` says, and only a deny rule takes them away.
+    """
     keep = chat_claude_tools(session_key)
-    if keep is not None:
-        _merge(options, {"tools": keep})
+    if keep is None:
+        return
+    base = options.get("tools")
+    _merge(options, {"tools": keep})
+    # shortcut: with no base list (the adapter's preset) there is nothing to
+    # subtract, so nothing is denied; that needs a list of the preset's names.
+    if isinstance(base, list):
+        _deny(options, [t for t in base if t not in options["tools"]])
+
+
+def _deny(options: dict[str, Any], names: list[str]) -> None:
+    """Add *names* to ``disallowedTools`` after the names already there, each once."""
+    denied = list(options.get("disallowedTools") or [])
+    added = [t for t in dict.fromkeys(names) if t not in denied]
+    if added:
+        options["disallowedTools"] = denied + added
 
 
 def _merge(options: dict[str, Any], extra: dict[str, Any]) -> None:

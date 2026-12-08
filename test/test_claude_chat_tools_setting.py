@@ -24,6 +24,7 @@ from acp_session_mcp_helpers import agents_dir_fixture  # noqa: F401
 from acp_session_mcp_helpers import isolated_seed_provenance  # noqa: F401
 from acp_session_mcp_helpers import _adapter_transport, _write_spec
 
+from kiro_crew.acp.claude_agent_options import apply_chat_claude_options, apply_crewmate_block
 from kiro_crew.acp.client import AcpClient, ClaudeAcpClient
 from kiro_crew.acp.harness import claude as claude_mod
 from kiro_crew.acp.harness import harness_for
@@ -160,6 +161,78 @@ def test_beside_a_zero_tool_spec_it_never_adds(tmp_path, agents_dir):
     client = _client(tmp_path)
     client._spec_zero_tools = True
     assert _options(client)["tools"] == []
+
+
+# ── what it leaves out of a base list is also denied ─────────────────────────
+#
+# On a resume Claude Code keeps the conversation's earlier tools whatever
+# ``tools`` says; a ``disallowedTools`` rule is what takes them away.
+
+#: A made-up Bot file's twelve built-ins, and the ten a chat's entry keeps.
+TWELVE = [f"Tool{c}" for c in "ABCDEFGHIJKL"]
+LEFT_OUT = ["ToolD", "ToolI"]
+TEN = [t for t in TWELVE if t not in LEFT_OUT]
+
+
+def _bot_client(tmp_path: Path) -> AcpClient:
+    """A chat whose Bot block, read before the envelope, names the twelve."""
+    client = _client(tmp_path)
+    client._claude_spec_blocks = ("kirocrew", CHAT, {}, {"tools": list(TWELVE)})
+    return client
+
+
+def _bot_options(existing_denied: list[str] | None = None) -> dict:
+    """The Bot block merged as the envelope merges it, then the chat's entry."""
+    options: dict[str, Any] = {}
+    if existing_denied is not None:
+        options["disallowedTools"] = list(existing_denied)
+    apply_crewmate_block(options, {"tools": list(TWELVE)})
+    apply_chat_claude_options(options, CHAT)
+    return options
+
+
+def test_the_left_out_built_ins_follow_the_existing_denies(tmp_path, agents_dir):
+    _set({NAMED: list(reversed(TEN))})
+    options = _bot_options(existing_denied=["MadeUpTool"])
+    assert options["tools"] == TEN
+    assert options["disallowedTools"] == ["MadeUpTool", *LEFT_OUT]
+    envelope = _options(_bot_client(tmp_path))
+    assert envelope["tools"] == TEN
+    assert envelope["disallowedTools"] == LEFT_OUT
+
+
+def test_an_entry_that_keeps_the_whole_base_list_denies_nothing(tmp_path, agents_dir):
+    _set({NAMED: TWELVE + ["ToolZ"]})
+    assert "disallowedTools" not in _options(_bot_client(tmp_path))
+    assert _bot_options(existing_denied=["MadeUpTool"])["disallowedTools"] == ["MadeUpTool"]
+
+
+def test_a_left_out_name_already_denied_is_not_added_twice(tmp_path, agents_dir):
+    _set({NAMED: TEN})
+    options = _bot_options(existing_denied=["ToolI", "MadeUpTool"])
+    assert options["disallowedTools"] == ["ToolI", "MadeUpTool", "ToolD"]
+
+
+def test_a_chat_with_no_entry_keeps_its_tools_and_denies(tmp_path, agents_dir):
+    _set({"chat-909-808": TEN})
+    envelope = _options(_bot_client(tmp_path))
+    assert envelope["tools"] == TWELVE
+    assert "disallowedTools" not in envelope
+    options = _bot_options(existing_denied=["MadeUpTool"])
+    assert options["tools"] == TWELVE
+    assert options["disallowedTools"] == ["MadeUpTool"]
+
+
+def test_an_entry_with_no_base_list_denies_nothing(tmp_path, agents_dir):
+    """Known gap: with no base list (the adapter's preset) there is nothing to subtract.
+
+    The entry becomes the list and nothing is denied, so a resumed conversation
+    first recorded on the preset still keeps the preset's other built-ins.
+    """
+    _set({NAMED: TEN})
+    envelope = _options(_client(tmp_path))
+    assert envelope["tools"] == TEN
+    assert "disallowedTools" not in envelope
 
 
 # ── a bad entry never stops a chat ───────────────────────────────────────────

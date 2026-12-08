@@ -1789,6 +1789,17 @@ the chat should keep.
   preset). It never adds a tool. The options it builds ride `session/new`,
   `session/load`, a model-substitution retry and a session on a shared claude
   process (`ClaudeHarness.session_meta`), which all build the envelope there.
+- **What it leaves out is also denied.** On a resume (`--resume`) Claude Code sends
+  the conversation's earlier tool shape whatever `--tools` says, and only a deny
+  rule (`--disallowedTools`) takes a tool away. So when a `tools` list was already
+  set before the entry (a Bot's own file, a spec's block, a worker, a Side Chat),
+  the names of that list the entry leaves out also go into the options'
+  `disallowedTools`, in that list's order, after any names already there, each
+  once; the list is never shrunk, and an entry that keeps every name adds none.
+  Known gap: a chat with an entry and no list before it (the adapter's preset)
+  gets no deny, since Crew keeps no list of the preset's names to subtract from,
+  so a conversation first recorded on the preset keeps its other built-ins on a
+  resume.
 - **Read at each start.** `chat_claude_tools` reads the watcher's snapshot, else the
   stat-keyed `KiroCrewConfig.load()`, as `configured_conductor_window` does in the
   same function. A config that cannot be read narrows nothing and logs a warning;
