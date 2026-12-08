@@ -7099,9 +7099,13 @@ draws it; the app supplies only data.
   rule) and navigates to `/members?member=<name>` instead, switching no chat.
   The Bot is the open slot's `agent`, else the roster's (`memberNameOfThread`:
   the row bound to the key, else the one row with its slug), so a closed thread,
-  or one whose slot the list has not carried yet, opens there too; the roster is
-  read first when it is not cached. A thread whose Bot the roster does not list
-  keeps the reopen above. The chat page (`pages/chat/useStatusLinks.ts`) hands the tab
+  or one whose slot the list has not carried yet, opens there too when the
+  dashboard's own query client (`api/queryClient.ts`, imported, never the
+  nearest one in context) already holds the roster. The go starts no read: when
+  that client holds no roster (a page load before the nav rail's dock has read
+  it, or a failed read), the go keeps the reopen above, as does a thread whose
+  Bot the roster does not list, and the resume's refusal of a Bot's surface
+  shows the chat page's notice. The chat page (`pages/chat/useStatusLinks.ts`) hands the tab
   or control request to the landed chat (`sendAppNav`, `via: 'status'`), retrying
   every 200 ms for 5 s while the panel or composer mounts; a refusal still
   standing at 5 s is written to the console with its reason. It ends a go without
@@ -7109,8 +7113,8 @@ draws it; the app supplies only data.
   with a `page` is the thread's: `pages/members/threadStatusGo.ts` hands its
   request the same way (`handOverStatusGo`) once the named Bot's thread is on
   screen, never to another Bot's thread. Another thread on screen before that is
-  the page still opening the named one, so the go is ended instead: when the
-  named thread leaves the screen after it was on it; when the operator picks
+  the page still opening the named one, so the go is ended instead: when
+  another thread is on screen after the named one was; when the operator picks
   another Bot once the page has shown the named one; when the Members page goes
   away; and at `THREAD_GO_GIVE_UP_MS` (15 s) from when the go was made, the
   thread's open plus the chat page's 5 s, which the chat page needs no part of

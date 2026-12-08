@@ -1735,9 +1735,12 @@ slot key, as `/chat?sid=` takes it, or its session key (`dashboard:<slot>`, the
 `session.sessionKey` each box is handed). The box in that chat reads `payload` from
 `useSessionControlRequest()` with `via: 'control'`, and `useStatusGoBack()` there is
 the way back to the chat the person left. A Bot's thread opens on the Members page
-with that Bot, closed or open, where its box reads the request the same way (a
-thread whose Bot is no longer on the roster is reopened as any closed chat is); there
-`useStatusGoBack()` is `null`, and the browser's Back is the way back.
+with that Bot, where its box reads the request the same way; a closed thread does
+too once the dashboard has read its list of Bots. Otherwise (just after the page
+loads, or for a thread whose Bot is no longer on the roster) the go reopens it as
+any closed chat, and the person is told on the chat page that it could not be
+resumed there. On the Members page `useStatusGoBack()` is `null`, and the
+browser's Back is the way back.
 
 - **Only your own box.** The control is the one the hook is called in; nothing you
   pass can name another app's control, or another control of yours.

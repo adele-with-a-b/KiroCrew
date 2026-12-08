@@ -288,11 +288,19 @@ import { SessionControlRequestScope, clearSessionControlRequest, peekSessionCont
 import { clearPanelTabRequests, peekPanelTabRequestForTest } from '../../app-sdk/panelTabRequest'
 import { getActiveStatusGo, setActiveStatusGo, useStatusGo, type StatusTarget } from '../../lib/statusGo'
 import { _resetViewedThreadForTests } from '../../lib/viewedThread'
+import { queryClient as dashboardQueryClient } from '../../api/queryClient'
+import { MEMBERS_ROSTER_QUERY_KEY } from '../../api/membersQuery'
+import { AppApiProvider } from '../../app-sdk/index'
+import { putSessionControlRequest } from '../../app-sdk/sessionControlRequest'
+import { onLinkPreviewNav } from '../../linkPreview/linkPreviewNav'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 
 /** Two Bots' threads and the ordinary chat the app's box is in. */
 const SCOUT = 'member-scout'
 const PILOT = 'member-pilot'
 const CHAT = 'chat-7'
+const ORDINARY = 'chat-9'
 const KEY = 'notes-app:questions'
 const TAB = 'app:notes-app:board'
 const notesApp = {
@@ -340,15 +348,34 @@ function Box({ sid }: { sid: string }) {
   const go = useSessionControlGo()
   return <button type="button" onClick={() => seen.push(go!(sid, { label: 'Q4a' }))}>go from box</button>
 }
-/** The chat page as it reads a go: its own `useStatusLinks`, and the app's box in its chat. */
-function Chat({ sid }: { sid: string }) {
+/** The query client the app's box sees, read from inside it. */
+let appClient: QueryClient | null = null
+function AppClientProbe() {
+  appClient = useQueryClient()
+  return null
+}
+/** The chat page as it reads a go: its own `useStatusLinks`, and the app's box in its chat.
+ *  `inApp` mounts the box under the real `AppApiProvider`, as an installed app's is.
+ *  The ordinary chat `ORDINARY` takes its control's request the way the chat page's
+ *  own listener does once its chip is drawn. */
+function Chat({ sid, inApp = false }: { sid: string; inApp?: boolean }) {
   const activeSlot = useAppSelector(s => s.chat.activeSlot)
   useStatusLinks({ statusParam: null, activeSlot, open: openStatusTarget })
+  useEffect(() => onLinkPreviewNav(req => {
+    if (req.kind !== 'open' || req.target.kind !== 'sessionControl' || req.slot !== ORDINARY || activeSlot !== ORDINARY) return false
+    putSessionControlRequest(`dashboard:${ORDINARY}`, KEY, req.payload, req.via)
+    return true
+  }), [activeSlot])
+  const box = (
+    <SessionControlRequestScope sessionKey={`dashboard:${CHAT}`} control={KEY}>
+      <Box sid={sid} />
+    </SessionControlRequestScope>
+  )
   return (
     <div data-testid="chat-page">
-      <SessionControlRequestScope sessionKey={`dashboard:${CHAT}`} control={KEY}>
-        <Box sid={sid} />
-      </SessionControlRequestScope>
+      {inApp
+        ? <AppApiProvider appName="notes-app" allowedApiPaths={[]} navigateFn={() => {}} sessionKey={`dashboard:${CHAT}`}><AppClientProbe />{box}</AppApiProvider>
+        : box}
     </div>
   )
 }
@@ -379,8 +406,12 @@ async function renderGo(route: string, {
   targets = goBox(sid),
   slots = [botSlot(SCOUT, 'scout'), botSlot(PILOT, 'pilot'), chatSlot(CHAT)] as Record<string, unknown>[] | null,
   rows = [row({ name: 'scout', slug: 'scout', slot_key: SCOUT }), row({ name: 'pilot', slug: 'pilot', slot_key: PILOT })],
-}: { sid?: string; targets?: Record<string, StatusTarget>; slots?: Record<string, unknown>[] | null; rows?: Record<string, unknown>[] } = {}) {
+  rosterHeld = false,
+  inApp = false,
+}: { sid?: string; targets?: Record<string, StatusTarget>; slots?: Record<string, unknown>[] | null; rows?: Record<string, unknown>[]; rosterHeld?: boolean; inApp?: boolean } = {}) {
   ;(api.members as ReturnType<typeof vi.fn>).mockResolvedValue({ members: rows, default_agent: 'kirocrew' })
+  // The dashboard's own client holds the roster once the nav rail's dock has read it.
+  if (rosterHeld) dashboardQueryClient.setQueryData(MEMBERS_ROSTER_QUERY_KEY, rows)
   const store = createConnectedTestStore()
   // `null`: the slot list has not arrived yet.
   if (slots) store.dispatch(sseSlots(slots as never))
@@ -391,7 +422,7 @@ async function renderGo(route: string, {
       <Where />
       <Routes>
         <Route path="/members" element={<MembersPage />} />
-        <Route path="/chat" element={<Chat sid={`dashboard:${sid}`} />} />
+        <Route path="/chat" element={<Chat sid={`dashboard:${sid}`} inApp={inApp} />} />
         <Route path="*" element={<div data-testid="elsewhere" />} />
       </Routes>
     </NavigationLeaveGuardProvider>,
@@ -433,7 +464,10 @@ afterEach(() => {
   realCreateClock()
   cleanup()
   setActiveStatusGo(null)
-  for (const slot of [SCOUT, PILOT, CHAT]) {
+  dashboardQueryClient.clear()
+  appClient?.clear()
+  appClient = null
+  for (const slot of [SCOUT, PILOT, CHAT, ORDINARY]) {
     clearSessionControlRequest(`dashboard:${slot}`, KEY)
     clearPanelTabRequests(slot)
   }
@@ -497,22 +531,71 @@ describe("a go to a Bot's thread, on the real Members page", () => {
     await renderGo('/chat', {
       slots: [botSlot(SCOUT, 'scout'), chatSlot(CHAT)],
       rows: [row({ name: 'scout', slug: 'scout', slot_key: SCOUT }), row({ name: 'pilot', slug: 'pilot', slot_key: '' })],
+      rosterHeld: true,
     })
     fireEvent.click(screen.getByText('go from box'))
     expect(seen).toEqual([{ ok: true }])
-    await waitFor(() => expect(where()).toBe('/members?member=pilot'), PANE_READY)
+    // At the press: the roster the dashboard holds names the Bot.
+    expect(where()).toBe('/members?member=pilot')
     await answer('pilot')
     await waitFor(() => expect(requestIn(PILOT)).toMatchObject({ payload: { label: 'Q4a' }, via: 'control' }), PANE_READY)
     expect(api.sessionMeta).not.toHaveBeenCalled()
   })
 
   it('a go made before the slot list arrived opens the Bot the roster names, and hands it the request', async () => {
-    await renderGo('/settings', { slots: null })
+    await renderGo('/settings', { slots: null, rosterHeld: true })
     fireEvent.click(screen.getByText('status go'))
-    await waitFor(() => expect(where()).toBe('/members?member=pilot'), PANE_READY)
+    expect(where()).toBe('/members?member=pilot')
     await answer('pilot')
     await waitFor(() => expect(requestIn(PILOT)).toMatchObject({ payload: { label: 'Q7b' } }), PANE_READY)
     expect(api.sessionMeta).not.toHaveBeenCalled()
+  })
+
+  it("a go to a closed thread when the dashboard holds no roster starts no members read and takes the reopen road at once", async () => {
+    await renderGo('/chat', { slots: [botSlot(SCOUT, 'scout'), chatSlot(CHAT)] })
+    const reads = vi.mocked(api.members).mock.calls.length
+    fireEvent.click(screen.getByText('status go'))
+    expect(api.sessionMeta).toHaveBeenCalledWith(PILOT)
+    expect(getActiveStatusGo()).toMatchObject({ to: PILOT, opening: true })
+    expect(getActiveStatusGo()).not.toHaveProperty('page')
+    await settle()
+    expect(vi.mocked(api.members).mock.calls.length).toBe(reads)
+    expect(where()).toBe('/chat')
+  })
+
+  it("the app's own client holds no roster after a go from its box to a closed thread", async () => {
+    await renderGo('/chat', { slots: [botSlot(SCOUT, 'scout'), chatSlot(CHAT)], inApp: true })
+    expect(appClient).not.toBeNull()
+    expect(appClient).not.toBe(dashboardQueryClient)
+    fireEvent.click(screen.getByText('go from box'))
+    expect(seen).toEqual([{ ok: true }])
+    await settle()
+    expect(appClient!.getQueryData(MEMBERS_ROSTER_QUERY_KEY)).toBeUndefined()
+    expect(appClient!.getQueryCache().find({ queryKey: MEMBERS_ROSTER_QUERY_KEY })).toBeUndefined()
+  })
+
+  it('a go to a closed thread with no roster held, then a go to an ordinary chat: the second stands', async () => {
+    let answerMembers: ((v: unknown) => void) | undefined
+    const rows = [row({ name: 'scout', slug: 'scout', slot_key: SCOUT }), row({ name: 'pilot', slug: 'pilot', slot_key: '' })]
+    await renderGo('/chat', {
+      slots: [botSlot(SCOUT, 'scout'), chatSlot(CHAT), chatSlot(ORDINARY)],
+      targets: {
+        'go pilot': { sid: PILOT, sessionControl: 'questions', arg: { label: 'first' } } as StatusTarget,
+        'go chat': { sid: ORDINARY, sessionControl: 'questions', arg: { label: 'second' } } as StatusTarget,
+      },
+    })
+    vi.mocked(api.members).mockImplementation(() => new Promise(r => { answerMembers = r }) as never)
+    fireEvent.click(screen.getByText('go pilot'))
+    fireEvent.click(screen.getByText('go chat'))
+    await settle()
+    // Any members read still open answers now.
+    await act(async () => { answerMembers?.({ members: rows, default_agent: 'kirocrew' }) })
+    await settle()
+    expect(getActiveStatusGo()).toMatchObject({ to: ORDINARY })
+    expect(getActiveStatusGo()).not.toHaveProperty('page')
+    expect(where()).toBe('/chat')
+    await waitFor(() => expect(requestIn(ORDINARY)).toMatchObject({ payload: { label: 'second' } }), PANE_READY)
+    expect(requestIn(PILOT)).toBeNull()
   })
 
   it('two gos in a row: only the second opens', async () => {

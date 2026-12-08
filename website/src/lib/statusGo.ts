@@ -21,18 +21,17 @@
  *
  * @module lib/statusGo
  */
-import { useCallback, useContext, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { QueryClientContext } from '@tanstack/react-query'
 
 import { isCrewLinkKey } from './crewDeepLink'
 import { useGuardedLeave } from '../components/NavigationLeaveGuard'
 import { useAppDispatch, useAppSelector, useAppStore } from '../store'
 import { api, type MemberRosterRow } from '../api/client'
-import { MEMBERS_ROSTER_QUERY_KEY, membersRosterQuery } from '../api/membersQuery'
+import { MEMBERS_ROSTER_QUERY_KEY } from '../api/membersQuery'
+import { queryClient } from '../api/queryClient'
 import { resumeFromHistory, setSwitchSlotGone, switchSlot } from '../store/chatSlice'
 import { isChatRoute } from './chatRoute'
-import { memberSlugOfSlot } from '../hooks/unreadOnAttention'
 import { memberThreadPage } from './memberThreadPage'
 import { sessionDisplayTitle } from '../utils/sessionDisplayTitle'
 import type { AppOpenTarget } from '../linkPreview/linkPreviewNav'
@@ -246,22 +245,14 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const leave = useGuardedLeave()
-  // Read, never required: a host without one (a test's) names no Bot from the roster.
-  const queryClient = useContext(QueryClientContext)
   return useCallback((appName: string, target: StatusTarget, via?: StatusGoVia) => {
     leave(() => {
-      const { slots } = store.getState().dashboard
       // A Bot's thread in no open slot (closed, or the list not read yet) is
-      // named by the roster: read it first when it is not known yet.
-      const rows = queryClient?.getQueryData<MemberRosterRow[]>(MEMBERS_ROSTER_QUERY_KEY)
-      if (queryClient && !rows && memberSlugOfSlot(target.sid) !== null && !slots.some(r => r.key === target.sid)) {
-        const { queryKey, queryFn, staleTime } = membersRosterQuery
-        void queryClient.fetchQuery({ queryKey, queryFn, staleTime, retry: false }).then(begin, () => begin(undefined))
-        return
-      }
-      begin(rows)
-    })
-    function begin(rows: readonly MemberRosterRow[] | undefined): void {
+      // named by the roster, taken only as the dashboard's own client already
+      // holds it: the go starts no read. This hook also runs inside an app's
+      // box, whose nearest client is the app's own (`appQueryClient`), so the
+      // client is imported, never taken from context.
+      const rows = queryClient.getQueryData<MemberRosterRow[]>(MEMBERS_ROSTER_QUERY_KEY)
       const here = store.getState().chat.activeSlot
       const onChat = isChatRoute(pathname)
       // A second go inside the chat the last one landed in left nothing new:
@@ -314,8 +305,8 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
         dispatch(switchSlot({ key: target.sid, announceOnMissing: true, gesture: true }))
       }
       if (!onChat) navigate('/chat')
-    }
-  }, [dispatch, leave, navigate, pathname, queryClient, store])
+    })
+  }, [dispatch, leave, navigate, pathname, store])
 }
 
 /**
