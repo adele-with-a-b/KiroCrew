@@ -125,8 +125,12 @@ folded ones. It runs last in `useTranscriptRows`, after grouping, the running
 flag, the deferral and the inline-app promotion, and hands back the very array
 it was given when nothing folds.
 
-- A run is one or more consecutive turns nobody typed. It is one fold line,
-  whatever its length, and the line's count is the number of turns.
+- A run is one or more consecutive turns nobody typed. It folds as one line up
+  to the first row drawn on its own (below: a reply with a label or choices,
+  the reply a turn ended on, the named ask's row, a reply a card block is open
+  on), and what follows that row folds as a line of its own. So a run whose
+  turns each ended on a reply draws one line per turn, each with its reply
+  below it.
 - A turn nobody typed folds whole but for the replies below: its prompt, its
   steps, its errors, its retry notices and its stop cards. An error, a retry
   notice or a stop card inside the answer to the person's own message stays
@@ -144,12 +148,17 @@ it was given when nothing folds.
   draws text (`isHiddenInvisibleAssistantRow` with file chips and the Steered
   chip left out). A stretch that holds more than one run turn (a sub-agent's
   completion or a synthesis continues it) keeps each such reply. A row that
-  carries the end and draws no text (a steering note only) hands its place to
-  the visible reply above it in its turn, by the walk the reply footer moves
-  up by (`replyTurnStats`, `replyFooter.ts`), here reading the live mark too;
-  a say-nothing reply (invisible text only) does not, so a turn that ended
-  quiet has no reply and folds whole. A progress note with no end on it folds
-  with the turn's steps.
+  carries the end and draws no text (a steering note only) hands its place up
+  (`endedTurnOn`): the walk moves up from it past every row that draws no text
+  (a steering-note-only row included), every system notice and every row that
+  is not a reply (a step, an error), to
+  the first reply above it that draws text, which stays drawn; it hands nothing
+  past the person's row, a row that opens a turn, or a reply still streaming.
+  It is the walk the reply footer moves up by (`replyTurnStats`,
+  `replyFooter.ts`), here reading the live mark too. A say-nothing reply
+  (invisible text only) that carries the end hands nothing up, so a turn that
+  ended quiet has no reply and folds whole. A progress note with no end on it
+  folds with the turn's steps.
 - The line's count is the number of turns whose prompt it holds; a line that
   holds only the rows after a drawn reply (the rest of a turn whose prompt is in
   the line before) says one.
@@ -210,7 +219,14 @@ every row of its run. Open, it is a
 header with no rows of its own and the run's rows follow it as ordinary rows:
 opening a line adds rows below it and moves nothing above it. A line is open
 while the reader has opened any turn of its run, so a run that grows at either
-end stays as the reader left it. Opening a line does not turn the switch off;
+end stays as the reader left it; a line that holds the rest of a turn is open
+also while the line that holds that turn's prompt is (`OwnTurnsFold.promptIds`).
+"Hide" on an open line closes what opening it opened (`toggleFold`): it drops
+every turn of its run and, on a line that holds the rest of a turn, that
+turn's prompt, so the turn's lines close together from any of them. A line of
+another turn stays as it was, and a line that another opened turn of its run
+keeps open stays open. "Show" is unchanged. Opening a line does not turn the
+switch off;
 open lines are not remembered across chats.
 
 The line's row key is named by the run's first turn, which holds while turns
@@ -257,10 +273,17 @@ the entry's `turnActor` (`chat_turn/drained_rows.py`; the browser copies it in
 `store/chat/queue.ts`, as a short string only). The person's own rows need no
 mark at all, so no road by which a person's message becomes a row can lose one.
 
-The reply a turn ended on is read the same way live and reloaded: the store
-marks it when the turn ends (`meta.turnEnded`), the refresh brings the runner's
-stamp (`turn_stats`), and `endsItsTurn` reads either, so that reply stays drawn
-before the refresh and after it, a steering-note-only end's hand-up included.
+The reply a turn ended on is read the same way live and reloaded where the
+store's mark and the runner's stamp name the same row: the store marks the
+turn's last reply when the turn ends (`meta.turnEnded`, `store/chat/runState.ts`),
+the refresh brings the runner's stamp (`turn_stats`), and `endsItsTurn` reads
+either, so that reply stays drawn before the refresh and after it, a
+steering-note-only end's hand-up included. Two known cases differ until the
+refresh, and are not fixed here: a turn that ends after a tool call with no
+closing text, whose progress note before that call the store leaves unmarked,
+so it folds until the refresh brings the stamp on it; and a notice left below
+the reply that takes the live mark in its place, so the reply folds until the
+refresh brings its stamp.
 
 ## The switch and the key
 
@@ -336,6 +359,9 @@ messages of the person's appear as earlier pages load.
   the key, opened lines, the wait read from the sessions list, the reading place,
   the line a jump opens, the line a reload's reading place opens, a reply with a
   label that opens nothing, a card block keeping its reply.
+- `website/src/pages/chat/page/ownTurnsHide.test.tsx`: "Hide" on the later line
+  of a turn closes it and the line that opened it, "Hide" on the first line
+  still closes both, and a line of another turn that was open stays open.
 - `website/src/pages/chat/page/ownTurnsJumps.test.tsx`: every road that jumps to
   a message opens the closed line it is in, and only that.
 - `website/src/pages/chat/page/ownTurnsNavigator.test.tsx`: the turn navigator's

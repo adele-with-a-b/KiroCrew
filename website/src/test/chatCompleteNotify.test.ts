@@ -388,6 +388,25 @@ describe('useWebSocket chat_done native toast', () => {
     expect(CONSTRUCTED[0].options?.silent).toBe(true)
   })
 
+  it.each([
+    // The Sounds switch off, with no timed mute and no sound hours.
+    ['the Sounds switch off', { enabled: false, volume: 0.35, perCategory: { all: 'chime' } }],
+    // Volume 0 plays no in-page tone, so the OS adds none either.
+    ['the volume at 0', { enabled: true, volume: 0, perCategory: { all: 'chime' } }],
+  ])('still toasts with %s, without the OS sound', (_label, settings) => {
+    saveChatCompleteNotify(true)
+    localStorage.setItem('mc-notification-sound', JSON.stringify(settings))
+    onTestFinished(() => { localStorage.removeItem('mc-notification-sound') })
+    const ws = mountOpened()
+    seedSlot('slot-done', 'Refactor the planner')
+
+    act(() => { ws.simulateMessage({ type: 'chat_done', data: { slot: 'slot-done' } }) })
+
+    expect(CONSTRUCTED).toHaveLength(1)
+    expect(CONSTRUCTED[0].options?.body).toBe('Response ready')
+    expect(CONSTRUCTED[0].options?.silent).toBe(true)
+  })
+
   it('does not toast while the user has not opted in', () => {
     const ws = mountOpened()
     seedSlot('slot-a', 'Refactor the planner')

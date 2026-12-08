@@ -55,8 +55,14 @@ import {
   publishThemeSoundTriggers,
   type ThemeSoundDetail,
 } from '../hooks/themeSound'
-import { MC_NOTIFICATION_EVENT, type McNotificationDetail } from '../hooks/notificationEvent'
-import { isSoundMuted, loadSoundSettings, themeTriggerForNotification } from '../hooks/useNotificationSound'
+import { MC_NOTIFICATION_EVENT, MC_SOUND_SETTINGS_CHANGED_EVENT, type McNotificationDetail } from '../hooks/notificationEvent'
+import {
+  isSoundSettingsStorageEvent,
+  loadSoundSettings,
+  nextSoundAnswerChange,
+  soundMayPlay,
+  themeTriggerForNotification,
+} from '../hooks/useNotificationSound'
 import { useIsNarrowViewport } from '../hooks/useIsMobile'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap'
@@ -69,6 +75,8 @@ const ALLOWED_MSG = new Set(['theme:resize', 'theme:sound', 'theme:visibility'])
 const MUTE_KEY = 'mc-theme-muted'
 const MAX_FRAME_PX = 4096
 const MAX_CONCURRENT_SOUNDS = 4
+// setTimeout's longest delay; a later moment is waited for in steps this long.
+const MAX_TIMER_MS = 2 ** 31 - 1
 // Topbar height px-equivalent ceiling — mirrors backend _THEME_TOPBAR_MAX_PX.
 // A pointer-interactive topbar clamps its runtime theme:resize height to this
 // (a thin strip that provably cannot become a viewport-covering interaction
@@ -386,13 +394,17 @@ export default function ThemeExperienceLayer() {
     (
       url: string,
       opts: { volume?: number; loop?: boolean; fadeIn?: number; maxDurationMs?: number },
-    ) => {
+    ): HTMLAudioElement | null => {
+      // Every theme sound starts here (its cues, its ambient bed and the app
+      // events below), so this is where the dashboard's Sounds switch, its
+      // volume, a timed mute and the sound hours hold it back.
+      if (!soundMayPlay(loadSoundSettings())) return null
       // Prune only FINISHED one-shots; keep buffering/playing/looping tracked.
       // A freshly-created Audio is `paused===true` while it buffers, so pruning
       // on `!a.paused` would drop just-created sounds — defeating the
       // concurrency cap and leaking audio that stopAllSounds() can never reach.
       soundsRef.current = soundsRef.current.filter((a) => !a.ended)
-      if (soundsRef.current.length >= MAX_CONCURRENT_SOUNDS) return
+      if (soundsRef.current.length >= MAX_CONCURRENT_SOUNDS) return null
       try {
         const el = new Audio(url)
         const target =
@@ -454,8 +466,10 @@ export default function ThemeExperienceLayer() {
           /* autoplay blocked / decode error — non-fatal */
         })
         soundsRef.current.push(el)
+        return el
       } catch {
         /* Audio unsupported (SSR/test) — ignore */
+        return null
       }
     },
     [],
@@ -498,6 +512,61 @@ export default function ThemeExperienceLayer() {
     }
   }, [audioEnabled, stopAllSounds])
   useEffect(() => stopAllSounds, [stopAllSounds])
+
+  // The active theme's ambient bed, while it is one of the sounds playing.
+  const ambientRef = useRef<HTMLAudioElement | null>(null)
+  // The one place that asks whether sound may play now and makes the theme's
+  // looping sound match: when it may not, every theme sound stops (the bed and
+  // a loop a frame asked for); when it may, the bed of an activated theme
+  // plays, started again if it was stopped and never stacked. The activate cue
+  // belongs to the activation and is not replayed here.
+  const syncSound = useCallback(() => {
+    if (!soundMayPlay(loadSoundSettings())) {
+      stopAllSounds()
+      ambientRef.current = null
+      return
+    }
+    if (!audioEnabled || !slug || activatedForSlugRef.current !== slug) return
+    const bed = ambientRef.current
+    if (bed && soundsRef.current.includes(bed)) return
+    const amb = assets?.audio?.ambient
+    if (!amb || typeof amb.src !== 'string') return
+    ambientRef.current = enqueueAudio(`${assetBase(slug)}/${amb.src}`, {
+      volume: amb.volume,
+      loop: amb.loop !== false,
+      fadeIn: amb.fadeIn,
+    })
+  }, [audioEnabled, slug, assets, enqueueAudio, stopAllSounds])
+
+  // What can change the answer while a sound plays: a save in this window, a
+  // save in another tab or window (the `storage` event), and the clock (a
+  // timed mute running out, the sound hours beginning or ending). One timer
+  // waits for the next such moment and is set again after each change.
+  useEffect(() => {
+    let timer: number | undefined
+    function arm() {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = undefined
+      const now = Date.now()
+      const at = nextSoundAnswerChange(loadSoundSettings(), now)
+      if (at !== null) timer = window.setTimeout(onChange, Math.min(at - now, MAX_TIMER_MS))
+    }
+    function onChange() {
+      syncSound()
+      arm()
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (isSoundSettingsStorageEvent(e)) onChange()
+    }
+    window.addEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onChange)
+    window.addEventListener('storage', onStorage)
+    arm()
+    return () => {
+      window.removeEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onChange)
+      window.removeEventListener('storage', onStorage)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [syncSound])
   // Switching to a remote Crew unmounts this layer (see the render gate below),
   // but React runs that teardown only after the commit — and themed audio lives in
   // refs, not in the tree. Stop it as soon as a remote Crew becomes active so its
@@ -533,21 +602,15 @@ export default function ThemeExperienceLayer() {
     }
     if (audioEnabled && slug && activatedForSlugRef.current !== slug) {
       playTrigger('activate')
-      const amb = assets?.audio?.ambient
-      if (amb && typeof amb.src === 'string') {
-        enqueueAudio(`${assetBase(slug)}/${amb.src}`, {
-          volume: amb.volume,
-          loop: amb.loop !== false,
-          fadeIn: amb.fadeIn,
-        })
-      }
       // Mark this (slug, enabled) activation done so an unrelated theme-list
       // rebuild (fresh `assets` identity, same content) can't replay the cue or
-      // stack a second ambient loop.
+      // stack a second ambient loop. It is marked even when no sound may play
+      // now: the bed then starts once sound is allowed (syncSound), the cue not.
       activatedForSlugRef.current = slug
+      syncSound()
     }
     prevAudioRef.current = { slug: slug ?? '', manifest: assets?.audio, canPlay: audioEnabled }
-  }, [slug, audioEnabled, assets, playTrigger, enqueueAudio])
+  }, [slug, audioEnabled, assets, playTrigger, enqueueAudio, syncSound])
 
   // Tell the built-in notification tones which triggers this theme can play
   // right now, so a notification the theme sounds is not also played as a
@@ -569,20 +632,18 @@ export default function ThemeExperienceLayer() {
   // resolve through themeTriggerForNotification, so exactly one of them plays a
   // given notification, and a category the user chose a sound for in Settings
   // keeps that sound. playTrigger self-gates on consent/mute/reduced-motion + a
-  // matching manifest entry, so an event with no matching trigger (or a muted
-  // theme) is a silent no-op. Only attach while Sounds is on.
+  // matching manifest entry, and enqueueAudio on `soundMayPlay`, so an event
+  // with no matching trigger (or a muted theme, or the dashboard's sound off)
+  // is a silent no-op. Only attach while Sounds is on.
   useEffect(() => {
     if (!soundsOn) return
     const onThemeSound = (e: Event) => {
-      if (isSoundMuted(loadSoundSettings())) return
       const trig = (e as CustomEvent<ThemeSoundDetail>).detail?.trigger
       if (typeof trig === 'string' && trig) playTrigger(trig)
     }
     const onNotification = (e: Event) => {
-      const settings = loadSoundSettings()
-      if (isSoundMuted(settings)) return
       const kind = (e as CustomEvent<McNotificationDetail>).detail?.kind
-      const trig = themeTriggerForNotification(kind, settings, activeThemeSoundTriggers())
+      const trig = themeTriggerForNotification(kind, loadSoundSettings(), activeThemeSoundTriggers())
       if (trig) playTrigger(trig)
     }
     window.addEventListener(MC_THEME_SOUND_EVENT, onThemeSound)
