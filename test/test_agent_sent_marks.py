@@ -179,14 +179,95 @@ def test_an_agent_run_carries_its_id_on_the_stored_rows_the_pops_and_the_wire(
 
 
 def test_the_merged_row_keeps_the_last_senders_title():
+    """A row merged from one sender's sends (the drain keeps ``relay`` only when
+    every entry names the same sender, ``drained_rows``) wears that sender's
+    newest title: the chat was renamed between its two sends."""
     relays = [
         {"senderKey": "chat-1", "via": "session_send", "senderTitle": "Atlas lead"},
-        {"senderKey": "chat-3", "via": "session_send", "senderTitle": "Harbor lead"},
+        {"senderKey": "chat-1", "via": "session_send", "senderTitle": "Atlas lead (renamed)"},
     ]
     record = relay_spans.relay_for("body", relays, "[sent by session {caller} via {via}]")
     assert record is not None
-    assert record["senderKey"] == "chat-3"
-    assert record["senderTitle"] == "Harbor lead"
+    assert record["senderKey"] == "chat-1"
+    assert record["senderTitle"] == "Atlas lead (renamed)"
+
+
+def _idle_send(state, caller, target: str, message: str, monkeypatch) -> None:
+    """``session_send`` to an idle target: delivered at once, the turn stubbed."""
+
+    async def _fake_run_chat(_state, _slot, _prompt, **_kwargs):
+        return None
+
+    monkeypatch.setattr("kiro_crew.dashboard.chat_runner._run_chat", _fake_run_chat)
+
+    async def _drive():
+        await sc.send_to_target(
+            state, caller_session_key=_key(caller), target=target, message=message
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(_drive())
+
+
+def test_a_send_to_an_idle_target_stores_its_row_with_the_mark_and_the_title(
+    tmp_path, monkeypatch
+):
+    state = _make_state(tmp_path)
+    caller = _titled(_slot(state, "chat-1"), "Atlas lead")
+    target = _peer_target(state, "chat-2", caller)
+
+    _idle_send(state, caller, "chat-2", "straight to the Bot", monkeypatch)
+
+    (row,) = _rows_with(target, "straight to the Bot")
+    relay = row["meta"]["relay"]
+    assert relay["senderKey"] == caller.key
+    assert relay["senderTitle"] == "Atlas lead"
+    assert row["meta"].get("human") is not True
+
+
+def test_a_queued_send_keeps_the_mark_and_the_title_through_the_real_drain(
+    tmp_path, monkeypatch
+):
+    state = _make_state(tmp_path)
+    caller = _titled(_slot(state, "chat-1"), "Atlas lead")
+    target = _busy(_peer_target(state, "chat-2", caller))
+    _send(state, caller, "chat-2", "queued then drained")
+
+    pops = _drain(state, target, monkeypatch)
+
+    (row,) = _rows_with(target, "queued then drained")
+    relay = row["meta"]["relay"]
+    assert relay["senderKey"] == caller.key
+    assert relay["senderTitle"] == "Atlas lead"
+    (pop,) = [p for p in pops if "queued then drained" in p["content"]]
+    assert pop["meta"]["relay"]["senderTitle"] == "Atlas lead"
+
+
+def test_a_typed_row_carries_none_of_the_agent_marks(tmp_path, monkeypatch):
+    """The person's typed message, queued and drained like the agent's, carries
+    no ``relay``, no ``agentSent`` and no ``crew`` or ``cron`` actor: the keys the
+    agent row has and the typed row lacks are exactly the delivery mark and the
+    sender's address."""
+    state = _make_state(tmp_path)
+    caller = _titled(_slot(state, "chat-1"), "Atlas lead")
+    target = _busy(_titled(_peer_target(state, "chat-2", caller), "Bot"))
+    _send(state, caller, "chat-2", "the agent's words")
+    cd.queue_for_next_turn(state, target, "my own words", composer_send=True)
+
+    _drain(state, target, monkeypatch)
+    if target._queue:
+        _drain(state, target, monkeypatch)
+
+    (agent,) = _rows_with(target, "the agent's words")
+    (typed,) = _rows_with(target, "my own words")
+    agent_keys, typed_keys = set(agent["meta"]), set(typed.get("meta") or {})
+    assert not typed_keys & {"relay", "agentSent"}
+    assert (typed.get("meta") or {}).get("turnActor") not in ("crew", "cron")
+    # Compared key by key: the agent row has the delivery mark and its sender's
+    # address; the typed row has nothing the agent row lacks.
+    assert agent_keys - typed_keys == {"relay", "send_origin_slot"}
+    assert typed_keys - agent_keys == set()
 
 
 def test_a_merged_row_from_before_the_stamp_has_no_title():
