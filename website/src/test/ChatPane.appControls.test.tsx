@@ -81,7 +81,11 @@ vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [{ name: 'def
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
 // The bar's keys stand in the person's own presses.
 vi.mock('../linkPreview/answering/personPress', () => ({ isPersonPress: () => true }))
-vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
+// The socket stood in; the turn-end status read stays the facade's real one.
+vi.mock('../hooks/useWebSocket', async (orig) => ({
+  ...(await orig<typeof import('../hooks/useWebSocket')>()),
+  useWebSocket: () => ({ subscribeLogs: () => {} }),
+}))
 // jsdom marks every event untrusted; the app-key case stands in the person's key.
 const trust = vi.hoisted(() => ({ next: false }))
 vi.mock('../components/trustedClick', async (orig) => ({

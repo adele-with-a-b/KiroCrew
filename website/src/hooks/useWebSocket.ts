@@ -102,6 +102,8 @@ export { __resetRedactionHealForTests, __resetTurnEndCronRefreshForTests, healRe
 // invalidate the same key the handler invalidates: a second spelling of that
 // prefix would let a refresh reach a different cache entry from the frame.
 export { MEMBER_DASHBOARD_QUERY_PREFIX, SESSION_DASHBOARD_QUERY_PREFIX, handleDashboardMoved } from './websocket/serverState'
+// A pane that opted into an app's session controls asks after its own turn (`components/paneSessionControls`).
+export { refreshSessionControlStatusesAfterTurn } from './websocket/serverState'
 export { DASHBOARD_FIELDS_FRAME, subscribeDashboardFields } from './websocket/dashboardFields'
 export { identityOf, askIdsOf, reconcileQuestions, staleAskIds } from './websocket/composerCards'
 export { resolvedSince } from './websocket/retiredIds'

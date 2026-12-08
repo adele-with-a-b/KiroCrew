@@ -25,7 +25,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useAppSelector } from '../store'
 import { slotRowByKey } from '../store/slotIndex'
 import { selectSlotTurnRunning } from '../store/chatSlice'
-import { refreshSessionControlStatusesAfterTurn } from '../hooks/websocket/serverState'
+import { refreshSessionControlStatusesAfterTurn } from '../hooks/useWebSocket'
 import SessionControlHost, { SessionControlDockSlot } from './SessionControlHost'
 import type { ChatInputProps } from './chat-input/props'
 import {
