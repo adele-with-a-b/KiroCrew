@@ -13564,8 +13564,6 @@
       "agentFoldRow": {
         "another_chat": "Outra conversa",
         "scheduled_job": "Uma tarefa agendada",
-        "open": "Abrir a mensagem de {{name}}",
-        "close": "Ocultar a mensagem de {{name}}",
         "hide": "Ocultar",
         "on_it": "{{name}} está cuidando disso",
         "read_quiet": "Lida · nada para você",

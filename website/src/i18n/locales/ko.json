@@ -12942,8 +12942,6 @@
       "agentFoldRow": {
         "another_chat": "다른 채팅",
         "scheduled_job": "예약된 작업",
-        "open": "{{name}}의 메시지 열기",
-        "close": "{{name}}의 메시지 숨기기",
         "hide": "숨기기",
         "on_it": "{{name}}이(가) 처리 중",
         "read_quiet": "읽음 · 당신에게 할 일 없음",

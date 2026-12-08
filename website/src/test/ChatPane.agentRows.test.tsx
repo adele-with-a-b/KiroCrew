@@ -356,3 +356,18 @@ describe("the reply's footer names the row its turn started", () => {
     expect(screen.getAllByTestId('agent-reply-link')).toHaveLength(1)
   })
 })
+
+describe("the folded row's header", () => {
+  it('names itself by what it shows: no aria-label, the sender, first line and state in its accessible name', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      { role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts: '2026-12-01T10:05:09Z', meta: { turn_stats: { duration_ms: 900 } } },
+    ])
+    const [row] = folded()
+    const button = header(row)
+    expect(button).not.toHaveAttribute('aria-label')
+    expect(button).toHaveAccessibleName(/Atlas lead\s*Report for the Bot\.\s*Read · nothing for you/)
+    expect(within(row).getByRole('button', { name: /Atlas lead/ })).toBe(button)
+  })
+})

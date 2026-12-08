@@ -12942,8 +12942,6 @@
       "agentFoldRow": {
         "another_chat": "別のチャット",
         "scheduled_job": "スケジュールされたジョブ",
-        "open": "{{name}} からのメッセージを開く",
-        "close": "{{name}} からのメッセージを隠す",
         "hide": "隠す",
         "on_it": "{{name}} が対応中",
         "read_quiet": "既読 · あなた宛てはなし",

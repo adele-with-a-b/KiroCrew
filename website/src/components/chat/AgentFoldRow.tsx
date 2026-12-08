@@ -6,6 +6,9 @@
  * with "Hide"; a second press or "Hide" closes it. It is never the person's
  * bubble.
  *
+ * The header's accessible name is its visible text (sender, first line, state,
+ * time), so a voice command can say what the reader sees.
+ *
  * Built from the transcript's folded step row (`CollapsibleToolGroup`): the same
  * header, chevron, running dot, open body and link (`foldRowClasses`,
  * `FoldRowParts`). Its open state outlives the row being recycled
@@ -60,7 +63,6 @@ const AgentFoldRow = memo(function AgentFoldRow({ message, sender, firstLine, st
         className={`${FOLD_ROW_HEADER_CLS} ${ring} hover:text-text min-w-0`}
         onClick={() => setExpanded(e => !e)}
         aria-expanded={expanded}
-        aria-label={i18nT(expanded ? 'pages.chat.agentFoldRow.close' : 'pages.chat.agentFoldRow.open', { name })}
       >
         {state === 'running'
           ? <FoldRunningDot label={i18nT('pages.chat.agentFoldRow.on_it', { name: botName })} />

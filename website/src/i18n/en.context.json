@@ -494,8 +494,6 @@
     "pages.chatPage.open_folder": "aria-label and tooltip on the folder chip inside a SENT chat message. Clicking opens that directory in the side panel's file tree; {{path}} is the absolute directory path. Mirror the phrasing of pages.chatPage.open_file.",
     "pages.chat.agentFoldRow.another_chat": "Sender name on a folded row in a Bot's chat for a message another chat sent the Bot, when that chat's name is not known.",
     "pages.chat.agentFoldRow.scheduled_job": "Sender name on a folded row in a Bot's chat for a message a scheduled script job sent the Bot; the job's own name is not known.",
-    "pages.chat.agentFoldRow.open": "Accessible name of a closed folded row's header button in a Bot's chat, read by screen readers. {{name}} is the sending chat's name, such as 'Atlas lead'.",
-    "pages.chat.agentFoldRow.close": "Accessible name of an open folded row's header button in a Bot's chat, read by screen readers. {{name}} is the sending chat's name.",
     "pages.chat.agentFoldRow.hide": "Link under an opened message in a Bot's chat that folds it back into its one-line row.",
     "pages.chat.agentFoldRow.on_it": "State on a folded row in a Bot's chat while the Bot works on the message. {{name}} is the Bot's name.",
     "pages.chat.agentFoldRow.read_quiet": "State on a folded row in a Bot's chat once the Bot finished its turn on the message without writing anything to the person. Keep the separator dot.",

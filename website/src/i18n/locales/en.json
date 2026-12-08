@@ -7185,8 +7185,6 @@
       "agentFoldRow": {
         "another_chat": "Another chat",
         "scheduled_job": "A scheduled job",
-        "open": "Open the message from {{name}}",
-        "close": "Hide the message from {{name}}",
         "hide": "Hide",
         "on_it": "{{name}} is on it",
         "read_quiet": "Read · nothing for you",
