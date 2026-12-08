@@ -15224,7 +15224,7 @@
       "bot_tree_need_answer_count_in_other": "{{count}}개가 답변을 기다리는 중 · {{name}} 안",
       "bot_tree_answer_here": "여기서 답변",
       "bot_tree_open_at_question": "{{name}}을(를) 질문 위치에서 열기",
-      "bot_thread_open": "{{name}}과(와)의 스레드 열기"
+      "bot_thread_open": "{{name}}와(과)의 스레드 열기"
     },
     "connectionsPage": {
       "action_failed": "작업에 실패했습니다: {{error}}",
