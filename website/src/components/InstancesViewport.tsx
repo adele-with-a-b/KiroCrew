@@ -660,9 +660,10 @@ export default function InstancesViewport({ macInset = false }: { macInset?: boo
         // denies it to a cross-origin iframe too. This frame holds the grant, so
         // it posts on the pane's behalf. The SENDER is already trusted -- its
         // origin resolved to a currently-warm tunnel port above -- and the pane
-        // has already applied its own mute / hidden / silent rules, so the only
-        // checks here are shape (every field the exact expected type, bounded)
-        // and this frame's own permission. The title is prefixed with the
+        // has already applied its own mute / hidden / silent rules, so the checks
+        // here are shape (every field the exact expected type, bounded), this
+        // frame's own permission, and this frame's own sound settings, which
+        // can only make the banner silent. The title is prefixed with the
         // instance's name and the tag namespaced per instance id so several
         // crews' notes stay distinguishable and never collapse onto one.
         const note = parseNativeNotifyEnvelope(data)

@@ -7,10 +7,10 @@
 // into a hast comment node, which the react renderer skips) shows nothing: the
 // exemption costs no visible ink. HTML-comment control tags are an established
 // convention in this codebase (the heartbeat's `<!-- deliver:... -->` routing
-// tags), and gating visibility on an explicit intent marker rather than a size
-// heuristic follows the [OPTIONS:] hand-back precedent documented in
-// TurnBlock.tsx — "hide intermediate reasoning" is a user preference, so only a
-// direct signal of agent intent may override it.
+// tags). The marker keeps a message of any length out of the fold, as the
+// [OPTIONS:] hand-back does in TurnBlock.tsx. An agent text row of 200 or more
+// visible characters stays out of it without the marker (TurnBlock.tsx's
+// ANSWER_MIN_VISIBLE_CHARS), so the marker is what keeps a shorter deliverable.
 //
 // g-flagged for the same reason as OPTION_MARKER_RE: `String#replace` (which
 // resets lastIndex) is the one safe direct use. Probe for presence via

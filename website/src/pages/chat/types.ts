@@ -32,6 +32,11 @@ export interface OwnTurnsFold {
   /** One id per turn in the run. The line is open while the reader has opened
    *  any of them, so a run that grows stays as the reader left it. */
   members: readonly string[]
+  /** The prompt ids of the turns whose rest this line holds after a drawn row:
+   *  the line is open while the reader has opened the line of any of them, and
+   *  "Hide" on it removes them too, so a turn's lines close together. Absent
+   *  on a line that holds no such rest. */
+  promptIds?: readonly string[]
   /** Turns in the run. */
   count: number
   /** Open: the line is a header and the run's rows follow it as rows of their own. */
