@@ -775,6 +775,7 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
 
         _unread = unread_requests.take(slot, turn, skip=bool(_responsive_recovery))
         message, _others = unread_requests.prepend(turn, _unread, message, replay=compressed or "")
+        turn.message = message
         _carries_other_text = _carries_other_text or _others
         _session = getattr(state.sessions, "_sessions", {}).get(session_key)
         if _session is not None and getattr(_session, "prev_turn_cancelled", False):

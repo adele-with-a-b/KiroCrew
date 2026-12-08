@@ -174,6 +174,8 @@ def prepend(turn: Any, rows: list[dict], message: str, *, replay: str) -> tuple[
     the current sender's, the turn loses the owner's standing the way a steer of
     another's text takes it (``attribution.owner_standing``), and the second value
     is True: the caller sends the turn's tool prompts back to the owner alone.
+    Both values are returned and *turn* is left as it is: the caller stores the
+    message on the turn, the one writer of ``turn.message`` for this step.
     """
     from kiro_crew.shared_crew.attribution import owner_standing, sender_line
     from kiro_crew.shared_crew.owner import owner_principal_ids
@@ -191,7 +193,6 @@ def prepend(turn: Any, rows: list[dict], message: str, *, replay: str) -> tuple[
     if not text:
         return message, False
     message = text + "\n\n" + message
-    turn.message = message
     owners = owner_principal_ids(owner_id)
     current = turn._current_replay_message
     if owner_standing(True, *(_same_sender(row, current, owners) for row in rows)):
