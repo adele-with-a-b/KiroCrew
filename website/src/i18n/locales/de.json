@@ -13252,6 +13252,7 @@
       },
       "agentFoldRow": {
         "another_chat": "Ein anderer Chat",
+        "scheduled_job": "Ein geplanter Job",
         "open": "Nachricht von {{name}} öffnen",
         "close": "Nachricht von {{name}} ausblenden",
         "hide": "Ausblenden",

@@ -4,9 +4,12 @@
  * functions over the transcript, so they can be tested without the pane.
  *
  * Which row: a `user` row the gateway marked as sent by another agent. A crew
- * actor (`meta.turnActor: 'crew'`), a message another chat delivered
- * (`meta.relay`, which only the delivery path writes), or a queued entry the
- * gateway marked the same way (`meta.agentSent`, `store/chat/queueEntryAgentSent`).
+ * actor (`meta.turnActor: 'crew'`), a script cron's send (`meta.turnActor:
+ * 'cron'`, stamped only on a send the transport attests as a cron's), a message
+ * another chat delivered (`meta.relay`, which only the delivery path writes), or
+ * a queued entry the gateway marked the same way (`meta.agentSent`,
+ * `store/chat/queueEntryAgentSent`). Never an app's send (`'app'`) and never a
+ * row a card sent (`meta.cardOrigin`): those stay the bubble they were.
  * Marks only, never the text, and `meta.human` (the gateway's mark for the
  * person's own send) always wins, so nothing the person types folds.
  *
@@ -16,7 +19,8 @@
  * Bot spoke in that turn (`replied`, no state text: the reply sits under the
  * row), it is still running (`running`), or it ended with no words for the
  * person (`read`). `read` needs the gateway's own sign that the turn ENDED
- * (`endsItsTurn`, the end-of-turn stamp) with nothing drawn answering it. A
+ * with nothing drawn answering it: the end-of-turn stamp on its reply row
+ * (`endsItsTurn`), or the applied quiet-end tool row (`isQuietEndRow`). A
  * turn cut short (a restart, a failure, a dropped run) carries no stamp, so its
  * row shows no state: it never says "Read" for a turn that did not finish.
  * A row steered into a turn already running opens none of its own, so it
@@ -33,6 +37,7 @@ import { isQuietEndRow } from '../../store/chat/selectors'
 import { endsItsTurn } from '../../lib/turnEnd'
 import { isRetryNotice } from '../../lib/retryNotice'
 import { isCrewmateChatRow, isCrewmateSpeech } from './crewmateBubbles'
+import { i18nT } from '../../i18n/t'
 
 /** The state a folded agent row shows. */
 export type AgentRowState = 'none' | 'running' | 'read' | 'replied'
@@ -40,7 +45,9 @@ export type AgentRowState = 'none' | 'running' | 'read' | 'replied'
 /** Whether `m` is a message another agent sent, drawn as the folded row. */
 export function isAgentSentRow(m: ChatMessage): boolean {
   if (m.role !== 'user' || m.meta?.human === true) return false
-  return m.meta?.turnActor === 'crew' || readRelay(m.meta) !== null || queueEntryAgentSent(m.meta).agentSent !== undefined
+  if (m.meta?.cardOrigin === true) return false
+  const actor = m.meta?.turnActor
+  return actor === 'crew' || actor === 'cron' || readRelay(m.meta) !== null || queueEntryAgentSent(m.meta).agentSent !== undefined
 }
 
 /** `messages` without the rows another agent sent, stored or still queued: the
@@ -81,6 +88,8 @@ function turnEndsInError(messages: readonly ChatMessage[], at: number): boolean 
 /** The sending chat's name: the title stamped at delivery (`meta.relay.senderTitle`,
  *  or the queued entry's `meta.agentSent.senderTitle`), else that chat's title
  *  now (`sessions`, keyed by the sender's key), else null ("Another chat").
+ *  A script cron's send is "A scheduled job": its row carries only the
+ *  `turnActor` stamp (`chat_api/chat_send.py`), no field that names the job.
  *  Never read out of the message's text. */
 export function agentRowSender(m: ChatMessage, sessions?: ReadonlyMap<string, string>): string | null {
   const relay = readRelay(m.meta)
@@ -89,7 +98,8 @@ export function agentRowSender(m: ChatMessage, sessions?: ReadonlyMap<string, st
   if (stamped) return stamped
   const key = relay?.senderKey ?? mark?.senderKey
   const live = key ? sessions?.get(key)?.trim() : undefined
-  return live || null
+  if (live) return live
+  return m.meta?.turnActor === 'cron' ? i18nT('pages.chat.agentFoldRow.scheduled_job') : null
 }
 
 /** The message's text as the agent wrote it: the gateway's delivery line removed. */

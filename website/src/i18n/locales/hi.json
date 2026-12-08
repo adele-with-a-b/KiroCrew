@@ -13252,6 +13252,7 @@
       },
       "agentFoldRow": {
         "another_chat": "कोई और चैट",
+        "scheduled_job": "एक शेड्यूल किया गया काम",
         "open": "{{name}} का संदेश खोलो",
         "close": "{{name}} का संदेश छिपाओ",
         "hide": "छिपाओ",

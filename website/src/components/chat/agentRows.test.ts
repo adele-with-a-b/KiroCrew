@@ -22,6 +22,15 @@ describe('isAgentSentRow', () => {
     expect(isAgentSentRow({ role: 'user', content: 'x', ts: 't', meta: { agentSent: {}, queuedBubble: true } })).toBe(true)
   })
 
+  it("is a script cron's send, never an app's send and never a card's send", () => {
+    const cron: ChatMessage = { role: 'user', content: 'digest', ts: 't', meta: { turnActor: 'cron' } }
+    expect(isAgentSentRow(cron)).toBe(true)
+    expect(agentRowSender(cron)).toBe('A scheduled job')
+    expect(isAgentSentRow({ role: 'user', content: 'x', ts: 't', meta: { turnActor: 'app' } })).toBe(false)
+    expect(isAgentSentRow({ role: 'user', content: 'x', ts: 't', meta: { cardOrigin: true } })).toBe(false)
+    expect(isAgentSentRow({ role: 'user', content: 'x', ts: 't', meta: { cardOrigin: true, turnActor: 'cron' } })).toBe(false)
+  })
+
   it('is never his own message, whatever its text says', () => {
     expect(isAgentSentRow(his('t', '[sent by session chat-atlas via session_send] x'))).toBe(false)
     expect(isAgentSentRow({ role: 'user', content: 'x', ts: 't' })).toBe(false)

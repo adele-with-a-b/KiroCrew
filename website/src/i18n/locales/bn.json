@@ -13252,6 +13252,7 @@
       },
       "agentFoldRow": {
         "another_chat": "অন্য একটি চ্যাট",
+        "scheduled_job": "একটি নির্ধারিত কাজ",
         "open": "{{name}}-এর বার্তা খোলো",
         "close": "{{name}}-এর বার্তা লুকাও",
         "hide": "লুকাও",

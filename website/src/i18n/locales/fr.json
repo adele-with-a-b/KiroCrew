@@ -13563,6 +13563,7 @@
       },
       "agentFoldRow": {
         "another_chat": "Une autre discussion",
+        "scheduled_job": "Une tâche planifiée",
         "open": "Ouvrir le message de {{name}}",
         "close": "Masquer le message de {{name}}",
         "hide": "Masquer",

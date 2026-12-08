@@ -172,6 +172,26 @@ describe("a Bot's chat folds another agent's message", () => {
     expect(within(row).getByTestId('agent-fold-row-first-line')).toHaveTextContent('Harbor lead here: the crew note.')
   })
 
+  it('a script cron\'s send folds as "A scheduled job"; an app\'s send and a card\'s send stay his bubble', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      { role: 'user', content: 'Nightly digest ready.\nDigest detail.', cls: 'msg msg-u', ts: '2026-12-01T10:05:00Z', meta: { turnActor: 'cron' } },
+      reply('2026-12-01T10:05:09Z', 'Digest read.'),
+      { role: 'user', content: 'from the app', cls: 'msg msg-u', ts: '2026-12-01T10:06:00Z', meta: { turnActor: 'app' } },
+      reply('2026-12-01T10:06:09Z', 'App handled.'),
+      { role: 'user', content: 'from the card', cls: 'msg msg-u', ts: '2026-12-01T10:07:00Z', meta: { cardOrigin: true } },
+      reply('2026-12-01T10:07:09Z', 'Card handled.'),
+    ])
+    const rows = folded()
+    expect(rows).toHaveLength(1)
+    expect(within(rows[0]).getByTestId('agent-fold-row-sender')).toHaveTextContent('A scheduled job')
+    expect(within(rows[0]).getByTestId('agent-fold-row-first-line')).toHaveTextContent('Nightly digest ready.')
+    expect(rows[0].dataset.agentRowState).toBe('replied')
+    expect(screen.queryByText(/Digest detail/)).toBeNull()
+    expect(screen.getByText('from the app').closest('.message-bubble')).not.toBeNull()
+    expect(screen.getByText('from the card').closest('.message-bubble')).not.toBeNull()
+  })
+
   it('a queued agent message is drawn as the same folded row, with no state yet', async () => {
     await renderPane([
       his('2026-12-01T10:00:00Z', 'hello Bot'),

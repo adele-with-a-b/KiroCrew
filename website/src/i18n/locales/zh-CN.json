@@ -12941,6 +12941,7 @@
       },
       "agentFoldRow": {
         "another_chat": "另一个聊天",
+        "scheduled_job": "一个定时任务",
         "open": "打开来自 {{name}} 的消息",
         "close": "隐藏来自 {{name}} 的消息",
         "hide": "隐藏",
