@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { render, act, waitFor, within } from '@testing-library/react'
 import type { RootState } from '../store'
 import { Provider } from 'react-redux'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate, useSearchParams, type NavigateFunction } from 'react-router-dom'
 import { configureStore } from '@reduxjs/toolkit'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '../hooks/useTheme'
@@ -46,10 +46,12 @@ Object.defineProperty(window, 'matchMedia', {
   value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
 })
 
+import { api } from '../api/client'
 import ChatPane from '../components/ChatPane'
 import type { PaneLanding } from '../components/chatPaneJumps'
 import { sendAppNav, type JumpOutcome } from '../linkPreview/linkPreviewNav'
 import { modelsDegraded } from '../providers/modelListHealth'
+import { useThreadLinkLanding } from '../pages/members/threadLinkLanding'
 
 const SLOT = 'member-juniper'
 const OTHER = 'member-bo'
@@ -63,8 +65,8 @@ const transcript: ChatMessage[] = [
   { role: 'user', content: 'third prompt', cls: '', ts: 't4', meta: { mid: 'm4' } },
 ]
 
-function renderPane(jumps: { landAt?: PaneLanding } | undefined) {
-  const store = configureStore({
+function paneStore() {
+  return configureStore({
     reducer: { dashboard: dashboardReducer, chat: chatReducer, notifications: notificationsReducer },
     preloadedState: {
       dashboard: {
@@ -76,6 +78,10 @@ function renderPane(jumps: { landAt?: PaneLanding } | undefined) {
       } as unknown as RootState['dashboard'],
     } as Partial<RootState>,
   })
+}
+
+function renderPane(jumps: { landAt?: PaneLanding } | undefined) {
+  const store = paneStore()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const tree = (j: typeof jumps) => (
     <Provider store={store}>
@@ -90,6 +96,53 @@ function renderPane(jumps: { landAt?: PaneLanding } | undefined) {
   )
   const view = render(tree(jumps))
   return { ...view, again: (j: typeof jumps) => view.rerender(tree(j)) }
+}
+
+/** The Members page's column in small: the real link reader holds the landing,
+ *  and the thread's pane is mounted only while `shown` (the page unmounts it
+ *  while no slot is active, e.g. another Bot not yet opened this visit). */
+const LINK = '/members?member=Juniper&msg=t1&mid=m1'
+function Column({ shown, open }: { shown: boolean; open: { current: NavigateFunction | null } }) {
+  const location = useLocation()
+  const [, setSearchParams] = useSearchParams()
+  open.current = useNavigate()
+  const { landAt, taken } = useThreadLinkLanding({ search: location.search, memberParam: 'member', activeName: 'Juniper', setSearchParams })
+  return shown ? <ChatPane slotKey={SLOT} messageJumps={{ landAt, onLandingTaken: taken }} /> : null
+}
+
+function renderColumn(at: string) {
+  const store = paneStore()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const open: { current: NavigateFunction | null } = { current: null }
+  const tree = (shown: boolean) => (
+    <Provider store={store}>
+      <QueryClientProvider client={qc}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[at]}>
+            <Column shown={shown} open={open} />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </Provider>
+  )
+  const view = render(tree(true))
+  return { ...view, show: (shown: boolean) => view.rerender(tree(shown)), open: (path: string) => open.current?.(path) }
+}
+
+const rowsDrawn = async (container: HTMLElement) => {
+  await waitFor(() => expect(container.querySelectorAll('[data-display-index]').length).toBe(5))
+}
+
+/** `rowsDrawn` under a faked `setTimeout`, where `waitFor` never ends: turns the
+ *  fake clock a frame at a time (short of the landing's 500 ms), the microtasks
+ *  and the frames, a bounded number of times. */
+async function rowsDrawnFaked(container: HTMLElement) {
+  const drawn = () => container.querySelectorAll('[data-display-index]').length
+  for (let i = 0; i < 20 && drawn() < 5; i++) {
+    await act(async () => { vi.advanceTimersByTime(16); await Promise.resolve() })
+    flushFrames(clock + 16)
+  }
+  expect(drawn()).toBe(5)
 }
 
 /** Mounted, its page landed and its rows drawn. */
@@ -270,6 +323,42 @@ describe("a Bot's thread pane takes the chat page's message jumps for its own sl
     expect(done).toEqual(['not_on_screen'])
   })
 
+  it("a link given before the thread's page loads still lands when that page takes longer than 5 s", async () => {
+    let release: () => void = () => {}
+    vi.mocked(api.chatSlotDetail).mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ messages: transcript, running: false, has_more: false, total: transcript.length } as never)
+    }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const view = renderPane({ landAt: { ts: 't1', id: 'm1', seq: 1 } })
+    // A slow phone or relay load: the deep link's 5 s safety timer would have run out.
+    act(() => { vi.advanceTimersByTime(6000) })
+    await act(async () => { release(); await Promise.resolve() })
+    // The query's own notifications ride a zero-delay timer.
+    await rowsDrawnFaked(view.container)
+    flushFrames(16)
+    act(() => { vi.advanceTimersByTime(500) })
+    flushFrames(5000)
+    const rows = Array.from(view.container.querySelectorAll('[data-display-index]')) as HTMLElement[]
+    expect(ringed(rows[1], 'the waiting question')).not.toBeNull()
+  })
+
+  it("a jump asked for before the thread's rows load is held, then lands once they do", async () => {
+    const view = renderPane({})
+    const done: JumpOutcome[] = []
+    let taken: unknown
+    act(() => { taken = sendAppNav({ kind: 'jump', slot: SLOT, target: { ts: 't1', id: 'm1' }, from: 'view', onDone: o => { done.push(o) } }) })
+    expect(taken).toBe(true)
+    // Not answered "not found" while the thread's page is still on its way.
+    expect(done).toEqual([])
+    await waitFor(() => expect(modelsDegraded('acp')).toBe(true))
+    await rowsDrawn(view.container)
+    flushFrames(5000)
+    await waitFor(() => expect(done).toEqual([true]))
+    const rows = Array.from(view.container.querySelectorAll('[data-display-index]')) as HTMLElement[]
+    expect(ringed(rows[1], 'the waiting question')).not.toBeNull()
+  })
+
   it('a message the whole thread does not hold is not found', async () => {
     const { container } = await renderSettled({})
     flushFrames(16)
@@ -278,5 +367,42 @@ describe("a Bot's thread pane takes the chat page's message jumps for its own sl
     act(() => { sendAppNav({ kind: 'jump', slot: SLOT, target: { ts: 's0', id: 'm-gone' }, onDone: o => { done.push(o) } }) })
     expect(done).toEqual(['not_found'])
     expect(geom.scrollTop).toBe(1700)
+  })
+})
+
+describe("a Bot's thread lands on a link's message once per link", () => {
+  it('a pane mounted again under the same link does not land again; the same link opened again does', async () => {
+    const view = renderColumn('/members?member=Juniper')
+    await waitFor(() => expect(modelsDegraded('acp')).toBe(true))
+    await rowsDrawn(view.container)
+    await act(async () => { await Promise.resolve() })
+    flushFrames(16)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    // The note's link opened while the thread is open: it lands.
+    act(() => { view.open(LINK) })
+    act(() => { vi.advanceTimersByTime(500) })
+    flushFrames(5000)
+    const firstRows = Array.from(view.container.querySelectorAll('[data-display-index]')) as HTMLElement[]
+    expect(ringed(firstRows[1], 'the waiting question')).not.toBeNull()
+
+    // Another Bot opened (no slot active while its thread opens), then this one
+    // again: the pane mounts afresh under the same column.
+    act(() => { view.show(false) })
+    act(() => { view.show(true) })
+    await rowsDrawnFaked(view.container)
+    flushFrames(5016)
+    const geom = layOut(view.container)
+    act(() => { vi.advanceTimersByTime(6000) })
+    flushFrames(10000)
+    expect(geom.scrollTop).toBe(1700)
+    expect(ringed(geom.rows[1], 'the waiting question')).toBeNull()
+
+    // The same link opened again is a new landing.
+    act(() => { view.open(LINK) })
+    act(() => { vi.advanceTimersByTime(500) })
+    flushFrames(15000)
+    expect(inView(geom.rows[1])).toBe(true)
+    expect(ringed(geom.rows[1], 'the waiting question')).not.toBeNull()
   })
 })

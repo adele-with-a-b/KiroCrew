@@ -684,14 +684,23 @@ sessions list's `landOnAsk` offers). A Bot thread's note links
 `/members?member=<Bot>&msg=&mid=`, which names no `sid`, so no jump is offered
 here: the Members page reads `msg` and `mid` off the address
 (`pages/members/threadLinkLanding.ts`), takes them out of it, and hands them
-to the thread's pane while that Bot's thread is the one open. A pane opted in
+to the thread's pane while that Bot's thread is the one open, until the pane
+reports the landing taken (`onLandingTaken`); a pane mounted later, another Bot
+opened and this one again, is handed nothing, and the same link opened again is
+a new landing. A pane opted in
 with `messageJumps` (`components/chatPaneJumps.ts`) mounts the chat page's own
 jump owners (`useTranscriptJumps`, `useNavToDisplayIndex`, `useJumpMark`, and
 the pins' row rule `loadedJumpIndex`) over its own rows, so it lands on the
 link's row and rings it, and takes a `jump` request for its own slot (an
 installed app's box going to a message, a card's step to a label out of view,
 show-card); a request for another slot, and every request to a pane that did
-not opt in, is refused as before. It draws no Back pill and pages nothing: a
+not opt in, is refused as before. Nothing is decided before the slot's page has
+landed: the landing is taken then, so its 5 s safety timer starts there, and a
+jump asked for earlier is held until then, as the pins' jump on the chat page
+waits for its cursor. A link's landing also stands down the thread's unread
+landing for the visit (`useUnreadLanding`'s `linkLanding`), which could
+otherwise land on the divider after a walk back through older pages, past the
+link's own landing. It draws no Back pill and pages nothing: a
 message older than the rows it loaded is refused `not_on_screen`. The bell's
 Open, the banner's panel and a phone push's window open the same link and land
 the same way. Pinned by `ChatPane.messageJumps.test.tsx` and

@@ -104,6 +104,11 @@ interface Visit {
    *  pill drops its count. Per visit, so a later visit to the same slot with a
    *  new run starts with the count on. */
   readThrough: boolean
+  /** A link's landing was handed to this visit (`linkLanding`): the link owns
+   *  the entry, so the landing stands down as it does for a reader's own
+   *  position. Latched, because the host hands the link over only until the
+   *  pane has taken it, which can be before a walk back has decided the run. */
+  linkLanding: boolean
 }
 
 export function useUnreadLanding(opts: {
@@ -138,6 +143,9 @@ export function useUnreadLanding(opts: {
    *  (`VirtualTranscriptHandle.restoreGate`): while it does, the scroller is
    *  nobody's reading position yet, so nothing is saved from it. */
   restoreOwned: () => boolean
+  /** A link names a message for this entry to land on (a Bot's thread opened
+   *  from a needs-you note): the divider still marks the run, nothing lands on it. */
+  linkLanding?: boolean
 }): {
   /** The run the divider marks; fixed for the visit. */
   unreadRun: UnreadRun | null
@@ -146,7 +154,7 @@ export function useUnreadLanding(opts: {
    *  read, the divider stays as the landmark. */
   unreadCount: number
 } {
-  const { enabled, slotKey, anchorSessionId, hydrated, older, shown, messages, isAtBottom, scrollerRef, getDisplayItems, mountIndex, restoreOwned } = opts
+  const { enabled, slotKey, anchorSessionId, hydrated, older, shown, messages, isAtBottom, scrollerRef, getDisplayItems, mountIndex, restoreOwned, linkLanding = false } = opts
 
   // Read once per slot entry: the marker the PREVIOUS visit left (the save
   // below overwrites storage as soon as the reader reaches the bottom), and
@@ -158,9 +166,10 @@ export function useUnreadLanding(opts: {
   const visitRef = useRef<Visit | null>(null)
   let visit = visitRef.current
   if (!visit || visit.slot !== slotKey) {
-    visit = { slot: slotKey, run: undefined, landing: 'owed', awaitFreshBottom: false, readThrough: false, pagesWalked: 0, markerUnresolved: false, offBottomSeen: false }
+    visit = { slot: slotKey, run: undefined, landing: 'owed', awaitFreshBottom: false, readThrough: false, pagesWalked: 0, markerUnresolved: false, offBottomSeen: false, linkLanding: false }
     visitRef.current = visit
   }
+  if (linkLanding) visit.linkLanding = true
   // Resolved against the first HYDRATED transcript that holds the marker's row
   // and then fixed: a message arriving during the visit is live, not unseen.
   // A render-time latch so the divider is in the same commit the landing
@@ -199,9 +208,9 @@ export function useUnreadLanding(opts: {
   useLayoutEffect(() => {
     if (!enabled || visit.landing === 'done' || visit.run === undefined) return
     // The entry decision, made once the transcript is on hand: no run (caught
-    // up, no marker, or a marker whose row is gone) or a position the reader
-    // chose themselves retires the landing for the whole visit.
-    if (!unreadRun || readerPositionAtEntry) { visit.landing = 'done'; return }
+    // up, no marker, or a marker whose row is gone), a position the reader
+    // chose themselves or a link's own landing retires it for the whole visit.
+    if (!unreadRun || readerPositionAtEntry || visit.linkLanding) { visit.landing = 'done'; return }
     const sc = scrollerRef.current
     if (!sc) return
     const dividerIn = (root: HTMLElement) => root.querySelector<HTMLElement>(`[${UNREAD_DIVIDER_ATTR}]`)
@@ -250,7 +259,7 @@ export function useUnreadLanding(opts: {
     }
     raf = requestAnimationFrame(tick)
     return () => { if (raf) cancelAnimationFrame(raf) }
-  }, [enabled, unreadRun, readerPositionAtEntry, visit, messages, scrollerRef, getDisplayItems, mountIndex])
+  }, [enabled, unreadRun, readerPositionAtEntry, linkLanding, visit, messages, scrollerRef, getDisplayItems, mountIndex])
 
   // The marker for the NEXT visit: the newest message while the reader is at
   // the bottom of a thread they can SEE (`shown`: a reply landing at the

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SetURLSearchParams } from 'react-router-dom'
 
 import type { PaneLanding } from '../../components/ChatPane'
@@ -21,12 +21,17 @@ interface ThreadLinkLandingOptions {
 /**
  * A Members page link that names a message of a Bot's thread
  * (`/members?member=<Bot>&msg=<ts>&mid=<id>`, a needs-you note's link): the
- * message the thread's pane lands on. Each such link is taken once, then its
- * `msg`/`mid` leave the address, so a reload or a later switch of Bot does not
- * land again; the same link opened again is a new landing. Handed to the pane
- * only while the link's Bot is the one whose thread is open.
+ * message the thread's pane lands on. The link's `msg`/`mid` leave the address
+ * at once, so a reload does not land again. The landing is held here, by the
+ * column, and handed to the pane only while the link's Bot is the one whose
+ * thread is open; the pane reports it through `taken` once it has taken it, and
+ * it is dropped then. A pane that mounts again later (another Bot opened, then
+ * this one) is handed nothing; the same link opened again is a new landing.
  */
-export function useThreadLinkLanding({ search, memberParam, activeName, setSearchParams }: ThreadLinkLandingOptions): PaneLanding | undefined {
+export function useThreadLinkLanding({ search, memberParam, activeName, setSearchParams }: ThreadLinkLandingOptions): {
+  landAt: PaneLanding | undefined
+  taken: (seq: number) => void
+} {
   const [held, setHeld] = useState<(PaneLanding & { member: string }) | null>(null)
   const seq = useRef(0)
   useEffect(() => {
@@ -46,6 +51,10 @@ export function useThreadLinkLanding({ search, memberParam, activeName, setSearc
       return next
     }, { replace: true })
   }, [search, memberParam, setSearchParams])
-  if (!held || held.member !== activeName) return undefined
-  return { ts: held.ts, ...(held.id ? { id: held.id } : {}), seq: held.seq }
+  // Only the landing the pane took is dropped: a newer link held meanwhile stays.
+  const taken = useCallback((s: number) => setHeld(h => (h && h.seq === s ? null : h)), [])
+  const landAt = held && held.member === activeName
+    ? { ts: held.ts, ...(held.id ? { id: held.id } : {}), seq: held.seq }
+    : undefined
+  return { landAt, taken }
 }

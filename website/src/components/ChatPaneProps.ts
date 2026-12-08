@@ -185,6 +185,7 @@ export interface ChatPaneProps {
   /** The chat page's message jumps for this pane's own slot (`useChatPaneJumps`):
    *  a `jump` request (an app's box, a card's step, show-card), a filed jump,
    *  and `landAt`, a link's message. Opt-in, as `appControls` is: only a Bot's
-   *  thread on the Members page passes it. */
-  messageJumps?: { landAt?: PaneLanding }
+   *  thread on the Members page passes it. `onLandingTaken` hears the `seq` of
+   *  a landing the pane has taken, so the host hands it over only once. */
+  messageJumps?: { landAt?: PaneLanding; onLandingTaken?: (seq: number) => void }
 }

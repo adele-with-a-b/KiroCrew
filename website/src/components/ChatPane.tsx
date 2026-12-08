@@ -433,6 +433,7 @@ export default function ChatPane({
     getDisplayItems,
     mountIndex: mountRowIndex,
     restoreOwned: transcriptRestoreOwned,
+    linkLanding: messageJumps?.landAt != null,
   })
   // What the crewmate is doing right now, for the status line above the
   // working indicator: read through the SAME seam the DM header's identity
@@ -863,12 +864,12 @@ export default function ChatPane({
     onHistorySearchOpener(openSearch, closeSearch)
     return () => onHistorySearchOpener(null)
   }, [onHistorySearchOpener, openSearch, closeSearch])
+  // The chat page's message jumps, for a host that opted in (a Bot's thread).
+  const jumps = useChatPaneJumps({ on: !!messageJumps, slotKey, messages: listMessages, scrollerRef, listRef, settled: hydratedSlot === slotKey, hasMore: olderHasMore, isAtBottom, scrollBottom: scrollToBottom, landAt: messageJumps?.landAt, onLandingTaken: messageJumps?.onLandingTaken })
+  jumpRowsRef.current = jumps.onDisplayItems
   // A sent quote card lands its row in THIS pane's transcript, through the
   // pinned prompt's virtualized glide (the row may not be mounted). Exact: the
   // quoted row itself, never the head of the prompt run above it.
-  // The chat page's message jumps, for a host that opted in (a Bot's thread).
-  const jumps = useChatPaneJumps({ on: !!messageJumps, slotKey, messages: listMessages, scrollerRef, listRef, settled: hydratedSlot === slotKey, hasMore: olderHasMore, isAtBottom, scrollBottom: scrollToBottom, landAt: messageJumps?.landAt })
-  jumpRowsRef.current = jumps.onDisplayItems
   const quoteJump = useQuoteJump({
     messages: listMessages,
     getDisplayItems,

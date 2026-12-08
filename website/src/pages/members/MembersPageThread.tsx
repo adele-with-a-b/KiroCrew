@@ -629,7 +629,7 @@ export function MembersPageThreadColumn({
   const threadKeysOn = threadView.chatUncovered && !sidePanel.panelSessionFocused
   const appControls = usePaneSessionControls(activeSlot, { keysOff: !threadKeysOn })
   // A link naming one of the thread's messages (a needs-you note's) lands there.
-  const landAt = useThreadLinkLanding({ search: location.search, memberParam: MEMBER_PARAM, activeName, setSearchParams })
+  const { landAt, taken: onLandingTaken } = useThreadLinkLanding({ search: location.search, memberParam: MEMBER_PARAM, activeName, setSearchParams })
   const { pillFaceRef } = profileCard
   const { reduceMotion } = profileFlight
   // An agent-missing bot gets Delete bot… only when a successful registry read
@@ -1215,7 +1215,7 @@ export function MembersPageThreadColumn({
                         sessions={connected && slotsLoaded ? sessionRoster : undefined}
                         activeSession={activeSlot}
                         appControls={appControls}
-                        messageJumps={{ landAt }}
+                        messageJumps={{ landAt, onLandingTaken }}
                       />
                     </ErrorBoundary>
                   </div>
