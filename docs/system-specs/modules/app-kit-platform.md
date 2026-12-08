@@ -7555,7 +7555,8 @@ the chat page's own "controls unavailable" notice
 and width as the card slot below it (`inColumn`; the chat page's dock draws it in
 the composer's own width); the app's two keys are off
 while the thread is covered or the side panel's session pane holds focus, the
-gate the page's other document-wide keys take.
+gate the dictation key takes (`threadKeysOn` in `MembersPageThread.tsx`); Find in
+chat takes a wider one, staying on while its search is open in the side panel.
 A jump to a message or to a question out of view (the box's "go to message", the
 card's step to the next question, show-card) is taken in the thread for its own
 slot only, by the chat page's own jump owners mounted over the pane's rows (`messageJumps`,
@@ -7567,9 +7568,12 @@ side panel's session pane is open beside it; that pane never registers one. Not
 covered: every other `ChatPane` (split-view and session-grid panes,
 `SessionGridView`, and the Members side panel's session pane,
 `BotSessionsPanelTab`), which is not handed `appControls`, and app embeds
-(`ChatEmbed`), which draw no session controls and keep marker chips only. Settings
-embeds and the App Kit's chat panel are not `ChatPane`s: they mount the chat page
-itself (`ChatPage embedded`) and draw its controls.
+(`ChatEmbed`), which draw no session controls and keep marker chips only. The
+chat page itself is mounted, and draws its controls, by the `/chat`, `/embed/chat`
+and `/embed/sessions` routes, the App Kit's chat panel (`app-sdk/ChatPanel.tsx`),
+the artifact companion (`ArtifactChatPanel`), the Papyrus co-author panel and the
+popout (`PopoutFrame`); `/embed/settings` mounts `EmbedSettingsPage`, which has
+no chat.
 
 Writers: `website/src/hooks/useSessionControls.ts`,
 `website/src/pages/chat/page/followUpChips.ts`,
