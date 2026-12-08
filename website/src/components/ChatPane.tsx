@@ -24,7 +24,7 @@ import { useDeliveryWarningStrip, type RecoveredSends } from './useDeliveryWarni
 import { mergePaneSends, paneRestoreText, parsePaneSent, type PaneSentRestore } from './useChatPaneSend'
 import { busySteerFlag } from './chat-input/busySend'
 import { stagedProjectTurnKey } from './chat-input/stagedProject'
-import { withQueuedAsBubbles } from './chat/crewmateBubbles'
+import { isHiddenCrewmateReply, withQueuedAsBubbles } from './chat/crewmateBubbles'
 import { filterCrewmateChatWithBrowser } from './chat/crewmateBrowserLive'
 import { crewmateFollowUps } from './chat/crewmateChips'
 import { AWAITING_REPLY_ACTIVITY, useCrewmateAwaitingReply } from './chat/useCrewmateAwaitingReply'
@@ -742,7 +742,9 @@ export default function ChatPane({
     onSessionOpen ? sessions : undefined,
   )
   const { announcement, announceSent } = useTranscriptAnnouncement(
-    announcementTail(messages), paneTail?.role === 'streaming' || running, crewmate ? (crewmate.label || crewmate.name) : undefined, slotKey, paneApprovals, messages.length, paneUserSpeaker, transcriptLoaded && !crewmateQuietUnproven,
+    // A crewmate's drawn list drops a reply that is only a steering note, so the
+    // tail's turn end is read off the unfiltered transcript the bubble reads.
+    crewmate ? announcementTail(messages, paneMessages, isHiddenCrewmateReply) : announcementTail(messages), paneTail?.role === 'streaming' || running, crewmate ? (crewmate.label || crewmate.name) : undefined, slotKey, paneApprovals, messages.length, paneUserSpeaker, transcriptLoaded && !crewmateQuietUnproven,
   )
   const { messageQuote, paneHiddenCommands, slashError, setSlashError, doSend, doSteer, onDirectQuestionSend } = useChatPaneSend({
     slotKey, crewmate, dispatch, draft, composerRef, busy, running, paneSlot, scrollToBottom, openSideChat, agentLocked, paneAgentName, pendingQuestion, markCrewmateSent, announceSent, noteSend: appControls?.noteSend,

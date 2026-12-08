@@ -2319,9 +2319,9 @@ against sweep completeness, and are torn down at `close_all`.
   dashboard draws it as one line with the text in a fold that one click opens
   or closes (`messageRenderers` `text_after_quiet_end`: plain text with its line
   breaks, never rendered markdown, as a reasoning row draws its words). The fold
-  starts open where a reasoning row does, on the same read of the chat settings
-  (`useReasoningStartsExpanded`: "Show Thinking Inline", "Reasoning starts
-  expanded", or a panel's `expandSteps`), and closed otherwise. A collapsed
+  starts open whatever the chat settings say ("Show Thinking Inline" off
+  included), because the words may be the agent's answer; one click closes
+  it. A collapsed
   turn keeps it in view as the turn's outcome, and the
   unread rule never badges it (`unreadOnAttention.TEXT_AFTER_QUIET_END_NOTICE`).
   It is not the turn's reply: `quiet_end` stays True, so a Bot's worker files no

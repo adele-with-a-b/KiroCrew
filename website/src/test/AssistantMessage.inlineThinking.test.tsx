@@ -162,6 +162,43 @@ describe('AssistantMessage, an answer written wholly inside <thinking>', () => {
     expect(deriveFollowUpOptions(offer, false).followUpOptions).toEqual(['A', 'B'])
   })
 
+  // The runner stamps the turn's last reply, and the store marks it live, so a
+  // reply that is only a steering note takes the end and draws no words: the
+  // whole-block answer above it is what the turn ended on.
+  it.each([
+    ['a reloaded chat (the stamp)', STATS],
+    ['a turn that ended live (the store\'s mark)', { turnEnded: true }],
+  ])('draws a whole-block answer as the reply above a turn-end row that holds only a steering note: %s', (_label, endMeta) => {
+    const turn = [
+      { role: 'user', content: 'go', cls: '', ts: '1' },
+      { role: 'assistant', content: WHOLE, cls: '', ts: '2' },
+      { role: 'assistant', content: '[STEERING steer-a1b2: also check the docs]', cls: '', ts: '3', meta: endMeta },
+    ] as unknown as ChatMessage[]
+    const ctx: MessageRenderContext = {
+      index: 1, messages: turn, running: false, key: 'k', hideCardOwnedOAuth: false,
+      autoDeniedIds: new Set<string>(), wrapper: children => children, row: children => children,
+    }
+    const entry = resolveRenderer(turn[1], defaultMessageRenderers)
+    const drawn = render(<>{entry!.render(turn[1], ctx)}</>)
+    expect(drawn.getByTestId('md').textContent).toBe('The whole answer.')
+    expect(drawn.queryByRole('button', { name: 'Expand model reasoning' })).toBeNull()
+  })
+
+  it('keeps the block in its reasoning row when the row the turn ended on has words of its own', () => {
+    const turn = [
+      { role: 'user', content: 'go', cls: '', ts: '1' },
+      { role: 'assistant', content: WHOLE, cls: '', ts: '2' },
+      { role: 'assistant', content: 'Done: the docs are checked too.', cls: '', ts: '3', meta: STATS },
+    ] as unknown as ChatMessage[]
+    const ctx: MessageRenderContext = {
+      index: 1, messages: turn, running: false, key: 'k', hideCardOwnedOAuth: false,
+      autoDeniedIds: new Set<string>(), wrapper: children => children, row: children => children,
+    }
+    const drawn = render(<>{resolveRenderer(turn[1], defaultMessageRenderers)!.render(turn[1], ctx)}</>)
+    expect(drawn.getByTestId('md').textContent).toBe('')
+    expect(drawn.getByRole('button', { name: 'Expand model reasoning' })).toBeInTheDocument()
+  })
+
   it('searches the drawn answer of the turn-end row, and not a step row\'s plan', () => {
     expect(searchableText({ role: 'assistant', content: WHOLE, cls: '', meta: STATS } as unknown as ChatMessage)).toBe('The whole answer.')
     expect(searchableText({ role: 'assistant', content: WHOLE, cls: '' } as unknown as ChatMessage)).toBe('')

@@ -48,6 +48,7 @@ import { isNoteRow } from '../lib/noteContract'
 import { resolveInjectCard } from '../pages/chat/RecoveryCard'
 import { stripAppEnvelope } from '../pages/chat/groupDisplayItems'
 import { endsItsTurn } from '../lib/turnEnd'
+import { drawsItsTurnEnd, turnEndReplyIndex } from '../pages/chat/turnEndReply'
 
 /**
  * How long the region keeps a settled reply before releasing it, in ms.
@@ -72,20 +73,41 @@ export interface AnnouncementTail {
   kind?: string
   /** Carries the row's identities (`clientTs`, `mid`) and, on some rows, its kind. */
   meta?: Record<string, unknown> | null
+  /** The row draws its turn's end (`drawsItsTurnEnd`), as `announcementTail`
+   *  resolved it against the whole transcript. Unset, the row's own end
+   *  (`endsItsTurn`) decides. */
+  turnEnd?: boolean
 }
 
 /**
  * The transcript's last row as the live region should read it. A gateway
  * status row (a timeout, a retry) is drawn from localized copy keyed on its
  * notice token rather than from its English `content`, so its spoken text is
- * that same copy (`resolveGatewayNotice`); every other row is passed through.
+ * that same copy (`resolveGatewayNotice`). A reply that ended its turn and
+ * hands that end up (a reply that is only a steering note) is read as the
+ * reply the bubble draws as the turn's end (`turnEndReplyIndex`), and a reply
+ * that draws its turn's end carries `turnEnd`, so the tail spoken is the
+ * answer on screen. `transcript` is the whole list when `messages` is a
+ * filtered one (a Bot's chat drops the note-only row), read with that
+ * surface's `isHidden`; every other row is passed through.
  */
-export function announcementTail(messages: readonly ChatMessage[]): ChatMessage | undefined {
+export function announcementTail(
+  messages: readonly ChatMessage[],
+  transcript: readonly ChatMessage[] = messages,
+  isHidden?: (row: ChatMessage) => boolean,
+): (ChatMessage & { turnEnd?: boolean }) | undefined {
   const index = messages.length - 1
   const last = messages[index]
   if (!last) return undefined
   const notice = resolveGatewayNotice(last, messages, index)
-  return notice ? { ...last, content: notice.text } : last
+  if (notice) return { ...last, content: notice.text }
+  const at = transcript === messages ? index : transcript.lastIndexOf(last)
+  if (at < 0 || last.role !== 'assistant') return last
+  if (endsItsTurn(last)) {
+    const drawn = turnEndReplyIndex(transcript, at, endsItsTurn, isHidden)
+    return drawn >= 0 && drawn !== at ? { ...transcript[drawn], turnEnd: true } : last
+  }
+  return drawsItsTurnEnd(last, transcript, at, isHidden) ? { ...last, turnEnd: true } : last
 }
 
 /** Ids minted for rows that carry none of their own (`rowIdentity`). */
@@ -118,7 +140,8 @@ export function rowIdentity(row: AnnouncementTail | undefined): string {
  * order `AssistantMessage` strips the rest: collapsed inline reasoning, a
  * `[GRILL:]` card, the `[OPTIONS:]` pills, and steering acknowledgments.
  * Speaking the raw content would read those out as if they were the answer.
- * `turnEnd`: the row ended its turn (`endsItsTurn`), so a reply with nothing
+ * `turnEnd`: the row draws its turn's end (`AnnouncementTail.turnEnd`, else
+ * `endsItsTurn`), so a reply with nothing
  * outside its blocks is spoken as the bubble draws it, the blocks as its answer.
  */
 export function assistantSpokenSource(content: string, turnEnd = false): string {
@@ -313,7 +336,7 @@ export function useTranscriptAnnouncement(
   settledTailRef.current = isStreaming ? '' : tailId
   const tailMid = typeof lastMsg?.meta?.mid === 'string' ? lastMsg.meta.mid : ''
   const tailGatewayNotice = !!lastMsg?.meta?.notice
-  const tailTurnEnd = !!lastMsg && endsItsTurn(lastMsg)
+  const tailTurnEnd = !!lastMsg && (lastMsg.turnEnd ?? endsItsTurn(lastMsg))
   const userSpeaker = tailUserSpeaker.speaker
   const tailOwn = tailUserSpeaker.own
   const inject = injectSpoken(lastMsg)

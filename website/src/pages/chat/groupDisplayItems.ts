@@ -304,10 +304,13 @@ export const isReplyEndRow = (t: TurnItem): boolean =>
 
 /** Assistant text the agent wrote (streamed or saved): not a notice row, and not
  *  an envelope another writer appended (a workflow result, a sub-agent's report). */
-export const isReplyText = (t: TurnItem): boolean =>
-  t.kind === 'single' && (t.msg.role === 'assistant' || t.msg.role === 'streaming') &&
-  !isSystemNoticeRow(t.msg) && !isEnvelopeRow(t.msg) &&
-  typeof t.msg.content === 'string' && t.msg.content.trim() !== ''
+export const isReplyTextRow = (msg: ChatMessage): boolean =>
+  (msg.role === 'assistant' || msg.role === 'streaming') &&
+  !isSystemNoticeRow(msg) && !isEnvelopeRow(msg) &&
+  typeof msg.content === 'string' && msg.content.trim() !== ''
+
+/** `isReplyTextRow` for a row of a display block. */
+export const isReplyText = (t: TurnItem): boolean => t.kind === 'single' && isReplyTextRow(t.msg)
 
 /**
  * The replies the model ended on that more of the agent's text follows in the

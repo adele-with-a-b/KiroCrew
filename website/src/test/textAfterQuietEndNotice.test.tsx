@@ -15,8 +15,8 @@ import '../i18n/all'
 /**
  * The notice row that keeps text a turn wrote after it ended quietly
  * (`dashboard/chat_turn/stream_chunks.py`): one line, and the text in a fold
- * that one click opens or closes. The fold starts open where a reasoning row
- * does ("Show Thinking Inline"), closed otherwise.
+ * that one click closes or opens. The fold starts open whatever "Show Thinking
+ * Inline" says: the words may be the answer, so they are never behind a click.
  */
 
 const answer = 'CI is green again, and the fix PR is merged.\n**Next:** nothing.'
@@ -63,18 +63,19 @@ describe('text kept after a quiet end', () => {
     expect(resolveRenderer(row({ meta: {} }), registry)?.id).not.toBe('text_after_quiet_end')
   })
 
-  it.each(registries)('%s shows one line, and one click opens the text', (_name, registry) => {
+  it.each(registries)('%s shows its words with no click when thinking is not shown inline, and one click folds them', (_name, registry) => {
+    // Nothing stored: Crew's default, "Show Thinking Inline" off.
     const m = row()
     render(<>{resolveRenderer(m, registry)?.render(m, ctx)}</>)
     const fold = screen.getByTestId('text-after-quiet-end') as HTMLDetailsElement
     const summary = fold.querySelector('summary') as HTMLElement
     expect(summary.textContent).toBe(en.pages.chat.noticeCard.text_after_quiet_end)
-    expect(fold.open).toBe(false)
-    fireEvent.click(summary)
     expect(fold.open).toBe(true)
     // The text as written, never rendered as markdown.
-    expect(fold.textContent).toContain(answer)
+    expect((fold.querySelector('summary + div') as HTMLElement).textContent).toBe(answer)
     expect(fold.querySelector('strong')).toBeNull()
+    fireEvent.click(summary)
+    expect(fold.open).toBe(false)
   })
 
   it.each(registries)('%s draws it open, its words in view, when thinking is shown inline', (_name, registry) => {
@@ -91,18 +92,18 @@ describe('text kept after a quiet end', () => {
   })
 
   describe.each(settings)('with thinking %s', (_label, cfg, startsOpen) => {
-    it.each(registries)('%s keeps its label, and a click opens and closes it', (_name, registry) => {
+    it.each(registries)('%s keeps its label, starts open, and a click closes and opens it', (_name, registry) => {
       setStored(cfg)
       const m = row()
       render(<>{resolveRenderer(m, registry)?.render(m, ctx)}</>)
       const fold = screen.getByTestId('text-after-quiet-end') as HTMLDetailsElement
       const summary = fold.querySelector('summary') as HTMLElement
       expect(summary.textContent).toBe(en.pages.chat.noticeCard.text_after_quiet_end)
-      expect(fold.open).toBe(startsOpen)
+      expect(fold.open).toBe(true)
       fireEvent.click(summary)
-      expect(fold.open).toBe(!startsOpen)
+      expect(fold.open).toBe(false)
       fireEvent.click(summary)
-      expect(fold.open).toBe(startsOpen)
+      expect(fold.open).toBe(true)
     })
 
     it('leaves a reasoning row as it was', () => {
