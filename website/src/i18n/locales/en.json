@@ -8217,7 +8217,20 @@
       "show_sessions_count_one": "Show {{n}} session",
       "show_sessions_count_other": "Show {{n}} sessions",
       "hide_sessions_count_one": "Hide {{n}} session",
-      "hide_sessions_count_other": "Hide {{n}} sessions"
+      "hide_sessions_count_other": "Hide {{n}} sessions",
+      "bot_tree_unfold_one": "Unfold {{name}} ({{count}} chat inside)",
+      "bot_tree_unfold_other": "Unfold {{name}} ({{count}} chats inside)",
+      "bot_tree_fold_one": "Fold {{name}} ({{count}} chat inside)",
+      "bot_tree_fold_other": "Fold {{name}} ({{count}} chats inside)",
+      "bot_tree_needs_answer": "Needs your answer",
+      "bot_tree_needs_answer_in": "Needs your answer · in {{name}}",
+      "bot_tree_need_answer_count_one": "{{count}} needs your answer",
+      "bot_tree_need_answer_count_other": "{{count}} need your answer",
+      "bot_tree_need_answer_count_in_one": "{{count}} needs your answer · in {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} need your answer · in {{name}}",
+      "bot_tree_answer_here": "Answer it here",
+      "bot_tree_open_at_question": "Open {{name}} at the question",
+      "bot_thread_open": "Open the thread with {{name}}"
     },
     "contextBreakdown": {
       "axis_turn_n": "Turn {{n}}",

@@ -124,6 +124,7 @@ import { SIDEBAR_MIN } from './chat/sidebarWidth'
 import { askAppConfirm } from '../lib/appConfirm'
 import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
+import { useBotTreeOpen, useBotTrees } from './chat-sidebar/botTree'
 import { selectBotThreadsWaitingOnYou } from '../lib/needsYouCount'
 import { needsYouSettingsOf } from '../lib/needsYouSettings'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
@@ -639,12 +640,9 @@ function ChatSidebarBody({
   } = sidebarRows.lanes
   // A Bot's thread is no row here, so the "Needs you" numbers add each one that
   // waits, once, through the reader the tab title counts with (lib/needsYouCount).
-  const botThreadsWaiting = useAppSelector(state => selectBotThreadsWaitingOnYou(state).length)
+  const botThreadKeysWaiting = useAppSelector(selectBotThreadsWaitingOnYou)
+  const botThreadsWaiting = botThreadKeysWaiting.length
   const rowCounts = sidebarRows.statusCounts
-  const filterCounts = useMemo(
-    () => (botThreadsWaiting > 0 ? { ...rowCounts, needs_you: rowCounts.needs_you + botThreadsWaiting } : rowCounts),
-    [rowCounts, botThreadsWaiting],
-  )
   const [collapsedCrews, toggleCrewCollapsed, expandCrew] = useCollapsedCrews()
   const [collapsedSpaces, toggleSpaceCollapsed, expandSpaces] = useCollapsedCrewSpaces()
   const enableCrew = useCallback((id: string) => setCrewEnabled(dispatch, id, true)
@@ -710,8 +708,23 @@ function ChatSidebarBody({
   // which have no row here (`offListWaiting`), so it counts what the tab title and
   // the filter chip count.
   const needsNarrows = activeFilters.has('needs_you') && !pausedFilters.has('needs_you')
+  // Each Bot's folder in the folder list is that Bot's tree (./chat-sidebar/botTree):
+  // only its thread's row says that something below waits, so the rule below lifts
+  // none of its chats, and the Needs you numbers count each waiting tree once in
+  // place of the chats in it. Not at phone width, whose list keeps its own shape.
+  const { botTreeOpen, toggleBotTreeOpen } = useBotTreeOpen()
+  const botTrees = useBotTrees({
+    on: shownLane === 'tree' && !searchRanked && !isMobile, headerOnly: needsNarrows,
+    rows: allRows, live: allLiveSlots as unknown as Slot[], folders, folderOf: slotFolders,
+    needsOf: sidebarRows.needsOf, subagentApprovals: subagentApprovalCounts, threadsWaiting: botThreadKeysWaiting,
+  })
+  const offListWaiting = botThreadsWaiting + botTrees.treesWaiting
+  const filterCounts = useMemo(() => {
+    const needs = rowCounts.needs_you - botTrees.rowsLeaving + offListWaiting
+    return needs === rowCounts.needs_you ? rowCounts : { ...rowCounts, needs_you: needs }
+  }, [rowCounts, botTrees.rowsLeaving, offListWaiting])
   const needsGroup = useNeedsGroup({
-    listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
+    listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders, inBotTree: botTrees.inTree,
     listOnTop: (needsNarrows || needsYouChoices.group) && !boardLaneActive && !searchRanked,
     grouped: needsYouChoices.group && !needsNarrows,
     folderTree: shownLane === 'tree' && !searchRanked,
@@ -719,7 +732,7 @@ function ChatSidebarBody({
     // list itself, and with the unread-first option off a hover sets no state.
     frozen: listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null,
     hiddenByFilter: needsNarrows ? allRows.length - rowCounts.needs_you : 0,
-    offListWaiting: botThreadsWaiting,
+    offListWaiting,
   })
   // The pointer's leave draws the rows the join hold kept back, and re-renders
   // nothing when it kept none.
@@ -1150,7 +1163,7 @@ function ChatSidebarBody({
     historySearchScan, hoverPinRef, ime, installedAgents, instanceSessions, instantCloseId, isFolderFilteredOut,
     isFolderHidden, isMobile, isStaleExempt, keepCrewWorkerShown, lane, laneRowWindow, laneScrollMemory, laneSlots,
     laneSwitchLabel, lineage, listNarrowed, localSlots, missingLanes, modelFilterInverted, modelFilterRows,
-    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
+    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, botTrees, botTreeOpen, toggleBotTreeOpen, openChatAtAsk, openElsewhere, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
     onDropSessionRef, onShowSessionInPane, onMenuCloseAutoFocus, onOpenSlotInNewTab, onSelectSlot,
     openHistoryPane, orderedColumns, paintedSidebarWidth, pinned, pinnedBandCaption, pinnedOrderError, popoverPos, queryClient, rawColumns,
     recentAmountDraft, recentUnitDraft, recentWindowMs, refetchColumns, refetchFolders, refetchTags,

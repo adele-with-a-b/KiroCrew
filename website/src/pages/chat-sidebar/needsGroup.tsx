@@ -26,7 +26,12 @@
  *  ranks the list. The filter chip carries the wait count (`NeedsYouOffChip`), so
  *  the funnel's badge does not; the group's header counts the rows it draws
  *  that wait, plus each waiting chat the list has no row for (a Bot's thread),
- *  as the chip does. */
+ *  as the chip does.
+ *
+ *  A chat in a Bot's tree in the folder list (./botTree) is none of the above: it
+ *  stays in its tree, drawn quiet, and its thread's row carries the one mark for
+ *  every chat below it, so the group, the filter's list and a collapsed folder's
+ *  strip lift none of them and the header counts each waiting tree once. */
 import { useMemo, useRef } from 'react'
 import { Hand } from 'lucide-react'
 import type { ChatFolder, NeedsYou } from '../../types'
@@ -129,11 +134,14 @@ export function outermostCollapsed(folderId: string, byId: ReadonlyMap<string, C
  *  `offListWaiting` is how many waiting chats have no row in any lane (the Bot
  *  threads that wait, `selectBotThreadsWaitingOnYou`): the header counts them,
  *  and no row is drawn for them. */
-export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop, grouped, folderTree, frozen, hiddenByFilter, offListWaiting = 0 }: {
+export function useNeedsGroup({ listRows, needsOf, folders, folderOf, inBotTree, listOnTop, grouped, folderTree, frozen, hiddenByFilter, offListWaiting = 0 }: {
   listRows: Slot[]
   needsOf: (slot: Slot) => NeedsYou | null
   folders: readonly ChatFolder[]
   folderOf: Readonly<Record<string, string>>
+  /** Whether a row sits in a Bot's tree (./botTree): it is lifted nowhere, since
+   *  its thread's row says it waits, and the tree counts in `offListWaiting`. */
+  inBotTree?: (slot: Slot) => boolean
   listOnTop: boolean
   grouped: boolean
   folderTree: boolean
@@ -142,20 +150,20 @@ export function useNeedsGroup({ listRows, needsOf, folders, folderOf, listOnTop,
   offListWaiting?: number
 }): NeedsGroup & { holding: boolean } {
   const liveList = useMemo(
-    () => (listOnTop ? oldestWaitFirst(listRows.filter(s => needsOf(s) !== null), needsOf) : NO_ROWS),
-    [listRows, needsOf, listOnTop],
+    () => (listOnTop ? oldestWaitFirst(listRows.filter(s => needsOf(s) !== null && !inBotTree?.(s)), needsOf) : NO_ROWS),
+    [listRows, needsOf, listOnTop, inBotTree],
   )
   const liveUnder = useMemo(() => {
     if (listOnTop || !folderTree) return NO_ROWS
     const byId = new Map(folders.map(f => [f.id, f] as const))
     return listRows.filter(s => {
       const folderId = isPeerRow(s) ? undefined : folderOf[s.key]
-      return !!folderId && needsOf(s) !== null && outermostCollapsed(folderId, byId) !== null
+      return !!folderId && needsOf(s) !== null && !inBotTree?.(s) && outermostCollapsed(folderId, byId) !== null
     })
-  }, [listRows, needsOf, folders, folderOf, listOnTop, folderTree])
+  }, [listRows, needsOf, folders, folderOf, listOnTop, folderTree, inBotTree])
   const waitingNow = useMemo(
-    () => new Set(listRows.filter(s => needsOf(s) !== null).map(sessionRowIdentity)),
-    [listRows, needsOf],
+    () => new Set(listRows.filter(s => needsOf(s) !== null && !inBotTree?.(s)).map(sessionRowIdentity)),
+    [listRows, needsOf, inBotTree],
   )
   const rows = useJoinHold(liveList, frozen, waitingNow, listRows)
   const under = useJoinHold(liveUnder, frozen, waitingNow, listRows)

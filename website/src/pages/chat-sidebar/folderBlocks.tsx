@@ -34,6 +34,9 @@ import { DisclosureChevron, FOLDER_BODY_CLS, FOLDER_BODY_OPEN_PADDING, FOLDER_RO
 import type { LaneRows } from './laneRows'
 import type { SidebarScope } from './scope'
 import { KindSectionHeader, sectionHeaders, sectionRankOf, sectionRows } from './kindSections'
+import { buildBotTree } from './botTree'
+import { BotThreadHeaderBody, renderBotTreeLevel } from './BotTreeRows'
+import { opensElsewhereOf } from './rows'
 import OfflineMenuReason from '../../components/OfflineMenuReason'
 import { offlineMenuRow, offlineProps } from '../../utils/offline'
 
@@ -49,7 +52,16 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     searchRanked, setEditName, setEditScope, setEditingId, setFolderCleanupRoot, setFolderCreateError, setFolderModal, setFolderOfflineNotice, sidebarRows,
     slotFilter, slotFolders, splitStale, staleExpanded, startsAutomaticSection, suppressMenuRestore, kindSections,
     toggleCollapse, toggleFolderFilter, toggleReveal, unreadSet, updateFolderMutation,
-    conductorExpanded, waitsOnPerson, showUnreadDot, unreadDotBright } = shell
+    conductorExpanded, waitsOnPerson, showUnreadDot, unreadDotBright,
+    botTrees, botTreeOpen, toggleBotTreeOpen, openChatAtAsk, openElsewhere } = shell
+  /** Whether *folder* is drawn as a Bot's tree (./botTree): a Bot's home, or a
+   *  folder inside one, while the folder list is the lane shown. */
+  const isBotTree = (folder: ChatFolder): boolean => botTrees.on && isMateManaged(folder, folders)
+  const openPageOf = (slot: Slot) => {
+    const page = opensElsewhereOf(slot)
+    if (page) openElsewhere(page)
+    else openChatAtAsk(slot.key)
+  }
   /** The signals a folded crew's line reads: the same ones each worker's own row
    *  renders from, so the line and the rows it stands for agree. */
   /** Whether the person's menu on *folder* is its Delete-only menu: an empty
@@ -228,6 +240,9 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
   const narrowedSubtreeShowsSomething = (folder: ChatFolder, visited = new Set<string>()): boolean => {
     if (visited.has(folder.id)) return false
     visited.add(folder.id)
+    // A Bot's thread row stays while something below it waits: under the "Needs
+    // you" filter it is the row the person answers from.
+    if (isBotTree(folder) && botTrees.markOf(folder.id)) return true
     if (drawnHere(folder.id).length > 0 || needsGroup.underCollapsed.has(folder.id)) return true
     if (folderNameMatchIds?.has(folder.id)) return true
     if (folderCreateError?.folderId === folder.id) return true
@@ -470,6 +485,24 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     // menu entry can never offer different sessions -- and null here means the
     // cluster emits its two controls and nothing else.
     const folderRowConductor = folderConductorOf(folder.id)
+    // A Bot's home is its thread's row: the name opens the thread, the face folds.
+    const botThread = isBotTree(folder) ? botTrees.threadOf(folder.id) : null
+    const botMark = botThread ? botTrees.markOf(folder.id) : null
+    // Unread dot on the RIGHT, inline before the count — a state marker reading
+    // after the text, not a gutter marker. The header's left pad is load-bearing
+    // for the alignment guides, so the dot stays where it does not compete with
+    // it. Only when collapsed: an expanded folder's child rows carry their own
+    // markers. It carries the same accessible name as a session row's unread
+    // marker, and the SAME i18n key: a colour-only dot is invisible to a screen
+    // reader and indistinguishable from decoration, and this one sits beside a
+    // count where that reads as styling. The same dot as the session row's, in
+    // the owner's chosen look and hidden with it: the SAME unread state rolled up.
+    const unreadDot = hasUnread && collapsed && showUnreadDot !== false ? (
+      <span className={unreadDotCls(unreadDotBright)}
+        role="img"
+        aria-label={i18nT('pages.chatSidebar.agent_finished_your_turn')}
+        title={i18nT('pages.chatSidebar.agent_finished_your_turn')} />
+    ) : null
     return (
       // Right-click (or long-press) anywhere on the row opens the SAME menu the
       // ⋯ button does, positioned at the pointer. The ⋯ button stays: it is the
@@ -556,13 +589,19 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
         // (`.folder-row-sticky`); `sticky` also serves as the containing block
         // the old `relative` provided for the absolutely-positioned children.
         style={{ top: `calc(var(--folder-row-sticky-h) * ${depth} - var(--folder-row-sticky-inset))`, zIndex: FOLDER_ROW_STICKY_Z - depth }}
-        className={`folder-row folder-row-sticky focus-ring-accent-inset group sticky flex items-center gap-2 px-3.5 py-1.5 rounded-md text-sm text-muted transition-all${emptyRow ? '' : ' hover:text-text hover:bg-bg-hover'} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''}${folderFlash ? ` session-reveal-flash${folderFlash === 'fade' ? ' session-reveal-flash-fade' : ''}` : ''}`}>
+        className={`folder-row folder-row-sticky focus-ring-accent-inset group sticky flex items-center gap-2 px-3.5 py-1.5 rounded-md text-sm text-muted transition-all${botMark ? ' bot-thread-marked' : ''}${emptyRow ? '' : ' hover:text-text hover:bg-bg-hover'} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''}${folderFlash ? ` session-reveal-flash${folderFlash === 'fade' ? ' session-reveal-flash-fade' : ''}` : ''}`}>
         {editingId === folder.id && editScope === 'list' ? (
           <>
             <FolderGlyph color={folder.color} icon={folder.icon} size={14} open={!collapsed} />
             <Input ref={folderEditInputRef} aria-label={i18nT('pages.chatSidebar.folder_name_label')} className="flex-1 py-0.5 text-[13px] min-w-0" value={editName} onChange={e => setEditName(e.target.value)} onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} {...ime.bindEnter<HTMLInputElement>({ onEnter: () => { if (renameCommit(folder.id, editName)) requestAnimationFrame(focusListFolderRow) }, onEscape: () => { folderCancelEscapeRef.current = true; folderEditInputRef.current?.blur(); setEditingId(null); requestAnimationFrame(focusListFolderRow) }, onBlur: () => { if (folderCancelEscapeRef.current) { folderCancelEscapeRef.current = false; return } renameCommit(folder.id, editName) } })} />
             <span className="text-[11px] text-muted tabular-nums shrink-0">{count}</span>
           </>
+        ) : botThread ? (
+          <BotThreadHeaderBody folder={folder} thread={botThread} count={count} collapsed={collapsed}
+            foldable={!emptyRow && !botTrees.headerOnly} mark={botMark} unreadDot={unreadDot}
+            onFold={from => toggleListFolderCollapse(folder, from)}
+            onOpenThread={() => openPageOf(botThread)}
+            onOpenMark={mark => openPageOf(mark.opens.kind === 'chat' ? mark.opens.slot : botThread)} />
         ) : (
           <>
             {/* The collapse toggle is the real interactive control — a native
@@ -649,24 +688,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
                   aria-label={i18nT('pages.chatSidebar.pinned_folder_always_shown', { name: folder.name })}
                   title={i18nT('pages.chatSidebar.pinned_folder_always_shown', { name: folder.name })}><Pin size={10} /></span>
               )}
-              {/* Unread dot on the RIGHT, inline before the count — a state marker
-               *  reading after the text, not a gutter marker. The header's left pad
-               *  is load-bearing for the alignment guides, so the dot stays where it
-               *  does not compete with it. Only when collapsed: an expanded folder's
-               *  child rows carry their own markers. */}
-              {hasUnread && collapsed && showUnreadDot !== false && (
-                // Carries the same accessible name as a session row's unread
-                // marker, and the SAME i18n key: a colour-only dot is invisible to
-                // a screen reader and indistinguishable from decoration, and this
-                // one sits beside a count where that reads as styling. Like the
-                // session row's marker, it is `role="img"` with that label.
-                // The same dot as the session row's, in the owner's chosen look
-                // and hidden with it: it is the SAME unread state rolled up.
-                <span className={unreadDotCls(unreadDotBright)}
-                  role="img"
-                  aria-label={i18nT('pages.chatSidebar.agent_finished_your_turn')}
-                  title={i18nT('pages.chatSidebar.agent_finished_your_turn')} />
-              )}
+              {unreadDot}
               <span className="text-[11px] text-muted tabular-nums shrink-0">{count}</span>
             </HeaderShell>
             {folder.default_agent && <span className="text-[10px] text-accent bg-accent/10 px-1.5 py-0.5 rounded-full shrink-0 truncate max-w-[60px]" title={i18nT('pages.chatSidebar.default_agent', { name: folder.default_agent })}>{folder.default_agent}</span>}
@@ -882,15 +904,21 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
      * this folder draws. Null while a filter conceals the root, which is also
      * why the row it returns is always one of `allChildSlots` below.
      */
-    const pinnedConductor = folderConductorPin ? folderConductorOf(folder.id) : null
+    // A Bot's folder draws its rows as its tree, below its subfolders, and none of
+    // the flat body's own arrangements: no conductor pin, no crew fold, no kind
+    // sections and no section of stale rows. Its rows are drawn quiet. While the
+    // "Needs you" filter narrows the list, its thread's row is drawn alone.
+    const botTree = isBotTree(folder)
+    const botHeaderOnly = botTree && botTrees.headerOnly
+    const pinnedConductor = folderConductorPin && !botTree ? folderConductorOf(folder.id) : null
     const folderConductorSlot = pinnedConductor && !needsGroup.drawnElsewhere.has(sessionRowIdentity(pinnedConductor)) ? pinnedConductor : null
     // What the body draws: every row in the folder except the pinned one. The
     // folder HEADER's count still reads `rowsIn` and so still counts the
     // conductor -- it says how many sessions are filed here, and that is still
     // all of them.
-    const childSlots = folderConductorSlot == null
-      ? allChildSlots
-      : allChildSlots.filter(s => s !== folderConductorSlot)
+    const childSlots = botTree ? []
+      : folderConductorSlot == null ? allChildSlots
+        : allChildSlots.filter(s => s !== folderConductorSlot)
     const childNodes: React.ReactNode[] = []
     // Nested subfolders are sortables, exactly as root folders are: dragging one
     // either re-orders it among its siblings (drop on a sibling's edges or body)
@@ -912,7 +940,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     // children: `order` is a per-container index, so the ring a drag may move
     // within is one container's children and nothing else. It renders no DOM of
     // its own, so the row geometry the alignment guides pin is untouched.
-    const childFolderRows = drawableChildFolders(folder)
+    const childFolderRows = botHeaderOnly ? [] : drawableChildFolders(folder)
     if (childFolderRows.length) {
       const siblingIds = childFolderRows.map(f => f.id)
       childNodes.push(
@@ -1027,6 +1055,17 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     }
     const staleSection = renderStaleSection(folder.id, staleChildSlots, depth + 1, folder.name)
     if (staleSection) childNodes.push(staleSection)
+    if (botTree && !botHeaderOnly && allChildSlots.length > 0) {
+      childNodes.push(...renderBotTreeLevel({
+        nodes: buildBotTree(allChildSlots, botTrees.byKey),
+        open: botTreeOpen,
+        onToggle: toggleBotTreeOpen,
+        container: `tree:folder:${folder.id}`,
+        hold: (list, container) => heldLane(list, 'list', container),
+        renderRow: (s, _node, next, navScope, container) =>
+          renderSessionRow(s, depth + 1, next, navScope, navScope, container, undefined, undefined, undefined, undefined, true),
+      }))
+    }
     // FIRST in the body, after everything else has been pushed. One `unshift`
     // rather than a branch at each of the three places below that read
     // `childNodes.length`: the pinned card is a child of this folder like any
@@ -1048,6 +1087,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     // how many more it holds. Its closed body leaves those rows out.
     const waits = needsGroup.underCollapsed.get(folder.id) ?? []
     if (listNarrowed && childNodes.length === 0 && waits.length === 0
+      && !(botTree && botTrees.markOf(folder.id))
       && folderCreateError?.folderId !== folder.id
       && !folderNameMatchIds?.has(folder.id)) return []
     // Wrap children in a bordered container so the folder's extent is visually

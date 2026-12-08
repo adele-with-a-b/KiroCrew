@@ -232,6 +232,25 @@ export function readConductorExpanded(): Set<string> {
   }
 }
 
+/** The rows of a Bot's tree the person has unfolded, a JSON array of chat keys
+ *  (./botTree `useBotTreeOpen`). Opened rather than folded for the reason the
+ *  conductor set above is: a row this browser has never seen starts folded. The
+ *  root's own fold is not here: it is the folder's `collapsed` flag on the server. */
+export const BOT_TREE_OPEN_LS_KEY = 'mc-sidebar-bot-tree-open'
+
+export function readBotTreeOpen(): Set<string> {
+  try {
+    const raw = localStorage.getItem(BOT_TREE_OPEN_LS_KEY)
+    if (!raw) return new Set()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((k): k is string => typeof k === 'string' && k !== ''))
+  } catch {
+    // Folded is the default, so an unreadable value costs one unfold per row.
+    return new Set()
+  }
+}
+
 export const SIDEBAR_LS_KEY = 'mc-sidebar-width'
 /** The width the user had before a board auto-widen, so switching back to list
  *  view restores it instead of stranding the automatic value. */

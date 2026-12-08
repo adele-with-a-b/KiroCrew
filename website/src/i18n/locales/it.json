@@ -16095,7 +16095,24 @@
         "open_in_chat": "Apri nella chat",
         "answer_hint": "Una risposta va nella casella del messaggio della chat. La invii tu.",
         "loading": "Lettura di ciò che attende…"
-      }
+      },
+      "bot_tree_unfold_many": "Espandi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_unfold_one": "Espandi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_unfold_other": "Espandi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_fold_many": "Comprimi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_fold_one": "Comprimi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_fold_other": "Comprimi {{name}} ({{count}} chat all'interno)",
+      "bot_tree_needs_answer": "Aspetta la tua risposta",
+      "bot_tree_needs_answer_in": "Aspetta la tua risposta · in {{name}}",
+      "bot_tree_need_answer_count_many": "{{count}} aspettano la tua risposta",
+      "bot_tree_need_answer_count_one": "{{count}} aspetta la tua risposta",
+      "bot_tree_need_answer_count_other": "{{count}} aspettano la tua risposta",
+      "bot_tree_need_answer_count_in_many": "{{count}} aspettano la tua risposta · in {{name}}",
+      "bot_tree_need_answer_count_in_one": "{{count}} aspetta la tua risposta · in {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} aspettano la tua risposta · in {{name}}",
+      "bot_tree_answer_here": "Rispondi qui",
+      "bot_tree_open_at_question": "Apri {{name}} alla domanda",
+      "bot_thread_open": "Apri il thread con {{name}}"
     },
     "connectionsPage": {
       "action_failed": "Azione non riuscita: {{error}}",

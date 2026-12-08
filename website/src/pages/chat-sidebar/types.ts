@@ -34,6 +34,10 @@ export interface Slot {
   /** On a session a Crew Mode root dispatched: the root's key. Such rows are left
    *  out of the list before it is built (`crewModeView`). */
   crew_root?: string
+  /** On a session a Bot's thread dispatched, directly or through another session:
+   *  that thread's key (`ChatSlot.mate_root`). A Bot's tree reads its thread off it
+   *  (./botTree). */
+  mate_root?: string
   /** Peer OWNERSHIP, present ONLY on a row sourced from a connected remote
    *  instance's live slot list (see `useInstanceSessions`). Absent on every local
    *  slot, so a consumer tests presence to decide whether the local-only

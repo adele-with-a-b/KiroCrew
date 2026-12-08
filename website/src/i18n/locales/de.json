@@ -15655,7 +15655,20 @@
         "open_in_chat": "Im Chat öffnen",
         "answer_hint": "Eine Antwort kommt ins Nachrichtenfeld des Chats. Senden tust du sie.",
         "loading": "Lese, was wartet…"
-      }
+      },
+      "bot_tree_unfold_one": "{{name}} ausklappen ({{count}} Chat darin)",
+      "bot_tree_unfold_other": "{{name}} ausklappen ({{count}} Chats darin)",
+      "bot_tree_fold_one": "{{name}} einklappen ({{count}} Chat darin)",
+      "bot_tree_fold_other": "{{name}} einklappen ({{count}} Chats darin)",
+      "bot_tree_needs_answer": "Wartet auf deine Antwort",
+      "bot_tree_needs_answer_in": "Wartet auf deine Antwort · in {{name}}",
+      "bot_tree_need_answer_count_one": "{{count}} wartet auf deine Antwort",
+      "bot_tree_need_answer_count_other": "{{count}} warten auf deine Antwort",
+      "bot_tree_need_answer_count_in_one": "{{count}} wartet auf deine Antwort · in {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} warten auf deine Antwort · in {{name}}",
+      "bot_tree_answer_here": "Hier antworten",
+      "bot_tree_open_at_question": "{{name}} bei der Frage öffnen",
+      "bot_thread_open": "Thread mit {{name}} öffnen"
     },
     "connectionsPage": {
       "action_failed": "Aktion fehlgeschlagen: {{error}}",

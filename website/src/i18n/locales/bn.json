@@ -15655,7 +15655,20 @@
         "open_in_chat": "চ্যাটে খোলো",
         "answer_hint": "উত্তরটি চ্যাটের মেসেজ বক্সে বসে। পাঠাবে তুমি নিজে।",
         "loading": "যা অপেক্ষা করছে তা পড়া হচ্ছে…"
-      }
+      },
+      "bot_tree_unfold_one": "{{name}} খুলুন (ভিতরে {{count}}টি চ্যাট)",
+      "bot_tree_unfold_other": "{{name}} খুলুন (ভিতরে {{count}}টি চ্যাট)",
+      "bot_tree_fold_one": "{{name}} গুটিয়ে নিন (ভিতরে {{count}}টি চ্যাট)",
+      "bot_tree_fold_other": "{{name}} গুটিয়ে নিন (ভিতরে {{count}}টি চ্যাট)",
+      "bot_tree_needs_answer": "আপনার উত্তরের অপেক্ষায়",
+      "bot_tree_needs_answer_in": "আপনার উত্তরের অপেক্ষায় · {{name}}-এ",
+      "bot_tree_need_answer_count_one": "{{count}}টি আপনার উত্তরের অপেক্ষায়",
+      "bot_tree_need_answer_count_other": "{{count}}টি আপনার উত্তরের অপেক্ষায়",
+      "bot_tree_need_answer_count_in_one": "{{count}}টি আপনার উত্তরের অপেক্ষায় · {{name}}-এ",
+      "bot_tree_need_answer_count_in_other": "{{count}}টি আপনার উত্তরের অপেক্ষায় · {{name}}-এ",
+      "bot_tree_answer_here": "এখানেই উত্তর দিন",
+      "bot_tree_open_at_question": "{{name}} প্রশ্নের জায়গায় খুলুন",
+      "bot_thread_open": "{{name}}-এর সাথে থ্রেড খুলুন"
     },
     "connectionsPage": {
       "action_failed": "অ্যাকশন ব্যর্থ: {{error}}",
