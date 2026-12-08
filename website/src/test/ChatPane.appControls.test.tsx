@@ -76,6 +76,18 @@ vi.mock('../api/client', () => ({
   },
 }))
 vi.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ recording: false, transcribing: false, toggle: vi.fn() }), voiceInputSupported: false }))
+// Counts a send ending the box's dictation (`disarmForSend`), over the real hook.
+const voiceSeam = vi.hoisted(() => ({ disarmForSend: vi.fn() }))
+vi.mock('../chat-core/composer/useComposerVoice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../chat-core/composer/useComposerVoice')>()
+  return {
+    ...actual,
+    useComposerVoice: (host: Parameters<typeof actual.useComposerVoice>[0]) => {
+      const cv = actual.useComposerVoice(host)
+      return { ...cv, disarmForSend: () => { voiceSeam.disarmForSend(); cv.disarmForSend() } }
+    },
+  }
+})
 vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Test', avatar: '' }) }))
 vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [{ name: 'default' }], defaultAgent: 'default' }) }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
@@ -473,6 +485,45 @@ describe('a Bot thread on the Members page: answering mode', () => {
     expect(mode.state?.handed?.text).toBe('Q4a yes, after lunch.')
     expect(rowsOf(view).filter(m => m.role === 'error')).toEqual([])
     expect(answerRows(view)).toEqual([])
+  })
+
+  it('a late answer keeps its bubble, marked not yet confirmed, and adds no notice under it', async () => {
+    // The send's deadline fired (`response-late`): the bar says it, once.
+    mock(api.sendChat).mockRejectedValue(new DOMException('The send took too long.', 'AbortError'))
+    const view = await renderThread()
+    const frame = await enterIn(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    expect(answerRows(view)).toHaveLength(1)
+    expect(answerRows(view)[0].meta?.deliveryUnconfirmed).toBe(true)
+    expect(rowsOf(view).filter(m => m.role === 'error' || m.role === 'notice')).toEqual([])
+  })
+
+  /** One answer sent from the card, delivered. */
+  async function sendAnswer() {
+    const view = await renderThread()
+    const frame = await enterIn(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    voiceSeam.disarmForSend.mockClear()
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(answerRows(view)).toHaveLength(1))
+    return view
+  }
+
+  it('an answer leaves the dictation in the thread\'s box running', async () => {
+    await sendAnswer()
+    // Dictation into the box is the person's own, not the card's.
+    expect(voiceSeam.disarmForSend).not.toHaveBeenCalled()
+  })
+
+  it('an answer is not read aloud as the person\'s message', async () => {
+    const view = await sendAnswer()
+    // The thread's live region speaks no "You: …" line for the card's words.
+    const live = view.container.querySelector(`[data-pane-slot="${A}"] .chat-container [aria-live]`)
+    expect(live).not.toBeNull()
+    expect(live!.textContent ?? '').not.toContain('Q4a yes, after lunch.')
   })
 
   it('a card for another chat is refused `not_on_screen`', async () => {
