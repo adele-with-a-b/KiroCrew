@@ -31,7 +31,7 @@ MAX_SENDER_TITLE = 120
 
 def sender_title(slot: Any) -> str:
     """The title *slot* shows, bounded, or ``""`` when it has none worth naming."""
-    from kiro_crew.dashboard.state_parts.slot_session import NEW_SESSION_TITLE
+    from kiro_crew.dashboard.state import NEW_SESSION_TITLE
 
     title = getattr(slot, "display_title", "") if slot is not None else ""
     if not isinstance(title, str) or not title.strip() or title == NEW_SESSION_TITLE:

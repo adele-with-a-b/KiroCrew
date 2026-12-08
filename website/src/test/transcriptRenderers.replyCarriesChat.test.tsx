@@ -87,6 +87,28 @@ describe("a reply's message root names its chat", () => {
     expect(screen.getByLabelText('Copy link to message')).toBeTruthy()
   })
 
+  it("draws a Bot's reply to an agent row in a host with no store: the reply, no mark, no throw", () => {
+    // The reply's turn was opened by a message another chat delivered, so the
+    // reply's footer asks for its marks. The ask they read lives in the dashboard
+    // store; a host with none (this render mounts no Provider) draws no mark.
+    const agentRow = {
+      role: 'user',
+      content: '[sent by session chat-2-1789049000 via session_send]\n\nReport ready.',
+      cls: '',
+      ts: '2026-11-05T08:59:00Z',
+      meta: { mid: 'm-agent-1', relay: { senderKey: 'chat-2-1789049000', via: 'session_send' } },
+    } as unknown as ChatMessage
+    const transcript = [agentRow, REPLY]
+    const entry = resolveRenderer(REPLY, mergeRenderers(createTranscriptRenderers({
+      slot: SLOT, revealSlot: SLOT, crewmate: { name: 'Radar' }, crewmateTranscript: () => transcript,
+    })))
+    expect(entry?.id).toBe('assistant')
+    const { container } = render(<>{entry!.render(REPLY, { ...ctx(transcript), index: 1 })}</>)
+    expect(container.textContent).toContain('Two choices:')
+    expect(screen.queryByTestId('agent-reply-waits')).toBeNull()
+    expect(screen.queryByTestId('agent-reply-link')).toBeNull()
+  })
+
   it("names no chat on the SDK's own row, whose host passed no local slot", () => {
     // No `revealSlot`: the SDK default draws the reply, as for another gateway's rows.
     const { container } = drawPane({ slot: 'peer-chat-1' })
