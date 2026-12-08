@@ -11,8 +11,9 @@
  * here exactly as `ChatPage` / `ComposerDockView` call them, never copied.
  *
  * Opt-in: the page that owns the pane calls `usePaneSessionControls` and hands
- * the result to the pane's `appControls`. A pane without it (the split view,
- * the session grid, settings embeds, the App Kit's chat panel) draws no chip,
+ * the result to the pane's `appControls`. A pane without it (the split view and
+ * session grid, `SessionGridView`; the Members side panel's session pane,
+ * `BotSessionsPanelTab`) draws no chip,
  * mounts no box and registers no answers page, so the split view keeps its "no
  * answers page" rule. Only one answers page is live at a time: the chat page and
  * the Members page are separate routes, and the registry holds one.

@@ -7539,7 +7539,8 @@ stay Crew's. Nothing in the host names an app.
   drops its list. A folder change re-keys the probe, which drops the list until
   the app answers for the new folder, as it does a chip's state.
 
-A Bot's thread on the Members page draws them as an ordinary chat does: its
+A Bot's thread on the Members page draws them as an ordinary chat does, but for
+the jumps named below: its
 `ChatPane` is handed `appControls` by `MembersPageThreadColumn`
 (`components/paneSessionControls.tsx`, `usePaneSessionControls`), so its composer
 draws the chip with its status, its follow-up bar the app's reply chips (turned off
@@ -7547,16 +7548,30 @@ after one is sent, `useAppChipSent`), and its status stack the box, through the
 chat page's own hooks (`useComposerSessionControls`, `useSessionControlChips`,
 `openControlIn`, `pressSessionControlChip`, `useOpenControlInsert`) and the same
 `SessionControlHost`, keyed the same way, with the session `dashboard:<slot>` and
-the Bot's name as `member`. Not covered: every other `ChatPane` (split-view panes,
-the session grid, settings embeds, the App Kit chat panel), which is not handed
-`appControls`, and app embeds (`ChatEmbed`) draw no session controls and keep
-marker chips only.
+the Bot's name as `member`. When the thread's turn ends the pane asks the app's
+status again for its own slot through the chat page's road
+(`refreshSessionControlStatusesAfterTurn`); a failed app list or status probe draws
+the chat page's own "controls unavailable" notice
+(`pages/chat/page/sessionControlsUnavailable.tsx`); the app's two keys are off
+while the thread is covered or the side panel's session pane holds focus, the
+gate the page's other document-wide keys take. In a Bot's thread a question
+already in view can be answered, but a jump to a message or to a question out of
+view (the box's "go to message", the card's step to the next question, show-card)
+is not taken there yet. The thread registers its answers page while the Members
+side panel's session pane is open beside it; that pane never registers one. Not
+covered: every other `ChatPane` (split-view and session-grid panes,
+`SessionGridView`, and the Members side panel's session pane,
+`BotSessionsPanelTab`), which is not handed `appControls`, and app embeds
+(`ChatEmbed`), which draw no session controls and keep marker chips only. Settings
+embeds and the App Kit's chat panel are not `ChatPane`s: they mount the chat page
+itself (`ChatPage embedded`) and draw its controls.
 
 Writers: `website/src/hooks/useSessionControls.ts`,
 `website/src/pages/chat/page/followUpChips.ts`,
 `website/src/pages/chat/page/sessionControls.ts`,
 `website/src/pages/chat/page/ComposerDockView.tsx`,
 `website/src/components/paneSessionControls.tsx`, `website/src/components/ChatPane.tsx`,
+`website/src/pages/chat/page/sessionControlsUnavailable.tsx`,
 `website/src/pages/members/MembersPageThread.tsx`,
 `website/src/pages/chat/page/busyTurnControls.ts` (`steer()`'s result), `website/src/pages/ChatPage.tsx`,
 `apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`.
@@ -7666,7 +7681,7 @@ declares neither is drawn exactly as before.
   secret.
 
 Not covered: a phone sheet (a phone keeps the popover), a box that follows the person to another chat, and split-view panes and
-embeds, which draw no session controls. A Bot's thread on the Members page docks its box the same way, in its own pane's status stack (§18t). Since the box gives way, the stack
+`ChatEmbed`, which draw no session controls. A Bot's thread on the Members page docks its box the same way, in its own pane's status stack (§18t). Since the box gives way, the stack
 overflows its cap only when Crew's own bars alone do, and then takes input across
 its width (`data-overflowing`) as it always has. The box's own scroll area takes no focus of its
 own; a box whose content has nothing focusable relies on the browser's own
