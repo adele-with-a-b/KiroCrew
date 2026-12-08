@@ -1,5 +1,5 @@
 import { useRef, useEffect, useCallback, type MutableRefObject, type Dispatch, type SetStateAction, type RefObject } from 'react'
-import { refusalMessage } from '../shared-crew/overloadCopy'
+import { refusedSendReason } from '../shared-crew/overloadCopy'
 import { baseRevisionFor, clearSendRaceNotice, isSendRaceConflict, noteSendRevision, sendIdempotencyKey, setSendRaceNotice } from '../../../api/sendRace'
 import { baseRevisionForPress } from '../../../hooks/sharedCrew/sendRevisionSeed'
 import { noteComposerSent } from '../shared-crew/typingSignal'
@@ -1088,9 +1088,7 @@ export function useComposerSend({
       // "your request never went out".
       // A Shared Crew limit names whose limit it is and what to do next; the
       // draft is restored below either way.
-      const limitCopy = refusalMessage(receipt.body as { code?: unknown; capacity?: CapacityResponse })
-      const refusalReason = limitCopy
-        ?? (receipt.reason ? i18nT('pages.chatPage.send_failed_with_error', { error: receipt.reason }) : undefined)
+      const refusalReason = refusedSendReason(receipt.body as { code?: unknown; capacity?: CapacityResponse }, receipt.reason)
       failLocalTurn({
         role: 'error',
         content: refusalReason ?? i18nT('pages.chatPage.send_failed'),

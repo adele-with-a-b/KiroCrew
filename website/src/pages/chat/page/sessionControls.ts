@@ -14,7 +14,8 @@ import { safeGetItem } from '../../../utils/safeStorage'
 import { hasBlockingOverlay } from '../../../utils/blockingOverlay'
 import type { ChatFolder, ChatSlot } from '../../../types'
 import { onLinkPreviewNav } from '../../../linkPreview/linkPreviewNav'
-import { clearSessionControlRequest, noteSessionControlAct, putSessionControlRequest, type SessionControlOpenVia } from '../../../app-sdk/sessionControlRequest'
+import { clearSessionControlRequest, noteSessionControlAct, putSessionControlRequest, type ScopeComposerInsert, type SessionControlOpenVia } from '../../../app-sdk/sessionControlRequest'
+import type { AppTextInsert } from '../../../components/chat-input/composerActions'
 import { isTrustedEvent } from '../../../components/trustedClick'
 
 /** One shared empty list, so an absent folder cache keeps a stable identity. */
@@ -24,6 +25,10 @@ interface ComposerSessionControlsOptions {
   activeSlot: string | null
   currentSlot: ChatSlot | undefined
   queryClient: QueryClient
+  /** The host page's own gate on its document-wide keys, off while its chat is
+   *  covered or another chat on it holds focus: the app keys then open nothing.
+   *  The chat page passes none (always on). */
+  keysOff?: boolean
 }
 
 /**
@@ -32,7 +37,7 @@ interface ComposerSessionControlsOptions {
  * folder context each is handed -- the folder list and sort order the
  * folder-suggestion card also reads.
  */
-export function useComposerSessionControls({ activeSlot, currentSlot, queryClient }: ComposerSessionControlsOptions) {
+export function useComposerSessionControls({ activeSlot, currentSlot, queryClient, keysOff = false }: ComposerSessionControlsOptions) {
   // App-contributed session controls (contributes.sessionControls). Discovered once;
   // openSessionControl holds the composite `${app}:${id}` key of the open one
   // plus the slot it was opened in, so at most one control popover is mounted
@@ -82,8 +87,8 @@ export function useComposerSessionControls({ activeSlot, currentSlot, queryClien
   useEffect(() => {
     if (!openSessionControl || openSessionControl.key !== keyOpen.current?.control) keyOpen.current = null
   }, [openSessionControl])
-  const latestOpen = useRef({ activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses })
-  latestOpen.current = { activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses }
+  const latestOpen = useRef({ activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses, keysOff })
+  latestOpen.current = { activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses, keysOff }
   // Open control `sc` on its chip in chat `slot`, handing it `payload`.
   const openOnChip = useCallback((sc: ResolvedSessionControl, slot: string, chip: HTMLElement, payload: unknown, via: SessionControlOpenVia) => {
     putSessionControlRequest(dashboardSessionKey(slot), sc.key, payload, via)
@@ -114,7 +119,7 @@ export function useComposerSessionControls({ activeSlot, currentSlot, queryClien
       // Only the person's own key: a key event a script dispatches (an app
       // module can dispatch its own chord) opens nothing, hands nothing over and
       // starts no insert window.
-      if (e.defaultPrevented || e.isComposing || !isTrustedEvent(e)) return
+      if (e.defaultPrevented || e.isComposing || !isTrustedEvent(e) || latestOpen.current.keysOff) return
       const { activeSlot: slot, appKeys: keys, openSessionControl: open, refreshSessionControlStatuses: refresh } = latestOpen.current
       const hit = keys.length > 0 ? matchAppKeyEvent(e, keys, shortcutPlatform()) : null
       if (!hit || !slot || isTerminalTarget(e.target) || safeGetItem(SHORTCUTS_ENABLED_KEY) === '0') return
@@ -223,6 +228,70 @@ export function sessionControlContext({ sessionKey, currentSlot, folderName, age
     cwd: currentSlot?.project || '',
     ...(memberName ? { member: { name: memberName } } : {}),
   }
+}
+
+/**
+ * The open app session control, only while the chat it was opened in is `slot`,
+ * the chat this composer serves; null otherwise. Only the open one is mounted,
+ * so an app's control costs nothing while closed. The gate on the opening slot
+ * is the correctness guard of a chat switch: the committed render where the chat
+ * has already moved would otherwise mount a fresh control (the host keys on
+ * session) bound to the NEW chat, and a control that writes per-session state on
+ * mount would write to the wrong chat. The clearing effect in
+ * `useComposerSessionControls` runs too late to prevent that render. The chat
+ * page's composer and a Bot's thread on the Members page both read it.
+ */
+export function openControlIn(
+  open: { key: string; slot: string } | null,
+  slot: string | null,
+  controls: readonly ResolvedSessionControl[],
+): ResolvedSessionControl | null {
+  return open && open.slot === slot ? controls.find(c => c.key === open.key) ?? null : null
+}
+
+/**
+ * A press on a control's chip in chat `slot`: the open one closes and its status
+ * is polled again; any other opens, bound to `slot` (the host render is gated on
+ * it still being the chat on screen, so a chat switch can never mount the control
+ * against the next session). The person's own press starts the box's insert
+ * window; a script's click on the chip opens it and starts none. Two independent
+ * setState calls, not one updater with a side effect: React may run an updater
+ * twice (StrictMode does in dev), which would fire a redundant status poll.
+ */
+export function pressSessionControlChip({ key, rect, trigger, byPerson, slot, open, setOpen, anchor, refresh }: {
+  key: string
+  rect: DOMRect
+  trigger?: HTMLElement
+  byPerson?: boolean
+  slot: string
+  open: { key: string; slot: string } | null
+  setOpen: (next: { key: string; slot: string } | null) => void
+  anchor: (rect: DOMRect, trigger?: HTMLElement | null) => void
+  refresh: () => void
+}): void {
+  anchor(rect, trigger)
+  if (open?.key === key) {
+    setOpen(null)
+    refresh()
+  } else {
+    setOpen({ key, slot })
+    if (byPerson) noteSessionControlAct(dashboardSessionKey(slot), key)
+  }
+}
+
+/**
+ * The message box an open box may write into. The composer fills `appInsertRef`
+ * with its insert at the caret; the box reaches the message box of the chat it
+ * was opened in (`openSlot`) through `insertIntoComposer`, and only that one: the
+ * composer answers `stale` once it holds another chat.
+ */
+export function useOpenControlInsert(openSlot: string | null) {
+  const appInsertRef = useRef<AppTextInsert | null>(null)
+  const insertIntoComposer = useCallback<ScopeComposerInsert>(
+    text => (appInsertRef.current ? appInsertRef.current(openSlot, text) : 'stale'),
+    [openSlot],
+  )
+  return { appInsertRef, insertIntoComposer }
 }
 
 /** The composer bar's chip model for each control. */

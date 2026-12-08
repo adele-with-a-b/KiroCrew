@@ -111,8 +111,12 @@ function AnsweringOn({ mode, s, reserve }: { mode: AnsweringMode; s: ModeState; 
     const r = s.frame.el.getBoundingClientRect()
     return r.width > 0 ? { left: r.left, top: r.bottom, width: r.width } : null
   })
+  // Under the message box of the chat the mode answers into: a pane's own (a
+  // Bot's thread on the Members page) when that chat is drawn in one, else the
+  // page's one composer.
   const modeLine = useFollow(() => {
-    const box = document.querySelector('[data-testid="input-wrapper"]')?.getBoundingClientRect()
+    const box = (document.querySelector(`[data-pane-slot="${CSS.escape(s.slot)}"] [data-testid="input-wrapper"]`)
+      ?? document.querySelector('[data-testid="input-wrapper"]'))?.getBoundingClientRect()
     return box && box.width > 0 ? { left: box.left, top: box.bottom + 6, width: box.width } : null
   })
 

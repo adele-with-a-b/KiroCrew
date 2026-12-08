@@ -73,7 +73,7 @@ import { usePinnedScrollOrigin } from '../hooks/usePinnedScrollOrigin'
 import { useAppSelector, useAppDispatch, store } from '../store'
 import { PANE_HYDRATE_LIMIT, selectPageLoaded, selectSlotMessages, selectSlotStreamState, selectSlotToolLog, selectComposerBusy, hydrateSlotMessages, clearSlotHydrated, holdHydratedSlotPane, appendSlotMessage, loadOlderMessages, loadOlderSlotMessages, stageToMainComposer, pendingQuestionFor } from '../store/chatSlice'
 import { useHeldWindowWarm } from './chat/useHeldWindowWarm'
-import { deriveFollowUpOptions } from '../app-sdk/protocol'
+import { deriveChips, usePaneAppControlsView } from './paneSessionControls'
 import { appendFollowUpOption, removeFollowUpOption, selectSingleFollowUpOption, type OwnedSuffix } from '../lib/followUpToggle'
 import { CONTENT_WIDTH, loadChatConfig, type ChatConfig } from '../pages/chat/ChatSettings'
 import { scaleContentWidth } from '../pages/chat/contentWidth'
@@ -90,6 +90,7 @@ import { Composer, type ComposerHandle, type ComposerVoiceOptions } from '../cha
 import { PANE_DICTATION_SCOPE, markDictated, noteComposerEdit } from '../chat-core/composer/dictationProvenance'
 import { slotApprovalMode } from '../utils/slotApprovalMode'
 import { isUntitledSession, sessionDisplayTitle } from '../utils/sessionDisplayTitle'
+import { memberThreadTitle } from '../lib/memberThreadTitle'
 import { isComposerSendHeld } from '../utils/composerSendHolds'
 import { i18nT } from '../i18n/t'
 import { answerRejectedMessage } from '../utils/questionAnswers'
@@ -163,6 +164,7 @@ export default function ChatPane({
   sessions,
   activeSession,
   foldBefore,
+  appControls,
 }: ChatPaneProps) {
   const dispatch = useAppDispatch()
   const provider = useProvider()
@@ -490,7 +492,8 @@ export default function ChatPane({
   // Follow-up [OPTIONS:] pills for this pane's composer — the same
   // derive-and-pass wiring ChatPage uses, adapted to the pane's own signals.
   // Derived from `allMessages`, NOT the queued-stripped `messages` above:
-  // deriveFollowUpOptions short-circuits on a `queued` row (the user already
+  // `deriveChips` (an app's reply chips when `appControls` has any, else the
+  // reply's own line through deriveFollowUpOptions) short-circuits on a `queued` row (the user already
   // acted), and splitPaneMessages removes exactly those rows, so deriving from
   // the filtered list would keep stale pills alive past a queued send.
   // The pane's composer-busy rule (main turn streaming OR sub-agents running)
@@ -503,9 +506,9 @@ export default function ChatPane({
   const pendingQuestion = useAppSelector((s) => pendingQuestionFor(s.chat.pendingQuestions, slotKey))
   // A crewmate chat never offers a chip that asks it for a card (crewmateChips).
   const { followUpOptions, followUpSourceKey, followUpMulti } = useMemo(() => {
-    const derived = deriveFollowUpOptions(allMessages, busy, !!pendingQuestion)
+    const derived = deriveChips(allMessages, busy, !!pendingQuestion, false, appControls?.appReplyChips ?? null, appControls?.appChipsSuppressed)
     return crewmate ? crewmateFollowUps(derived) : derived
-  }, [allMessages, busy, pendingQuestion, crewmate])
+  }, [allMessages, busy, pendingQuestion, crewmate, appControls?.appReplyChips, appControls?.appChipsSuppressed])
   // Visual-only highlight state; the composer text is the source of truth for
   // what gets sent. Cleared whenever the options list changes (new assistant
   // message) or the pane is re-bound to another slot — both signal a fresh turn.
@@ -742,12 +745,17 @@ export default function ChatPane({
     announcementTail(messages), paneTail?.role === 'streaming' || running, crewmate ? (crewmate.label || crewmate.name) : undefined, slotKey, paneApprovals, messages.length, paneUserSpeaker, transcriptLoaded && !crewmateQuietUnproven,
   )
   const { messageQuote, paneHiddenCommands, slashError, setSlashError, doSend, doSteer, onDirectQuestionSend } = useChatPaneSend({
-    slotKey, crewmate, dispatch, draft, composerRef, busy, running, paneSlot, scrollToBottom, openSideChat, agentLocked, paneAgentName, pendingQuestion, markCrewmateSent, announceSent,
+    slotKey, crewmate, dispatch, draft, composerRef, busy, running, paneSlot, scrollToBottom, openSideChat, agentLocked, paneAgentName, pendingQuestion, markCrewmateSent, announceSent, noteSend: appControls?.noteSend,
   })
   const { recoverInto: recoverQuoteInto } = messageQuote
 
 
   const { stopError, stopErrorDetail, dismissStopError, paneStopState, onStop } = useChatPaneStop({ slotKey, busy: composerBusy, paneSlot, dispatch })
+  // An installed app's chips, open box and answers page, for a host that opted in (`appControls`).
+  // The answer bar names a Bot's thread as its row does: the Bot's name.
+  const appView = usePaneAppControlsView({ controls: appControls, slotKey, agents: installedAgents, chatTitle: paneSlot ? memberThreadTitle(paneSlot, installedAgents) || sessionDisplayTitle(paneSlot) : '', messages: allMessages, doSend,
+    canSend: () => connected && !paneCrewRootClosed && crewChip.hold === undefined && paneStopState !== 'killing',
+    steerFlag: () => busySteerFlag({ slotKey, busy, turnRunning: running, stopState: paneStopState, jevAutoConsented, busyMode: composerBusyMode }) })
   // The endpointer auto-submit (handed to the Voice atom above) is an Enter
   // press: the composer's default busy decision with this pane's own composer
   // inputs (never the flipped chord), so it steers where Send would steer.
@@ -1246,6 +1254,8 @@ export default function ChatPane({
         {!crewmate && <SubagentProgressBar slot={slotKey} />}
 
         {!crewmate && <SubagentDeliveryProgress count={systemDeliveryCount} />}
+        {appView.notice}
+        {appView.dock}
         {/* Rendered on server state only. A `steer-only` host never ASKS for a
             queue, so in normal operation this stays empty there; it is not
             hidden by mode, because a message the server did park (a backend
@@ -1428,6 +1438,7 @@ export default function ChatPane({
           setPendingFiles={setPendingFiles}
         >
         <ComposerInput
+          {...appView.composer}
           value={input}
           onChange={handleUserInput}
           onSend={paneCrewRootClosed ? noSend : doSend}
@@ -1599,6 +1610,7 @@ export default function ChatPane({
         <ChatPaneModelMenu slotKey={slotKey} paneSlot={paneSlot} models={pickerModels} actions={pickerActions} navigate={navigate} />
 
         <ChatPaneProjectMenu paneSlot={paneSlot} models={pickerModels} actions={pickerActions} />
+        {appView.host}
 
       </div>
     </SlotProvider>
