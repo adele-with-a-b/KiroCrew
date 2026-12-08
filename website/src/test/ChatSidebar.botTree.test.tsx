@@ -97,6 +97,16 @@ describe('a Bot folder is its tree', () => {
     expect(shown(nodeOf(second.container, 'atlas-build'))).toBe(true)
   })
 
+  it('names the arrow by what a press does and how many chats the row holds, folded and unfolded', async () => {
+    const { container } = renderSidebar(scene())
+    await ready(container)
+    const node = nodeOf(container, 'lead-atlas')!
+    const arrow = toggleOf(container, 'lead-atlas')!
+    expect(within(node).getByRole('button', { name: 'Unfold Lead: Atlas (5 chats inside)' })).toBe(arrow)
+    fireEvent.click(arrow)
+    expect(within(node).getByRole('button', { name: 'Fold Lead: Atlas (5 chats inside)' })).toBe(arrow)
+  })
+
   it('opens the thread from the root row; the arrow on the Bot face folds the root', async () => {
     const { container } = renderSidebar(scene())
     await ready(container)
