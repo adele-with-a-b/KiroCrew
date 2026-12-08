@@ -42,8 +42,9 @@ describe('a collapsed turn', () => {
     const row = screen.getByTestId('row-card')
     expect(row.textContent).toBe('Shorter replies')
     // The card is outside the fold; the folded tool rows keep a height-0 row and drop their content.
+    // The agent's note before the card stays in view too: the person's message opened this block.
     expect(row.closest('[data-collapsed="true"]')).toBeNull()
-    expect(container.querySelectorAll('[data-collapsed="true"]')).toHaveLength(4)
+    expect(container.querySelectorAll('[data-collapsed="true"]')).toHaveLength(3)
     expect(screen.queryAllByTestId('row-tool')).toHaveLength(0)
   })
 })

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import TurnBlock from '../pages/chat/TurnBlock'
+import ThinkingBlock from '../pages/chat/ThinkingBlock'
 import { groupDisplayItems } from '../pages/chat/groupDisplayItems'
 import type { DisplayItem, TurnItem } from '../pages/chat/types'
 import type { ChatMessage } from '../types'
@@ -53,22 +54,25 @@ describe('TurnBlock — interim fan-out fold', () => {
   it('keeps the agent text before a wave, and the synthesis answer, in view with "Show Thinking Inline" on', () => {
     // Text A, a wave, synthesis C, grouped by the real grouper: with the
     // setting on, A is the agent's own text and must not fold under the wave's
-    // toggle; with it off the region folds whole as before. C shows either way.
+    // toggle; with it off the region a check-in opened folds whole, and the one
+    // a person's prompt opened keeps A in view. C shows either way.
     const A = 'I will split the audit across three agents and compare what they find.'
     const C = 'All three agents agree: the retry fires before the timeout elapses.'
     const completion = {
       role: 'subagent', cls: '', meta: { subagentCompletion: {} },
       content: ['[Subagent completion event]', 'Agent `53e3e5eb` (kirocrew) completed ✅', 'Task: audit', '', 'done'].join('\n'),
     } as unknown as ChatMessage
-    const msgs = [
-      { role: 'user', content: 'Audit the retry path.', cls: '' },
+    const wave = (prompt: Partial<ChatMessage>) => [
+      { cls: '', ...prompt },
       { role: 'assistant', content: A, cls: '' },
       { role: 'tool', content: '🔧 Running: spawn_run', cls: '' },
       completion,
       { role: 'inject', content: '[SYSTEM] Sub-agent synthesis: …', cls: '', meta: { injectKind: 'synthesis' } },
       { role: 'assistant', content: C, cls: '' },
     ] as unknown as ChatMessage[]
-    const shown = (collapseAll: boolean) => {
+    const checkIn = wave({ role: 'nudge', content: '[auto-nudge cycle 1]' })
+    const typed = wave({ role: 'user', content: 'Audit the retry path.' })
+    const shown = (collapseAll: boolean, msgs = checkIn) => {
       const { container, unmount } = render(<>{groupDisplayItems(msgs).turns.map((d, i) => d.kind === 'turn'
         ? <TurnBlock key={i} turn={d} renderItem={renderItem} collapseAll={collapseAll} />
         : <div key={i}>{d.kind === 'single' ? d.msg.content : null}</div>)}</>)
@@ -80,6 +84,8 @@ describe('TurnBlock — interim fan-out fold', () => {
     }
     expect(shown(false)).toEqual({ a: true, c: true })
     expect(shown(true)).toEqual({ a: false, c: true })
+    expect(shown(false, typed)).toEqual({ a: true, c: true })
+    expect(shown(true, typed)).toEqual({ a: true, c: true })
   })
 
   it('an identical turn without the interim flag is untouched in default mode', () => {
@@ -1106,10 +1112,12 @@ describe('TurnBlock — collapseAll folds a turn that has no conclusion', () => 
     expect(isFolded(2)).toBe(false)
   })
 
-  it('the work above a mid-turn steer, grouped as a turn of its own, folds the same way', () => {
+  it('the work above a mid-turn steer, grouped as a turn of its own, folds its tools and shows its reasoning open', () => {
     // A steer is its own display row (the pinned-prompt band pins it), so the
     // grouping closes a turn right above it: tools, maybe a reasoning burst,
-    // and no answer. Same shape as the quiet end, same fold.
+    // and no answer. The person's message opened it and it holds no text of the
+    // agent's, so its reasoning is what it has of the agent's words: that row
+    // stays in view and starts open, and the tool rows fold.
     const steered = groupDisplayItems([
       { role: 'user', content: 'ship it', ts: '0' },
       { role: 'thinking', content: 'first the checks', ts: '1' },
@@ -1121,6 +1129,29 @@ describe('TurnBlock — collapseAll folds a turn that has no conclusion', () => 
     const aboveSteer = steered.turns.find((d): d is Extract<DisplayItem, { kind: 'turn' }> => d.kind === 'turn')
     expect(aboveSteer).toBeDefined()
     expect(aboveSteer!.items.map(it => it.kind === 'single' ? it.msg.content : 'group')).toEqual(['first the checks', '🔧 Running: git status', '🔧 Running: pytest'])
+    const withReasoning = (it: TurnItem, i: number) =>
+      it.kind === 'single' && it.msg.role === 'thinking' ? <ThinkingBlock content={it.msg.content} /> : renderItem(it, i)
+    const { container } = render(<TurnBlock turn={aboveSteer!} renderItem={withReasoning} collapseAll={true} />)
+    expect(isFolded(0)).toBe(false)
+    const reasoning = container.querySelectorAll('[data-fold-row]')[0]
+    expect(reasoning.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(isFolded(1)).toBe(true)
+    expect(isFolded(2)).toBe(true)
+  })
+
+  it('the same work above a steer automation sent folds whole, its reasoning included', () => {
+    // A steer a scheduled job sent (`meta.turnActor: 'cron'`) is no message of
+    // the person's, and neither is the check-in that opened the turn.
+    const steered = groupDisplayItems([
+      { role: 'nudge', content: '[auto-nudge cycle 1]', ts: '0' },
+      { role: 'thinking', content: 'first the checks', ts: '1' },
+      { role: 'tool', content: '🔧 Running: git status', ts: '2' },
+      { role: 'tool', content: '🔧 Running: pytest', ts: '3' },
+      { role: 'user', content: 'stop at phase 2', ts: '4', meta: { steer: true, steerState: 'consumed', turnActor: 'cron' } },
+      { role: 'assistant', content: 'Stopped at phase 2 as requested; the two files are written and the tests pass.', ts: '5' },
+    ] as ChatMessage[])
+    const aboveSteer = steered.turns.find((d): d is Extract<DisplayItem, { kind: 'turn' }> => d.kind === 'turn')
+    expect(aboveSteer!.items).toHaveLength(3)
     render(<TurnBlock turn={aboveSteer!} renderItem={renderItem} collapseAll={true} />)
     expect([0, 1, 2].every(isFolded)).toBe(true)
   })

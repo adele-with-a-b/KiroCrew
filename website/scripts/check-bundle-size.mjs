@@ -201,7 +201,9 @@ export const CHUNK_BUDGETS = {
   // Re-measured over main @ 5bfaa5f4a9 with 2% headroom, not 5%: moving the status-row checks
   // into `lib/` shifted the size cut, +18,077 B here while the four parts grew 280 B together.
   'first-load-1': 1200 * KB, // measured 1,204,736 B
-  'first-load-2': 1315 * KB, // measured 1,319,424 B
+  // Re-measured with 2% headroom over the chat fold for a block a person's message opened:
+  // +822 B across the four parts and +3,709 B here by the size cut; no one module to make lazy.
+  'first-load-2': 1344 * KB, // measured 1,348,772 B
   //
   // `main` re-measured on an analyze build of main @ d95060b87c, same 5% rule
   // (#43195): it was 338 B over its 1410 KB ceiling, its headroom spent by

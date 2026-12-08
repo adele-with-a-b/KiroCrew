@@ -13,6 +13,8 @@ import type { ChatMessage } from '../types'
  * `meta.reply_end` (set by the backend on a segment whose model message ended
  * on its text) keeps it open; a progress note never carries it and still folds.
  * The correction is the turn's last message, so the conclusion rule keeps it.
+ * The turn is a check-in's: in a block a person's message opened every text
+ * row stays in view, flag or not (TurnBlock.personOpened.test.tsx).
  */
 const PROGRESS = 'Let me look at how the scheduler reads its config before I answer that question.'
 const ANSWER = 'The job runs at 09:00 local time because the scheduler reads `timezone: local` from config.'
@@ -20,7 +22,7 @@ const CORRECTION = 'Correction: the hook flagged that config.json overrides it; 
 
 function sentBackTurn(answerMeta: Record<string, unknown> | undefined): Extract<DisplayItem, { kind: 'turn' }> {
   const grouped = groupDisplayItems([
-    { role: 'user', content: 'When does the backup job run?', ts: '0' },
+    { role: 'nudge', content: '[auto-nudge cycle 1]', ts: '0' },
     { role: 'assistant', content: PROGRESS, ts: '1' },
     { role: 'tool', content: '🔧 Running: read scheduler.py', ts: '2' },
     { role: 'assistant', content: ANSWER, ts: '3', ...(answerMeta ? { meta: answerMeta } : {}) },
