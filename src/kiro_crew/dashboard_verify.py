@@ -164,6 +164,7 @@ from kiro_crew.dashboard_verify_browser import (
     _MACOS_NO_LAUNCHER,
     _SYSTEM_BROWSERS,
     _SYSTEM_PYTHONS,
+    _browser_environment,
     find_browser,
     find_launcher_python,
 )
@@ -892,7 +893,6 @@ def _spawn(
     it reads or writes by a relative name touches the gateway's own working directory.
     """
     headless = "--headless" if "headless" in os.path.basename(browser) else "--headless=new"
-    env = {"PATH": "/usr/bin:/bin", "HOME": profile, "TMPDIR": profile, "LANG": "C.UTF-8"}
     argv = [
         python,
         "-I",
@@ -912,7 +912,7 @@ def _spawn(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=stderr,
-            env=env,
+            env=_browser_environment(profile),
             cwd=profile,
             pass_fds=(commands, replies),
             close_fds=True,
@@ -1523,29 +1523,25 @@ def verify_page(
         if reason:
             return _skipped(reason, started)
         browser = find_browser()
+        if browser is None and platform_compat.IS_MACOS:
+            return _skipped(_MACOS_NO_BROWSER, started)
         if browser is None:
             return _skipped(
-                (
-                    _MACOS_NO_BROWSER
-                    if platform_compat.IS_MACOS
-                    else "no system-installed Chromium or Chrome was found on this machine (the "
-                    "gateway runs only a browser that this account cannot modify, at one of: "
-                    f"{', '.join(_SYSTEM_BROWSERS)}). To fix it, install Google Chrome or the "
-                    "distribution's Chromium package system-wide, not as a snap"
-                ),
+                "no system-installed Chromium or Chrome was found on this machine (the gateway "
+                "runs only a browser that this account cannot modify, at one of: "
+                f"{', '.join(_SYSTEM_BROWSERS)}). To fix it, install Google Chrome or the "
+                "distribution's Chromium package system-wide, not as a snap",
                 started,
             )
         python = find_launcher_python()
+        if python is None and platform_compat.IS_MACOS:
+            return _skipped(_MACOS_NO_LAUNCHER, started)
         if python is None:
             return _skipped(
-                (
-                    _MACOS_NO_LAUNCHER
-                    if platform_compat.IS_MACOS
-                    else "no system-installed Python was found to start the browser (the gateway "
-                    "runs only a Python that this account cannot modify, at one of: "
-                    f"{', '.join(_SYSTEM_PYTHONS)}). To fix it, install the distribution's python3 "
-                    "package system-wide"
-                ),
+                "no system-installed Python was found to start the browser (the gateway runs "
+                "only a Python that this account cannot modify, at one of: "
+                f"{', '.join(_SYSTEM_PYTHONS)}). To fix it, install the distribution's python3 "
+                "package system-wide",
                 started,
             )
         if not _SLOT.acquire(blocking=False):
@@ -1578,7 +1574,7 @@ def verify_page(
 # module. It keeps the run, the verdict and the slot; new work goes to the owner of its
 # responsibility:
 #
-#   ``dashboard_verify_browser`` -- which browser and which launcher Python may run
+#   ``dashboard_verify_browser`` -- which browser and launcher Python may run, in what environment
 
 #: Owner modules, lowest layer first: the first holder of a name answers its reads.
 _OWNERS = ("kiro_crew.dashboard_verify_browser",)

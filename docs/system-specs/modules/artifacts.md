@@ -1707,10 +1707,16 @@ can write there without `sudo`): the browser is one an administrator unzipped fr
 for Testing into `/Library/Application Support/KiroCrew/browser`, and the Python is the
 Command Line Tools' own `python3.9` by its full path, never the `/usr/bin/python3` shim.
 Before every run that whole browser folder, and the interpreter's framework version
-folder, is walked (`dashboard_verify_browser`): every entry root-owned, with no group or
-other write bit and not writable by the gateway's account, and every link resolving inside
-the folder at every step. One entry that fails, a dangling link, a link loop, an
-unreadable folder or more than `_WALK_MAX_ENTRIES` entries refuses that program. The script-grant decision is audited like the
+folder, is walked (`dashboard_verify_browser`): every entry, a link judged as itself,
+root-owned and with no group or other write bit; every entry but a link not writable by
+the gateway's account either (a link gets no write probe: replacing it needs write on its
+folder, which is probed, and a write through it lands on its target, probed where it
+lies); and every link resolving inside the folder at every step. One entry that fails, a
+dangling link, a link loop, an unreadable folder or more than `_WALK_MAX_ENTRIES` entries
+refuses that program. On macOS the environment also sets `CFFIXED_USER_HOME` to the
+profile, because the system takes a program's `~/Library` from the account database and
+not from `HOME`; that it moves a real browser's `~/Library` into the profile is not shown.
+The script-grant decision is audited like the
 tab's, in both directions, and a page the tab would mount without script is not run. The
 page's script runs on the gateway host, so every way out is closed: the page's policy, a
 request filter that answers only the page, no name resolution, a proxy at a closed port

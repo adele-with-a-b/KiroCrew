@@ -1,4 +1,4 @@
-"""The page check on macOS: which browser and which Python it may run there, and the walk.
+"""The page check on macOS: which browser and Python it may run there, the walk, the environment.
 
 On macOS a browser bundle and the interpreter's framework run code from beside the
 program, outside the folders ``validate_provider_executable(..., require_protected=True)``
@@ -113,6 +113,15 @@ class _AsRoot:
         return getattr(self._real, name)
 
 
+class _AsItsOwner(_AsRoot):
+    """The real ``os.lstat`` result, owner included, for an entry a test leaves user-owned
+    (a link's fixed mode aside, as for :class:`_AsRoot`)."""
+
+    def __init__(self, real: os.stat_result) -> None:
+        super().__init__(real)
+        self.st_uid = real.st_uid
+
+
 @dataclass
 class _Tree:
     base: Path
@@ -213,8 +222,9 @@ def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_macos: None, str
         if isinstance(path, int) or kwargs.get("dir_fd") is not None:
             return info
         spelled = os.fsdecode(os.fspath(path))
-        inside = spelled == str(base) or spelled.startswith(f"{base}{os.sep}")
-        return _AsRoot(info) if inside and spelled not in tree.user_owned else info
+        if not (spelled == str(base) or spelled.startswith(f"{base}{os.sep}")):
+            return info
+        return _AsItsOwner(info) if spelled in tree.user_owned else _AsRoot(info)
 
     monkeypatch.setattr(os, "lstat", lstat)
     monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSER_ROOT", str(root), raising=False)
@@ -244,6 +254,18 @@ def test_a_group_writable_helper_inside_the_bundle_refuses_the_browser(planted):
 
     # The owner keeps no write bit, so only the group's bit says it can be changed.
     planted.helper.chmod(0o575)
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_helper_writable_by_every_account_but_its_owner_refuses_the_browser(planted):
+    """This account owns the file on disk and its owner class has no write bit, so
+    ``os.access`` says no and the group's bit is clear: only the other-write bit says
+    another account could change it."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    planted.helper.chmod(0o557)
+    assert not os.access(planted.helper, os.W_OK)
 
     assert dashboard_verify.find_browser() is None
 
@@ -280,6 +302,48 @@ def test_the_strict_check_still_holds_each_program_on_macos(planted):
 
     assert dashboard_verify.find_browser() is None
     assert dashboard_verify.find_launcher_python() is None
+
+
+def test_a_folder_reached_through_a_link_refuses_the_browser(monkeypatch, planted):
+    """Every entry under it passes the walk as spelled, but the link above it is no entry of
+    the folder, so what the spelled path names could change after the walk."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    via = planted.base / "via"
+    via.symlink_to(".")
+    root = via / planted.root.name
+    flat = root / planted.flat.relative_to(planted.root)
+    assert os.path.realpath(flat) == str(planted.flat)
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSER_ROOT", str(root))
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSERS", (str(flat),))
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_program_named_outside_its_folder_is_refused(monkeypatch, planted):
+    """The strict check stand-in accepts it and its folder passes the walk; the program
+    does not lie in the folder that was walked."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    outside = planted.base / "outside" / "chrome-headless-shell"
+    _make_file(outside)
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSERS", (str(outside),))
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_program_in_a_folder_whose_name_starts_with_its_folders_name_is_refused(
+    monkeypatch, planted
+):
+    """``browser-copy`` begins with the text ``browser`` and is not inside it."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    sibling = planted.base / f"{planted.root.name}-copy" / "chrome-headless-shell"
+    _make_file(sibling)
+    assert str(sibling).startswith(str(planted.root))
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSERS", (str(sibling),))
+
+    assert dashboard_verify.find_browser() is None
 
 
 # --------------------------------------------------------------------------- #
@@ -363,6 +427,24 @@ def test_a_link_inside_the_folder_whose_target_leaves_it_refuses_the_browser(pla
     assert dashboard_verify.find_browser() is None
 
 
+def test_an_absolute_link_is_refused_where_its_text_also_names_a_file_inside(planted):
+    """The kernel follows the absolute target outside the folder. The same text, read
+    under the link's own folder, names a read-only, root-owned file that is inside, so
+    nothing but the target being absolute refuses it."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    target = planted.base / "outside" / "lib.dylib"
+    look_alike = planted.root.joinpath(*target.parts[1:])
+    with _open_for_writing(planted.root):
+        _make_file(look_alike)
+        _link(planted.root / "libEGL.dylib", target)
+    _set_modes(planted.root / target.parts[1], READ_ONLY, READ_ONLY)
+    assert os.path.realpath(planted.root / "libEGL.dylib") == str(target)
+    assert look_alike.is_file()
+
+    assert dashboard_verify.find_browser() is None
+
+
 def test_a_link_that_leaves_the_folder_and_comes_back_refuses_the_browser(planted):
     """The resolved path is inside, but one hop is a link outside, which could be pointed
     elsewhere after the walk."""
@@ -393,6 +475,18 @@ def test_a_link_with_a_group_write_bit_is_refused(planted):
     assert dashboard_verify.find_browser() == str(planted.flat)
 
     os.lchmod(planted.helper.parents[2] / "Current", 0o575)
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_link_left_user_owned_is_refused(planted):
+    """The version link points inside, its own mode has no group or other write bit, and
+    its folder is root's and read-only: only its owner refuses it."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    current = planted.helper.parents[2] / "Current"
+    assert current.is_symlink()
+    planted.user_owned.add(str(current))
 
     assert dashboard_verify.find_browser() is None
 
@@ -437,6 +531,42 @@ def test_a_link_loop_is_refused(planted):
         _link(resources / "loop_b", "loop_a")
 
     assert dashboard_verify.find_browser() is None
+
+
+def test_a_chain_of_more_links_than_the_bound_is_refused(planted):
+    """Every link in it points inside and the chain ends at a folder inside; only its
+    length, one past the bound, refuses it."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    hops = _constant("_MAX_LINK_HOPS")
+    resources = planted.app.parents[1] / "Resources"
+    with _open_for_writing(resources):
+        for index in range(hops):
+            _link(resources / f"chain_{index}", f"chain_{index + 1}")
+        _link(resources / f"chain_{hops}", "../MacOS")
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_link_to_a_file_spelled_as_a_folder_is_refused(planted):
+    """A trailing slash after a file names nothing the kernel can open."""
+    assert dashboard_verify.find_browser() == str(planted.flat)
+
+    with _open_for_writing(planted.root):
+        _link(planted.root / "as_folder", f"{planted.flat.relative_to(planted.root)}/")
+    assert not os.path.exists(planted.root / "as_folder")
+
+    assert dashboard_verify.find_browser() is None
+
+
+def test_a_link_that_resolves_to_the_folder_holding_it_is_not_inside_itself(planted):
+    """Asked about the link as its own root: its one step is the link itself, inside, and
+    the path it ends at is the folder above it, outside."""
+    link = planted.base / "here"
+    link.symlink_to(".")
+    assert os.path.realpath(link) == str(planted.base)
+
+    assert dashboard_verify._resolves_inside(str(link), str(link)) is False
 
 
 # --------------------------------------------------------------------------- #
@@ -486,6 +616,15 @@ def test_a_folder_the_walk_cannot_list_refuses_the_browser(planted):
     assert dashboard_verify.find_browser() is None
 
 
+def test_a_walk_that_cannot_list_a_folder_raises_its_own_refusal(planted):
+    """The walk says why it refused, as the ``ValueError`` its callers expect, not as the
+    error it read."""
+    (planted.app.parents[1] / "Resources").chmod(0o000)
+
+    with pytest.raises(ValueError, match="could not be read whole"):
+        dashboard_verify._refuse_unless_protected_tree(str(planted.root))
+
+
 # --------------------------------------------------------------------------- #
 # Linux keeps its lists and its one check
 # --------------------------------------------------------------------------- #
@@ -526,6 +665,48 @@ def test_a_sandbox_that_cannot_start_on_macos_is_named_without_linuxs_cause(monk
     assert "does not turn the sandbox off" in on_a_mac
     assert "namespaces" not in on_a_mac
     assert "(it needs unprivileged user namespaces)" in on_linux
+
+
+def _environment_a_run_starts_with(
+    monkeypatch: pytest.MonkeyPatch, profile: Path
+) -> list[tuple[str, str]]:
+    """The environment ``_spawn`` hands the launcher, in order, taken before anything starts."""
+    seen: list[dict[str, str]] = []
+
+    def popen(_argv: list[str], **kwargs: Any) -> None:
+        seen.append(kwargs["env"])
+        raise OSError("stop here")
+
+    monkeypatch.setattr(dashboard_verify.subprocess, "Popen", popen)
+    with pytest.raises(OSError, match="stop here"):
+        dashboard_verify._spawn("/opt/system-python", "/opt/chrome", str(profile), 7, 8)
+    (env,) = seen
+    return list(env.items())
+
+
+def _four_fixed_variables(profile: Path) -> list[tuple[str, str]]:
+    return [
+        ("PATH", "/usr/bin:/bin"),
+        ("HOME", str(profile)),
+        ("TMPDIR", str(profile)),
+        ("LANG", "C.UTF-8"),
+    ]
+
+
+def test_on_macos_the_run_also_moves_the_systems_home_folder_to_the_profile(monkeypatch, tmp_path):
+    _set_platform(monkeypatch, linux=False, macos=True)
+
+    env = _environment_a_run_starts_with(monkeypatch, tmp_path)
+
+    assert env == [*_four_fixed_variables(tmp_path), ("CFFIXED_USER_HOME", str(tmp_path))]
+
+
+def test_on_linux_the_run_starts_with_the_four_fixed_variables_alone(monkeypatch, tmp_path):
+    _set_platform(monkeypatch, linux=True, macos=False)
+
+    env = _environment_a_run_starts_with(monkeypatch, tmp_path)
+
+    assert env == _four_fixed_variables(tmp_path)
 
 
 @pytest.mark.skipif(

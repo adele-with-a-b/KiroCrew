@@ -5,8 +5,8 @@ OS sandbox, on a save the agent triggers, so the program it runs must be one the
 could not have written. This module owns that choice: the fixed install locations of a
 system browser and of a system Python, and the provenance check each candidate passes
 (:func:`kiro_crew.github_runner.validate_provider_executable` with
-``require_protected=True``). It starts nothing; it only names the two programs, or
-``None``.
+``require_protected=True``). It starts nothing: it names the two programs, or ``None``,
+and the environment the browser starts with (:func:`_browser_environment`).
 
 Which locations apply is decided by the system at each call (``platform_compat``'s
 ``IS_LINUX`` and ``IS_MACOS``). On Linux they are the package paths, each held to the
@@ -14,8 +14,9 @@ strict check alone. On macOS a browser bundle and the interpreter's framework ru
 from beside the program, outside the folders the strict check walks, so each is also
 held to a walk of the whole folder it runs from (:func:`_refuse_unless_protected_tree`).
 
-``kiro_crew.dashboard_verify`` stays the import path: it binds every name here, and a
-patch through it reaches this module too (:mod:`kiro_crew._facade_mirror`).
+``kiro_crew.dashboard_verify`` stays the import path: it binds the names its own code uses
+and serves the rest through the mirror (:mod:`kiro_crew._facade_mirror`), so a patch
+through it reaches this module too.
 """
 
 from __future__ import annotations
@@ -164,6 +165,19 @@ def find_launcher_python() -> str | None:
         except Exception:
             logger.debug("launcher interpreter refused: %s", candidate, exc_info=True)
     return None
+
+
+def _browser_environment(profile: str) -> dict[str, str]:
+    """The whole environment the launcher and the browser start with.
+
+    Nothing of the gateway's own environment is in it, and every folder it names is the
+    run's throwaway *profile*.
+    """
+    env = {"PATH": "/usr/bin:/bin", "HOME": profile, "TMPDIR": profile, "LANG": "C.UTF-8"}
+    if platform_compat.IS_MACOS:
+        # macOS takes ~/Library from the account database, not HOME; this moves it to the profile.
+        env["CFFIXED_USER_HOME"] = profile
+    return env
 
 
 # --------------------------------------------------------------------------- #
