@@ -10,9 +10,10 @@
  * One rule for every reader that asks (`drawsItsTurnEnd`): the bubble that
  * draws a reply written wholly inside a thinking block as its answer (the
  * Sessions chat, the SDK list and a Bot's chat, which asks it against its
- * unfiltered transcript), search (`searchableText`), the option chips
- * (`deriveFollowUpOptions`) and the spoken tail (`announcementTail`); the
- * collapse-all fold's pin (`TurnBlock`'s `findEndedTurnReplies`) reads
+ * unfiltered transcript), search (`searchableText`) and the spoken tail
+ * (`announcementTail`); the option chips (`deriveFollowUpOptions`, under
+ * `app-sdk/protocol/`, which imports no display layer) still read the row that
+ * carries the end (`endsItsTurn`). The collapse-all fold's pin (`TurnBlock`'s `findEndedTurnReplies`) reads
  * `turnEndReplyIndex` on the stamp alone. The footer's own move up
  * (`replyTurnStats`) asks a different question, what the surface draws (a
  * Steered chip included), and keeps its own walk; its stops
@@ -47,6 +48,12 @@ export function endsTheTurnWalk(row: ChatMessage): boolean {
   return row.role === 'user' || opensTurn(row)
 }
 
+/** A row that carries file changes (`meta.file_changes`, a non-empty list). */
+const carriesFileChanges = (row: ChatMessage): boolean => {
+  const changes = row.meta?.file_changes
+  return Array.isArray(changes) && changes.length > 0
+}
+
 /** A reply that draws no words on a surface that draws no Steered chip. */
 const drawsNoWords = (row: ChatMessage): boolean => isHiddenInvisibleAssistantRow(row, { steerChip: false })
 
@@ -54,7 +61,9 @@ const drawsNoWords = (row: ChatMessage): boolean => isHiddenInvisibleAssistantRo
  * Whether a reply that ended its turn hands that end up to the reply above it:
  * it draws no words on this surface (`isHidden`: by default a reply that is
  * only a steering note) and is not invisible-only. An invisible-only row keeps
- * its end to itself.
+ * its end to itself. The footer asks this alone; the reply readers ask it
+ * through `turnEndReplyIndex`, which first keeps the end on a row that carries
+ * file changes.
  */
 export function handsItsEndUp(row: ChatMessage, isHidden: (row: ChatMessage) => boolean = drawsNoWords): boolean {
   return row.role === 'assistant' && isHidden(row) && !isHiddenInvisibleAssistantRow(row)
@@ -63,7 +72,14 @@ export function handsItsEndUp(row: ChatMessage, isHidden: (row: ChatMessage) => 
 /**
  * The index of the row that draws the end of the turn ended at row `end`:
  * `end` itself, unless it hands its end up (`handsItsEndUp`); then the turn's
- * last reply above it that draws words, or -1 when there is none. The walk
+ * last reply above it that draws words, or -1 when there is none. An end row
+ * that carries file changes keeps its end on every surface, whatever the
+ * surface's hiding rule: a Bot's chat hides its file chips, so a quiet end row
+ * that wrote a file would otherwise hand a thinking-block plan up as the reply.
+ * shortcut: a steered turn that changed files and ended on a steering-note-only
+ * row keeps its whole-block answer in the closed reasoning row; lift this when
+ * that case gets its own rule. The check is here, not in `handsItsEndUp`, so
+ * the footer (`replyTurnStats`) still moves a Bot's stats up from such a row. The walk
  * passes a slot that holds no message (`undefined`: a tool group of a display
  * block) and every row that is not the agent's own text, and stops at the end
  * of an earlier turn or where `endsTheTurnWalk` stops. `endsTurn` says what
@@ -77,7 +93,7 @@ export function turnEndReplyIndex(
   isHidden?: (row: ChatMessage) => boolean,
 ): number {
   const last = rows[end]
-  if (!last || !handsItsEndUp(last, isHidden)) return end
+  if (!last || carriesFileChanges(last) || !handsItsEndUp(last, isHidden)) return end
   for (let k = end - 1; k >= 0; k--) {
     const prev = rows[k]
     if (!prev) continue
