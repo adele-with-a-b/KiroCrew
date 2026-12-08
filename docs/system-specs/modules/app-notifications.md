@@ -640,7 +640,22 @@ the shell's `showMainWindow({ focus: true })`, the show path a bare
 call, then opens the note's own `url` through the shell's in-app link opener
 (`useOpenInAppPath`, with `safeInternalUrl`), and offers the opened chat the
 jump to the ask's row its `mid` and `msg` name (`landOnAskLink`, the jump the
-sessions list's `landOnAsk` offers). Another channel's banner keeps the click it
+sessions list's `landOnAsk` offers). A Bot thread's note links
+`/members?member=<Bot>&msg=&mid=`, which names no `sid`, so no jump is offered
+here: the Members page reads `msg` and `mid` off the address
+(`pages/members/threadLinkLanding.ts`), takes them out of it, and hands them
+to the thread's pane while that Bot's thread is the one open. A pane opted in
+with `messageJumps` (`components/chatPaneJumps.ts`) mounts the chat page's own
+jump owners (`useTranscriptJumps`, `useNavToDisplayIndex`, `useJumpMark`, and
+the pins' row rule `loadedJumpIndex`) over its own rows, so it lands on the
+link's row and rings it, and takes a `jump` request for its own slot (an
+installed app's box going to a message, a card's step to a label out of view,
+show-card); a request for another slot, and every request to a pane that did
+not opt in, is refused as before. It draws no Back pill and pages nothing: a
+message older than the rows it loaded is refused `not_on_screen`. The bell's
+Open, the banner's panel and a phone push's window open the same link and land
+the same way. Pinned by `ChatPane.messageJumps.test.tsx` and
+`threadLinkLanding.test.tsx`. Another channel's banner keeps the click it
 had. A banner the service worker showed keeps `sw.js`'s click. Pinned by
 `nativeNotificationSettledClose.test.ts`, `useNativeNotificationSurfaceFlags.test.ts`,
 `notificationSharedTag.test.ts` and `website/electron/test/deep-link-handler.test.js`.

@@ -7539,8 +7539,7 @@ stay Crew's. Nothing in the host names an app.
   drops its list. A folder change re-keys the probe, which drops the list until
   the app answers for the new folder, as it does a chip's state.
 
-A Bot's thread on the Members page draws them as an ordinary chat does, but for
-the jumps named below: its
+A Bot's thread on the Members page draws them as an ordinary chat does: its
 `ChatPane` is handed `appControls` by `MembersPageThreadColumn`
 (`components/paneSessionControls.tsx`, `usePaneSessionControls`), so its composer
 draws the chip with its status, its follow-up bar the app's reply chips (turned off
@@ -7554,10 +7553,14 @@ status again for its own slot through the chat page's road
 the chat page's own "controls unavailable" notice
 (`pages/chat/page/sessionControlsUnavailable.tsx`); the app's two keys are off
 while the thread is covered or the side panel's session pane holds focus, the
-gate the page's other document-wide keys take. In a Bot's thread a question
-already in view can be answered, but a jump to a message or to a question out of
-view (the box's "go to message", the card's step to the next question, show-card)
-is not taken there yet. The thread registers its answers page while the Members
+gate the page's other document-wide keys take.
+A jump to a message or to a question out of view (the box's "go to message", the
+card's step to the next question, show-card) is taken in the thread for its own
+slot only, by the chat page's own jump owners mounted over the pane's rows (`messageJumps`,
+`components/chatPaneJumps.ts`; see [app-notifications](app-notifications.md),
+"A needs-you banner's click opens its chat"). The thread draws no Back pill, and
+a message older than the rows it has loaded is refused `not_on_screen`: the pane
+pages nothing. The thread registers its answers page while the Members
 side panel's session pane is open beside it; that pane never registers one. Not
 covered: every other `ChatPane` (split-view and session-grid panes,
 `SessionGridView`, and the Members side panel's session pane,
