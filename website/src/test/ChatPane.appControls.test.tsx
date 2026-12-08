@@ -312,7 +312,7 @@ describe('a Bot thread on the Members page: the app\'s keys', () => {
     act(() => { document.body.dispatchEvent(e) })
     return e
   }
-  /** The chip laid out, as a browser draws it (jsdom draws no rects). */
+  /** The chip laid out, as a browser draws it (the test DOM draws no rects). */
   const laidOut = (el: HTMLElement) => { el.getClientRects = () => [{ width: 20, height: 20 }] as unknown as DOMRectList }
 
   it('under the page\'s gate (a cover, or the side panel\'s session in focus) the key opens nothing; with the thread in front it opens the box', async () => {
