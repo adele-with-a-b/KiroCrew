@@ -358,6 +358,27 @@ describe("the reply's footer names the row its turn started", () => {
 })
 
 describe("the folded row's header", () => {
+  it('a long sender name takes a bounded share and ends in an ellipsis, its full name in its title; the asked mark and the time keep their place', async () => {
+    const long = 'Atlas lead of the nightly integration and release coordination project for the whole crew'
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', 'Ship main or the fix branch?', { title: long, mid: 'u-atlas' }),
+      reply('2026-12-01T10:05:09Z', 'Atlas asks which branch to ship. Main or the fix branch?', 'm-ask'),
+    ], { slotExtra: { reply_ask: { row_id: 'm-ask', first_words: 'Atlas asks which', set_aside: false } } })
+    const [row] = folded()
+    const sender = within(row).getByTestId('agent-fold-row-sender')
+    expect(sender).toHaveTextContent(long)
+    expect(sender).toHaveAttribute('title', long)
+    expect(sender.className).toMatch(/\btruncate\b/)
+    expect(sender.className).toMatch(/\bmax-w-\[40%\]/)
+    expect(sender.className).toMatch(/\bmin-w-0\b/)
+    expect(sender.className).not.toMatch(/\bshrink-0\b/)
+    expect(within(row).getByTestId('agent-fold-row-asked').className).toMatch(/\bshrink-0\b/)
+    const time = header(row).querySelector('span.tabular-nums') as HTMLElement
+    expect(time).toHaveAttribute('title')
+    expect(time.className).toMatch(/\bshrink-0\b/)
+  })
+
   it('names itself by what it shows: no aria-label, the sender, first line and state in its accessible name', async () => {
     await renderPane([
       his('2026-12-01T10:00:00Z', 'hello Bot'),
