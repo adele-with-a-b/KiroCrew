@@ -23,6 +23,7 @@ import { membersRosterQuery } from '../../api/membersQuery'
 import type { MemberRosterRow } from '../../api/client'
 import { mateApprovalShown } from '../../components/crew/CrewApprovalCards'
 import { mateQuestionShown } from '../../components/crew/MateWorkerQuestions'
+import backendPhrases from '../../lib/backendPhrases.json'
 import { buildLineage } from '../../lib/sessionLineage'
 import { useAppSelector } from '../../store'
 import { isMateManaged, mateHomeOf } from '../../utils/mateFolders'
@@ -34,8 +35,12 @@ import { BOT_TREE_OPEN_LS_KEY, readBotTreeOpen } from './persistence'
 import { mateStoreOfFolder } from './MateFolderFace'
 
 /** The title convention for a Bot's lead chats: a Bot titles each lead it opens
- *  `Lead: <project>`. */
-export const LEAD_TITLE_PREFIX = 'Lead: '
+ *  `Lead: <project>`. The Bot's own prompt, outside this repository, passes that
+ *  title to `session_create`; no code here writes it.
+ *
+ *  It lives in `lib/backendPhrases.json`, not as a literal here, because the sidebar
+ *  MATCHES it against a stored title and never shows it as copy. */
+export const LEAD_TITLE_PREFIX = backendPhrases.leadTitlePrefix
 
 /** The name the thread's mark gives the top-level row its waits sit under, from that
  *  row's display *title*: the title with a leading `LEAD_TITLE_PREFIX` left off, so the
