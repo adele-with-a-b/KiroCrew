@@ -1411,8 +1411,9 @@ export {
   selectActiveSlotProject, selectComposerBusy, selectSlotTurnRunning, selectContinuable, selectProjectChipLocked, selectSendAccepted, selectSendAttempts, selectSendConfirmed, selectSlotMessages,
   selectPageLoaded, selectPendingTurn, selectSlotPendingApproval, selectSlotRunEpoch, selectSlotStreamState, selectSlotToolLog, selectTrailingSendUnconfirmed,
   selectResumeInterrupted, selectSlotTurnFromWake, selectTurnInterrupted,
-  QUIET_END_SERVER, QUIET_END_TOOL,
+  QUIET_END_SERVER, QUIET_END_TOOL, isQuietEndRow,
 } from './chat/selectors'
+export { queueEntryAgentSent } from './chat/queueEntryAgentSent'
 export { __resetEarlyReadForTests, clearSwitchSlotGone, readSwitchPageEarly, setSwitchSlotGone, switchSlot, switchSlotNoticeCopy, type SwitchSlotArg } from './chat/slotSwitch'
 export { refreshSlot, warmSlotCache } from './chat/slotRefresh'
 export { wireTurnIdentity } from './chat/runState'

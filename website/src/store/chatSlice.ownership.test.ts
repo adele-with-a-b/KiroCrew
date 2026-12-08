@@ -39,6 +39,7 @@ import * as wire from './chat/wire'
 import * as windowWalk from './chat/windowWalk'
 import * as workflows from './chat/workflows'
 import * as chatState from './chat/state'
+import * as queueEntryAgentSentOwner from './chat/queueEntryAgentSent'
 
 const CHAT_DIR = join(__dirname, 'chat')
 const WEBSITE = join(__dirname, '..', '..')
@@ -176,7 +177,7 @@ const REEXPORTS: Array<[string, Record<string, unknown>, string[]]> = [
   ['selectors', selectors, [
     'selectActiveSlotProject', 'selectComposerBusy', 'selectContinuable', 'selectProjectChipLocked', 'selectSendAccepted', 'selectSendAttempts', 'selectSendConfirmed', 'selectSlotMessages',
     'selectPageLoaded', 'selectPendingTurn', 'selectSlotPendingApproval', 'selectSlotRunEpoch', 'selectSlotStreamState', 'selectSlotToolLog', 'selectSlotTurnRunning', 'selectTrailingSendUnconfirmed',
-    'selectResumeInterrupted', 'selectSlotTurnFromWake', 'selectTurnInterrupted', 'QUIET_END_SERVER', 'QUIET_END_TOOL',
+    'selectResumeInterrupted', 'selectSlotTurnFromWake', 'selectTurnInterrupted', 'QUIET_END_SERVER', 'QUIET_END_TOOL', 'isQuietEndRow',
   ]],
   ['slotSwitch', slotSwitch, ['__resetEarlyReadForTests', 'clearSwitchSlotGone', 'readSwitchPageEarly', 'setSwitchSlotGone', 'switchSlot', 'switchSlotNoticeCopy']],
   ['slotRefresh', slotRefresh, ['refreshSlot', 'warmSlotCache']],
@@ -185,6 +186,7 @@ const REEXPORTS: Array<[string, Record<string, unknown>, string[]]> = [
   ['lifecycle', lifecycle, ['PENDING_OPEN_LEASE_MS', 'captureForkOrigin', 'clearHistorySessions', 'createSlot', 'deleteHistorySession', 'fetchHistory', 'forkMayOpen', 'forkSlot', 'listForkedSlot', 'promoteSlot', 'resumeFromHistory', 'resumeStillOpening']],
   ['openCreatedSlot', openCreatedSlot, ['openCreatedSlot']],
   ['state', chatState, ['hasSavedActivityOpen']],
+  ['queueEntryAgentSent', queueEntryAgentSentOwner, ['queueEntryAgentSent']],
 ]
 
 /** Names the facade itself defines rather than re-exports. */

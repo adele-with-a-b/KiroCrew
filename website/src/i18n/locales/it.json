@@ -13561,6 +13561,18 @@
         "resources": "Risorse",
         "start_chatting_to_see_sections": "Inizia a chattare per vedere le sezioni"
       },
+      "agentFoldRow": {
+        "another_chat": "Un’altra chat",
+        "scheduled_job": "Un’attività pianificata",
+        "hide": "Nascondi",
+        "on_it": "{{name}} ci sta lavorando",
+        "read_quiet": "Letto · niente per te",
+        "read_short": "Letto",
+        "asked_you": "Ti ha chiesto",
+        "waits_on_you": "Ti aspetta",
+        "report_of": "Rapporto di {{name}}",
+        "report_of_unnamed": "Rapporto di un’altra chat"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "Approvazione necessaria",
         "batch_preview_all": "Esamina di seguito tutte le {{count}} chiamate in attesa: verranno risolte tutte insieme.",

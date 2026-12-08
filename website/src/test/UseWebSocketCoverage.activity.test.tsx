@@ -22,6 +22,7 @@ import { structuredMonitorLoop } from './monitorFixtures'
 import { normalizeAutomationRecord } from '../monitoring/automation'
 import { AUTONUDGE_LOOPS_QUERY_KEY } from '../components/autoNudgeLoop'
 import { ACTIVE, BACKGROUND, WS_INSTANCES, MockWebSocket, MockAudio } from './UseWebSocketCoverageTestUtils'
+import { agentRowSender } from '../components/chat/agentRows'
 
 vi.mock('../api/client', () => ({
   ApiError: class ApiError extends Error { status = 500 },
@@ -681,6 +682,18 @@ describe('useWebSocket frame router', () => {
     const steers = chat().messages.filter(m => m.meta?.steer === true)
     expect(steers[0]?.meta?.relay).toEqual({ senderKey: 'chat-1', via: 'session_send' })
     expect(steers[1]?.meta?.relay).toBeUndefined()
+  })
+
+  it("a peer's steer echo keeps the sender's stamped title, bounded, for a sender no roster lists", () => {
+    const { ws } = mount()
+    act(() => {
+      ws.simulateMessage({ type: 'steer_push', data: { slot: ACTIVE, content: 'titled steer', ts: '32', steerState: 'consumed', meta: { relay: { senderKey: 'chat-gone', via: 'session_send', senderTitle: ' Atlas lead ' } } } })
+      ws.simulateMessage({ type: 'steer_push', data: { slot: ACTIVE, content: 'long title', ts: '33', steerState: 'consumed', meta: { relay: { senderKey: 'chat-gone', via: 'session_send', senderTitle: 'H'.repeat(500) } } } })
+    })
+    const steers = chat().messages.filter(m => m.meta?.steer === true)
+    expect(steers[0]?.meta?.relay).toEqual({ senderKey: 'chat-gone', via: 'session_send', senderTitle: 'Atlas lead' })
+    expect(agentRowSender(steers[0]!)).toBe('Atlas lead')
+    expect((steers[1]?.meta?.relay as { senderTitle?: string }).senderTitle).toHaveLength(120)
   })
 
   it("the owner's steer echo keeps the mark that it went in without the owner's rights, and only a true one", () => {

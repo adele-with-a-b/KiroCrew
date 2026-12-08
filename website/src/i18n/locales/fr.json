@@ -13561,6 +13561,18 @@
         "resources": "Ressources",
         "start_chatting_to_see_sections": "Commencez à discuter pour voir les sections"
       },
+      "agentFoldRow": {
+        "another_chat": "Une autre discussion",
+        "scheduled_job": "Une tâche planifiée",
+        "hide": "Masquer",
+        "on_it": "{{name}} s’en occupe",
+        "read_quiet": "Lu · rien pour toi",
+        "read_short": "Lu",
+        "asked_you": "T’a posé une question",
+        "waits_on_you": "T’attend",
+        "report_of": "Rapport de {{name}}",
+        "report_of_unnamed": "Rapport d’une autre discussion"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "Approbation requise",
         "batch_preview_all": "Passez en revue ci-dessous les {{count}} appels en attente — tous seront traités ensemble.",

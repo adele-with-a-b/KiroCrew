@@ -20,6 +20,24 @@ from typing import Any
 #: The ``meta.relay`` key holding the spans.
 ENVELOPE_KEY = "envelope"
 
+#: The ``meta.relay`` key naming the sending chat by the title it had when it sent,
+#: so a Bot's chat can label the folded row after that chat is renamed or closed.
+#: Display only: who sent it is ``senderKey``. A row from before the stamp has none.
+SENDER_TITLE_KEY = "senderTitle"
+
+#: Bound on the stamped title; a chat title is short, this only caps a stray one.
+MAX_SENDER_TITLE = 120
+
+
+def sender_title(slot: Any) -> str:
+    """The title *slot* shows, bounded, or ``""`` when it has none worth naming."""
+    from kiro_crew.dashboard.state import NEW_SESSION_TITLE
+
+    title = getattr(slot, "display_title", "") if slot is not None else ""
+    if not isinstance(title, str) or not title.strip() or title == NEW_SESSION_TITLE:
+        return ""
+    return title.strip()[:MAX_SENDER_TITLE]
+
 
 def utf16_len(text: str) -> int:
     """*text*'s length in UTF-16 code units."""
@@ -51,6 +69,9 @@ def relay_for(text: str, relays: list[Any], provenance: str) -> dict[str, Any] |
         envelopes.append(provenance.format(caller=sender, via=_via(relay)))
     last = relays[-1]
     record: dict[str, Any] = {"senderKey": last["senderKey"], "via": _via(last)}
+    title = last.get(SENDER_TITLE_KEY)
+    if isinstance(title, str) and title.strip():
+        record[SENDER_TITLE_KEY] = title.strip()[:MAX_SENDER_TITLE]
     spans = envelope_spans(text, envelopes)
     if spans is not None:
         record[ENVELOPE_KEY] = spans

@@ -21,7 +21,14 @@ export interface RelaySender {
    *  `[start, end)` spans in UTF-16 code units (`dashboard/relay_spans.py`):
    *  one per send. Absent on a row written before the field existed. */
   envelope?: Array<[number, number]>
+  /** The title the sending chat had when it sent (`relay_spans.SENDER_TITLE_KEY`),
+   *  display only and drawn as text: who sent it is `senderKey`. Trimmed and
+   *  bounded as the gateway bounds it; absent on a row from before the stamp. */
+  senderTitle?: string
 }
+
+/** Bound on a stamped sender title, the gateway's own (`relay_spans.MAX_SENDER_TITLE`). */
+const MAX_SENDER_TITLE = 120
 
 /** The spans of a `meta.relay.envelope`, when every one is a well-formed,
  *  ascending, non-overlapping `[start, end)` pair; else undefined. */
@@ -48,7 +55,9 @@ export function readRelay(meta: ChatMessage['meta']): RelaySender | null {
   const via = (relay as { via?: unknown }).via
   if (typeof key !== 'string' || !key) return null
   const envelope = readEnvelope((relay as { envelope?: unknown }).envelope)
-  return { senderKey: key, via: typeof via === 'string' ? via : 'session_send', ...(envelope ? { envelope } : {}) }
+  const rawTitle = (relay as { senderTitle?: unknown }).senderTitle
+  const senderTitle = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, MAX_SENDER_TITLE) : ''
+  return { senderKey: key, via: typeof via === 'string' ? via : 'session_send', ...(envelope ? { envelope } : {}), ...(senderTitle ? { senderTitle } : {}) }
 }
 
 /** *content* with the relay's envelope spans removed, or null when the relay

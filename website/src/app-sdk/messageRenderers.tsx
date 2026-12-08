@@ -564,6 +564,10 @@ export interface AssistantBubbleOptions {
    *  them from `ctx.messages`; a host whose drawn transcript omits hidden rows
    *  can resolve them against its unfiltered transcript instead. */
   turnStats?: TurnStats
+  /** Marks the host adds to the end of the reply's footer line (a Bot chat: the
+   *  link to the agent message the reply's turn answered). Absent: the footer is
+   *  unchanged. */
+  footerMarks?: React.ReactNode
   /** Whether the row draws its turn's end (`drawsItsTurnEnd`), as this surface
    *  resolved it. Omitted, the renderer asks it of `ctx.messages`; a host whose
    *  drawn transcript omits the row that ended the turn (a reply that is only a
@@ -699,6 +703,7 @@ export function renderAssistantBubble(
       variants={m.variants}
       variantIdx={m.variant_idx}
       turnStats={'turnStats' in opts ? opts.turnStats : replyTurnStats(m, ctx.messages, ctx.index)}
+      footerMarks={opts.footerMarks}
       decisionsStrip={decisionStripFieldOf(m)}
       fileChanges={opts.hideFileChanges ? undefined : (m.meta as Record<string, unknown> | undefined)?.file_changes as FileChangeEntry[] | undefined}
       fileChangesOmittedFiles={opts.hideFileChanges ? undefined : (m.meta as Record<string, unknown> | undefined)?.file_changes_omitted_files}

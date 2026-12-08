@@ -397,6 +397,25 @@ def queue_entry_is_person_sent(item: dict[str, Any] | None) -> bool:
     )
 
 
+#: The wire mark (``meta.agentSent``) on a queued entry another agent sent: a crew
+#: actor (``meta.turnActor``) or a ``session_send`` sender (``meta.relay``), so a
+#: Bot's chat draws the waiting entry as the folded row its drained row gets. An
+#: object: the relay's ``senderKey`` and ``senderTitle`` when it has them, else empty.
+AGENT_SENT_WIRE_KEY = "agentSent"
+
+
+def queue_entry_agent_sent(item: dict[str, Any] | None) -> dict[str, str] | None:
+    """The ``agentSent`` wire value of *item*, or None for an entry no agent sent."""
+    meta = (item or {}).get("meta")
+    if not isinstance(meta, dict):
+        return None
+    relay = meta.get("relay")
+    if isinstance(relay, dict) and isinstance(relay.get("senderKey"), str) and relay["senderKey"]:
+        keys = ("senderKey", "senderTitle")
+        return {k: relay[k] for k in keys if isinstance(relay.get(k), str) and relay[k]}
+    return {} if meta.get("turnActor") == "crew" else None
+
+
 def is_held_queue_entry(item: dict[str, Any]) -> bool:
     """Whether *item* waits for a person: a restored card no send has let go
     (:func:`restored_card_waits`), and not a parked send the startup drain

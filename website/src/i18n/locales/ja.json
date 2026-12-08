@@ -12939,6 +12939,18 @@
         "resources": "リソース",
         "start_chatting_to_see_sections": "セクションを表示するにはチャットを開始してください"
       },
+      "agentFoldRow": {
+        "another_chat": "別のチャット",
+        "scheduled_job": "スケジュールされたジョブ",
+        "hide": "隠す",
+        "on_it": "{{name}} が対応中",
+        "read_quiet": "既読 · あなた宛てはなし",
+        "read_short": "既読",
+        "asked_you": "あなたに質問",
+        "waits_on_you": "あなたの返答待ち",
+        "report_of": "{{name}} の報告",
+        "report_of_unnamed": "別のチャットの報告"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "承認が必要です",
         "batch_preview_all": "保留中の {{count}} 件のコールを以下ですべて確認してください。すべてまとめて処理されます。",

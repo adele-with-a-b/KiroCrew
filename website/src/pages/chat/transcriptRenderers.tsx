@@ -77,6 +77,8 @@ import { fmtMessageTimeFull } from './messageTime'
 import type { ChatMessage } from '../../types'
 import { isToolCallRow } from '../../lib/toolRowContract'
 import { replyTurnStats } from './replyFooter'
+import { agentRowAnswered, agentRowFirstLine, agentRowSender, agentRowText, agentRowTurn, isAgentSentRow } from '../../components/chat/agentRows'
+import { AgentReplyMarks, AgentRowEntry } from '../../components/chat/AgentRowMarks'
 import { drawsItsTurnEnd } from './turnEndReply'
 
 /** Disclosure-map identity for a tool row (#8204). messageRowKey is
@@ -431,6 +433,38 @@ function lastErrorIndex(messages: readonly ChatMessage[]): number {
   return -1
 }
 
+/** The footer marks of a Bot's reply (`AgentReplyMarks`): the link to the agent
+ *  row its turn answered, when one did (turn order only), and "Waits on you".
+ *  The same element comes back while nothing it is drawn from changed
+ *  (`cache`), so the memoized reply bubble does not redraw on every flush. */
+function crewmateReplyMarks(
+  m: ChatMessage,
+  transcript: ChatMessage[] | undefined,
+  ctx: MessageRenderContext,
+  cache: WeakMap<ChatMessage, { key: string; onJump: MessageRenderContext['onJumpToQuote']; node: React.ReactNode }>,
+  slotKey?: string,
+  sessions?: ReadonlyMap<string, string>,
+): React.ReactNode {
+  if (m.role === 'streaming') return undefined
+  const row = agentRowAnswered(transcript, m)
+  // Only a reply whose turn an agent row (or run) opened gets these marks: a
+  // reply in the person's own turn is drawn as it always was.
+  if (!row) return undefined
+  const mid = typeof m.meta?.mid === 'string' ? m.meta.mid : undefined
+  const rowTs = row?.ts
+  const rowMid = typeof row?.meta?.mid === 'string' ? row.meta.mid : undefined
+  const onJump = ctx.onJumpToQuote
+  const sender = row ? agentRowSender(row, sessions) : undefined
+  if (!(rowTs && onJump) && !mid) return undefined
+  const key = [slotKey, mid, rowTs, rowMid, sender].join('\u0000')
+  const hit = cache.get(m)
+  if (hit && hit.key === key && hit.onJump === onJump) return hit.node
+  const jump = rowTs && onJump ? () => onJump({ role: 'user', text: '', ts: rowTs, ...(rowMid ? { mid: rowMid } : {}) }) : undefined
+  const node = <AgentReplyMarks slotKey={slotKey} replyMid={mid} sender={sender} onOpenRow={jump} />
+  cache.set(m, { key, onJump, node })
+  return node
+}
+
 export function createTranscriptRenderers(
   o: TranscriptRendererOptions,
 ): readonly MessageRenderer[] {
@@ -458,6 +492,9 @@ export function createTranscriptRenderers(
   // Read at render time, so this renderer set (and every settled row drawn by
   // it) stays stable across streaming flushes.
   const crewmateTranscriptOf = (): ChatMessage[] | undefined => o.crewmateTranscript?.()
+  // The chat these rows are in, whose `reply_ask` the agent rows read.
+  const crewmateSlot = o.slot ?? o.revealSlot
+  const replyMarksCache = new WeakMap<ChatMessage, { key: string; onJump: MessageRenderContext['onJumpToQuote']; node: React.ReactNode }>()
 
   return [
     {
@@ -818,6 +855,9 @@ export function createTranscriptRenderers(
               // The heading inside the bubble names the same speaker as the
               // group around it, not the product.
               speakerName: crewmate.label || crewmate.name,
+              // The agent message this reply's turn answered, and the ask it
+              // holds (`components/chat/AgentRowMarks`).
+              footerMarks: crewmateReplyMarks(m, transcript, ctx, replyMarksCache, crewmateSlot, o.sessions),
             })
             if (bubble === null) return null
             return ctx.row(
@@ -965,6 +1005,58 @@ export function createTranscriptRenderers(
     // accent on `hideSteerBadge` alone left #17918's fill unreachable on the
     // one surface it was built for (#18361). Absent both no entry is emitted,
     // so every other surface keeps the SDK row byte-for-byte.
+    // A Bot's chat draws a message another agent sent the Bot as one folded
+    // row, never as the person's bubble (`components/chat/agentRows`). Ahead
+    // of the `user` entry below, which still draws every other user row.
+    ...(crewmate
+      ? [{
+          id: 'agent_row',
+          roles: ['user'],
+          match: isAgentSentRow,
+          render: (m: ChatMessage, ctx: MessageRenderContext) => {
+            const sender = agentRowSender(m, o.sessions)
+            const text = agentRowText(m)
+            const { state, reply } = agentRowTurn(crewmateTranscriptOf(), m, ctx.running)
+            const replyMid = typeof reply?.meta?.mid === 'string' ? reply.meta.mid : undefined
+            const quote = quoteMessageFor(m, ctx, 'user')
+            return ctx.row(
+              <>
+              <AgentRowEntry
+                message={m}
+                sender={sender}
+                firstLine={agentRowFirstLine(text, sender)}
+                state={state}
+                botName={crewmate.label || crewmate.name}
+                time={formatTs(m.ts)}
+                timeTitle={fmtMessageTimeFull(m.ts)}
+                disclosureKey={ctx.key}
+                slotKey={crewmateSlot}
+                replyMid={replyMid}
+                renderBody={() => renderUserContent({
+                  content: text,
+                  meta: m.meta,
+                  onFileOpen: ctx.onFileOpen,
+                  onFolderOpen: ctx.onFolderOpen,
+                  onArtifactOpen: ctx.onArtifactOpen,
+                  onSessionOpen: o.onSessionOpen,
+                  sessions: o.sessions,
+                  activeSession: o.activeSession,
+                  messageTs: m.ts,
+                  previewSlot: o.slot,
+                })}
+                // The bubble's own offers, on the opened message: Copy and
+                // Quote take the text without the delivery line.
+                text={text}
+                onQuote={quote ? t => quote(t) : undefined}
+                onReplyInThread={replyInThreadFor(m, ctx)}
+              />
+              {/* The thread's footer is drawn open or closed, as under a bubble. */}
+              {threadFooterFor(m, ctx, 'start')}
+              </>,
+            )
+          },
+        } satisfies MessageRenderer]
+      : []),
     ...(o.hideSteerBadge || crewmate
       ? [{
           id: 'user',
