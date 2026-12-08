@@ -87,6 +87,22 @@ describe('createTurnGrouper — structural sharing', () => {
     expect(r2.turns[5]).not.toBe(r1.turns[5])
   })
 
+  it('keeps a block a person opened BY REFERENCE when a fresh opener row is still theirs', () => {
+    // `byPerson` is read off the opener, which is not among the turn's items,
+    // so only the comparison of the field itself decides the substitution.
+    const grouper = createTurnGrouper()
+    const messages1 = buildMessages()
+    const r1 = grouper(messages1)
+    expect(r1.turns[1]).toMatchObject({ kind: 'turn', byPerson: true })
+    const messages2 = messages1.slice()
+    messages2[0] = { ...messages2[0], meta: { human: true } }
+    const r2 = grouper(messages2)
+    expect(r2.turns[0]).not.toBe(r1.turns[0]) // the opener row itself is new
+    for (let i = 1; i < r2.turns.length; i++) {
+      expect(r2.turns[i]).toBe(r1.turns[i])
+    }
+  })
+
   it('two groupers do not share cache state', () => {
     const a = createTurnGrouper()
     const b = createTurnGrouper()
@@ -106,27 +122,39 @@ describe('createTurnGrouper — structural sharing', () => {
 // instead of shipping stale UI.
 describe('reconcile field exhaustiveness', () => {
   it('produced TurnItem/DisplayItem variants carry only fields the reconcile compares', () => {
+    // A turn a person's message opened, then one a scheduled job's send opened.
     const msgs: ChatMessage[] = [
       { role: 'user', content: 'q', ts: '1' },
       { role: 'assistant', content: 'a', ts: '2' },
       { role: 'tool', content: '🔧 Running: ls', ts: '3' },
       { role: 'tool', content: '🔧 Running: cat', ts: '4' },
       { role: 'assistant', content: 'done', ts: '5' },
-      { role: 'user', content: 'next', ts: '6' },
+      { role: 'user', content: 'nightly', ts: '6', meta: { turnActor: 'cron' } },
+      { role: 'assistant', content: 'b', ts: '7' },
+      { role: 'tool', content: '🔧 Running: df', ts: '8' },
+      { role: 'tool', content: '🔧 Running: du', ts: '9' },
+      { role: 'assistant', content: 'done again', ts: '10' },
+      { role: 'user', content: 'next', ts: '11' },
     ]
     const { turns } = groupDisplayItems(msgs)
     const expectedKeys: Record<string, string[]> = {
-      // sameDisplayItem: kind + complete + items (recursing per item);
-      // sameTurnItem singles: kind + msg + idx; groups: kind + msgs + startIdx.
+      // sameDisplayItem: kind + complete + interim + byPerson + items
+      // (recursing per item); sameTurnItem singles: kind + msg + idx; groups:
+      // kind + msgs + startIdx. `byPerson` is present only when true, so a
+      // turn carries one of the two turn key sets. `interim` is absent here: it
+      // needs a synthesis row, which this fixture does not hold.
       'display:turn': ['kind', 'items', 'complete'],
+      'display:turn+byPerson': ['kind', 'items', 'complete', 'byPerson'],
       'display:single': ['kind', 'msg', 'idx'],
       'display:group': ['kind', 'msgs', 'startIdx'],
       'turn:single': ['kind', 'msg', 'idx'],
       'turn:group': ['kind', 'msgs', 'startIdx'],
     }
+    // The person's turn carries the field and the scheduled job's does not.
+    expect(turns.flatMap(t => (t.kind === 'turn' ? [t.byPerson] : []))).toEqual([true, undefined])
     const seen = new Set<string>()
     for (const it of turns) {
-      const tag = `display:${it.kind}`
+      const tag = it.kind === 'turn' && 'byPerson' in it ? 'display:turn+byPerson' : `display:${it.kind}`
       expect(Object.keys(it).sort(), `${tag} keys drifted — extend sameDisplayItem`).toEqual([...expectedKeys[tag]].sort())
       seen.add(tag)
       if (it.kind === 'turn') {
@@ -142,7 +170,7 @@ describe('reconcile field exhaustiveness', () => {
     // pinned ApprovalBar owns them), so the grouper currently never emits
     // kind:'group' — the comparators' group branches are defensive. If a
     // GROUPABLE role becomes reachable, add it here and to expectedKeys.
-    for (const required of ['display:turn', 'display:single', 'turn:single']) {
+    for (const required of ['display:turn', 'display:turn+byPerson', 'display:single', 'turn:single']) {
       expect(seen.has(required), `fixture no longer produces ${required}`).toBe(true)
     }
   })

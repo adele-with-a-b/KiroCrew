@@ -32,6 +32,7 @@ import { Btn, IconButton } from '../components/ui'
 import ErrorNotice from '../components/ErrorNotice'
 import { useGuardedLeave } from '../components/NavigationLeaveGuard'
 import { memberSlugOfSlot } from '../hooks/unreadOnAttention'
+import { memberNameOfThread, memberPageOf } from '../lib/memberThreadPage'
 import { membersRosterQuery } from '../api/membersQuery'
 import type { MemberRosterRow } from '../api/client'
 import { GUIDE_ONLY_WITH_ITEMS } from '../uiLocations/guidePlans.gen'
@@ -739,17 +740,17 @@ export type GuideReturn = { kind: 'chat'; to: string }
 // Re-exported for the callers and tests that read it from here.
 export { memberSlugOfSlot }
 
-const toMember = (name: string): GuideReturn => ({ kind: 'chat', to: `/members?member=${encodeURIComponent(name)}` })
+const toMember = (name: string): GuideReturn => ({ kind: 'chat', to: memberPageOf(name) })
 
 /**
  * The way back to *slotKey*'s chat once its guide ended: a crewmate's thread
  * when it is theirs, else the chat page on that slot.
  *
  * A crewmate thread never leads to the chat page, which does not show those
- * slots: when the roster has no row bound to the slot (it failed to load, or
- * the binding moved on), the crewmate is read from the slot key itself.
- * Otherwise `null` while the roster is still unknown, so the way back never
- * changes under the user's pointer.
+ * slots: the crewmate is the roster's (`memberNameOfThread`), and when the
+ * roster names none (it failed to load, or the binding moved on) it is read from
+ * the slot key itself. Otherwise `null` while the roster is still unknown, so
+ * the way back never changes under the user's pointer.
  */
 export function guideReturnFor(
   slotKey: string,
@@ -757,17 +758,11 @@ export function guideReturnFor(
   rosterFailed: boolean,
 ): GuideReturn | null {
   if (!slotKey) return null
-  const bound = rows?.find(r => !!r.slot_key && r.slot_key === slotKey)
-  if (bound) return toMember(bound.name)
-  const slug = memberSlugOfSlot(slotKey)
-  if (slug !== null) {
-    // The page opens a crewmate by exact name; the slug is lossy, so a name is
-    // used only when exactly one row carries this slug.
-    const bySlug = rows?.filter(r => r.slug === slug) ?? []
-    if (bySlug.length === 1) return toMember(bySlug[0].name)
-  }
+  const name = memberNameOfThread(slotKey, rows)
+  if (name) return toMember(name)
   if (!rows && !rosterFailed) return null
   // A member slot no roster row names: the page answers a gone crewmate itself.
+  const slug = memberSlugOfSlot(slotKey)
   if (slug !== null) return toMember(slug)
   return { kind: 'chat', to: `/chat?slot=${encodeURIComponent(slotKey)}` }
 }

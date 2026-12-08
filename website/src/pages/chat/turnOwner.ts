@@ -232,3 +232,44 @@ export function turnOwners(messages: readonly ChatMessage[]): (TurnOwner | null)
   for (const stretch of turnStretches(messages)) out.fill(stretch.owner, stretch.start, stretch.end)
   return out
 }
+
+/** Whether display opener `msg` starts a fresh interim region: a person's or a
+ *  check-in's prompt does; a sub-agent completion and an `inject` row stay in
+ *  the region already open. */
+export const opensInterimRegion = (msg: ChatMessage): boolean => msg.role !== 'subagent' && msg.role !== 'inject'
+
+/**
+ * The `byPerson` mark of the display blocks a grouper builds over `messages`,
+ * so every grouper marks a block by the same row. The grouper calls `opens`
+ * with each display opener in order, and `block` or `region` when it builds a
+ * block or folds an interim region. A block takes its opener's owner, except
+ * that a block opened on a sub-agent completion or a synthesis row takes the
+ * owner of the row that opened the run turn it lands in (`opensRunTurn`: a
+ * prompt or a turn-opening `inject` such as a cron delivery or an app's
+ * message, never a steer or a parked send). A region takes the owner of the
+ * prompt it started on (`opensInterimRegion`, a steer included), so the two
+ * read different rows only where the region starts on a steer or folds across
+ * a turn-opening `inject`. Before any row that opens a run turn the reference
+ * row is the first loaded one, whose owner is `null` unless it opens a turn.
+ * Only `other` leaves a block unmarked.
+ */
+export function createPersonMarker(messages: readonly ChatMessage[]) {
+  const owners = turnOwners(messages)
+  let prompt = 0
+  let turn = 0
+  let opener = 0
+  const mark = (at: number): { byPerson?: true } => (owners[at] === 'other' ? {} : { byPerson: true })
+  return {
+    opens(msg: ChatMessage, idx: number): void {
+      if (opensInterimRegion(msg)) prompt = idx
+      if (answersAnEarlierRequest(msg)) {
+        opener = turn
+      } else {
+        opener = idx
+        if (opensRunTurn(msg)) turn = idx
+      }
+    },
+    block: () => mark(opener),
+    region: () => mark(prompt),
+  }
+}

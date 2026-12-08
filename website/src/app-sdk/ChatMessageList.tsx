@@ -31,6 +31,7 @@ import { isJumpTarget, useJumpReveal } from '../hooks/JumpRevealContext'
 import { quoteMarkRef } from '../pages/chat/quotedReply'
 import { MessageSearchScope } from '../hooks/SearchHighlightContext'
 import { drawnRow } from '../pages/chat/carriedOnReply'
+import { createPersonMarker } from '../pages/chat/turnOwner'
 import {
   type MessageRenderer,
   type MessageRenderContext,
@@ -177,6 +178,11 @@ export interface ChatMessageListProps {
    *  `collapseAllSteps`), as the Sessions chat does; default false, so an
    *  embedded chat keeps showing every step. */
   collapseAllSteps?: boolean
+  /** Mark each block a person's message opened (`createPersonMarker`, the
+   *  Sessions chat's own rule), so with `collapseAllSteps` its fold keeps the
+   *  agent's text in view. The dashboard's own hosts pass it; default false, so
+   *  an app's list folds every block alike. */
+  personBlocks?: boolean
   /** Tell each row its index in `messages`, so a Find in chat the host runs
    *  (its own `SearchHighlightContext` over this list) can mark the current
    *  match. Set only by a host that supplies that context: under another
@@ -274,6 +280,7 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
   hiddenRow,
   unreadRun,
   collapseAllSteps = false,
+  personBlocks = false,
   searchRows = false,
   transcript,
 }: ChatMessageListProps, ref) {
@@ -316,6 +323,7 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
     // Phase 2: Group into turns (user message = boundary)
     const turns: DisplayItem[] = []
     let turnItems: TurnItem[] = []
+    const marker = personBlocks ? createPersonMarker(messages) : null
 
     const hasWorkingSteps = (items: TurnItem[]) =>
       items.some(t =>
@@ -329,7 +337,7 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
       // reply the turn went on from wraps too, for TurnBlock's line after it.
       if (hasToolStep(turnItems) || (hasWorkingSteps(turnItems) && turnItems.length > 2) ||
         findContinuedReplies(turnItems).size > 0) {
-        turns.push({ kind: 'turn', items: turnItems, complete })
+        turns.push({ kind: 'turn', items: turnItems, complete, ...marker?.block() })
       } else {
         turns.push(...turnItems)
       }
@@ -348,9 +356,11 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
       if (item.kind === 'single' && isSynthesisInjection(item.msg)) {
         flushTurn(true)
         turnItems.push(item)
+        marker?.opens(item.msg, item.idx)
       } else if (item.kind === 'single' && opensDisplayTurn(item.msg)) {
         flushTurn(true)
         turns.push(item)
+        marker?.opens(item.msg, item.idx)
       } else {
         turnItems.push(item)
       }
@@ -358,7 +368,7 @@ const ChatMessageList = memo(forwardRef<VirtualTranscriptHandle, ChatMessageList
     flushTurn(!running)
 
     return reconcileRows(turns)
-  }, [messages, running, reconcileRows])
+  }, [messages, running, reconcileRows, personBlocks])
 
   // THE ROWS' VIEW OF `messages`: a new object exactly when the transcript
   // version moves (chat-core/transcript/transcriptVersion), which is on every

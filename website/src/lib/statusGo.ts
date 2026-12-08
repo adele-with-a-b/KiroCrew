@@ -8,7 +8,9 @@
  * to that chat the way any "go to chat" button does, then hands the tab its
  * value through the panel-tab request the link-preview cards already use, so
  * the tab reads it with `usePanelTabRequest()` like any other open. The chat it
- * left is kept, so the chat header can offer the way back.
+ * left is kept, so the chat header can offer the way back. A Bot's thread is not
+ * on the chat page: a go there opens the Members page with that Bot, and the
+ * thread hands the request over the same way.
  *
  * Every field comes from a third-party app's route, so it is untrusted: this
  * module is the one place it is checked. Nothing here knows any app.
@@ -25,9 +27,12 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { isCrewLinkKey } from './crewDeepLink'
 import { useGuardedLeave } from '../components/NavigationLeaveGuard'
 import { useAppDispatch, useAppSelector, useAppStore } from '../store'
-import { api } from '../api/client'
+import { api, type MemberRosterRow } from '../api/client'
+import { MEMBERS_ROSTER_QUERY_KEY } from '../api/membersQuery'
+import { queryClient } from '../api/queryClient'
 import { resumeFromHistory, setSwitchSlotGone, switchSlot } from '../store/chatSlice'
 import { isChatRoute } from './chatRoute'
+import { memberThreadPage } from './memberThreadPage'
 import { sessionDisplayTitle } from '../utils/sessionDisplayTitle'
 import type { AppOpenTarget } from '../linkPreview/linkPreviewNav'
 
@@ -194,6 +199,11 @@ export interface ActiveStatusGo {
   /** True while a closed chat is being reopened: another chat on screen is
    *  then not a walk-away yet. */
   opening?: boolean
+  /** The page that draws `to` when the chat page does not: a Bot's thread, on
+   *  the Members page with that Bot (`lib/memberThreadPage`). The chat page
+   *  leaves such a go alone; that thread takes its request
+   *  (`pages/members/threadStatusGo`). */
+  page?: string
 }
 
 let active: ActiveStatusGo | null = null
@@ -237,6 +247,12 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
   const leave = useGuardedLeave()
   return useCallback((appName: string, target: StatusTarget, via?: StatusGoVia) => {
     leave(() => {
+      // A Bot's thread in no open slot (closed, or the list not read yet) is
+      // named by the roster, taken only as the dashboard's own client already
+      // holds it: the go starts no read. This hook also runs inside an app's
+      // box, whose nearest client is the app's own (`appQueryClient`), so the
+      // client is imported, never taken from context.
+      const rows = queryClient.getQueryData<MemberRosterRow[]>(MEMBERS_ROSTER_QUERY_KEY)
       const here = store.getState().chat.activeSlot
       const onChat = isChatRoute(pathname)
       // A second go inside the chat the last one landed in left nothing new:
@@ -244,9 +260,13 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
       const prev = getActiveStatusGo()
       const stay = onChat && here === target.sid && prev?.to === here && !prev.opening
       const from = onChat && here && here !== target.sid ? here : (stay ? prev.from : null)
+      const { slots } = store.getState().dashboard
+      // A Bot's thread is drawn on the Members page, not the chat page: the go
+      // opens that page with the Bot, and the thread there takes the request.
+      const page = memberThreadPage(target.sid, slots.find(r => r.key === target.sid), null, slots, rows)
       // Not an open tab (closed, or older than the list): reopen it the way the
       // command palette does, which may give the tab another key.
-      const reopen = here !== target.sid && !store.getState().dashboard.slots.some(r => r.key === target.sid)
+      const reopen = !page && here !== target.sid && !slots.some(r => r.key === target.sid)
       const open = statusOpenTarget(target)
       const go: ActiveStatusGo = {
         to: target.sid,
@@ -254,8 +274,14 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
         appName,
         pending: open ? { target: open, arg: target.arg, ...(via ? { via } : {}) } : null,
         ...(reopen ? { opening: true } : {}),
+        ...(page ? { page } : {}),
       }
       setActiveStatusGo(go)
+      if (page) {
+        boundThreadGo(go)
+        navigate(page)
+        return
+      }
       if (reopen) {
         // Said where the operator is looking, as an open tab that 404s is.
         const fail = (kind: 'gone' | 'failed') => {
@@ -281,6 +307,22 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
       if (!onChat) navigate('/chat')
     })
   }, [dispatch, leave, navigate, pathname, store])
+}
+
+/**
+ * How long a go to a Bot's thread may wait, from when it was made, for that
+ * thread to take its request: the Members page's open of the thread (a request
+ * to the gateway, which reopens a closed one), then the chat page's own
+ * hand-off bound (`HANDOFF_GIVE_UP_MS` in `pages/chat/useStatusLinks`). The chat
+ * page has no such wait: its chat is on screen as soon as the switch is.
+ */
+export const THREAD_GO_GIVE_UP_MS = 15_000
+
+/** End `go` at `THREAD_GO_GIVE_UP_MS` unless it was taken or replaced first. */
+function boundThreadGo(go: ActiveStatusGo): void {
+  setTimeout(() => {
+    if (getActiveStatusGo() === go) setActiveStatusGo(null)
+  }, THREAD_GO_GIVE_UP_MS)
 }
 
 /** The way back from a go, while its chat is on screen. */

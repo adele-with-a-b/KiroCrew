@@ -1116,10 +1116,9 @@ export default function ChatPane({
             onDisplayItems={onDisplayItems}
             hiddenRow={pinHiddenRow}
             unreadRun={unreadRun}
-            // Show Thinking Inline, as the Sessions chat reads it. Not in a Bot's
-            // chat: it draws messages only (docs/decisions/2026-10-09), so it
-            // has no working steps, and folding would hide the Bot's own words.
-            collapseAllSteps={!crewmate && chatConfig.collapseAllSteps}
+            // Show Thinking Inline and its person rule, as the Sessions chat. Not in a Bot's chat: it
+            // draws messages only (docs/decisions/2026-10-09), and folding would hide the Bot's words.
+            collapseAllSteps={!crewmate && chatConfig.collapseAllSteps} personBlocks
             onQuote={onQuote}
             onQuoteMessage={messageQuote.quoteMessage}
             onJumpToQuote={quoteJump.onJumpToQuote}

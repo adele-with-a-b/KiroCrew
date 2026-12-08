@@ -16,7 +16,7 @@ import { isSpawnRunTool } from './SubagentRunCard'
 import { isWorkflowCompletionMessage } from '../../lib/workflowCompletion'
 import { isSubagentCompletionMessage } from '../../lib/subagentCompletion'
 import { isReasoningBurst } from './groupDisplayItems'
-import { findContinuedReplies, isReplyEndRow, isReplyText } from './groupDisplayItems'
+import { findContinuedReplies, hasReasoningContent, isReplyEndRow, isReplyText } from './groupDisplayItems'
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { isContinuingAfterWorkNotice } from './gatewayNotice'
@@ -160,7 +160,8 @@ const isRenderable = (it: TurnItem) =>
  * collapse-all turn a row of ANSWER_MIN_VISIBLE_CHARS or more stays in view by
  * its length as well, and the marker is what keeps a shorter one; in an interim
  * region no row stays by its length, and the marker and `reply_end` still keep
- * one.) A single turn can contain SEVERAL hand-backs when the agent resumes in
+ * one. In a block a person's message opened every text row stays, marker or
+ * not: staysInPersonBlock.) A single turn can contain SEVERAL hand-backs when the agent resumes in
  * the same turn — after a denied tool call, an auto-nudge / monitor cycle, a
  * queued message, or an injected subagent / workflow completion — but
  * findConclusionIdx keeps only the LAST one, so every earlier hand-back would
@@ -186,7 +187,8 @@ const isHandBack = (it: TurnItem) =>
  * ANSWER_MIN_VISIBLE_CHARS or more stays in view without it, because an answer
  * folded away costs the person the answer and a long note left in view costs
  * one row; the marker is what keeps a shorter one. In an interim region no row
- * stays by its length, and the marker and `reply_end` still keep one. The
+ * stays by its length, and the marker and `reply_end` still keep one. A block a
+ * person's message opened needs neither (staysInPersonBlock). The
  * marker is an HTML comment, so the rendered message shows nothing extra
  * (rehypeRaw emits a comment node, which the react renderer skips).
  */
@@ -201,8 +203,9 @@ const isKeepVisible = (it: TurnItem) =>
  * blocked it) the agent keeps going and writes a correction, so the answer is
  * no longer the LAST message and findConclusionIdx alone would fold it. A
  * mid-turn progress note is always followed by a tool call in its own model
- * message, so it never carries the flag and, in a collapse-all turn, keeps
- * folding when it is shorter than ANSWER_MIN_VISIBLE_CHARS. Like isKeepVisible,
+ * message, so it never carries the flag and, in a collapse-all turn automation
+ * opened, keeps folding when it is shorter than ANSWER_MIN_VISIBLE_CHARS (a
+ * block a person's message opened keeps it: staysInPersonBlock). Like isKeepVisible,
  * the flag keeps a row of any length.
  */
 const isReplyEnd = isReplyEndRow
@@ -267,12 +270,13 @@ type FoldMode = 'interim' | 'collapseAll' | 'default'
  *   row of ANSWER_MIN_VISIBLE_CHARS or more (isLongAgentText); an interim
  *   fan-out folds every row, with no long-text exemption, and only with
  *   "Show Thinking Inline" off (see `mode` in TurnBlock). `isVisibleInline`
- *   rows never fold.
+ *   rows never fold, and neither does a row a block a person's message opened
+ *   keeps in view (staysInPersonBlock), in either mode.
  *
  * The settled set contains the running set, so completion only ever folds
  * more rows. It never opens a row the window had folded.
  */
-function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, mode: FoldMode, complete: boolean, pinnedRows: ReadonlySet<TurnItem>, isDismissedNotice: (m: ChatMessage) => boolean): number[] {
+function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, mode: FoldMode, complete: boolean, pinnedRows: ReadonlySet<TurnItem>, isDismissedNotice: (m: ChatMessage) => boolean, byPerson: boolean): number[] {
   const tools = items.flatMap((it, i) => isTool(it, appToolCallIds) && isCountedRow(it, isDismissedNotice) ? [i] : [])
   const out = new Set(tools.slice(0, Math.max(0, tools.length - LIVE_ACTIVITY_WINDOW)))
   if (complete && mode === 'default') tools.forEach(i => out.add(i))
@@ -281,10 +285,12 @@ function foldCandidates(items: TurnItem[], appToolCallIds: ReadonlySet<string>, 
       ? { end: items.length, wholeTurn: false }
       : collapseAllFoldRange(items)
     const pinned = mode === 'interim' ? NO_PINNED_ROWS : pinnedRows
+    const reasoningShown = showsReasoning(items, byPerson)
     for (let i = 0; i < end; i++) {
       const it = items[i]
       if (wholeTurn && !isWorkingStepRow(it)) continue
       if (mode === 'collapseAll' && isLongAgentText(it)) continue
+      if (byPerson && staysInPersonBlock(it, reasoningShown)) continue
       if (isCountedRow(it, isDismissedNotice) && !isVisibleInline(it, appToolCallIds, pinned)) out.add(i)
     }
   }
@@ -367,7 +373,10 @@ function findConclusionIdx(items: TurnItem[]): number {
  * are not the agent's work, they are the turn's outcome, so they stay in view.
  * An allowlist, not a list of exemptions, so a row kind added later stays
  * visible rather than silently folding. A turn that has a conclusion folds
- * exactly as before.
+ * exactly as before. In a block a person's message opened, the fold leaves
+ * the agent's text and, where there is none, the reasoning in view
+ * (staysInPersonBlock), so the work above a steer of theirs folds its tool rows
+ * only.
  */
 const collapseAllFoldRange = (items: TurnItem[]): { end: number; wholeTurn: boolean } => {
   const conclusionIdx = findConclusionIdx(items)
@@ -388,11 +397,41 @@ const isAgentTextRow = (it: TurnItem): boolean =>
  *  row. */
 const ANSWER_MIN_VISIBLE_CHARS = 200
 
-/** The agent's own text row (not another writer's envelope) long enough to be
- *  an answer: the collapse-all fold never takes it. */
+/** The agent's own text row, not another writer's envelope (a workflow result,
+ *  a sub-agent's report). */
+const isAgentText = (it: TurnItem): it is Extract<TurnItem, { kind: 'single' }> =>
+  isAgentTextRow(it) && it.kind === 'single' && !isEnvelopeRow(it.msg)
+
+/** The agent's own text row long enough to be an answer: the collapse-all fold
+ *  never takes it. */
 const isLongAgentText = (it: TurnItem): boolean =>
-  isAgentTextRow(it) && it.kind === 'single' && !isEnvelopeRow(it.msg) &&
-  substantiveLength(it.msg.content) >= ANSWER_MIN_VISIBLE_CHARS
+  isAgentText(it) && substantiveLength(it.msg.content) >= ANSWER_MIN_VISIBLE_CHARS
+
+/**
+ * Whether a block a person's message opened (`byPerson`, see the turn item in
+ * types.ts) shows its reasoning: it holds no agent text that draws words
+ * (`isAgentText` with a visible length, as the empty-end walk reads a row; a
+ * quiet end or a steering-note-only row draws none), so the reasoning is all
+ * the block has of the agent's words. Such a block is the work above a steer
+ * of theirs, or a turn that stopped before it said anything.
+ */
+const showsReasoning = (items: TurnItem[], byPerson: boolean): boolean =>
+  byPerson && !items.some(it => isAgentText(it) && substantiveLength(it.msg.content) > 0)
+
+/**
+ * The one rule for a block a person's message opened: the words the agent
+ * wrote to them are never behind a click. Every agent text row stays in view
+ * whatever follows it and however short it is, in the collapse-all fold and an
+ * interim region alike, and in a block that holds no text (`reasoningShown`,
+ * see showsReasoning) so do its reasoning rows, which the render also opens.
+ * Tool rows and the rest fold as in any other block. The rule reads the
+ * block's opener only (`byPerson`), never a live mark or the runner's stamp,
+ * so it holds while the turn runs, after it ends and after a reload. Asked by
+ * the fold (foldCandidates) and, for the reasoning, by the render. A reasoning
+ * row is a single here, or a group where ChatMessageList groups reasoning.
+ */
+const staysInPersonBlock = (it: TurnItem, reasoningShown: boolean): boolean =>
+  isAgentText(it) || (reasoningShown && (isReasoningBurst(it) || (it.kind === 'group' && it.msgs.some(hasReasoningContent))))
 
 /** A row the agent produced while working: a tool call, a reasoning burst, or
  *  its own text. */
@@ -493,7 +532,8 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  * (`turnEndReplyIndex`, the rule the bubble draws that reply by as its turn's
  * end), as the footer moves up to that reply (`replyTurnStats`). The fold reads
  * the server's stamp only. An interim fan-out region reads none of these pins:
- * it folds whole (`foldCandidates`).
+ * it folds whole (`foldCandidates`), but for the rows a block a person's
+ * message opened keeps in view (staysInPersonBlock).
  */
 function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>()
@@ -610,7 +650,7 @@ function mergeTurnThinking(items: TurnItem[]): TurnItem[] {
  * flush (a fresh object each time) and re-key that one collapsed row, never an
  * app row, which is always a tool message with a `ts`. */
 
-/** Collapsible agent turn. collapseAll=false (default): only tool calls collapse. collapseAll=true: all working steps collapse, only final assistant text visible, unless ExpandStepsContext is true.
+/** Collapsible agent turn. collapseAll=false (default): only tool calls collapse. collapseAll=true: all working steps collapse, only final assistant text visible, unless ExpandStepsContext is true; in a block a person's message opened (`turn.byPerson`) every text row of the agent's stays visible (staysInPersonBlock).
  *
  *  ``appToolCallIds``: tool_call_ids in THIS pane's slot that have a live MCP
  *  App render payload. Those rows carry an interactive iframe and must never
@@ -712,10 +752,18 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
   const mode: FoldMode = !foldsSteps ? 'default' : turn.interim ? 'interim' : 'collapseAll'
   // A dismiss drops its notice from the count at once, not on the next flush.
   const isDismissedNotice = useDismissedSpecHooksNotice()
+  const byPerson = turn.byPerson === true
   const candidates = useMemo(
-    () => foldCandidates(items, appToolCallIds, mode, turn.complete, pinnedRows, isDismissedNotice),
-    [items, appToolCallIds, mode, turn.complete, pinnedRows, isDismissedNotice],
+    () => foldCandidates(items, appToolCallIds, mode, turn.complete, pinnedRows, isDismissedNotice, byPerson),
+    [items, appToolCallIds, mode, turn.complete, pinnedRows, isDismissedNotice, byPerson],
   )
+  // The reasoning rows a block a person's message opened keeps in view
+  // (staysInPersonBlock) start open too, once the block is settled, through the
+  // context a ChatPanel's `expandSteps` opens them by. Before that the fold
+  // takes nothing but tool rows, and a running block's reasoning starts as any
+  // other's, so it does not open and then close again when the text arrives.
+  // With "Show Thinking Inline" on every reasoning row starts open already.
+  const reasoningShown = mode !== 'default' && turn.complete && showsReasoning(items, byPerson)
   const fold = useMemo(() => {
     const rows = new Set<number>()
     let first = -1
@@ -855,7 +903,14 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
         <div className={candidateSet.has(i) ? 'min-h-0 min-w-0 overflow-hidden' : 'min-h-0 min-w-0'}>
           {folded && turn.complete && isTool(it, appToolCallIds) && !hadMcpApp(it) && !mayBeLive(it)
             ? null
-            : <RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider>}
+            // Every row gets the provider, so a flip of its value (a reasoning
+            // row gaining its content, the block settling) never re-parents and
+            // so remounts the content. Where the block shows its reasoning it
+            // is true for every row the one rule keeps in view
+            // (staysInPersonBlock): the reasoning, which it opens, and an agent
+            // text row that draws no words, which reads nothing from it. Every
+            // other row reads the value it would read without it.
+            : <ExpandStepsContext.Provider value={expandSteps || (reasoningShown && staysInPersonBlock(it, reasoningShown))}><RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider></ExpandStepsContext.Provider>}
         </div>
       </div>,
     )
