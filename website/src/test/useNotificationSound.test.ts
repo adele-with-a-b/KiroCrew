@@ -5,7 +5,8 @@ import {
   saveSoundSettings,
   playPreset,
   presetForKind,
-  isSoundMuted,
+  nextSoundAnswerChange,
+  soundMayPlay,
   useNotificationSound,
   SOUND_PRESETS,
   __resetForTests,
@@ -111,7 +112,7 @@ describe('loadSoundSettings', () => {
     expect(load({ on: true, days })).toEqual({ on: true, days })
     expect(load({ on: false, days })).toEqual({ on: false, days })
     // Switched off, a Tuesday 3:00 outside its hours still sounds.
-    expect(isSoundMuted({ enabled: true, volume: 0.35, perCategory: {}, schedule: { on: false, days } }, new Date(2026, 10, 24, 3, 0).getTime())).toBe(false)
+    expect(soundMayPlay({ enabled: true, volume: 0.35, perCategory: {}, schedule: { on: false, days } }, new Date(2026, 10, 24, 3, 0).getTime())).toBe(true)
     for (const bad of [
       { on: true, days: days.slice(1) },
       { on: true, days: [{ from: 600, to: 600 }, ...days.slice(1)] },
@@ -130,6 +131,75 @@ describe('loadSoundSettings', () => {
     const s = loadSoundSettings()
     expect(s.perCategory.all).toBe('chime') // default
     expect(s.perCategory.cron).toBeUndefined()
+  })
+})
+
+// -- soundMayPlay --------------------------------------------------------------
+
+describe('soundMayPlay', () => {
+  const on: SoundSettings = { enabled: true, volume: 0.35, perCategory: { all: 'chime' } }
+  // A Tuesday at 3:00, outside 8:00 to 18:00 every day.
+  const at = new Date(2026, 10, 24, 3, 0).getTime()
+  const days = Array(7).fill({ from: 480, to: 1080 })
+
+  it('lets a sound play with the switch on, the volume up, no timed mute and no sound hours', () => {
+    expect(soundMayPlay(on, at)).toBe(true)
+  })
+
+  it.each([
+    ['the switch is off', { ...on, enabled: false }],
+    ['the volume is 0', { ...on, volume: 0 }],
+    ['a timed mute runs', { ...on, mutedUntil: at + 60_000 }],
+    ['the time is outside the sound hours', { ...on, schedule: { on: true, days } }],
+  ])('plays nothing while %s', (_label, settings) => {
+    expect(soundMayPlay(settings, at)).toBe(false)
+  })
+
+  it('lets a sound play again once a timed mute has run out', () => {
+    expect(soundMayPlay({ ...on, mutedUntil: at - 1 }, at)).toBe(true)
+  })
+})
+
+// -- nextSoundAnswerChange -----------------------------------------------------
+
+describe('nextSoundAnswerChange', () => {
+  const on: SoundSettings = { enabled: true, volume: 0.35, perCategory: { all: 'chime' } }
+  // A Tuesday at 3:00.
+  const at = new Date(2026, 10, 24, 3, 0).getTime()
+  const days = Array(7).fill({ from: 480, to: 1080 })
+
+  it('names no moment when the clock cannot change the answer', () => {
+    expect(nextSoundAnswerChange(on, at)).toBeNull()
+    expect(nextSoundAnswerChange({ ...on, mutedUntil: at - 1 }, at)).toBeNull()
+    expect(nextSoundAnswerChange({ ...on, enabled: false, mutedUntil: at + 60_000 }, at)).toBeNull()
+    expect(nextSoundAnswerChange({ ...on, volume: 0, schedule: { on: true, days } }, at)).toBeNull()
+    expect(nextSoundAnswerChange({ ...on, schedule: { on: false, days } }, at)).toBeNull()
+  })
+
+  it('names the end of a running timed mute', () => {
+    expect(nextSoundAnswerChange({ ...on, mutedUntil: at + 60_000 }, at)).toBe(at + 60_000)
+  })
+
+  it('names the next start and end of the sound hours, and the answer changes there', () => {
+    const s = { ...on, schedule: { on: true, days } }
+    const start = nextSoundAnswerChange(s, at)
+    expect(start).toBe(new Date(2026, 10, 24, 8, 0).getTime())
+    expect(soundMayPlay(s, start! - 1)).toBe(false)
+    expect(soundMayPlay(s, start!)).toBe(true)
+    const end = nextSoundAnswerChange(s, start!)
+    expect(end).toBe(new Date(2026, 10, 24, 18, 0).getTime())
+    expect(soundMayPlay(s, end!)).toBe(false)
+    // After today's hours: tomorrow's start.
+    expect(nextSoundAnswerChange(s, end!)).toBe(new Date(2026, 10, 25, 8, 0).getTime())
+  })
+
+  it('skips days with no sound and takes the earlier of a mute end and an hours boundary', () => {
+    // Only Mondays have hours; from a Tuesday the next start is six days on.
+    const mondays = [{ from: 480, to: 1080 }, null, null, null, null, null, null]
+    expect(nextSoundAnswerChange({ ...on, schedule: { on: true, days: mondays } }, at))
+      .toBe(new Date(2026, 10, 30, 8, 0).getTime())
+    const s = { ...on, schedule: { on: true, days }, mutedUntil: at + 60_000 }
+    expect(nextSoundAnswerChange(s, at)).toBe(at + 60_000)
   })
 })
 
