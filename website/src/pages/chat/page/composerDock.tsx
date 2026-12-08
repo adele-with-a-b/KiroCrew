@@ -118,7 +118,7 @@ export function useComposerAboveBand({
           transcript scrolling under the dock show through their words.
           This pane takes no hue: the red text on a red-mixed pane falls
           below AA in some dark palettes. */}
-      <SessionControlsUnavailable controls={{ sessionControls, sessionControlsError, sessionControlStatusError, chatFoldersError }} />
+      <SessionControlsUnavailable controls={{ sessionControlsError, sessionControlStatusError, chatFoldersError }} controlCount={sessionControls.length} />
       {/* In-flow tip inside the composer's own width wrapper: shares
        the composer's exact box geometry (Raymond 2026-07-21: tip
        width must always match the input box) while still pushing

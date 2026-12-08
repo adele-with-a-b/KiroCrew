@@ -100,7 +100,11 @@ vi.mock('../components/appBundleImport', async () => {
   const { useEffect, useState } = await import('react')
   function MadeUpControl({ session }: { session: { sessionKey: string; member?: { name: string } } }) {
     const [typed, setTyped] = useState('')
-    useEffect(() => { controlMounts.push({ sessionKey: session.sessionKey, member: session.member?.name }) }, [])
+    // One record per mount: the host keys the control on the session key, so
+    // neither value changes while one control stays mounted.
+    const { sessionKey } = session
+    const member = session.member?.name
+    useEffect(() => { controlMounts.push({ sessionKey, member }) }, [sessionKey, member])
     return (
       <div data-testid="sc-control" data-session-key={session.sessionKey}>
         <input aria-label="note" value={typed} onChange={e => setTyped(e.target.value)} />
@@ -369,13 +373,19 @@ describe('a Bot thread on the Members page: answering mode', () => {
     const frame = host.hoverFrame(KEY, 'notes-app')
     host.handle(frame, { type: 'ready' })
     await frame.ready
-    expect(await host.show(frame, { text: '[Q4a]' }, { left: 100, top: 50, width: 40, height: 16 }, undefined, { trigger: 'click', scope: SCOPE(slot) })).toBe(true)
-    host.handle(frame, { type: 'open', invocation: frame.invocation })
-    host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned: true })
-    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
-    frame.el.tabIndex = 0
-    frame.el.focus()
-    fromFrame(frame, { type: 'answering', op: 'enter', request: 1, place: 'Q4a · 1 of 1', hint: 'go', keys: [{ key: 'Tab', label: 'go' }] })
+    // Inside act: the card taking focus and its `enter` both update the page
+    // (the message box's focus, the answer bar).
+    let shown = false
+    await act(async () => {
+      shown = await host.show(frame, { text: '[Q4a]' }, { left: 100, top: 50, width: 40, height: 16 }, undefined, { trigger: 'click', scope: SCOPE(slot) })
+      host.handle(frame, { type: 'open', invocation: frame.invocation })
+      host.handle(frame, { type: 'pin', invocation: frame.invocation, pinned: true })
+      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+      frame.el.tabIndex = 0
+      frame.el.focus()
+      fromFrame(frame, { type: 'answering', op: 'enter', request: 1, place: 'Q4a · 1 of 1', hint: 'go', keys: [{ key: 'Tab', label: 'go' }] })
+    })
+    expect(shown).toBe(true)
     return frame
   }
 
@@ -397,7 +407,7 @@ describe('a Bot thread on the Members page: answering mode', () => {
     // The card laid out, as a browser draws it: the bar hangs under it, and
     // follows its rect every frame.
     frame.el.getBoundingClientRect = rect(50, 300)
-    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    act(() => { fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 }) })
     // The line names the chat it answers into as the thread's row does: the Bot.
     await waitFor(() => expect(screen.getByTestId('answering-preview').textContent).toContain(`1 answer to ${crewDisplayName({ name: 'scout' })}`))
     // The mode line hangs under the thread's own message box.

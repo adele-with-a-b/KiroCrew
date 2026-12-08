@@ -9,11 +9,14 @@ import type { useComposerSessionControls } from './sessionControls'
  * dock's band, `composerDock.tsx`). Drawn by the chat page's dock and by a pane that opted into an
  * app's session controls (`components/paneSessionControls`); nothing otherwise.
  */
-export function SessionControlsUnavailable({ controls }: {
-  controls: Pick<ReturnType<typeof useComposerSessionControls>, 'sessionControls' | 'sessionControlsError' | 'sessionControlStatusError' | 'chatFoldersError'>
+export function SessionControlsUnavailable({ controls, controlCount }: {
+  controls: Pick<ReturnType<typeof useComposerSessionControls>, 'sessionControlsError' | 'sessionControlStatusError' | 'chatFoldersError'>
+  /** How many controls are on screen: the count, not the list, so the dock's
+   *  memoized band keeps depending on the count alone. */
+  controlCount: number
 }) {
-  const { sessionControls, sessionControlsError, sessionControlStatusError, chatFoldersError } = controls
-  if (!(sessionControlsError || sessionControlStatusError || (chatFoldersError && sessionControls.length > 0))) return null
+  const { sessionControlsError, sessionControlStatusError, chatFoldersError } = controls
+  if (!(sessionControlsError || sessionControlStatusError || (chatFoldersError && controlCount > 0))) return null
   return (
     <div className="pt-1.5">
       <Glass variant="chip" thickness="thick" radius={8} className="flex px-3 py-1.5">
