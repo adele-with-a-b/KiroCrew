@@ -90,6 +90,7 @@ import { Composer, type ComposerHandle, type ComposerVoiceOptions } from '../cha
 import { PANE_DICTATION_SCOPE, markDictated, noteComposerEdit } from '../chat-core/composer/dictationProvenance'
 import { slotApprovalMode } from '../utils/slotApprovalMode'
 import { isUntitledSession, sessionDisplayTitle } from '../utils/sessionDisplayTitle'
+import { memberThreadTitle } from '../lib/memberThreadTitle'
 import { isComposerSendHeld } from '../utils/composerSendHolds'
 import { i18nT } from '../i18n/t'
 import { answerRejectedMessage } from '../utils/questionAnswers'
@@ -751,7 +752,8 @@ export default function ChatPane({
 
   const { stopError, stopErrorDetail, dismissStopError, paneStopState, onStop } = useChatPaneStop({ slotKey, busy: composerBusy, paneSlot, dispatch })
   // An installed app's chips, open box and answers page, for a host that opted in (`appControls`).
-  const appView = usePaneAppControlsView({ controls: appControls, slotKey, agents: installedAgents, chatTitle: paneSlot ? sessionDisplayTitle(paneSlot) : '', messages: allMessages, doSend,
+  // The answer bar names a Bot's thread as its row does: the Bot's name.
+  const appView = usePaneAppControlsView({ controls: appControls, slotKey, agents: installedAgents, chatTitle: paneSlot ? memberThreadTitle(paneSlot, installedAgents) || sessionDisplayTitle(paneSlot) : '', messages: allMessages, doSend,
     canSend: () => connected && !paneCrewRootClosed && crewChip.hold === undefined && paneStopState !== 'killing',
     steerFlag: () => busySteerFlag({ slotKey, busy, turnRunning: running, stopState: paneStopState, jevAutoConsented, busyMode: composerBusyMode }) })
   // The endpointer auto-submit (handed to the Voice atom above) is an Enter
