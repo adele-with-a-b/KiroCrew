@@ -3,7 +3,8 @@
  * reach: a home whose thread is not found stays the flat folder; a reveal or the
  * mark's own road unfolds the rows above its chat; a folded row says an unread
  * chat is below it; the mark keeps still under the pointer; the pinned rows
- * below a marked root sit under its real height; and a pinned header, the root's
+ * below a marked root sit under its real height; a marked root's count reads on
+ * the mark's wash; and a pinned header, the root's
  * or a plain folder's, stands the dock's shelf solid above it.
  */
 import { readFileSync } from 'node:fs'
@@ -240,6 +241,29 @@ describe('the rows pinned under a marked root sit below its real height', () => 
       expect(blockOf(container, SUB).style.getPropertyValue('--folder-pin-stack')).toBe('calc(var(--folder-row-sticky-h) * 2)')
       expect(headerOf(container, SUB).style.getPropertyValue('--bot-pin-top')).toBe('')
     } finally { spy.mockRestore() }
+  })
+})
+
+describe('the root\'s chat count reads on the mark\'s wash', () => {
+  const countOf = (c: HTMLElement) =>
+    c.querySelector<HTMLElement>(`[data-testid="bot-thread-open-${HOME}"]`)?.querySelector<HTMLElement>('.tabular-nums') ?? null
+
+  it('inks a marked root\'s count in text-text-strong and keeps an unmarked root\'s count text-muted', async () => {
+    // --muted on the --needs-subtle wash reads 4.31:1 in kiro-dark; --text-strong
+    // clears 4.5:1 on that wash in every built-in palette.
+    const marked = renderSidebar(scene({ 'parser-helper': { needs_input: true } }))
+    await ready(marked.container)
+    await waitFor(() => expect(markOf(marked.container)).not.toBeNull())
+    expect(marked.container.querySelector(`[data-folder-row="${HOME}"]`)!.classList.contains('bot-thread-marked')).toBe(true)
+    expect(countOf(marked.container)!.classList.contains('text-text-strong')).toBe(true)
+    expect(countOf(marked.container)!.classList.contains('text-muted')).toBe(false)
+    marked.unmount()
+
+    const plain = renderSidebar(scene())
+    await ready(plain.container)
+    expect(markOf(plain.container)).toBeNull()
+    expect(countOf(plain.container)!.classList.contains('text-muted')).toBe(true)
+    expect(countOf(plain.container)!.classList.contains('text-text-strong')).toBe(false)
   })
 })
 

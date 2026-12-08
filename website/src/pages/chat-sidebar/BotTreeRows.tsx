@@ -225,7 +225,8 @@ export function BotThreadHeaderBody({ folder, thread, count, collapsed, foldable
           className="flex items-center gap-[5px] flex-1 min-w-0 p-0 border-none bg-transparent text-left text-inherit cursor-pointer">
           <span className="flex-1 text-[13px] font-medium text-text truncate">{folder.name}</span>
           {unreadDot}
-          <span className="text-[11px] text-muted tabular-nums shrink-0">{fmtNumber(count)}</span>
+          {/* On the mark's --needs-subtle wash --muted falls under 4.5:1; --text-strong clears it in every palette. */}
+          <span className={`text-[11px] ${mark ? 'text-text-strong' : 'text-muted'} tabular-nums shrink-0`}>{fmtNumber(count)}</span>
         </button>
       </div>
       {mark && (
