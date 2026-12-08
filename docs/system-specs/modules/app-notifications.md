@@ -865,7 +865,10 @@ active chat on a chat route, or whose `url` path is the current route. A
 Bot's message (`system.member`) instead counts as on screen only when its
 `slot` is the active chat on a chat route or the thread the Members page
 registered in `lib/viewedThread`, read at arrival: its `url` is the whole
-Members page, which shows one thread at a time. A stopped-chat alert
+Members page, which shows one thread at a time. A needs-you note for a Bot's
+thread (`system.needs_you` whose `url` opens `/members`) reads the same way, so
+it is on screen while that thread is the one open there; a needs-you note for
+any other chat keeps the rule above. A stopped-chat alert
 (`system.turn`) is on screen only when its `slot` is the active chat on a chat
 route: its `url` is `/chat?sid=<dying slot>`, so the generic `url`-path branch
 would strip the query and match the bare `/chat` route, suppressing the banner

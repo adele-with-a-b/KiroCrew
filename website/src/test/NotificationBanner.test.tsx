@@ -15,7 +15,7 @@ import { renderWithProviders, createTestStore } from './helpers'
 import NotificationBanner, { computeExitDelta, exitTarget } from '../components/notifications/NotificationBanner'
 import { SWIPE_CLICK_SWALLOW_MS } from '../components/notifications/SwipeToDismiss'
 import { MC_LIVE_NOTIFICATION_EVENT, dispatchLiveNotification } from '../hooks/notificationEvent'
-import { BANNER_AUTO_HIDE_MS, BANNER_ENABLED_KEY, MEMBER_MESSAGE_CHANNEL, STOPPED_CHAT_CHANNEL, saveBannerEnabled, shouldBannerNote, targetsCurrentView } from '../hooks/notificationBanner'
+import { BANNER_AUTO_HIDE_MS, BANNER_ENABLED_KEY, MEMBER_MESSAGE_CHANNEL, NEEDS_YOU_CHANNEL, STOPPED_CHAT_CHANNEL, saveBannerEnabled, shouldBannerNote, targetsCurrentView } from '../hooks/notificationBanner'
 import { _resetViewedThreadForTests, setViewedThreadSlot } from '../lib/viewedThread'
 import { addNotification, dismissNotificationByTs } from '../store/notificationsSlice'
 import type { RootState } from '../store'
@@ -321,6 +321,21 @@ describe('shouldBannerNote / targetsCurrentView (pure)', () => {
     expect(targetsCurrentView(ada, { pathname: '/chat', activeSlot: 'member-ada', windowFocused: true })).toBe(true)
     // Any other note keeps the route rule.
     expect(targetsCurrentView(mkN({ url: '/members?member=Ada' }), { ...onMembers, viewedThread: 'member-bo' })).toBe(true)
+  })
+  it("raises no banner for a needs-you note of the thread open on the Members page, and one for any other", () => {
+    const onAda = { ...base, pathname: '/members', viewedThread: 'member-ada' }
+    const asks = (slot: string, url: string) => mkN({ channel: NEEDS_YOU_CHANNEL, kind: 'agent', slot, url })
+    const ada = asks('member-ada', '/members?member=Ada&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask')
+    expect(shouldBannerNote(ada, onAda)).toBe(false)
+    // Another Bot's thread: the Members route alone is not its view.
+    expect(shouldBannerNote(asks('member-bo', '/members?member=Bo&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask'), onAda)).toBe(true)
+    expect(shouldBannerNote(ada, { ...onAda, viewedThread: null })).toBe(true)
+    expect(shouldBannerNote(ada, { ...onAda, windowFocused: false })).toBe(true)
+    // An ordinary chat's note: banners off its chat, and the chat page keeps its route rule.
+    const chat = asks('chat-1', '/chat?sid=chat-1&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask')
+    expect(shouldBannerNote(chat, onAda)).toBe(true)
+    expect(shouldBannerNote(chat, { ...base, pathname: '/chat', activeSlot: 'chat-2' })).toBe(false)
+    expect(shouldBannerNote(chat, { ...base, pathname: '/chat', activeSlot: 'chat-1' })).toBe(false)
   })
   it('treats a stopped-chat alert as on screen only while its own chat is active', () => {
     // Deep link is /chat?sid=<dying slot>; the generic url-path branch would
