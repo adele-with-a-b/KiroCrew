@@ -83,6 +83,7 @@ test/test_dashboard_server_composition_contract_guards.py
 test/test_dashboard_server_composition_contract_owners.py
 test/test_dashboard_server_composition_contract_reach.py
 test/test_dashboard_server_composition_contract.py
+test/test_dashboard_verify_facade.py
 test/test_decisions_feedback_route.py
 test/test_decisions_log.py
 test/test_denied_rules_facade.py
