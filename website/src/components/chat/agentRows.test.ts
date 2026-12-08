@@ -69,6 +69,54 @@ describe('agentRowTurn', () => {
   })
 })
 
+describe('an agent run is one turn (meta.agentRun)', () => {
+  const inRun = (ts: string, body: string, run = 'a1b2c3d4e5f6'): ChatMessage => {
+    const m = relayed(ts, body)
+    return { ...m, meta: { ...m.meta, agentRun: run } }
+  }
+  const wake = (ts: string, run = 'a1b2c3d4e5f6'): ChatMessage => ({ role: 'nudge', content: '[work-ledger wake]', cls: 'msg msg-nudge', ts, meta: { agentRun: run, nudge: { cycle: 1, loop_id: 'l1' } } })
+
+  it('two rows of one run, no reply yet, while it runs: both running', () => {
+    const a = inRun('t2', 'first')
+    const b = inRun('t3', 'second')
+    const all = [his('t1', 'hi'), a, b]
+    expect(agentRowTurn(all, a, true).state).toBe('running')
+    expect(agentRowTurn(all, b, true).state).toBe('running')
+  })
+
+  it('two rows of one run and one reply: neither says "Read"; the reply hangs on the last row', () => {
+    const a = inRun('t2', 'first')
+    const b = inRun('t3', 'second')
+    const r = reply('t4', 'Both handled.')
+    const all = [a, b, r]
+    expect(agentRowTurn(all, a, false)).toEqual({ state: 'replied', reply: null })
+    expect(agentRowTurn(all, b, false)).toEqual({ state: 'replied', reply: r })
+    expect(agentRowAnswered(all, r)).toBe(b)
+  })
+
+  it('a wake row inside the run does not end the walk', () => {
+    const a = inRun('t2', 'first')
+    const w = wake('t3')
+    const r = reply('t4', 'Done.')
+    const all = [a, w, r]
+    expect(agentRowTurn(all, a, false)).toEqual({ state: 'replied', reply: r })
+    expect(agentRowAnswered(all, r)).toBe(a)
+  })
+
+  it('two rows NOT of one run keep today\'s turns', () => {
+    const a = relayed('t2', 'first')
+    const b = relayed('t3', 'second')
+    const r = reply('t4', 'Second handled.')
+    const all = [a, b, r]
+    expect(agentRowTurn(all, a, false).state).not.toBe('replied')
+    expect(agentRowTurn(all, b, false)).toEqual({ state: 'replied', reply: r })
+    expect(agentRowAnswered(all, r)).toBe(b)
+    const c = inRun('t2', 'first', 'run-one')
+    const d = inRun('t3', 'second', 'run-two')
+    expect(agentRowTurn([c, d, r], c, false).state).not.toBe('replied')
+  })
+})
+
 describe('agentRowAnswered', () => {
   it("names the agent row that opened the reply's turn, and none in his turn", () => {
     const row = relayed('t2', 'note')

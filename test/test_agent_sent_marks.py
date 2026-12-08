@@ -127,6 +127,57 @@ def test_a_queued_crew_actor_entry_is_marked_with_no_name(tmp_path):
     assert cd.queue_entry_view(entry)["meta"]["agentSent"] == {}
 
 
+def _drain(state, target, monkeypatch) -> list[dict]:
+    """Drain *target*'s queue once through the real drain (the turn itself
+    stubbed), and answer the ``queue_pop`` frames it broadcast."""
+    from unittest.mock import MagicMock
+
+    from test_queue_drain_preserve_attachments import _drain_once
+
+    target.task = None
+    state.subagents = None
+    state.broadcast_ws = MagicMock()
+    asyncio.run(_drain_once(state, target))
+    return [
+        c.args[1]
+        for c in state.broadcast_ws.call_args_list
+        if c.args and c.args[0] == "queue_pop"
+    ]
+
+
+def _rows_with(target, text: str) -> list[dict]:
+    return [m for m in target.messages if m.get("role") == "user" and text in m.get("content", "")]
+
+
+def test_an_agent_run_carries_its_id_on_the_stored_rows_the_pops_and_the_wire(
+    tmp_path, monkeypatch
+):
+    """Two agents' notes that waited together drain as ONE turn (an agent run):
+    every row of the run keeps the run's id (``meta.agentRun``), stored, on its
+    ``queue_pop`` frame (the row the page rebuilds live) and on the slot-detail
+    wire, so a Bot's chat reads the run as one turn before and after a reload."""
+    from kiro_crew.dashboard.chat_utils_display import _prepare_messages
+
+    state = _make_state(tmp_path)
+    atlas = _titled(_slot(state, "chat-1"), "Atlas lead")
+    harbor = _titled(_slot(state, "chat-3"), "Harbor lead")
+    target = _busy(_peer_target(state, "chat-2", atlas))
+    _send(state, atlas, "chat-2", "run note one")
+    _send(state, harbor, "chat-2", "run note two")
+
+    pops = _drain(state, target, monkeypatch)
+
+    rows = _rows_with(target, "run note")
+    assert target._queue == [] and len(rows) == 2
+    runs = {row["meta"]["agentRun"] for row in rows}
+    assert len(runs) == 1
+    (run,) = runs
+    assert isinstance(run, str) and run
+    assert [p["meta"]["agentRun"] for p in pops if "run note" in p["content"]] == [run, run]
+    wire = [m for m in _prepare_messages(rows, False, live_child="") if m.get("role") == "user"]
+    assert [m["meta"]["agentRun"] for m in wire] == [run, run]
+
+
 def test_the_merged_row_keeps_the_last_senders_title():
     relays = [
         {"senderKey": "chat-1", "via": "session_send", "senderTitle": "Atlas lead"},

@@ -31,6 +31,7 @@ from kiro_crew.dashboard.chat_utils import (
     app_inject_row,
 )
 from kiro_crew.dashboard.chat_utils_injected_rows import (
+    AGENT_RUN_META,
     AUTOMATION_STEER_META,
     REQUEUED_STEER_ROW_MID_META,
     RESOURCE_WAKE_KIND,
@@ -203,6 +204,12 @@ def _write_drained_row(
         _pop_actor = (item.get("meta") or {}).get(TURN_ACTOR_META_KEY)
         if isinstance(_pop_actor, str) and _pop_actor:
             _pop_meta[TURN_ACTOR_META_KEY] = _pop_actor
+        # The agent run the entry was taken in rides the pop as the stored row
+        # carries it, so a Bot's chat reads the run's rows as one turn before a
+        # reload as after one.
+        _pop_run = (item.get("meta") or {}).get(AGENT_RUN_META)
+        if isinstance(_pop_run, str) and _pop_run:
+            _pop_meta[AGENT_RUN_META] = _pop_run
         # The entry's server-stamped Shared Crew author, so the rebuilt row
         # names its sender as the stored row and a `chat_message` echo do.
         # Without it a teammate's queued send shows no byline on an open tab

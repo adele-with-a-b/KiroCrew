@@ -5,6 +5,7 @@ import type { PayloadAction } from '@reduxjs/toolkit'
 import type { ChatMessage } from '../../types'
 import type { ChatState } from './state'
 import { queueEntryTurnActor } from './queueEntryTurnActor'
+import { queueEntryAgentRun } from './queueEntryAgentRun'
 import { queueEntryAgentSent } from './queueEntryAgentSent'
 import { messageAuthor, queueEntryAuthor } from '../../api/sharedCrewUi'
 import { quoteBlock } from '../../chat-core/composer/messageQuote'
@@ -208,6 +209,8 @@ export const queueReducers = {
       delete rowMeta.responsiveSend
       // Who sent the entry, as the stored row says it (`queueEntryTurnActor`).
       Object.assign(rowMeta, queueEntryTurnActor(meta))
+      // The agent run it was taken in, as the stored row says it (`queueEntryAgentRun`).
+      Object.assign(rowMeta, queueEntryAgentRun(meta))
       // Client-only mark, minted here like `clientTs`: the row is a requeued
       // steer's text running as its own message, and UserMessage flashes it
       // once so it reads as the steer above it moving, not as a new send. The

@@ -40,4 +40,12 @@ describe('removeQueuedMessage — a peer send keeps its sender through the queue
     const row = state.messages.find(m => m.role === 'user')
     expect(row?.meta?.relay).toEqual({ senderKey: 'chat-1', via: 'session_broadcast' })
   })
+
+  it('keeps the agent run the entry was taken in, so the run reads as one turn before a reload', () => {
+    const state = reducer(withQueued('chat-2'), removeQueuedMessage({ slot: 'chat-2', content: WIRE, queue_id: 'q-1', meta: { relay: { senderKey: 'chat-1', via: 'session_send' }, agentRun: 'a1b2c3d4e5f6' } }))
+    const row = state.messages.find(m => m.role === 'user')
+    expect(row?.meta?.agentRun).toBe('a1b2c3d4e5f6')
+    const odd = reducer(withQueued('chat-2'), removeQueuedMessage({ slot: 'chat-2', content: WIRE, queue_id: 'q-1', meta: { agentRun: { id: 'x' } } }))
+    expect(odd.messages.find(m => m.role === 'user')?.meta?.agentRun).toBeUndefined()
+  })
 })

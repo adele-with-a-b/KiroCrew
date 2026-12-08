@@ -87,12 +87,17 @@ export function agentRowTurn(
   if (row.meta?.queuedBubble || !transcript) return { state: 'none', reply: null }
   const at = indexOfRow(transcript, row)
   if (at < 0) return { state: 'none', reply: null }
+  const run = agentRunOf(row)
   let reply: ChatMessage | null = null
   let answered = false
   let later = false
   let ended = false
+  // The run's reply is shown under its last agent row only.
+  let last = true
   for (let j = at + 1; j < transcript.length; j++) {
     const m = transcript[j]
+    // A row of the same agent run is the same turn, a wake row among them too.
+    if (run && agentRunOf(m) === run) { if (isAgentSentRow(m)) last = false; continue }
     if (opensTurn(m)) { ended = true; break }
     later = true
     if (isCrewmateSpeech(m)) { reply = m; answered = true; continue }
@@ -100,20 +105,37 @@ export function agentRowTurn(
     // approval, a change card) answers it as a reply does: no state text.
     if (m.role !== 'user' && isCrewmateChatRow(m)) answered = true
   }
-  if (answered) return { state: 'replied', reply }
+  if (answered) return { state: 'replied', reply: last ? reply : null }
   if (!ended && running) return { state: 'running', reply: null }
   return { state: ended || later ? 'read' : 'none', reply: null }
 }
 
+/** The agent run (`meta.agentRun`) a drained row came out of: the gateway's
+ *  one id per run of queued agent messages it took as ONE turn
+ *  (`_dequeue_agent_run`, `AGENT_RUN_META` in `chat_utils_injected_rows.py`),
+ *  which every row of the run carries. Bounded; anything else is no run. */
+export function agentRunOf(m: ChatMessage): string | undefined {
+  const run = m.meta?.agentRun
+  return typeof run === 'string' && run && run.length <= 64 ? run : undefined
+}
+
 /** The agent row whose turn produced `reply`, or null: walking back from the
- *  reply, the row that opened its turn, when that row is an agent's. The case
- *  known from turn order only; a reply in the person's turn names none. */
+ *  reply, the row that opened its turn, when that row is an agent's. When the
+ *  opener belongs to an agent run, the run's last agent row: the turn answers
+ *  the whole run, and the link names it once. The case known from turn order
+ *  and the gateway's run mark only; a reply in the person's turn names none. */
 export function agentRowAnswered(transcript: readonly ChatMessage[] | undefined, reply: ChatMessage): ChatMessage | null {
   if (!transcript) return null
   const at = indexOfRow(transcript, reply)
   for (let j = at - 1; j >= 0; j--) {
     const m = transcript[j]
-    if (opensTurn(m)) return isAgentSentRow(m) ? m : null
+    if (!opensTurn(m)) continue
+    const run = agentRunOf(m)
+    if (!run) return isAgentSentRow(m) ? m : null
+    for (let k = j; k >= 0 && agentRunOf(transcript[k]) === run; k--) {
+      if (isAgentSentRow(transcript[k])) return transcript[k]
+    }
+    return null
   }
   return null
 }
