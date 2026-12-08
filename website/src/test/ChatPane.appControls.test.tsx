@@ -368,8 +368,9 @@ describe('a Bot thread on the Members page: answering mode', () => {
 describe('a pane that does not opt in', () => {
   it('draws no chip and registers no answers page', async () => {
     await renderThread(A, { plain: true })
-    // The app list is read by nobody here: no chip can be drawn.
-    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    // The app list, a chip's only source, is read by nobody here (an opted-in
+    // pane reads it on mount), so no chip can be drawn.
+    expect(mock(api.listApps)).not.toHaveBeenCalled()
     expect(chip()).toBeNull()
     expect(mock(api.appSessionStatus)).not.toHaveBeenCalled()
     expect(answersPage()).toBeNull()
