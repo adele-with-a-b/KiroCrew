@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SetURLSearchParams } from 'react-router-dom'
 
-import type { PaneLanding } from '../../components/chatPaneJumps'
+import type { PaneLanding } from '../../components/ChatPane'
 
 /** The chat page's message deep-link keys, which a Bot thread's link carries too
  *  (`_link` in `dashboard/needs_you_notes.py`). */

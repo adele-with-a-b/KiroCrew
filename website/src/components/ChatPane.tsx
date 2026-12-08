@@ -112,6 +112,7 @@ import { useMarkTranscriptShown } from '../hooks/useAckCronNotesInView'
 import { platformShortcut } from '../utils/platform'
 
 export type { PaneLeading } from './ChatPaneProps'
+export type { PaneLanding } from './chatPaneJumps'
 // Side Chat runs the same upload flow under a key of its own.
 export { useChatPaneUploads } from './useChatPaneUploads'
 
