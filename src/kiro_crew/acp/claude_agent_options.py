@@ -35,7 +35,11 @@ The owner's ``agent.claude_chat_tools`` map narrows ONE chat's built-ins the sam
 way, keyed on the chat rather than its spec (:func:`apply_chat_claude_options`):
 its list is intersected with whatever the session already keeps, and the
 built-ins it leaves out of a list already set are also denied
-(``disallowedTools``), so a resumed conversation does not keep them.
+(``disallowedTools``), so a resumed conversation does not keep them. Only plain
+built-in names are denied, and never one spelling of the subagent tool while the
+entry keeps the other. What the earlier list never had is not denied: a chat
+with no list (the adapter's preset), or a conversation first recorded on more
+than that list, keeps those names on a resume.
 """
 
 from __future__ import annotations
@@ -219,10 +223,38 @@ def apply_chat_claude_options(options: dict[str, Any], session_key: str | None) 
         return
     base = options.get("tools")
     _merge(options, {"tools": keep})
-    # shortcut: with no base list (the adapter's preset) there is nothing to
-    # subtract, so nothing is denied; that needs a list of the preset's names.
+    # shortcut: only the base list is subtracted. With no base list (the
+    # adapter's preset) nothing is denied, and a conversation first recorded on
+    # more than the base list keeps the extra names on a resume; both need the
+    # names that conversation was recorded with.
     if isinstance(base, list):
-        _deny(options, [t for t in base if t not in options["tools"]])
+        _deny(options, _left_out(base, options["tools"]))
+
+
+#: A bare built-in tool name. A deny rule means more than a ``tools`` entry:
+#: ``mcp__<server>`` turns off a whole server and ``Bash(git *)`` a command
+#: family, so only a name of this shape is ever denied.
+_BUILTIN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def _left_out(base: list[str], kept: list[str]) -> list[str]:
+    """The built-in names of *base* that *kept* drops, as deny rules may name them.
+
+    A deny rule on one spelling of a tool Claude Code knows under two names also
+    takes the other, so neither spelling is denied while *kept* has one of them.
+    """
+    from kiro_crew.acp.harness_tool_names import CLAUDE_TOOL_IDS_BY_KIRO_TOOL
+
+    one_tool = CLAUDE_TOOL_IDS_BY_KIRO_TOOL["use_subagent"]
+    keeps_one = any(t in kept for t in one_tool)
+    return [
+        t
+        for t in base
+        if t not in kept
+        and _BUILTIN_NAME.fullmatch(t)
+        and not t.startswith("mcp__")
+        and not (keeps_one and t in one_tool)
+    ]
 
 
 def _deny(options: dict[str, Any], names: list[str]) -> None:

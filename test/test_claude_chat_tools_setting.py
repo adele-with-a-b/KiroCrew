@@ -143,7 +143,9 @@ def test_beside_a_bots_worker_it_never_adds(tmp_path, agents_dir):
     _set({NAMED: ["Read", "Write", "Bash"]})
     client = _client(tmp_path)
     client._note_worker_builtin_tools(worker)
-    assert _options(client)["tools"] == ["Read", "Bash"]
+    options = _options(client)
+    assert options["tools"] == ["Read", "Bash"]
+    assert options["disallowedTools"] == [t for t in worker if t not in ("Read", "Bash")]
 
 
 def test_beside_a_side_chat_it_never_adds(tmp_path, agents_dir):
@@ -153,7 +155,9 @@ def test_beside_a_side_chat_it_never_adds(tmp_path, agents_dir):
     client = _client(tmp_path)
     client._side_read_only = True
     client._claude_side_read_denies = ("Read(//secret/**)",)
-    assert _options(client)["tools"] == side
+    options = _options(client)
+    assert options["tools"] == side
+    assert options["disallowedTools"] == [t for t in CLAUDE_READ_ONLY_BUILTINS if t not in side]
 
 
 def test_beside_a_zero_tool_spec_it_never_adds(tmp_path, agents_dir):
@@ -233,6 +237,41 @@ def test_an_entry_with_no_base_list_denies_nothing(tmp_path, agents_dir):
     envelope = _options(_client(tmp_path))
     assert envelope["tools"] == TEN
     assert "disallowedTools" not in envelope
+
+
+@pytest.mark.parametrize("kept, other", [("Agent", "Task"), ("Task", "Agent")])
+def test_an_entry_keeping_one_spelling_of_the_subagent_tool_denies_neither(
+    tmp_path, agents_dir, kept, other
+):
+    """``Task`` and ``Agent`` are one tool, and a deny on either takes both.
+
+    A worker's list holds both spellings; an entry that keeps one keeps the tool.
+    """
+    worker = claude_worker_builtin_tools(["fs_write"])
+    assert worker is not None and {"Task", "Agent"} <= set(worker)
+    _set({NAMED: ["Read", "Bash", kept]})
+    client = _client(tmp_path)
+    client._note_worker_builtin_tools(worker)
+    options = _options(client)
+    assert options["tools"] == [t for t in worker if t in ("Read", "Bash", kept)]
+    assert options["disallowedTools"] == [
+        t for t in worker if t not in ("Read", "Bash", "Task", "Agent")
+    ]
+    assert other not in options["disallowedTools"]
+
+
+def test_only_plain_built_in_names_are_denied(tmp_path, agents_dir):
+    """A server rule or a command rule in a base list did nothing in ``tools``.
+
+    As a deny it would turn off a whole MCP server or a command family the entry
+    never named, so the left-out names of that shape are not denied.
+    """
+    _set({NAMED: ["Read"]})
+    options: dict[str, Any] = {}
+    apply_crewmate_block(options, {"tools": ["Read", "Bash", "mcp__someserver", "Bash(git *)"]})
+    apply_chat_claude_options(options, CHAT)
+    assert options["tools"] == ["Read"]
+    assert options["disallowedTools"] == ["Bash"]
 
 
 # ── a bad entry never stops a chat ───────────────────────────────────────────
