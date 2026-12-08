@@ -83,11 +83,11 @@ function turnEndsInError(messages: readonly ChatMessage[], at: number): boolean 
  *  now (`sessions`, keyed by the sender's key), else null ("Another chat").
  *  Never read out of the message's text. */
 export function agentRowSender(m: ChatMessage, sessions?: ReadonlyMap<string, string>): string | null {
-  const relay = (m.meta as { relay?: { senderTitle?: unknown } } | undefined)?.relay
+  const relay = readRelay(m.meta)
   const mark = queueEntryAgentSent(m.meta).agentSent
-  const stamped = typeof relay?.senderTitle === 'string' && relay.senderTitle.trim() ? relay.senderTitle.trim() : mark?.senderTitle
+  const stamped = relay?.senderTitle ?? mark?.senderTitle
   if (stamped) return stamped
-  const key = readRelay(m.meta)?.senderKey ?? mark?.senderKey
+  const key = relay?.senderKey ?? mark?.senderKey
   const live = key ? sessions?.get(key)?.trim() : undefined
   return live || null
 }
