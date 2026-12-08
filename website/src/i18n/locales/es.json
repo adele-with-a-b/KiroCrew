@@ -13561,6 +13561,19 @@
         "resources": "Recursos",
         "start_chatting_to_see_sections": "Empieza a chatear para ver las secciones"
       },
+      "agentFoldRow": {
+        "another_chat": "Otro chat",
+        "open": "Abrir el mensaje de {{name}}",
+        "close": "Ocultar el mensaje de {{name}}",
+        "hide": "Ocultar",
+        "on_it": "{{name}} está en ello",
+        "read_quiet": "Leído · nada para ti",
+        "read_short": "Leído",
+        "asked_you": "Te preguntó",
+        "waits_on_you": "Te espera",
+        "report_of": "Informe de {{name}}",
+        "report_of_unnamed": "Informe de otro chat"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "Se requiere aprobación",
         "batch_preview_all": "Revisa a continuación las {{count}} llamadas pendientes: todas se resolverán juntas.",

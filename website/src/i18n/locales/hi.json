@@ -13250,6 +13250,19 @@
         "resources": "संसाधन",
         "start_chatting_to_see_sections": "अनुभाग देखने के लिए चैट शुरू करें"
       },
+      "agentFoldRow": {
+        "another_chat": "कोई और चैट",
+        "open": "{{name}} का संदेश खोलो",
+        "close": "{{name}} का संदेश छिपाओ",
+        "hide": "छिपाओ",
+        "on_it": "{{name}} इस पर काम कर रहा है",
+        "read_quiet": "पढ़ लिया · तुम्हारे लिए कुछ नहीं",
+        "read_short": "पढ़ लिया",
+        "asked_you": "तुमसे पूछा",
+        "waits_on_you": "तुम्हारा इंतज़ार",
+        "report_of": "{{name}} की रिपोर्ट",
+        "report_of_unnamed": "किसी और चैट की रिपोर्ट"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "स्वीकृति आवश्यक",
         "batch_preview_all": "नीचे सभी {{count}} लंबित कॉल की समीक्षा करें — सभी एक साथ हल की जाएंगी।",

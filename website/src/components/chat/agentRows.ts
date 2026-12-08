@@ -1,0 +1,128 @@
+/**
+ * agentRows — a Bot's chat draws every message another agent sent the Bot as
+ * one folded row (`AgentFoldRow`), never as the person's own bubble. Pure
+ * functions over the transcript, so they can be tested without the pane.
+ *
+ * Which row: a `user` row the gateway marked as sent by another agent. A crew
+ * actor (`meta.turnActor: 'crew'`), a message another chat delivered
+ * (`meta.relay`, which only the delivery path writes), or a queued entry the
+ * gateway marked the same way (`meta.agentSent`, `store/chat/queueEntryAgentSent`).
+ * Marks only, never the text, and `meta.human` (the gateway's mark for the
+ * person's own send) always wins, so nothing the person types folds.
+ *
+ * Its state comes from turn order in the UNFILTERED transcript: the turn the
+ * row started runs from the row to the next row that opens a turn
+ * (`opensTurn`). The Bot spoke in that turn (`replied`, no state text: the reply
+ * sits under the row), it is still running (`running`), or it ended with no
+ * words for the person (`read`). `read` needs a sign the turn ran and ended:
+ * a later row in the transcript while the chat is not running. Until then the
+ * row has no state, so it never reads "Read" before its turn is over.
+ *
+ * Not "Only my messages": nothing here reads or changes that fold.
+ */
+import type { ChatMessage } from '../../types'
+import { readRelay } from '../../pages/chat/sessionRelay'
+import { opensTurn } from '../../pages/chat/RecoveryCard'
+import { unseededUserText } from '../../pages/chat/userMessageText'
+import { queueEntryAgentSent } from '../../store/chat/queueEntryAgentSent'
+import { isCrewmateChatRow, isCrewmateSpeech } from './crewmateBubbles'
+
+/** The state a folded agent row shows. */
+export type AgentRowState = 'none' | 'running' | 'read' | 'replied'
+
+/** Whether `m` is a message another agent sent, drawn as the folded row. */
+export function isAgentSentRow(m: ChatMessage): boolean {
+  if (m.role !== 'user' || m.meta?.human === true) return false
+  return m.meta?.turnActor === 'crew' || readRelay(m.meta) !== null || queueEntryAgentSent(m.meta).agentSent !== undefined
+}
+
+/** `messages` without the rows another agent sent, stored or still queued: the
+ *  list a Bot's chat hands the follow-up options scan (`deriveFollowUpOptions`),
+ *  so an agent's message under the Bot's question no longer ends the scan and the
+ *  question's buttons stay. The person's own message is kept, so it still ends
+ *  it. The same array when nothing is dropped, so a memo keyed on it holds. */
+export function withoutAgentRows(messages: ChatMessage[]): ChatMessage[] {
+  const kept = messages.filter(m => !(isAgentSentRow(m) || (m.role === 'queued' && m.meta?.human !== true && queueEntryAgentSent(m.meta).agentSent !== undefined)))
+  return kept.length === messages.length ? messages : kept
+}
+
+/** The sending chat's name: the title stamped at delivery (`meta.relay.senderTitle`,
+ *  or the queued entry's `meta.agentSent.senderTitle`), else that chat's title
+ *  now (`sessions`, keyed by the sender's key), else null ("Another chat").
+ *  Never read out of the message's text. */
+export function agentRowSender(m: ChatMessage, sessions?: ReadonlyMap<string, string>): string | null {
+  const relay = (m.meta as { relay?: { senderTitle?: unknown } } | undefined)?.relay
+  const mark = queueEntryAgentSent(m.meta).agentSent
+  const stamped = typeof relay?.senderTitle === 'string' && relay.senderTitle.trim() ? relay.senderTitle.trim() : mark?.senderTitle
+  if (stamped) return stamped
+  const key = readRelay(m.meta)?.senderKey ?? mark?.senderKey
+  const live = key ? sessions?.get(key)?.trim() : undefined
+  return live || null
+}
+
+/** The message's text as the agent wrote it: the gateway's delivery line removed. */
+export function agentRowText(m: ChatMessage): string {
+  return unseededUserText(m.content || '', m.meta as Record<string, unknown> | undefined).trim()
+}
+
+/** The row's one-line gist: the text's first non-empty line. When that line
+ *  opens with the sender's own name ("Atlas lead, report for ..."), the name the
+ *  row already shows is dropped from it ("Report for ..."). */
+export function agentRowFirstLine(text: string, sender: string | null): string {
+  const line = text.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? ''
+  if (!sender || !line.toLowerCase().startsWith(sender.toLowerCase())) return line
+  const rest = line.slice(sender.length).replace(/^\s*[,:;–—-]\s*/, '')
+  if (!rest || rest.length === line.length - sender.length) return line
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
+/** What the turn `row` started holds: its state, and the Bot's last reply in
+ *  it (the one the reply's footer and the "Asked you" mark key off). `transcript`
+ *  is the unfiltered list the pane drew from; `running` is the chat's turn. */
+export function agentRowTurn(
+  transcript: readonly ChatMessage[] | undefined,
+  row: ChatMessage,
+  running: boolean,
+): { state: AgentRowState; reply: ChatMessage | null } {
+  if (row.meta?.queuedBubble || !transcript) return { state: 'none', reply: null }
+  const at = indexOfRow(transcript, row)
+  if (at < 0) return { state: 'none', reply: null }
+  let reply: ChatMessage | null = null
+  let answered = false
+  let later = false
+  let ended = false
+  for (let j = at + 1; j < transcript.length; j++) {
+    const m = transcript[j]
+    if (opensTurn(m)) { ended = true; break }
+    later = true
+    if (isCrewmateSpeech(m)) { reply = m; answered = true; continue }
+    // Anything else the chat draws under the row (an error, a stop, a pending
+    // approval, a change card) answers it as a reply does: no state text.
+    if (m.role !== 'user' && isCrewmateChatRow(m)) answered = true
+  }
+  if (answered) return { state: 'replied', reply }
+  if (!ended && running) return { state: 'running', reply: null }
+  return { state: ended || later ? 'read' : 'none', reply: null }
+}
+
+/** The agent row whose turn produced `reply`, or null: walking back from the
+ *  reply, the row that opened its turn, when that row is an agent's. The case
+ *  known from turn order only; a reply in the person's turn names none. */
+export function agentRowAnswered(transcript: readonly ChatMessage[] | undefined, reply: ChatMessage): ChatMessage | null {
+  if (!transcript) return null
+  const at = indexOfRow(transcript, reply)
+  for (let j = at - 1; j >= 0; j--) {
+    const m = transcript[j]
+    if (opensTurn(m)) return isAgentSentRow(m) ? m : null
+  }
+  return null
+}
+
+/** `row`'s place in `transcript`: the same object, else the row with its `ts`
+ *  and `mid` (a host may hand the renderer a copy of a stored row). */
+function indexOfRow(transcript: readonly ChatMessage[], row: ChatMessage): number {
+  const same = transcript.indexOf(row)
+  if (same >= 0 || !row.ts) return same
+  const mid = row.meta?.mid
+  return transcript.findIndex(m => m.role === row.role && m.ts === row.ts && (mid === undefined || m.meta?.mid === mid))
+}

@@ -13872,6 +13872,19 @@
         "resources": "Ресурсы",
         "start_chatting_to_see_sections": "Начните общение, чтобы увидеть разделы"
       },
+      "agentFoldRow": {
+        "another_chat": "Другой чат",
+        "open": "Открыть сообщение от {{name}}",
+        "close": "Скрыть сообщение от {{name}}",
+        "hide": "Скрыть",
+        "on_it": "{{name}} занимается этим",
+        "read_quiet": "Прочитано · для тебя ничего",
+        "read_short": "Прочитано",
+        "asked_you": "Спросил тебя",
+        "waits_on_you": "Ждёт тебя",
+        "report_of": "Отчёт: {{name}}",
+        "report_of_unnamed": "Отчёт другого чата"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "Требуется подтверждение",
         "batch_preview_all": "Просмотрите ниже все {{count}} ожидающих вызовов — все будут обработаны вместе.",

@@ -600,8 +600,10 @@ async def send_to_target(
     # incoming session-message card from THIS, not by parsing the ``[sent by
     # session …]`` prefix — a peer cannot forge it the way it could type the
     # envelope into its own composer, because only this path writes it. Carries the
-    # sender's key and the verb; the sender's display title is resolved client-side
-    # from the live roster, so no name is pinned here. ``envelope`` says where the
+    # sender's key and the verb, and the sender's title as it reads now
+    # (``senderTitle``, display only: a Bot's chat labels its folded row with it,
+    # and falls back to the live roster only for a row sent before the stamp).
+    # ``envelope`` says where the
     # provenance line sits in the delivered text (``relay_spans``), so the bubble
     # drops it by position. Imported here, not at module level, so the facade
     # serves no new name.
@@ -612,6 +614,8 @@ async def send_to_target(
         "via": via or "session_send",
         relay_spans.ENVELOPE_KEY: relay_spans.leading_span(envelope),
     }
+    if sender_title := relay_spans.sender_title(caller_slot):
+        relay_meta[relay_spans.SENDER_TITLE_KEY] = sender_title
 
     steered = False
     requeued = False

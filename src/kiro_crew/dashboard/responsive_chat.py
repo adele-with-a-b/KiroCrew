@@ -32,8 +32,10 @@ from kiro_crew.dashboard.handlers.source_providers import (
     is_owner_dashboard_request,
 )
 from kiro_crew.dashboard.slot_queue_repository import (
+    AGENT_SENT_WIRE_KEY,
     PERSON_SENT_WIRE_KEY,
     RESTORED_QUEUE_KEY,
+    queue_entry_agent_sent,
     queue_entry_is_person_sent,
 )
 from kiro_crew.dashboard.state import durable_row_count
@@ -338,13 +340,16 @@ def mark_written_on_push(slot: Any, queue_id: str, push: dict) -> None:
     (:func:`row_already_written`), so the card offers neither edit nor cancel; and
     ``meta.personSent`` when the entry is the session's own person's send
     (``queue_entry_is_person_sent``), without which it offers no edit and its
-    cancel puts nothing back in the composer. Every ``queue_push`` writer calls
-    this."""
+    cancel puts nothing back in the composer; and ``meta.agentSent`` when another
+    agent sent it (``queue_entry_agent_sent``), so a Bot's chat folds its card.
+    Every ``queue_push`` writer calls this."""
     entry = next((i for i in getattr(slot, "_queue", []) if i.get("id") == queue_id), None)
     if entry is not None and row_already_written(slot, entry):
         push.setdefault("meta", {})["written"] = True
     if queue_entry_is_person_sent(entry):
         push.setdefault("meta", {})[PERSON_SENT_WIRE_KEY] = True
+    if (agent_sent := queue_entry_agent_sent(entry)) is not None:
+        push.setdefault("meta", {})[AGENT_SENT_WIRE_KEY] = agent_sent
 
 
 def dequeue_waiting_run(slot: Any) -> tuple[str, list[dict]] | None:

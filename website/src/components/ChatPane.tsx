@@ -27,6 +27,7 @@ import { stagedProjectTurnKey } from './chat-input/stagedProject'
 import { withQueuedAsBubbles } from './chat/crewmateBubbles'
 import { filterCrewmateChatWithBrowser } from './chat/crewmateBrowserLive'
 import { crewmateFollowUps } from './chat/crewmateChips'
+import { withoutAgentRows } from './chat/agentRows'
 import { AWAITING_REPLY_ACTIVITY, useCrewmateAwaitingReply } from './chat/useCrewmateAwaitingReply'
 import { preparingCaption as preparingCaptionFor } from './chat/preparingCaption'
 import CrewmateLiveActivity from './chat/CrewmateLiveActivity'
@@ -501,9 +502,10 @@ export default function ChatPane({
   // for the same reason as ChatPage: both would offer the same choices, and
   // only the card can answer the blocked tool call.
   const pendingQuestion = useAppSelector((s) => pendingQuestionFor(s.chat.pendingQuestions, slotKey))
-  // A crewmate chat never offers a chip that asks it for a card (crewmateChips).
+  // A crewmate chat never offers a chip that asks it for a card (crewmateChips),
+  // and a message another agent sent it does not end the scan (agentRows).
   const { followUpOptions, followUpSourceKey, followUpMulti } = useMemo(() => {
-    const derived = deriveFollowUpOptions(allMessages, busy, !!pendingQuestion)
+    const derived = deriveFollowUpOptions(crewmate ? withoutAgentRows(allMessages) : allMessages, busy, !!pendingQuestion)
     return crewmate ? crewmateFollowUps(derived) : derived
   }, [allMessages, busy, pendingQuestion, crewmate])
   // Visual-only highlight state; the composer text is the source of truth for

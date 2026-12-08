@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, memo, type ReactNode } from 'react'
-import { CheckCircle, ChevronRight, Handshake, Ban, Wrench, AlertTriangle } from 'lucide-react'
+import { CheckCircle, Handshake, Ban, Wrench, AlertTriangle } from 'lucide-react'
 import { sanitizeLlmOutput } from '../../utils/sanitize'
 import { purposeFromToolArgs } from '../../utils/toolPurpose'
 import { deriveToolCallTitle } from '../../utils/toolCallTitle'
@@ -9,6 +9,8 @@ import StatusNotice from '../../components/StatusNotice'
 import { ApiError } from '../../api/client'
 import { isTerminalApprovalRefusal } from '../../api/apiError'
 import { useRowDisclosure } from './rowDisclosure'
+import { FOLD_ROW_BODY_CLS, FOLD_ROW_HEADER_CLS, FOLD_ROW_LINK_CLS, FOLD_ROW_RESTING_RING_CLS } from './foldRowClasses'
+import { FoldChevron, FoldRunningDot } from './FoldRowParts'
 import { useReasoningStartsExpanded, useToolCallsStartExpanded } from '../../hooks/useToolCallsStartExpanded'
 
 import { i18nT } from '../../i18n/t'
@@ -256,7 +258,7 @@ const CollapsibleToolGroup = memo(function CollapsibleToolGroup({ count, reasoni
   return (
     <div className="my-1">
       <button
-        className={`flex items-center gap-2 px-3 py-2 rounded-md text-[13px] leading-5 font-mono text-muted bg-card ring-1 ring-inset forced-colors:border cursor-pointer transition-all w-full text-left ${headerPending ? 'ring-warn hover:ring-warn/80' : localResolved ? 'ring-ok/60 hover:ring-ok/80' : 'ring-border hover:ring-border-strong'} hover:text-text`}
+        className={`${FOLD_ROW_HEADER_CLS} ${headerPending ? 'ring-warn hover:ring-warn/80' : localResolved ? 'ring-ok/60 hover:ring-ok/80' : FOLD_ROW_RESTING_RING_CLS} hover:text-text`}
         onClick={() => { userToggled.current = true; setExpanded(e => !e) }}
         aria-expanded={expanded}
         aria-label={expanded ? i18nT('pages.chat.collapsibleToolGroup.collapse', { name: labelText }) : i18nT('pages.chat.collapsibleToolGroup.expand', { name: labelText })}
@@ -269,13 +271,9 @@ const CollapsibleToolGroup = memo(function CollapsibleToolGroup({ count, reasoni
         ) : localResolved ? (
           <span className="w-2.5 h-2.5 rounded-full bg-ok flex-shrink-0" aria-label={i18nT('pages.chat.collapsibleToolGroup.resolved')} />
         ) : isRunning ? (
-          <span className="w-2.5 h-2.5 rounded-full bg-ok animate-pulse flex-shrink-0" aria-label={i18nT('pages.chat.collapsibleToolGroup.running')} />
+          <FoldRunningDot label={i18nT('pages.chat.collapsibleToolGroup.running')} />
         ) : (
-          // Lucide, never a text glyph: AUTOSDE use-lucide-icons / no-emoji-as-icons
-          // are blocking on src/**/*.tsx, and the label carries the name, so the
-          // indicator is decorative. 13px and px-3 match RecoveryCard and
-          // CompactionCard, so stacked disclosure rows share one chevron column.
-          <ChevronRight size={13} aria-hidden="true" className={`flex-shrink-0 transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`} />
+          <FoldChevron expanded={expanded} />
         )}
         <span>{labelNode}</span>
       </button>
@@ -341,9 +339,9 @@ const CollapsibleToolGroup = memo(function CollapsibleToolGroup({ count, reasoni
           : i18nT('components.approvalCard.decision_failed')} />
       )}
 
-      {expanded && <div className="mt-1 ml-4 pl-3 shadow-[inset_2px_0_0_0_var(--border)] forced-colors:border-l-2 flex flex-col gap-1">
+      {expanded && <div className={`${FOLD_ROW_BODY_CLS} flex flex-col gap-1`}>
         {children}
-        {onViewActivity && !activityOpen && <button className="text-[12px] leading-5 text-accent hover:underline cursor-pointer font-body self-start mt-1" onClick={onViewActivity}>{i18nT('pages.chat.collapsibleToolGroup.view_full_activity')}</button>}
+        {onViewActivity && !activityOpen && <button className={`${FOLD_ROW_LINK_CLS} self-start mt-1`} onClick={onViewActivity}>{i18nT('pages.chat.collapsibleToolGroup.view_full_activity')}</button>}
       </div>}
     </div>
   )

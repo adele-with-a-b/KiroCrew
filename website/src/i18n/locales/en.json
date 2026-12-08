@@ -7182,6 +7182,19 @@
         "resources": "Resources",
         "start_chatting_to_see_sections": "Start chatting to see sections"
       },
+      "agentFoldRow": {
+        "another_chat": "Another chat",
+        "open": "Open the message from {{name}}",
+        "close": "Hide the message from {{name}}",
+        "hide": "Hide",
+        "on_it": "{{name}} is on it",
+        "read_quiet": "Read · nothing for you",
+        "read_short": "Read",
+        "asked_you": "Asked you",
+        "waits_on_you": "Waits on you",
+        "report_of": "{{name}}’s report",
+        "report_of_unnamed": "Another chat’s report"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "Approval needed",
         "batch_preview_all": "Review all {{count}} pending calls below — all will be resolved together.",

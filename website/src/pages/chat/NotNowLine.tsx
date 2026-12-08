@@ -11,20 +11,11 @@ import { useMutation } from '@tanstack/react-query'
 import { Moon, Undo2, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { apiErrorCode } from '../../api/apiError'
-import { useAppSelector } from '../../store'
 import { Btn } from '../../components/ui'
 import ErrorNotice from '../../components/ErrorNotice'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { i18nT } from '../../i18n/t'
-import type { ReplyAsk } from '../../types'
-
-/** The slot's reply ask when it sits on `rowId`, else null. */
-function useReplyAskOn(slotKey: string, rowId: string): ReplyAsk | null {
-  return useAppSelector(st => {
-    const ask = st.dashboard.slots.find(s => s.key === slotKey)?.reply_ask
-    return ask && ask.row_id === rowId ? ask : null
-  })
-}
+import { useReplyAskOn } from './useReplyAskOn'
 
 export default function NotNowLine({ slotKey, rowId }: { slotKey: string; rowId: string }) {
   const ask = useReplyAskOn(slotKey, rowId)

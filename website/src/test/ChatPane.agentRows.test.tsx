@@ -1,0 +1,299 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { RootState } from '../store'
+import { Provider } from 'react-redux'
+import { MemoryRouter } from 'react-router-dom'
+import { configureStore } from '@reduxjs/toolkit'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ThemeProvider } from '../hooks/useTheme'
+import chatReducer from '../store/chatSlice'
+import dashboardReducer from '../store/dashboardSlice'
+import notificationsReducer from '../store/notificationsSlice'
+
+/* A Bot's chat (ChatPane with `crewmate`, as the Members page mounts it) draws
+ * every message another agent sent the Bot as ONE folded row: the sender, the
+ * first line, its state and its time, opened in place one by one. The person's
+ * own messages and the Bot's replies are drawn as before, and an ordinary chat
+ * is unchanged. The pure rules (which row, which state) are pinned in
+ * components/chat/agentRows.test.ts. Names here are made up. */
+
+vi.mock('react-virtuoso', () => ({
+  Virtuoso: ({ data, itemContent }: { data?: unknown[]; itemContent: (index: number, item: unknown) => ReactNode }) => (
+    <div data-testid="virtuoso">{data?.map((d: unknown, i: number) => <div key={i}>{itemContent(i, d)}</div>)}</div>
+  ),
+}))
+vi.mock('../api/client', () => ({
+  api: {
+    chatSlots: vi.fn().mockResolvedValue([]),
+    chatSlotDetail: vi.fn().mockResolvedValue({ messages: [], running: false, has_more: false, total: 0 }),
+    sendChat: vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ ok: true }) }),
+    chatHistory: vi.fn().mockResolvedValue({ sessions: [] }),
+    models: vi.fn().mockResolvedValue([]),
+    agents: vi.fn().mockResolvedValue([]),
+    agentDetail: vi.fn().mockResolvedValue({}),
+    workspaces: vi.fn().mockResolvedValue({ workspaces: [] }),
+    spawnList: vi.fn().mockResolvedValue({ agents: [] }),
+    uploadFiles: vi.fn().mockResolvedValue({ paths: [] }),
+    screenshot: vi.fn().mockResolvedValue({ path: null }),
+    fileSearch: vi.fn().mockResolvedValue({ root: '/repo', results: [] }),
+  },
+  SEARCH_MIN_CHARS: 2,
+}))
+vi.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ recording: false, transcribing: false, toggle: vi.fn() }), voiceInputSupported: false }))
+vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Kiro Crew', avatar: '' }) }))
+vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [], defaultAgent: 'default' }) }))
+vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
+vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+})
+
+import ChatPane from '../components/ChatPane'
+import { api } from '../api/client'
+
+const SLOT = 'member-bot'
+const bot = { name: 'Bot' }
+
+type Row = { role: string; content: string; cls?: string; ts: string; meta?: Record<string, unknown> }
+
+/** A message another chat delivered: the gateway's provenance line first, its
+ *  span and the sender's stamped title in `meta.relay`. */
+function relayed(ts: string, body: string, opts: { title?: string; key?: string; mid?: string } = {}): Row {
+  const key = opts.key ?? 'chat-atlas'
+  const env = `[sent by session ${key} via session_send] `
+  const relay: Record<string, unknown> = { senderKey: key, via: 'session_send', envelope: [[0, env.length]] }
+  if (opts.title) relay.senderTitle = opts.title
+  return { role: 'user', content: env + body, cls: 'msg msg-u', ts, meta: { relay, ...(opts.mid ? { mid: opts.mid } : {}) } }
+}
+const his = (ts: string, text: string): Row => ({ role: 'user', content: text, cls: 'msg msg-u', ts, meta: { human: true } })
+const reply = (ts: string, text: string, mid?: string): Row => ({ role: 'assistant', content: text, cls: 'msg msg-a', ts, ...(mid ? { meta: { mid } } : {}) })
+
+const ATLAS_BODY = 'Atlas lead, report for the Bot.\nThe build passed and the PR is up.'
+
+function makeStore(slotExtra: Record<string, unknown> = {}) {
+  return configureStore({
+    reducer: { dashboard: dashboardReducer, chat: chatReducer, notifications: notificationsReducer },
+    preloadedState: {
+      dashboard: {
+        status: null, connected: true,
+        slots: [{ key: SLOT, messages: 0, running: false, mode: '', pending_approval: false, waiting_for_input: false, last_activity_ts: undefined, ...slotExtra }],
+        slotsLoaded: true,
+        unreadSlots: [], refreshTrigger: 0, approvalMode: 'normal',
+        subagentRunning: {}, subagentDetails: {}, subagentText: {},
+      } as unknown as RootState['dashboard'],
+    } as Partial<RootState>,
+  })
+}
+
+async function renderPane(rows: Row[], opts: { crewmate?: boolean; running?: boolean; slotExtra?: Record<string, unknown>; detailExtra?: Record<string, unknown>; settled?: RegExp } = {}) {
+  ;(api.chatSlotDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
+    messages: rows, running: !!opts.running, has_more: false, total: rows.length, ...opts.detailExtra,
+  })
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  await act(async () => {
+    render(
+      <Provider store={makeStore({ running: !!opts.running, ...opts.slotExtra })}>
+        <QueryClientProvider client={qc}>
+          <ThemeProvider>
+            <MemoryRouter>
+              <ChatPane slotKey={SLOT} crewmate={opts.crewmate === false ? undefined : bot} />
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </Provider>,
+    )
+  })
+  await waitFor(() => expect(screen.getByText(opts.settled ?? /hello Bot/)).toBeTruthy())
+}
+
+const folded = () => screen.queryAllByTestId('agent-fold-row')
+const header = (row: HTMLElement) => row.querySelector('button') as HTMLButtonElement
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  sessionStorage.clear()
+  localStorage.clear()
+})
+afterEach(() => { cleanup() })
+
+describe("a Bot's chat folds another agent's message", () => {
+  it('draws it as one folded row: sender and first line, the full text only once opened, never a bubble; his bubble and the reply as before', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      reply('2026-12-01T10:00:05Z', 'Hi, on it.'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      reply('2026-12-01T10:05:09Z', 'Thanks, noted.'),
+    ])
+    const rows = folded()
+    expect(rows).toHaveLength(1)
+    const row = rows[0]
+    expect(within(row).getByTestId('agent-fold-row-sender')).toHaveTextContent('Atlas lead')
+    expect(within(row).getByTestId('agent-fold-row-first-line')).toHaveTextContent('Report for the Bot.')
+    expect(screen.queryByText(/The build passed and the PR is up/)).toBeNull()
+    expect(row.querySelector('.message-bubble')).toBeNull()
+    expect(row.closest('.message-bubble')).toBeNull()
+    // His own message is still his bubble; the Bot's replies are drawn.
+    expect(screen.getByText('hello Bot').closest('.message-bubble')).not.toBeNull()
+    expect(screen.getByText('Hi, on it.')).toBeTruthy()
+    expect(screen.getByText('Thanks, noted.')).toBeTruthy()
+  })
+
+  it('opens only the row pressed; Hide and a second press close it', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', 'First note.\nAtlas detail line.', { title: 'Atlas lead' }),
+      relayed('2026-12-01T10:06:00Z', 'Second note.\nHarbor detail line.', { title: 'Harbor lead', key: 'chat-harbor' }),
+      reply('2026-12-01T10:06:09Z', 'Both read.'),
+    ])
+    const [atlas, harbor] = folded()
+    fireEvent.click(header(atlas))
+    expect(within(atlas).getByTestId('agent-fold-row-body')).toHaveTextContent('Atlas detail line.')
+    expect(within(harbor).queryByTestId('agent-fold-row-body')).toBeNull()
+    expect(screen.queryByText(/Harbor detail line/)).toBeNull()
+    fireEvent.click(within(atlas).getByRole('button', { name: 'Hide' }))
+    expect(within(atlas).queryByTestId('agent-fold-row-body')).toBeNull()
+    fireEvent.click(header(harbor))
+    expect(within(harbor).getByTestId('agent-fold-row-body')).toHaveTextContent('Harbor detail line.')
+    fireEvent.click(header(harbor))
+    expect(within(harbor).queryByTestId('agent-fold-row-body')).toBeNull()
+  })
+
+  it('a row with no stamped name reads "Another chat", never a name out of its text', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      { role: 'user', content: 'Harbor lead here: the crew note.', cls: 'msg msg-u', ts: '2026-12-01T10:05:00Z', meta: { turnActor: 'crew' } },
+      reply('2026-12-01T10:05:09Z', 'Got it.'),
+    ])
+    const [row] = folded()
+    expect(within(row).getByTestId('agent-fold-row-sender')).toHaveTextContent('Another chat')
+    expect(within(row).getByTestId('agent-fold-row-first-line')).toHaveTextContent('Harbor lead here: the crew note.')
+  })
+
+  it('a queued agent message is drawn as the same folded row, with no state yet', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      reply('2026-12-01T10:00:05Z', 'Working.'),
+    ], {
+      running: true,
+      detailExtra: { queue: [{ id: 'q-1', content: 'Harbor lead, queued report.\nQueued detail.', meta: { agentSent: { senderKey: 'chat-harbor', senderTitle: 'Harbor lead' } } }] },
+    })
+    await waitFor(() => expect(folded()).toHaveLength(1))
+    const [row] = folded()
+    expect(within(row).getByTestId('agent-fold-row-sender')).toHaveTextContent('Harbor lead')
+    expect(within(row).getByTestId('agent-fold-row-first-line')).toHaveTextContent('Queued report.')
+    expect(row.dataset.agentRowState).toBe('none')
+    expect(screen.queryByText(/Queued detail/)).toBeNull()
+  })
+})
+
+describe('the folded row says where its turn stands', () => {
+  it('running: the dot and "Bot is on it"', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+    ], { running: true })
+    const [row] = folded()
+    expect(row.dataset.agentRowState).toBe('running')
+    expect(within(row).getByTestId('agent-fold-row-state')).toHaveTextContent('Bot is on it')
+    expect(within(row).getByLabelText('Bot is on it')).toBeTruthy()
+  })
+
+  it('read: only after the turn ended with no words for him', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      { role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts: '2026-12-01T10:05:09Z' },
+    ])
+    const [row] = folded()
+    expect(row.dataset.agentRowState).toBe('read')
+    const state = within(row).getByTestId('agent-fold-row-state')
+    expect(state).toHaveTextContent('Read · nothing for you')
+  })
+
+  it('never "Read" before the turn is over, and no state text once a reply followed', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', 'Replied note.', { title: 'Atlas lead' }),
+      reply('2026-12-01T10:05:09Z', 'Answered.'),
+      relayed('2026-12-01T10:06:00Z', 'Newest note.', { title: 'Harbor lead', key: 'chat-harbor' }),
+    ])
+    const [replied, newest] = folded()
+    expect(replied.dataset.agentRowState).toBe('replied')
+    expect(within(replied).queryByTestId('agent-fold-row-state')).toBeNull()
+    expect(newest.dataset.agentRowState).toBe('none')
+    expect(within(newest).queryByTestId('agent-fold-row-state')).toBeNull()
+  })
+
+  it("the Bot's question reply is drawn open, and the reply_ask marks both ends", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead', mid: 'u-atlas' }),
+      reply('2026-12-01T10:05:09Z', 'Atlas asks which branch to ship. Ship main or the fix branch?', 'm-ask'),
+    ], { slotExtra: { reply_ask: { row_id: 'm-ask', first_words: 'Atlas asks which', set_aside: false } } })
+    expect(screen.getByText(/Ship main or the fix branch\?/)).toBeTruthy()
+    const [row] = folded()
+    expect(within(row).getByTestId('agent-fold-row-asked')).toHaveTextContent('Asked you')
+    expect(screen.getByTestId('agent-reply-waits')).toHaveTextContent('Waits on you')
+  })
+})
+
+describe('options in a Bot chat', () => {
+  const ASK = reply('2026-12-01T10:00:05Z', 'Ready to ship.\n\n[OPTIONS: Alpha | Beta]')
+
+  it("an agent's later message keeps the Bot's buttons", async () => {
+    await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), ASK, relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' })])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy()
+  })
+
+  it('his own later message still drops them', async () => {
+    await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), ASK, his('2026-12-01T10:05:00Z', 'never mind')])
+    expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
+  })
+
+  it('in an ordinary chat a later agent message drops them, as before', async () => {
+    await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), ASK, relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' })], { crewmate: false })
+    expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
+  })
+})
+
+describe('an ordinary chat', () => {
+  it('draws the same agent message unfolded, as before', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      reply('2026-12-01T10:05:09Z', 'Thanks, noted.'),
+    ], { crewmate: false })
+    expect(folded()).toHaveLength(0)
+    expect(screen.getByText(/The build passed and the PR is up/)).toBeTruthy()
+    expect(screen.queryByTestId('agent-reply-link')).toBeNull()
+  })
+})
+
+describe("the reply's footer names the row its turn started", () => {
+  it('a press opens and outlines that row only', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:04:00Z', 'Harbor note.\nHarbor detail line.', { title: 'Harbor lead', key: 'chat-harbor', mid: 'u-harbor' }),
+      reply('2026-12-01T10:04:09Z', 'Harbor handled.', 'm-harbor'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead', mid: 'u-atlas' }),
+      reply('2026-12-01T10:05:09Z', 'Atlas handled.', 'm-atlas'),
+    ])
+    const links = screen.getAllByTestId('agent-reply-link')
+    expect(links.map(l => l.textContent)).toEqual(['Harbor lead’s report', 'Atlas lead’s report'])
+    const [harbor, atlas] = folded()
+    fireEvent.click(links[1])
+    await waitFor(() => expect(within(atlas).getByTestId('agent-fold-row-body')).toHaveTextContent('The build passed and the PR is up.'))
+    expect(atlas.dataset.landed).toBe('')
+    expect(harbor.dataset.landed).toBeUndefined()
+    expect(within(harbor).queryByTestId('agent-fold-row-body')).toBeNull()
+  })
+
+  it('his own turn names no row', async () => {
+    await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), reply('2026-12-01T10:00:05Z', 'Hi there.', 'm-1')])
+    expect(screen.queryByTestId('agent-reply-link')).toBeNull()
+  })
+})

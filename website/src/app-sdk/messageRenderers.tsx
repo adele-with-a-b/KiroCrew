@@ -565,6 +565,10 @@ export interface AssistantBubbleOptions {
    *  them from `ctx.messages`; a host whose drawn transcript omits hidden rows
    *  can resolve them against its unfiltered transcript instead. */
   turnStats?: TurnStats
+  /** Marks the host adds to the end of the reply's footer line (a Bot chat: the
+   *  link to the agent message the reply's turn answered). Absent: the footer is
+   *  unchanged. */
+  footerMarks?: React.ReactNode
   /** Session routing for the reply's markdown: open a session chip, plus the
    *  roster and the active key the chip resolver needs. All three or none — the
    *  renderer gates on (`onSessionOpen` AND `sessions`), so a half-wired host
@@ -695,6 +699,7 @@ export function renderAssistantBubble(
       variants={m.variants}
       variantIdx={m.variant_idx}
       turnStats={'turnStats' in opts ? opts.turnStats : replyTurnStats(m, ctx.messages, ctx.index)}
+      footerMarks={opts.footerMarks}
       decisionsStrip={decisionStripFieldOf(m)}
       fileChanges={opts.hideFileChanges ? undefined : (m.meta as Record<string, unknown> | undefined)?.file_changes as FileChangeEntry[] | undefined}
       fileChangesOmittedFiles={opts.hideFileChanges ? undefined : (m.meta as Record<string, unknown> | undefined)?.file_changes_omitted_files}

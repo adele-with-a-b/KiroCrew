@@ -43,11 +43,13 @@ from kiro_crew.dashboard.chat_utils_injected_rows import (
     AUTOMATION_STEER_WIRE_KEY,
 )
 from kiro_crew.dashboard.slot_queue_repository import (
+    AGENT_SENT_WIRE_KEY,
     PERSON_SENT_WIRE_KEY,
     RESTORED_QUEUE_KEY,
     broadcast_queue_order,
     is_held_queue_entry,
     owner_front_order,
+    queue_entry_agent_sent,
     queue_entry_is_person_sent,
     queue_entry_is_user_origin,
     refused_durable_ids,
@@ -1948,6 +1950,8 @@ def queue_entry_view(item: dict[str, Any]) -> dict[str, Any]:
     # Edit and put its words back in the composer on a cancel.
     if queue_entry_is_person_sent(item):
         view.setdefault("meta", {})[PERSON_SENT_WIRE_KEY] = True
+    if (agent_sent := queue_entry_agent_sent(item)) is not None:
+        view.setdefault("meta", {})[AGENT_SENT_WIRE_KEY] = agent_sent
     edit_rev = item.get("edit_rev")
     if isinstance(edit_rev, int) and not isinstance(edit_rev, bool):
         view["editRev"] = edit_rev

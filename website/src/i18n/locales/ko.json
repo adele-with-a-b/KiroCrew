@@ -12939,6 +12939,19 @@
         "resources": "리소스",
         "start_chatting_to_see_sections": "대화를 시작하면 섹션이 표시됩니다"
       },
+      "agentFoldRow": {
+        "another_chat": "다른 채팅",
+        "open": "{{name}}의 메시지 열기",
+        "close": "{{name}}의 메시지 숨기기",
+        "hide": "숨기기",
+        "on_it": "{{name}}이(가) 처리 중",
+        "read_quiet": "읽음 · 당신에게 할 일 없음",
+        "read_short": "읽음",
+        "asked_you": "당신에게 질문함",
+        "waits_on_you": "당신을 기다림",
+        "report_of": "{{name}}의 보고",
+        "report_of_unnamed": "다른 채팅의 보고"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "승인 필요",
         "batch_preview_all": "아래에서 대기 중인 {{count}}건의 호출을 모두 검토하세요. 모두 함께 처리됩니다.",

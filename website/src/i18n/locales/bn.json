@@ -13250,6 +13250,19 @@
         "resources": "রিসোর্স",
         "start_chatting_to_see_sections": "সেকশন দেখতে চ্যাট শুরু করুন"
       },
+      "agentFoldRow": {
+        "another_chat": "অন্য একটি চ্যাট",
+        "open": "{{name}}-এর বার্তা খোলো",
+        "close": "{{name}}-এর বার্তা লুকাও",
+        "hide": "লুকাও",
+        "on_it": "{{name}} কাজ করছে",
+        "read_quiet": "পড়া হয়েছে · তোমার জন্য কিছু নেই",
+        "read_short": "পড়া হয়েছে",
+        "asked_you": "তোমাকে জিজ্ঞাসা করেছে",
+        "waits_on_you": "তোমার অপেক্ষায়",
+        "report_of": "{{name}}-এর রিপোর্ট",
+        "report_of_unnamed": "অন্য চ্যাটের রিপোর্ট"
+      },
       "collapsibleToolGroup": {
         "approval_needed": "অনুমোদন প্রয়োজন",
         "batch_preview_all": "নিচে {{count}}টি অপেক্ষমাণ কল পর্যালোচনা করুন — সবগুলো একসাথে সমাধান করা হবে।",
