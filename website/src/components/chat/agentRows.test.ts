@@ -89,6 +89,12 @@ describe('agentRowTurn', () => {
     expect(agentRowTurn([row, refused], row, false).state).toBe('none')
     expect(agentRowTurn([row, refused, his('t4', 'next')], row, false).state).toBe('none')
   })
+  it('never "Read" while the turn still works past its say-nothing call: a later tool row', () => {
+    const applied: ChatMessage = { role: 'tool', content: '🔧 @kirocrew-core/nothing_to_do', cls: 'msg msg-tool', ts: 't3', meta: { tool_call_id: 'b', tool_name: 'nothing_to_do', mcp_server: 'kirocrew-core', ends_turn: true } }
+    const later: ChatMessage = { role: 'tool', content: '🔧 Run Command', cls: 'msg msg-tool', ts: 't3b', meta: { tool_call_id: 'c' } }
+    expect(agentRowTurn([row, applied, later], row, true).state).toBe('running')
+    expect(agentRowTurn([row, applied, later], row, false).state).toBe('none')
+  })
   it("a steered agent row claims nothing: no state, no reply", () => {
     const steered: ChatMessage = { ...row, meta: { ...row.meta, steer: true } }
     const r = reply('t3', 'Your answer.')

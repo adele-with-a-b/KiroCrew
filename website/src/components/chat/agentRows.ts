@@ -20,7 +20,8 @@
  * row), it is still running (`running`), or it ended with no words for the
  * person (`read`). `read` needs the gateway's own sign that the turn ENDED
  * with nothing drawn answering it: the end-of-turn stamp on its reply row
- * (`endsItsTurn`), or the applied quiet-end tool row (`isQuietEndRow`). A
+ * (`endsItsTurn`), or the applied quiet-end tool row (`isQuietEndRow`) with
+ * no later tool row in its turn (the model kept working past it). A
  * turn cut short (a restart, a failure, a dropped run) carries no stamp, so its
  * row shows no state: it never says "Read" for a turn that did not finish.
  * A row steered into a turn already running opens none of its own, so it
@@ -72,8 +73,11 @@ export function withoutAgentRows(messages: ChatMessage[]): ChatMessage[] {
 }
 
 /** Whether the turn the agent row at `at` opened ended in a terminal error, and
- *  `at` is the row that turn's options scan crosses (the run's last agent row). */
+ *  `at` is the row that turn's options scan crosses (the run's last agent row).
+ *  A row steered into a turn already running opened none, so it is never kept:
+ *  kept, it would spend the error's licence the turn's own opener needs. */
 function turnEndsInError(messages: readonly ChatMessage[], at: number): boolean {
+  if (!opensTurn(messages[at])) return false
   const run = agentRunOf(messages[at])
   for (let j = at + 1; j < messages.length; j++) {
     const m = messages[j]
@@ -133,8 +137,11 @@ export function agentRowTurn(
   let reply: ChatMessage | null = null
   let answered = false
   // The turn's own end-of-turn stamp: the per-turn stats (or the live end
-  // mark) on its last reply row, or the applied quiet-end tool row.
+  // mark) on its last reply row, or the applied quiet-end tool row when it is
+  // the turn's last tool row (a later tool row means the model kept working
+  // past it, as `selectTurnInterrupted`'s `sawLaterTool` reads it).
   let stamped = false
+  let quietEnd = false
   let ended = false
   // The run's reply is shown under its last agent row only.
   let last = true
@@ -143,14 +150,16 @@ export function agentRowTurn(
     // A row of the same agent run is the same turn, a wake row among them too.
     if (run && agentRunOf(m) === run) { if (isAgentSentRow(m)) last = false; continue }
     if (opensTurn(m)) { ended = true; break }
-    if (endsItsTurn(m) || isQuietEndRow(m)) stamped = true
+    if (endsItsTurn(m)) stamped = true
+    if (isQuietEndRow(m)) quietEnd = true
+    else if (m.role === 'tool') quietEnd = false
     if (isCrewmateSpeech(m)) { reply = m; answered = true; continue }
     // Anything else the chat draws under the row (an error, a stop, a pending
     // approval, a change card) answers it as a reply does: no state text.
     if (m.role !== 'user' && isCrewmateChatRow(m)) answered = true
   }
   if (answered) return { state: 'replied', reply: last ? reply : null }
-  if (stamped) return { state: 'read', reply: null }
+  if (stamped || quietEnd) return { state: 'read', reply: null }
   if (!ended && running) return { state: 'running', reply: null }
   return { state: 'none', reply: null }
 }

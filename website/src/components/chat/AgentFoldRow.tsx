@@ -9,9 +9,11 @@
  * delivery line.
  *
  * The header's accessible name is its visible text (sender, first line, state,
- * time), so a voice command can say what the reader sees. The sender's name
- * takes a bounded share and ends in an ellipsis, the full name in its `title`,
- * so a long name never pushes "Asked you", the state or the time off the row.
+ * time), so a voice command can say what the reader sees; the running dot is
+ * decorative, so the state is said once. The sender's name takes at most 40% of
+ * the space the row leaves the sender and the first line, and ends in an
+ * ellipsis, the full name in its `title`: a long name never pushes "Asked you",
+ * the state or the time off the row, nor the first line out of it at phone width.
  *
  * Built from the transcript's folded step row (`CollapsibleToolGroup`): the same
  * header, chevron, running dot, open body and link (`foldRowClasses`,
@@ -80,11 +82,14 @@ const AgentFoldRow = memo(function AgentFoldRow({ message, sender, firstLine, st
         onClick={() => setExpanded(e => !e)}
         aria-expanded={expanded}
       >
-        {state === 'running'
-          ? <FoldRunningDot label={i18nT('pages.chat.agentFoldRow.on_it', { name: botName })} />
-          : <FoldChevron expanded={expanded} />}
-        <span className="min-w-0 max-w-[40%] shrink truncate text-text" title={name} data-testid="agent-fold-row-sender">{name}</span>
-        <span className="min-w-0 flex-1 truncate font-body" data-testid="agent-fold-row-first-line">{firstLine}</span>
+        {/* Decorative here: the state text beside it says "<Bot> is on it". */}
+        {state === 'running' ? <FoldRunningDot /> : <FoldChevron expanded={expanded} />}
+        {/* One box for the two texts, so the sender's cap is a share of what
+            the row leaves them: at phone width the first line keeps its part. */}
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 max-w-[40%] shrink truncate text-text" title={name} data-testid="agent-fold-row-sender">{name}</span>
+          <span className="min-w-0 flex-1 truncate font-body" data-testid="agent-fold-row-first-line">{firstLine}</span>
+        </span>
         {askedYou && (
           <span className="inline-flex shrink-0 items-center gap-[5px] font-body text-needs" data-testid="agent-fold-row-asked">
             <Hand size={12} aria-hidden="true" />

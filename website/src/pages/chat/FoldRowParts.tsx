@@ -13,7 +13,8 @@ export function FoldChevron({ expanded }: { expanded: boolean }) {
   return <ChevronRight size={13} aria-hidden="true" className={`flex-shrink-0 transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`} />
 }
 
-/** The pulsing dot a row shows while its work runs. */
-export function FoldRunningDot({ label }: { label: string }) {
-  return <span className="w-2.5 h-2.5 rounded-full bg-ok animate-pulse flex-shrink-0" aria-label={label} />
+/** The pulsing dot a row shows while its work runs. With no `label` it is
+ *  decorative, for a row whose visible text already says it runs. */
+export function FoldRunningDot({ label }: { label?: string }) {
+  return <span className="w-2.5 h-2.5 rounded-full bg-ok animate-pulse flex-shrink-0" aria-label={label} aria-hidden={label ? undefined : true} />
 }

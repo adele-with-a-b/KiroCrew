@@ -221,7 +221,7 @@ describe('the folded row says where its turn stands', () => {
     const [row] = folded()
     expect(row.dataset.agentRowState).toBe('running')
     expect(within(row).getByTestId('agent-fold-row-state')).toHaveTextContent('Bot is on it')
-    expect(within(row).getByLabelText('Bot is on it')).toBeTruthy()
+    expect(header(row).querySelector('.animate-pulse')).toHaveAttribute('aria-hidden', 'true')
   })
 
   it('read: only after the turn ended with no words for him', async () => {
@@ -298,6 +298,33 @@ describe('options in a Bot chat', () => {
       his('2026-12-01T10:00:00Z', 'hello Bot'), ASK,
       relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
       failed('2026-12-01T10:05:09Z'),
+    ])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy()
+  })
+
+  const steered = (ts: string, body: string): Row => {
+    const row = relayed(ts, body, { title: 'Harbor lead', key: 'chat-harbor' })
+    return { ...row, meta: { ...row.meta, steer: true } }
+  }
+
+  it("a steered agent message in a failed agent turn under an open question keeps the question's buttons", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'), ASK,
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      steered('2026-12-01T10:05:03Z', 'Harbor note.'),
+      failed('2026-12-01T10:05:09Z'),
+    ])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy()
+  })
+
+  it("a steered agent message in the person's failed answer turn offers the question's buttons again, as with none steered in", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'), ASK,
+      his('2026-12-01T10:01:00Z', 'Alpha'),
+      steered('2026-12-01T10:01:03Z', 'Harbor note.'),
+      failed('2026-12-01T10:01:09Z'),
     ])
     await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy())
     expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy()
@@ -439,5 +466,16 @@ describe("the folded row's header", () => {
     expect(button).not.toHaveAttribute('aria-label')
     expect(button).toHaveAccessibleName(/Atlas lead\s*Report for the Bot\.\s*Read · nothing for you/)
     expect(within(row).getByRole('button', { name: /Atlas lead/ })).toBe(button)
+  })
+
+  it('running: the accessible name says "Bot is on it" once', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+    ], { running: true })
+    const button = header(folded()[0])
+    expect(button).not.toHaveAttribute('aria-label')
+    expect(button).toHaveAccessibleName(/^Atlas lead\s*Report for the Bot\.\s*Bot is on it/)
+    expect(button).not.toHaveAccessibleName(/Bot is on it[^]*Bot is on it/)
   })
 })
