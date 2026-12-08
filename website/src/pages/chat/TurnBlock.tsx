@@ -15,7 +15,7 @@ import { isWorkflowRunTool } from './WorkflowRunCard'
 import { isSpawnRunTool } from './SubagentRunCard'
 import { isWorkflowCompletionMessage } from '../../lib/workflowCompletion'
 import { isSubagentCompletionMessage } from '../../lib/subagentCompletion'
-import { isReasoningBurst, isReasoningRole } from './groupDisplayItems'
+import { isReasoningBurst } from './groupDisplayItems'
 import { findContinuedReplies, isReplyEndRow, isReplyText } from './groupDisplayItems'
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
@@ -901,11 +901,12 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
         <div className={candidateSet.has(i) ? 'min-h-0 min-w-0 overflow-hidden' : 'min-h-0 min-w-0'}>
           {folded && turn.complete && isTool(it, appToolCallIds) && !hadMcpApp(it) && !mayBeLive(it)
             ? null
-            : it.kind === 'single' && isReasoningRole(it.msg)
-              // A reasoning row always gets the provider, so a flip of the value
-              // never re-parents (and so remounts) its content.
-              ? <ExpandStepsContext.Provider value={expandSteps || reasoningShown}><RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider></ExpandStepsContext.Provider>
-              : <RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider>}
+            // Every row gets the provider, so a flip of its value (a reasoning
+            // row gaining its content, the block settling) never re-parents and
+            // so remounts the content. It opens only the reasoning the one rule
+            // keeps in view (staysInPersonBlock); every other row reads the
+            // value it would read without it.
+            : <ExpandStepsContext.Provider value={expandSteps || (reasoningShown && staysInPersonBlock(it, reasoningShown))}><RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider></ExpandStepsContext.Provider>}
         </div>
       </div>,
     )

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { render } from '@testing-library/react'
+import { useContext, useState } from 'react'
 import TurnBlock from '../pages/chat/TurnBlock'
+import { ExpandStepsContext } from '../hooks/useToolCallsStartExpanded'
 import { applyRunningState, createTurnGrouper, groupDisplayItems } from '../pages/chat/groupDisplayItems'
 import type { DisplayItem, TurnItem } from '../pages/chat/types'
 import type { ChatMessage } from '../types'
@@ -177,6 +179,36 @@ describe('what does not change', () => {
     const { container } = render(<TurnBlock turn={blockWith(msgs, ANSWER)} renderItem={renderItem} collapseAll />)
     expect(folded(container, 'Which checks matter here?')).toBe(true)
     expect(folded(container, ANSWER)).toBe(false)
+  })
+})
+
+describe('the reasoning a block a person\'s message opened shows', () => {
+  it('opens once the block settles, and the row that gained its content while running is never remounted', () => {
+    // The work above a steer: reasoning and tool calls, no text of the agent's.
+    // The reasoning row arrives empty and fills while the turn runs.
+    let mounts = 0
+    const Probe = ({ text }: { text: string }) => {
+      const open = useContext(ExpandStepsContext)
+      const [id] = useState(() => ++mounts)
+      return <div data-content data-probe={id} data-open={String(open)}>{text}</div>
+    }
+    const withProbe = (it: TurnItem) =>
+      it.kind === 'single' && it.msg.role === 'thinking' ? <Probe text={it.msg.content} /> : renderItem(it)
+    const thinking = row('thinking', '')
+    const rest = [tool('git status'), tool('gh pr checks')]
+    const opener = typed()
+    const at = (content: string, running: boolean) =>
+      blockWith([opener, { ...thinking, content }, ...rest], '🔧 Running: git status', running)
+    const probe = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-probe]')
+
+    const { container, rerender } = render(<TurnBlock turn={at('', true)} renderItem={withProbe} collapseAll />)
+    expect(probe(container)?.dataset.open).toBe('false')
+    rerender(<TurnBlock turn={at('Which checks matter here?', true)} renderItem={withProbe} collapseAll />)
+    expect(probe(container)?.dataset.open).toBe('false')
+    rerender(<TurnBlock turn={at('Which checks matter here?', false)} renderItem={withProbe} collapseAll />)
+    expect(probe(container)?.dataset.open).toBe('true')
+    expect(folded(container, 'Which checks matter here?')).toBe(false)
+    expect(mounts).toBe(1)
   })
 })
 

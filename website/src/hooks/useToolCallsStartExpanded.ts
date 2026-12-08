@@ -14,8 +14,8 @@ const getReasoning = () => { const c = loadChatConfig(); return c.reasoningStart
 /** True inside a ChatPanel an app mounts with `expandSteps`: that panel's
  *  transcript opens its reasoning and tool rows as if both settings and "Show
  *  Thinking Inline" were on, without writing the user's saved chat config.
- *  TurnBlock sets it around a reasoning row too: the one a settled block a
- *  person's message opened shows because the block holds no text of the
+ *  TurnBlock sets it true around a reasoning row too: the one a settled block
+ *  a person's message opened shows because the block holds no text of the
  *  agent's (`staysInPersonBlock`). */
 export const ExpandStepsContext = createContext(false)
 
