@@ -139,9 +139,7 @@ def _drain(state, target, monkeypatch) -> list[dict]:
     state.broadcast_ws = MagicMock()
     asyncio.run(_drain_once(state, target))
     return [
-        c.args[1]
-        for c in state.broadcast_ws.call_args_list
-        if c.args and c.args[0] == "queue_pop"
+        c.args[1] for c in state.broadcast_ws.call_args_list if c.args and c.args[0] == "queue_pop"
     ]
 
 
@@ -210,9 +208,7 @@ def _idle_send(state, caller, target: str, message: str, monkeypatch) -> None:
     asyncio.run(_drive())
 
 
-def test_a_send_to_an_idle_target_stores_its_row_with_the_mark_and_the_title(
-    tmp_path, monkeypatch
-):
+def test_a_send_to_an_idle_target_stores_its_row_with_the_mark_and_the_title(tmp_path, monkeypatch):
     state = _make_state(tmp_path)
     caller = _titled(_slot(state, "chat-1"), "Atlas lead")
     target = _peer_target(state, "chat-2", caller)
@@ -226,9 +222,7 @@ def test_a_send_to_an_idle_target_stores_its_row_with_the_mark_and_the_title(
     assert row["meta"].get("human") is not True
 
 
-def test_a_queued_send_keeps_the_mark_and_the_title_through_the_real_drain(
-    tmp_path, monkeypatch
-):
+def test_a_queued_send_keeps_the_mark_and_the_title_through_the_real_drain(tmp_path, monkeypatch):
     state = _make_state(tmp_path)
     caller = _titled(_slot(state, "chat-1"), "Atlas lead")
     target = _busy(_peer_target(state, "chat-2", caller))
