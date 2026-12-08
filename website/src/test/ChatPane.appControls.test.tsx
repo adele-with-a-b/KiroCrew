@@ -32,6 +32,7 @@ import { AnsweringMode } from '../linkPreview/answering/answeringMode'
 import { answersPage } from '../linkPreview/answering/answersPage'
 import { sendAppNav } from '../linkPreview/linkPreviewNav'
 import { clearSessionControlRequest } from '../app-sdk/sessionControlRequest'
+import { selectSlotRunEpoch, settleStopNotRunning, startServerTurn } from '../store/chatSlice'
 
 vi.mock('react-virtuoso', () => ({
   Virtuoso: ({ data, itemContent }: { data?: unknown[]; itemContent: (index: number, item: unknown) => ReactNode }) => (
@@ -182,7 +183,7 @@ async function renderThread(slot = A, { plain = false, route = '/members' }: { p
   let utils!: ReturnType<typeof render>
   await act(async () => { utils = render(ui(slot)) })
   await waitFor(() => expect(screen.getByText(`Reply in ${slot}.`)).toBeTruthy())
-  return { ...utils, switchTo: async (s: string) => { await act(async () => { utils.rerender(ui(s)) }); await waitFor(() => expect(screen.getByText(`Reply in ${s}.`)).toBeTruthy()) } }
+  return { ...utils, store, switchTo: async (s: string) => { await act(async () => { utils.rerender(ui(s)) }); await waitFor(() => expect(screen.getByText(`Reply in ${s}.`)).toBeTruthy()) } }
 }
 
 const chip = () => document.querySelector<HTMLButtonElement>(`[data-session-control-key="${KEY}"]`)
@@ -253,6 +254,25 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     await waitFor(() => expect(mock(api.sendChat)).toHaveBeenCalledTimes(1))
     expect(mock(api.sendChat).mock.calls[0][0]).toContain('Q4a agreed')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Q4a agreed' })).toBeNull())
+  })
+
+  it('the end of the thread\'s turn asks the app\'s status again, and the sent list comes back with the newer answer', async () => {
+    const view = await renderThread()
+    const agreed = await screen.findByRole('button', { name: 'Q4a agreed' })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fireEvent.doubleClick(agreed)
+    act(() => { vi.advanceTimersByTime(FOLLOWUP_CHIP_DEBOUNCE_MS + 10) })
+    vi.useRealTimers()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Q4a agreed' })).toBeNull())
+    const asked = mock(api.appSessionStatus).mock.calls.length
+    // The Bot's turn runs and ends in the thread's chat (not the chat page's
+    // active chat): the store's own turn start and turn end for that slot.
+    act(() => { view.store.dispatch(startServerTurn({ slot: A, epoch: selectSlotRunEpoch(view.store.getState() as RootState, A) })) })
+    act(() => { view.store.dispatch(settleStopNotRunning({ slot: A })) })
+    await waitFor(() => expect(mock(api.appSessionStatus).mock.calls.length).toBeGreaterThan(asked))
+    expect(mock(api.appSessionStatus)).toHaveBeenLastCalledWith('notes-app', 'questions-status', { session_key: `dashboard:${A}` }, false)
+    // The app's answer to that later ask lifts the sent list's hold.
+    expect(await screen.findByRole('button', { name: 'Q4a agreed' })).toBeTruthy()
   })
 })
 

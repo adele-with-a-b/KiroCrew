@@ -19,10 +19,12 @@
  *
  * @module components/paneSessionControls
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAppSelector } from '../store'
 import { slotRowByKey } from '../store/slotIndex'
+import { selectSlotTurnRunning } from '../store/chatSlice'
+import { refreshSessionControlStatusesAfterTurn } from '../hooks/websocket/serverState'
 import SessionControlHost, { SessionControlDockSlot } from './SessionControlHost'
 import type { ChatInputProps } from './chat-input/props'
 import {
@@ -56,6 +58,17 @@ export function usePaneSessionControls(slot: string) {
   })
   const app = state.appReplyChips ?? null
   const { suppressed, markSent } = useAppChipSent(app, activeSlot)
+  // A finished turn re-asks the chat's statuses, as the chat page's active chat
+  // is re-asked at its turn's end (`turnCompletion`, which re-asks only the
+  // chat page's active slot): the end of this thread's own turn is what asks
+  // here, focused window or not, through the same function.
+  const turnRunning = useAppSelector(s => !!activeSlot && selectSlotTurnRunning(s, activeSlot))
+  const ranIn = useRef<string | null>(null)
+  useEffect(() => {
+    if (turnRunning) { ranIn.current = activeSlot; return }
+    if (activeSlot && ranIn.current === activeSlot) refreshSessionControlStatusesAfterTurn(queryClient, activeSlot, true)
+    ranIn.current = null
+  }, [turnRunning, activeSlot, queryClient])
   const noteSend = useCallback((text: string | undefined, box: string) => {
     if (!app || suppressed || !isAppChipSend(app, text, text ? '' : box)) return SETTLE_NOTHING
     const unmark = markSent(activeSlot, app.key)
