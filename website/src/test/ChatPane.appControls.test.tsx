@@ -266,6 +266,18 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Q4a agreed' })).toBeNull())
   })
 
+  it('a failed app list, or a failed status probe, draws the chat page\'s "controls unavailable" notice in the thread', async () => {
+    mock(api.listApps).mockRejectedValue(new Error('apps route down'))
+    const first = await renderThread()
+    expect(await screen.findByText('Session controls unavailable')).toBeTruthy()
+    first.unmount()
+    mock(api.listApps).mockResolvedValue([notesApp])
+    mock(api.appSessionStatus).mockRejectedValue(new Error('probe down'))
+    await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    expect(await screen.findByText('Session controls unavailable')).toBeTruthy()
+  })
+
   it('the end of the thread\'s turn asks the app\'s status again, and the sent list comes back with the newer answer', async () => {
     const view = await renderThread()
     const agreed = await screen.findByRole('button', { name: 'Q4a agreed' })

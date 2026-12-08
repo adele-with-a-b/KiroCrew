@@ -18,6 +18,7 @@ import type { RootState } from '../../../store'
 import FolderSuggestionCard from '../FolderSuggestionCard'
 import { folderProjectMismatch } from '../../../utils/folderAgent'
 import type { useComposerSessionControls } from './sessionControls'
+import { SessionControlsUnavailable } from './sessionControlsUnavailable'
 
 /**
  * The memoized band the composer dock shows above the composer (read-aloud
@@ -117,23 +118,7 @@ export function useComposerAboveBand({
           transcript scrolling under the dock show through their words.
           This pane takes no hue: the red text on a red-mixed pane falls
           below AA in some dark palettes. */}
-      {(sessionControlsError
-        || sessionControlStatusError
-        || (chatFoldersError && sessionControls.length > 0)) && (
-        <div className="pt-1.5" key="session-controls-error">
-          <Glass variant="chip" thickness="thick" radius={8} className="flex px-3 py-1.5">
-            <ErrorNotice
-              title={i18nT('components.sessionControlHost.controls_unavailable')}
-              message={
-                (sessionControlsError || sessionControlStatusError || chatFoldersError)
-                  ?.message
-              }
-              askAgent
-              variant="inline"
-            />
-          </Glass>
-        </div>
-      )}
+      <SessionControlsUnavailable controls={{ sessionControls, sessionControlsError, sessionControlStatusError, chatFoldersError }} />
       {/* In-flow tip inside the composer's own width wrapper: shares
        the composer's exact box geometry (Raymond 2026-07-21: tip
        width must always match the input box) while still pushing

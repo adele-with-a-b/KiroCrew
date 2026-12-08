@@ -33,6 +33,7 @@ import {
 } from '../pages/chat/page/sessionControls'
 import { isAppChipSend, useAppChipSent } from '../pages/chat/page/followUpChips'
 import { useAnswersPage, type AnswersPageInputs } from '../pages/chat/page/useAnswersPage'
+import { SessionControlsUnavailable } from '../pages/chat/page/sessionControlsUnavailable'
 
 // The pane's follow-up bar reads the app's reply chips the chat page's way.
 // Handed on from here so this module stays the pane's one route into the chat
@@ -87,8 +88,9 @@ type Undelivered = Parameters<NonNullable<Parameters<AnswersPageInputs['send']>[
 type PaneDoSend = (optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: 'sent' | Undelivered, reason?: string) => void, ownFiles?: readonly string[], queueOnly?: boolean, rowMeta?: Record<string, unknown>) => void
 
 /**
- * The pane's side: the composer props that draw the chips, the dock slot a
- * docked box is drawn into, the open box, and the answers page. All empty for a
+ * The pane's side: the composer props that draw the chips, the chat page's
+ * "controls unavailable" notice, the dock slot a docked box is drawn into, the
+ * open box, and the answers page. All empty for a
  * pane without `controls`, or one whose `controls` serve another chat.
  */
 export function usePaneAppControlsView({ controls, slotKey, agents, chatTitle, messages, canSend, steerFlag, doSend }: {
@@ -120,7 +122,7 @@ export function usePaneAppControlsView({ controls, slotKey, agents, chatTitle, m
       }, [], false, rowMeta)
     }),
   })
-  if (!on || !controls) return { composer: {}, dock: null, host: null }
+  if (!on || !controls) return { composer: {}, notice: null, dock: null, host: null }
   const composer: Pick<ChatInputProps, 'sessionControls' | 'onSessionControlClick' | 'appInsertRef'> = {
     sessionControls: controls.chips,
     onSessionControlClick: (key, rect, trigger, byPerson) => pressSessionControlChip({
@@ -153,5 +155,7 @@ export function usePaneAppControlsView({ controls, slotKey, agents, chatTitle, m
       })}
     />
   )
-  return { composer, dock, host }
+  // A failed app list or status probe says so, as on the chat page.
+  const notice = <SessionControlsUnavailable controls={controls} />
+  return { composer, notice, dock, host }
 }
