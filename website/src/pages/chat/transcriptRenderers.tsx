@@ -68,7 +68,7 @@ import SessionMessageCard from './SessionMessageCard'
 import { isSessionSendTool, parseSessionSend } from './sessionRelay'
 import { i18nT } from '../../i18n/t'
 import CrewmateMessage, { type CrewmateIdentity } from './CrewmateMessage'
-import { crewmateBubbleClass, crewmateCornerClass, crewmateRunPosition } from '../../components/chat/crewmateBubbles'
+import { crewmateBubbleClass, crewmateCornerClass, crewmateRunPosition, isHiddenCrewmateReply } from '../../components/chat/crewmateBubbles'
 import { CardCornersContext } from '../../cards/cardCorners'
 import { CardAuthorContext } from '../../cards/cardAuthor'
 import { formatTs, quoteMessageFor, renderAssistantBubble, replyInThreadFor, threadFooterFor, type MessageRenderer, type MessageRenderContext } from '../../app-sdk/messageRenderers'
@@ -76,10 +76,10 @@ import { renderUserContent } from './ChatPageMessageContent'
 import { fmtMessageTimeFull } from './messageTime'
 import type { ChatMessage } from '../../types'
 import { isToolCallRow } from '../../lib/toolRowContract'
-import { isHiddenInvisibleAssistantRow } from '../../utils/invisibleText'
 import { replyTurnStats } from './replyFooter'
 import { agentRowAnswered, agentRowFirstLine, agentRowSender, agentRowText, agentRowTurn, isAgentSentRow } from '../../components/chat/agentRows'
 import { AgentReplyMarks, AgentRowEntry } from '../../components/chat/AgentRowMarks'
+import { drawsItsTurnEnd } from './turnEndReply'
 
 /** Disclosure-map identity for a tool row (#8204). messageRowKey is
  *  `${role}-${clientTs ?? ts}` and tool rows are never clientTs-stamped, so a
@@ -99,11 +99,6 @@ export function toolDisclosureKey(m: ChatMessage, key: string): string {
   if (m.role !== 'tool') return key
   const tcid = m.meta?.tool_call_id
   return typeof tcid === 'string' && tcid ? `${key}-${tcid}` : key
-}
-
-/** A reply that has no visible content in a crewmate chat. */
-function isHiddenCrewmateReply(m: ChatMessage): boolean {
-  return isHiddenInvisibleAssistantRow(m, { fileChips: false, steerChip: false })
 }
 
 export interface TranscriptRendererOptions {
@@ -820,6 +815,12 @@ export function createTranscriptRenderers(
             const turnStats = transcript && transcriptIndex >= 0
               ? replyTurnStats(m, transcript, transcriptIndex, isHiddenCrewmateReply)
               : replyTurnStats(m, ctx.messages, ctx.index)
+            // The row that ended the turn may be one this chat filters out (a
+            // reply that is only a steering note), so the turn's end is asked
+            // of the same unfiltered transcript, by the same hiding rule.
+            const turnEnd = transcript && transcriptIndex >= 0
+              ? drawsItsTurnEnd(m, transcript, transcriptIndex, isHiddenCrewmateReply)
+              : drawsItsTurnEnd(m, ctx.messages, ctx.index, isHiddenCrewmateReply)
             // The run ends here (single / end): the row after it is a boundary
             // the user sees or the turn ended, so this bubble is the one that
             // carries the hover actions. No "Steered" chip on any bubble: in a
@@ -834,6 +835,7 @@ export function createTranscriptRenderers(
               suppressSteerAck: true,
               hideFileChanges: true,
               turnStats,
+              turnEnd,
               // A crewmate's reply is prose about the crew's own work, so it
               // names sessions constantly. Same triple the single-chat page
               // hands its bubble, and `m.ts` with it so the SHORT form resolves

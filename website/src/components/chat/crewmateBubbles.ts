@@ -89,6 +89,12 @@ function isRunTransparent(m: ChatMessage): boolean {
   return m.role === 'system' || m.role === 'done' || m.role === 'queued'
 }
 
+/** A reply that has no visible content in a crewmate chat: this chat draws
+ *  neither file chips nor the Steered chip. */
+export function isHiddenCrewmateReply(m: ChatMessage): boolean {
+  return isHiddenInvisibleAssistantRow(m, { fileChips: false, steerChip: false })
+}
+
 /** The crewmate speaking: an assistant row with visible words, or the live
  *  streaming row. A say-nothing assistant row (the bare U+200B a quiet patrol
  *  ends on) is not speech, and neither is a row the gateway wrote under the

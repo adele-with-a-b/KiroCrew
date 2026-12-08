@@ -23,8 +23,8 @@ import { isContinuingAfterWorkNotice } from './gatewayNotice'
 import { parseRecoveryMessage } from './RecoveryCard'
 import { isDiffToolMessage } from './toolDiff'
 import { isAskAnsweredToolMessage } from '../../utils/askQuestionAnswers'
-import { findOptionMarkers, stripOptionMarkers } from '../../app-sdk/protocol/optionMarker'
-import { extractSteeringAcks } from '../../app-sdk/protocol/steering'
+import { findOptionMarkers } from '../../app-sdk/protocol/optionMarker'
+import { substantiveLength, turnEndReplyIndex } from './turnEndReply'
 import { hasKeepVisibleMarker } from '../../app-sdk/protocol/keepVisibleMarker'
 import { i18nT } from '../../i18n/t'
 import BrowserLiveCard, { browserLiveAnchor, isBrowserToolMessage } from './BrowserLiveCard'
@@ -201,9 +201,9 @@ const isKeepVisible = (it: TurnItem) =>
  * blocked it) the agent keeps going and writes a correction, so the answer is
  * no longer the LAST message and findConclusionIdx alone would fold it. A
  * mid-turn progress note is always followed by a tool call in its own model
- * message, so it never carries the flag and keeps folding when it is shorter
- * than ANSWER_MIN_VISIBLE_CHARS. Like isKeepVisible, the flag keeps a row of
- * any length.
+ * message, so it never carries the flag and, in a collapse-all turn, keeps
+ * folding when it is shorter than ANSWER_MIN_VISIBLE_CHARS. Like isKeepVisible,
+ * the flag keeps a row of any length.
  */
 const isReplyEnd = isReplyEndRow
 
@@ -322,14 +322,6 @@ const hadMcpApp = (it: TurnItem) => it.kind === 'single' && it.msg.meta?.mcp_app
 /** Stable empty set so the mcpApps selector returns a referentially-equal
  *  value when the slot has no app renders (avoids useless re-renders). */
 const EMPTY_ID_SET: ReadonlySet<string> = new Set()
-
-/** Strip steering notes, OPTIONS/markdown formatting, and format chars; return visible text length. */
-function substantiveLength(text: string): number {
-  return stripOptionMarkers(extractSteeringAcks(text).cleaned)
-    .replace(/\p{Cf}/gu, '')
-    .replace(/[#*_`>\-|]/g, '')
-    .trim().length
-}
 
 /**
  * Find the index of a turn's conclusion item: the last `isConclusion` item that
@@ -497,22 +489,20 @@ function findResumedReplyRows(items: TurnItem[]): ReadonlySet<TurnItem> {
  * resumes looks the same as the answer's own turn resuming. The price is that
  * narration an error cut short, which the runner stamps too, stays in view,
  * one row per cut. A stamped row that draws no text (a reply that is only a
- * steering note) hands the pin to the turn's last visible reply above it, as
- * the footer moves up to that reply (`replyTurnStats`). An interim fan-out
- * region reads none of these pins: it folds whole (`foldCandidates`).
+ * steering note) hands the pin to the turn's last visible reply above it
+ * (`turnEndReplyIndex`, the rule the bubble draws that reply by as its turn's
+ * end), as the footer moves up to that reply (`replyTurnStats`). The fold reads
+ * the server's stamp only. An interim fan-out region reads none of these pins:
+ * it folds whole (`foldCandidates`).
  */
 function findEndedTurnReplies(items: TurnItem[]): ReadonlySet<TurnItem> {
   const rows = new Set<TurnItem>()
+  const msgs = items.map(it => (it.kind === 'single' ? it.msg : undefined))
   items.forEach((it, i) => {
     if (it.kind !== 'single' || !isTurnEnd(it.msg)) return
     rows.add(it)
-    if (substantiveLength(it.msg.content) > 0) return
-    for (let k = i - 1; k >= 0; k--) {
-      const prev = items[k]
-      if (prev.kind !== 'single') continue
-      if (isTurnEnd(prev.msg)) break
-      if (isReplyText(prev) && substantiveLength(prev.msg.content) > 0) { rows.add(prev); break }
-    }
+    const drawn = turnEndReplyIndex(msgs, i, isTurnEnd)
+    if (drawn >= 0) rows.add(items[drawn])
   })
   return rows
 }

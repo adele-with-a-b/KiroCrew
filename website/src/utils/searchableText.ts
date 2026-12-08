@@ -3,6 +3,7 @@ import { stripMarkersForDisplay } from '../app-sdk/protocol/optionMarker'
 import { stripKeepVisibleMarker } from '../app-sdk/protocol/keepVisibleMarker'
 import { extractInlineThinking } from '../app-sdk/protocol/inlineThinking'
 import { endsItsTurn } from '../lib/turnEnd'
+import { drawsItsTurnEnd } from '../pages/chat/turnEndReply'
 import { warmBriefOf, warmBriefVisibleText } from '../components/chat/WarmBriefCard'
 
 // `<mcwidget>...</mcwidget>` bodies render as a sandboxed iframe (WidgetFrame).
@@ -27,8 +28,14 @@ const MCWIDGET_RE = /<mcwidget\b[^>]*>[\s\S]*?<\/mcwidget>/gi
  * from what the transcript shows: a marker the transcript keeps (one that offers no
  * choice) is kept here too. Markers go FIRST, because the transcript passes the WHOLE
  * message, widget included, to `parseOptions`.
+ *
+ * `rows` and `index` place the message in its transcript, so a reply written
+ * wholly inside a thinking block is read as the bubble draws it: as its answer
+ * when it draws its turn's end (`drawsItsTurnEnd`), the reply a
+ * steering-note-only end row hands that end up to included. Without them only
+ * the row's own end counts (`endsItsTurn`).
  */
-export function searchableText(m: ChatMessage): string {
+export function searchableText(m: ChatMessage, rows?: readonly ChatMessage[], index?: number): string {
   // A structured warm brief draws a card, not its plain-text `content` (whose
   // labels differ), so search reads the card's own text.
   const brief = warmBriefOf(m)
@@ -40,10 +47,15 @@ export function searchableText(m: ChatMessage): string {
     // body mounts only when opened, so it is split off here exactly as the
     // bubble splits it (a turn-end row with nothing outside it draws the block
     // as its answer); a hit inside a split block would be a phantom match.
-    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming', wholeIsAnswer: endsItsTurn(m) }).cleaned
+    const shown = extractInlineThinking(m.content, { hidePartial: m.role === 'streaming', wholeIsAnswer: turnEndOf(m, rows, index) }).cleaned
     return stripKeepVisibleMarker(stripMarkersForDisplay(shown).replace(MCWIDGET_RE, '')).trimEnd()
   }
   return m.content
+}
+
+/** Whether `m` draws its turn's end, on the bubble's rule when it is placed in its rows. */
+function turnEndOf(m: ChatMessage, rows?: readonly ChatMessage[], index?: number): boolean {
+  return rows && index !== undefined ? drawsItsTurnEnd(m, rows, index) : endsItsTurn(m)
 }
 
 // Memo cache keyed by the message object. The search scan recomputes on every
@@ -59,16 +71,17 @@ const _memo = new WeakMap<ChatMessage, { content: string; turnEnd: boolean; text
  * object and invalidated when that message's `content` changes. Use on hot
  * paths (the keystroke-debounced match loop and snippet building).
  */
-export function searchableTextMemo(m: ChatMessage): string {
+export function searchableTextMemo(m: ChatMessage, rows?: readonly ChatMessage[], index?: number): string {
   // Not cached: the card's labels follow the UI language, which `content`
   // does not key, and the brief is a few short fields.
-  if (warmBriefOf(m)) return searchableText(m)
-  // The turn's end lands as meta on a row whose content may not change, and it
-  // decides whether a whole-block reply is drawn, so it keys the cache too.
-  const turnEnd = endsItsTurn(m)
+  if (warmBriefOf(m)) return searchableText(m, rows, index)
+  // The turn's end lands as meta on a row whose content may not change (or on
+  // a later row), and it decides whether a whole-block reply is drawn, so it
+  // keys the cache too.
+  const turnEnd = turnEndOf(m, rows, index)
   const hit = _memo.get(m)
   if (hit && hit.content === m.content && hit.turnEnd === turnEnd) return hit.text
-  const text = searchableText(m)
+  const text = searchableText(m, rows, index)
   _memo.set(m, { content: m.content, turnEnd, text })
   return text
 }

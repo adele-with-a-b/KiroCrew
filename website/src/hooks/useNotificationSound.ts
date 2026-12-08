@@ -207,10 +207,36 @@ function isOutsideSoundHours(s: SoundSettings, now: number): boolean {
   return !hours || minute < hours.from || minute >= hours.to
 }
 
-/** True while no notification sound may play: a timed mute is running, or the
- *  local time is outside the weekly sound hours. */
-export const isSoundMuted = (s: SoundSettings, now = Date.now()): boolean =>
-  isTimedMuteRunning(s, now) || isOutsideSoundHours(s, now)
+/** Whether Crew may make a sound now, by any path: the Sounds switch is on,
+ *  the volume is above 0, no timed mute is running and the local time is
+ *  inside the weekly sound hours. Every sound and every OS notification's own
+ *  sound asks this one answer; a Test button the user presses does not. */
+export const soundMayPlay = (s: SoundSettings, now = Date.now()): boolean =>
+  s.enabled && s.volume > 0 && !isTimedMuteRunning(s, now) && !isOutsideSoundHours(s, now)
+
+/** The next moment after `now` at which the clock alone may change
+ *  `soundMayPlay`'s answer: a running timed mute ends, or a day's sound hours
+ *  begin or end. Null when nothing the clock does can change it (the switch is
+ *  off, the volume is 0, or no mute runs and no sound hours are on). A moment
+ *  returned may leave the answer as it was (one day's hours ending where the
+ *  next day's begin); asking again then names the one after. */
+export function nextSoundAnswerChange(s: SoundSettings, now = Date.now()): number | null {
+  if (!s.enabled || s.volume <= 0) return null
+  let next = isTimedMuteRunning(s, now) ? s.mutedUntil as number : Infinity
+  if (s.schedule?.on) {
+    const today = new Date(now)
+    // Today and the next seven days hold every weekday's hours at least once.
+    for (let d = 0; d <= 7; d++) {
+      const hours = s.schedule.days[(today.getDay() + d + 6) % 7]
+      if (!hours) continue
+      for (const minute of [hours.from, hours.to]) {
+        const at = new Date(today.getFullYear(), today.getMonth(), today.getDate() + d, 0, minute).getTime()
+        if (at > now && at < next) next = at
+      }
+    }
+  }
+  return Number.isFinite(next) ? next : null
+}
 
 /** A stored schedule, or undefined for anything that is not one: seven days,
  *  each `null` or whole minutes with `0 <= from < to <= MINUTES_PER_DAY`. A
@@ -275,6 +301,18 @@ export function loadSoundSettings(): SoundSettings {
   } catch {
     return { ...DEFAULTS, perCategory: { ...DEFAULTS.perCategory } }
   }
+}
+
+/** True for a `storage` event that may have changed the sound settings: a
+ *  write of their key in another tab or window, or a clear of all of
+ *  localStorage (`key` null). A sessionStorage write is not one. */
+export function isSoundSettingsStorageEvent(e: StorageEvent): boolean {
+  try {
+    if (e.storageArea && e.storageArea !== localStorage) return false
+  } catch {
+    /* locked-down storage: fall through to the key filter alone */
+  }
+  return e.key === null || e.key === STORAGE_KEY
 }
 
 export function saveSoundSettings(s: SoundSettings): boolean {
@@ -633,27 +671,18 @@ export function useNotificationSound(): void {
     // loadSoundSettings' validation/clamping (and correctly adopt DEFAULTS on a
     // cross-tab key removal, where e.newValue is null).
     const onStorage = (e: StorageEvent) => {
-      try {
-        if (e.storageArea && e.storageArea !== localStorage) return
-      } catch {
-        /* locked-down storage: fall through to the key filter alone */
-      }
-      if (e.key !== null && e.key !== STORAGE_KEY) return
-      current = loadSoundSettings()
+      if (isSoundSettingsStorageEvent(e)) current = loadSoundSettings()
     }
     const onNotification = (e: Event) => {
-      if (isSoundMuted(current)) return
+      if (!soundMayPlay(current)) return
       const now = performance.now()
       if (now - lastPlayedAt < 300) return
       const kind = (e as CustomEvent<McNotificationDetail>).detail?.kind
       // The active theme plays its own sound for this event: playing the
       // built-in tone too would stack two sounds on one notification.
       if (themeTriggerForNotification(kind, current, activeThemeSoundTriggers()) !== null) return
-      // Primary switch: enabled=false yields 'none' from presetForKind, so
-      // WebAudio never plays. Kept as the single gate rather than a second
-      // check here.
       const preset = presetForKind(kind, current)
-      if (preset === 'none' || current.volume <= 0) return
+      if (preset === 'none') return
       lastPlayedAt = now
       playPreset(preset, current.volume, current.customTones ?? {}, missingFileFallback(kind, current))
     }

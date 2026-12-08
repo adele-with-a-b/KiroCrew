@@ -91,7 +91,6 @@ describe('a turn nobody typed', () => {
     ['a check-in', { role: 'nudge', content: 'check in' }],
     ['a scheduled delivery', { role: 'inject', content: '[Cron notification: nightly] ready', meta: { injectKind: 'cron' } }],
     ['a heartbeat wake', { role: 'inject', content: 'wake', meta: { injectKind: 'heartbeat' } }],
-    ['a workflow result', { role: 'inject', content: 'result', meta: { injectKind: 'workflow' } }],
     ['a resource wake', { role: 'inject', content: 'changed', meta: { injectKind: 'resource' } }],
     ['an automation notice', { role: 'inject', content: 'notice', meta: { injectKind: 'automation_notice' } }],
     ['a note from another chat', { role: 'user', content: 'a note', meta: { relay } }],
@@ -175,6 +174,18 @@ describe('stretches', () => {
       row('nudge', 'check in'), reply('spawned a helper'), row('subagent', 'report'), reply('noted'),
     ]
     expect(turnOwners(messages).slice(4)).toEqual(['other', 'other', 'other', 'other'])
+  })
+
+  it('a workflow\'s result continues the turn that started it, as it arrives live and as the reload loads it', () => {
+    const frame = { role: 'inject', content: 'result', meta: { injectKind: 'workflow' } }
+    expect(turnOpenerOwner(row(frame.role, frame.content, frame.meta))).toBe('continues')
+    expect(turnOpenerOwner(live(frame))).toBe('continues')
+    const result = inject('workflow', 'the workflow finished')
+    expect(turnOwners([typed('run the checks'), reply('started it'), result, reply('all passed')]))
+      .toEqual(['person', 'person', 'person', 'person'])
+    // Started by a turn nobody typed, it stays nobody's.
+    expect(turnOwners([row('nudge', 'check in'), reply('started it'), result, reply('all passed')]))
+      .toEqual(['other', 'other', 'other', 'other'])
   })
 
   it('a loaded part that begins after the person\'s prompt does not claim a report for automation', () => {

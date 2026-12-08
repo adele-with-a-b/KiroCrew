@@ -10,9 +10,12 @@
  *    is the SAME binding navIntent owns, not a copy;
  *  - owners depend on the page's collaborators, never back on the facade, and
  *    only the facade (and tests) import them, so nothing else grows a second
- *    route into the page's internals. The one named exception is a Split View
+ *    route into the page's internals. The named exceptions are a Split View
  *    pane's Conductor Mode chip, which runs the main chat's switch hook
- *    (`crewModeSwitch.ts`) for the pane's own slot;
+ *    (`crewModeSwitch.ts`) for the pane's own slot, and a Bot's thread's
+ *    session controls (`components/paneSessionControls.tsx`), which run the
+ *    main chat's session-control, reply-chip and answers-page hooks for the
+ *    thread's own slot;
  *  - no owner switches slots itself: the `switchSlot` call sites stay in the
  *    files the switch-slot classification ratchet counts;
  *  - the owner hooks are called in the order the inline code ran. React runs
@@ -74,7 +77,9 @@ describe('pages/chat/page owners', () => {
       .some(m => resolve(dirname(file), m[1]).startsWith(OWNER_DIR + '/'))
     const importers = walk(SRC).filter(p => !p.startsWith(OWNER_DIR + '/') && importsOwner(p))
     // components/ChatPaneCrewModeChip.tsx: a pane's chip shares the main chat's crewModeSwitch hook.
-    expect(importers.map(p => relative(SRC, p)).sort()).toEqual(['components/ChatPaneCrewModeChip.tsx', 'pages/ChatPage.tsx'])
+    // components/paneSessionControls.tsx: a Bot's thread's pane runs the main chat's session-control,
+    // reply-chip and answers-page hooks for its own slot (one copy of their rules).
+    expect(importers.map(p => relative(SRC, p)).sort()).toEqual(['components/ChatPaneCrewModeChip.tsx', 'components/paneSessionControls.tsx', 'pages/ChatPage.tsx'])
   })
 
   it('never switch slots themselves', () => {

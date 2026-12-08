@@ -360,4 +360,35 @@ describe('nativeNotify', () => {
       expect(postRelayedNativeNotification('Zzq One', 'cd-1', note)).toBe(false)
     })
   })
+
+  describe('the Sounds switch', () => {
+    const SOUND_KEY = 'mc-notification-sound'
+    const soundOff = JSON.stringify({ enabled: false, volume: 0.35, perCategory: { all: 'chime' } })
+    const audible = { type: 'mc-native-notify' as const, v: 1 as const, title: 'Deploy notes', body: 'Response ready', tag: 'kirocrew-chat-done:s', silent: false }
+
+    afterEach(() => { localStorage.removeItem(SOUND_KEY) })
+
+    it('posts a banner asked to sound silent while the switch is off', () => {
+      localStorage.setItem(SOUND_KEY, soundOff)
+      stubNotification('granted')
+      postNativeNotification('Deploy notes', { body: 'Response ready', silent: false })
+      expect(CONSTRUCTED).toEqual([{ title: 'Deploy notes', options: { body: 'Response ready', silent: true } }])
+    })
+
+    it('relays a pane note asked to sound silent while the switch is off', () => {
+      localStorage.setItem(SOUND_KEY, soundOff)
+      vi.mocked(isEmbeddedPane).mockReturnValue(true)
+      postNativeNotification('Deploy notes', { body: 'Response ready', tag: 'kirocrew-chat-done:s', silent: false })
+      expect(postMessage).toHaveBeenCalledWith({ ...audible, silent: true }, HUB)
+    })
+
+    it('shows a relayed note silent while this frame\'s switch is off, and as relayed while it is on', () => {
+      stubNotification('granted')
+      localStorage.setItem(SOUND_KEY, soundOff)
+      postRelayedNativeNotification('Zzq One', 'cd-1', audible)
+      localStorage.removeItem(SOUND_KEY)
+      postRelayedNativeNotification('Zzq One', 'cd-1', audible)
+      expect(CONSTRUCTED.map(c => c.options?.silent)).toEqual([true, false])
+    })
+  })
 })

@@ -62,7 +62,7 @@ import { grillKeysSentAfter } from './protocol/grillMarker'
 import { ToolDetails } from '../pages/chat/ToolDetails'
 import { isSubagentCompletionMessage } from '../lib/subagentCompletion'
 import { REASONING_ROLES, stripAppEnvelope } from '../pages/chat/groupDisplayItems'
-import { endsItsTurn } from '../lib/turnEnd'
+import { drawsItsTurnEnd } from '../pages/chat/turnEndReply'
 import MarkdownRenderer from '../components/MarkdownRenderer'
 import MessageErrorBoundary from '../components/MessageErrorBoundary'
 import { renderUserContent } from '../pages/chat/ChatPageMessageContent'
@@ -76,7 +76,6 @@ import { isRejectedDecision } from '../utils/approvalDecision'
 import { useReportRowActive } from '../pages/chat/rowActivity'
 import { isToolCallRow, stripToolCallLead } from '../lib/toolRowContract'
 import { TEXT_AFTER_QUIET_END_NOTICE } from '../hooks/unreadOnAttention'
-import { useReasoningStartsExpanded } from '../hooks/useToolCallsStartExpanded'
 
 // Lazy: only a KAS session with a folder agent's hooks ever draws this row, so it
 // stays out of the App chunk (Bundle Size Gate).
@@ -569,6 +568,11 @@ export interface AssistantBubbleOptions {
    *  link to the agent message the reply's turn answered). Absent: the footer is
    *  unchanged. */
   footerMarks?: React.ReactNode
+  /** Whether the row draws its turn's end (`drawsItsTurnEnd`), as this surface
+   *  resolved it. Omitted, the renderer asks it of `ctx.messages`; a host whose
+   *  drawn transcript omits the row that ended the turn (a reply that is only a
+   *  steering note) resolves it against its unfiltered transcript instead. */
+  turnEnd?: boolean
   /** Session routing for the reply's markdown: open a session chip, plus the
    *  roster and the active key the chip resolver needs. All three or none — the
    *  renderer gates on (`onSessionOpen` AND `sessions`), so a half-wired host
@@ -678,7 +682,7 @@ export function renderAssistantBubble(
     <AssistantMessage
       content={m.content}
       isStreaming={isStreaming}
-      turnEnd={endsItsTurn(m)}
+      turnEnd={opts.turnEnd ?? drawsItsTurnEnd(m, ctx.messages, ctx.index)}
       timestamp={formatTs(m.ts)}
       timestampTitle={fmtMessageTimeFull(m.ts)}
       showFooter={showFooter}
@@ -738,17 +742,15 @@ export function renderAssistantBubble(
 }
 
 /**
- * The fold of text a turn wrote after its quiet end. It starts open where a
- * reasoning row does (`useReasoningStartsExpanded`: "Show Thinking Inline",
- * "Reasoning starts expanded", a panel's `expandSteps`), so a person who reads
- * the thinking sees these words without a click; the summary still opens and
- * closes it. The words are drawn as reasoning is: plain text with its line
- * breaks, never rendered markdown, so nothing in it runs or loads.
+ * The fold of text a turn wrote after its quiet end. It starts open whatever
+ * the chat settings say: the words may be the agent's answer, so they are in
+ * view without a click; the summary still closes and opens it. The words are
+ * drawn as reasoning is: plain text with its line breaks, never rendered
+ * markdown, so nothing in it runs or loads.
  */
 function TextAfterQuietEnd({ text }: { text: string }) {
-  const open = useReasoningStartsExpanded()
   return (
-    <details data-testid="text-after-quiet-end" open={open}>
+    <details data-testid="text-after-quiet-end" open>
       <summary className="cursor-pointer underline underline-offset-2 hover:text-text">
         {i18nT('pages.chat.noticeCard.text_after_quiet_end')}
       </summary>

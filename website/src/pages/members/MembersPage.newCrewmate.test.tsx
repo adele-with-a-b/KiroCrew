@@ -241,7 +241,7 @@ vi.mock('../../components/ChatPane', async () => {
     // Mount count: the New crewmate card must HIDE the pane, never unmount it.
     useEffect(() => { chatPaneMounts.count += 1 }, [])
     return (
-      <div data-testid="chat-pane-stub" data-agent-locked={agentLocked ? '1' : '0'} data-follow-content-width={followContentWidth ? '1' : '0'} data-busy-mode={busyMode ?? 'split'} data-top-inset={topInset ?? ''} data-crew-composer={composerInput === CrewComposerRef.current ? '1' : '0'} data-push-to-talk={rest.pushToTalk ? '1' : '0'} data-find-in-chat={rest.findInChat ? '1' : '0'}>
+      <div data-testid="chat-pane-stub" data-agent-locked={agentLocked ? '1' : '0'} data-follow-content-width={followContentWidth ? '1' : '0'} data-busy-mode={busyMode ?? 'split'} data-top-inset={topInset ?? ''} data-crew-composer={composerInput === CrewComposerRef.current ? '1' : '0'} data-push-to-talk={rest.pushToTalk ? '1' : '0'} data-find-in-chat={rest.findInChat ? '1' : '0'} data-slot={slotKey} data-app-controls={(rest.appControls as { slot?: string } | undefined)?.slot ?? 'none'} data-app-keys-off={(rest.appControls as { keysOff?: boolean } | undefined)?.keysOff ? '1' : '0'}>
         {slotKey}
         {/* A static opening card is gone: no host may pass one. */}
         {'assistantWelcome' in rest && <div data-testid="assistant-welcome-stub" />}
@@ -1176,6 +1176,25 @@ describe('New mate dialog', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(api.memberGreet).toHaveBeenCalledTimes(1)
     expect(sendMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('MembersPage: the thread\'s app session controls', () => {
+  it('hands the thread\'s pane the app\'s controls for its own chat, with the app keys off while the New crewmate card covers it', async () => {
+    await renderPage([row()])
+    const pane = await screen.findByTestId('chat-pane-stub', undefined, PANE_READY)
+    // The opt-in: the pane gets the controls of the chat it draws.
+    await waitFor(() => expect(pane.getAttribute('data-slot')).toBeTruthy())
+    expect(pane).toHaveAttribute('data-app-controls', pane.getAttribute('data-slot')!)
+    // The page's own key gate, the dictation key's: off under the card, back after.
+    await waitFor(() => expect(pane).toHaveAttribute('data-app-keys-off', '0'))
+    await clickAddAdvanced()
+    await screen.findByTestId('crewmate-create-form')
+    await waitFor(() => expect(screen.getByTestId('chat-pane-stub')).toHaveAttribute('data-app-keys-off', '1'))
+    expect(screen.getByTestId('chat-pane-stub')).toHaveAttribute('data-push-to-talk', '0')
+    clickRailMembers()
+    await waitFor(() => expect(screen.queryByTestId('crewmate-create-form')).toBeNull())
+    await waitFor(() => expect(screen.getByTestId('chat-pane-stub')).toHaveAttribute('data-app-keys-off', '0'))
   })
 })
 
