@@ -638,9 +638,10 @@ def verify_package_page(
     What it returns has crossed ``member_dashboard._page_safe``, the pass the tab's values
     cross, because a page's errors are text the page chose.
 
-    The cheap tests come first (:func:`~kiro_crew.dashboard_verify.preflight`: not Linux,
-    a check already running, a machine short of memory), so a save that will be skipped
-    reads nothing. *deadline* is the ``time.monotonic()`` instant the check must be over by.
+    The cheap tests come first (:func:`~kiro_crew.dashboard_verify.preflight`: neither
+    Linux nor macOS, a check already running, a machine short of memory), so a save that
+    will be skipped reads nothing. *deadline* is the ``time.monotonic()`` instant the check
+    must be over by.
 
     Blocking (fold reads, a browser start), so a route calls it through
     ``asyncio.to_thread``. Never raises: a save must not fail because a check could not.

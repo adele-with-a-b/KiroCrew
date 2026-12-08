@@ -1062,8 +1062,8 @@ def glue(tab_stubs, monkeypatch):
     from kiro_crew import dashboard_verify
 
     ran: list[SimpleNamespace] = []
-    # The cheap tests are the host's (not Linux, a check running, no memory); these tests
-    # are about what the glue does once they pass.
+    # The cheap tests are the host's (neither Linux nor macOS, a check running, no memory);
+    # these tests are about what the glue does once they pass.
     monkeypatch.setattr(dashboard_verify, "preflight", lambda: "")
 
     def _verify(html: str, read: Any, **kw: Any):
@@ -1379,8 +1379,11 @@ def test_the_tool_description_tells_the_agent_about_the_check():
 #: What the secret filter writes in place of what it takes out.
 _MARK = "[REDACTED: credential]"
 
-LINUX_ONLY = pytest.mark.skipif(
-    not platform_compat.IS_LINUX, reason="the page check runs on Linux only"
+#: Where the check runs (``dashboard_verify.preflight``). The tests under it start a fake
+#: browser, a script under this test's own interpreter, or skip where no real one runs.
+RUNS_THE_CHECK = pytest.mark.skipif(
+    not (platform_compat.IS_LINUX or platform_compat.IS_MACOS),
+    reason="the page check runs on Linux and macOS only",
 )
 
 
@@ -1391,7 +1394,7 @@ def _read_payload() -> dict[str, Any]:
     return dashboard_frame.read_payload({"open_prs": 4}, agentic=["open_prs"], seq=1)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_a_saved_page_is_run_end_to_end_through_the_route(
     monkeypatch, store, browser, tmp_path
 ):
@@ -1434,7 +1437,7 @@ async def test_a_saved_page_is_run_end_to_end_through_the_route(
     assert len(store.records) == 1
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_an_error_a_page_builds_from_pieces_is_redacted_in_the_reply(
     monkeypatch, store, tab_stubs, browser
 ):
@@ -1465,7 +1468,7 @@ async def test_an_error_a_page_builds_from_pieces_is_redacted_in_the_reply(
     assert _KEY not in raw
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_the_browser_of_a_saved_page_is_given_a_copy_and_never_the_record(
     monkeypatch, store, tab_stubs, browser
 ):
@@ -1499,7 +1502,7 @@ async def test_the_browser_of_a_saved_page_is_given_a_copy_and_never_the_record(
         assert f'"{name}"' in served["document"], name
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_a_page_that_breaks_only_on_text_the_filter_rewrites_fails_and_says_why(
     monkeypatch, store, tab_stubs, browser
 ):
@@ -1548,8 +1551,8 @@ def real_browser():
     namespaces, a start that hangs) comes back ``skipped`` or ``timed_out``, and only a
     ``passed`` plain page says the tests below have a browser to test with.
     """
-    if not platform_compat.IS_LINUX:
-        pytest.skip("the page check runs on Linux only")
+    if not (platform_compat.IS_LINUX or platform_compat.IS_MACOS):
+        pytest.skip("the page check runs on Linux and macOS only")
     from kiro_crew import dashboard_verify
 
     with pytest.MonkeyPatch.context() as patch:
@@ -1572,7 +1575,7 @@ def _skip_if_the_host_failed(status: str, reason: str) -> None:
         pytest.skip(f"no usable browser here: {status}: {reason}")
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_a_real_page_that_breaks_only_on_what_the_filter_rewrites_is_failed(
     monkeypatch, store, tab_stubs, real_browser
 ):
@@ -1618,7 +1621,7 @@ async def test_a_real_page_that_breaks_only_on_what_the_filter_rewrites_is_faile
 # --------------------------------------------------------------------------- #
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_the_event_loop_keeps_turning_while_a_page_is_being_checked(
     monkeypatch, store, tab_stubs, browser
 ):
@@ -1647,7 +1650,7 @@ async def test_the_event_loop_keeps_turning_while_a_page_is_being_checked(
     assert payload["verification"]["status"] == "passed", payload["verification"]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_two_saves_at_once_start_one_browser(monkeypatch, store, tab_stubs, browser):
     """One check runs at a time across the gateway; the other save is told so and goes on."""
     fake = browser(hold=True)
@@ -1747,7 +1750,7 @@ async def test_the_save_waits_for_a_check_no_longer_than_the_bound(monkeypatch):
     assert asked == [4.5]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_a_check_the_save_stopped_waiting_for_still_holds_its_place(
     monkeypatch, store, tab_stubs, browser
 ):
@@ -1777,7 +1780,7 @@ async def test_a_check_the_save_stopped_waiting_for_still_holds_its_place(
     assert starts == 1, "the second save started a browser"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 async def test_a_save_whose_limit_has_passed_starts_no_browser_and_says_timed_out(
     monkeypatch, store, tab_stubs, browser
 ):

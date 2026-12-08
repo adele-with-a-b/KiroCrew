@@ -28,7 +28,7 @@ import facade_mirror_scan
 import pytest
 import source_corpus
 
-from kiro_crew import _facade_mirror, dashboard_verify, github_runner
+from kiro_crew import _facade_mirror, dashboard_verify, github_runner, platform_compat
 
 pytestmark = pytest.mark.xdist_group(name="tree_scan_dashboard_verify_facade")
 
@@ -181,6 +181,9 @@ def test_a_patch_of_a_candidate_list_reaches_the_lookup_and_the_facade_reads_it(
     owner = sys.modules[OWNERS[0]]
     original = owner._SYSTEM_BROWSERS
     with pytest.MonkeyPatch.context() as patch:
+        # Only the Linux lookup reads this list.
+        patch.setattr(platform_compat, "IS_LINUX", True)
+        patch.setattr(platform_compat, "IS_MACOS", False)
         patch.setattr(dashboard_verify, "_SYSTEM_BROWSERS", ())
         assert vars(owner)["_SYSTEM_BROWSERS"] == ()
         assert vars(dashboard_verify)["_SYSTEM_BROWSERS"] == ()

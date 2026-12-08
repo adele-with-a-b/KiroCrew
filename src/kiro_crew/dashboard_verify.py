@@ -103,9 +103,9 @@ Only one an administrator installed (see :func:`find_browser`), started by a Pyt
 administrator installed (:func:`find_launcher_python`). The browser runs outside the
 agent's OS sandbox and a save is the agent's to trigger, so a build the agent could
 write, such as a Playwright cache in the user's home, would let the agent choose the
-program the gateway runs. That rule is why the check runs on Linux only: ``/Applications``
-on macOS is group-writable by every administrator account, so no browser installed there
-can pass it.
+program the gateway runs. That rule is why the check runs on Linux and macOS only, and why
+on macOS it runs only a browser under one root-owned folder, never ``/Applications``
+(every administrator account can write there), with that folder walked whole every run.
 
 A picture of the page
 ---------------------
@@ -160,6 +160,8 @@ from kiro_crew import (
 )
 from kiro_crew.constants import DEFAULT_SPAWN_MIN_MEMORY_GB
 from kiro_crew.dashboard_verify_browser import (
+    _MACOS_NO_BROWSER,
+    _MACOS_NO_LAUNCHER,
     _SYSTEM_BROWSERS,
     _SYSTEM_PYTHONS,
     find_browser,
@@ -951,13 +953,17 @@ def _remove_profile(profile: str, end: float) -> None:
 def _exited(proc: subprocess.Popen[bytes], seconds: float) -> bool:
     """Whether *proc* has exited within *seconds*, without reaping it.
 
-    ``wait`` would reap the browser, and the group of a browser that died mid-run could
-    then not be killed, leaving its child processes running after the check is over.
+    ``wait`` would reap it, leaving the group of a browser that died mid-run unkillable and
+    its children running. A Python without ``os.waitid`` (macOS before 3.13) asks for a zombie.
     """
     end = time.monotonic() + seconds
+    waitid = getattr(os, "waitid", None)
     while True:
         try:
-            if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+            if waitid is None:
+                if platform_compat.pid_is_zombie(proc.pid):
+                    return True
+            elif waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                 return True
         except ChildProcessError:
             return True
@@ -981,9 +987,10 @@ def _exit_reason(proc: subprocess.Popen[bytes], profile: str) -> str:
         data = b""
     text = data.decode("utf-8", "replace")
     if any(marker in text for marker in _SANDBOX_MARKERS):
+        why = " (it needs unprivileged user namespaces)" if platform_compat.IS_LINUX else ""
         return (
-            "the browser cannot start its sandbox on this machine (it needs unprivileged "
-            "user namespaces), and Kiro Crew does not turn the sandbox off"
+            f"the browser cannot start its sandbox on this machine{why}, and Kiro Crew does "
+            "not turn the sandbox off"
         )
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
@@ -1380,12 +1387,12 @@ def preflight() -> str:
     """Why a check cannot start right now, or ``""`` when it can.
 
     The cheap tests, made before the record is read so that a save which will be skipped
-    anyway costs the gateway nothing more than these: not Linux, the slot taken, a machine
-    short of memory. :func:`verify_page` makes them again, and the slot's own acquire is
-    the one that decides.
+    anyway costs the gateway nothing more than these: neither Linux nor macOS, the slot
+    taken, a machine short of memory. :func:`verify_page` makes them again, and the slot's
+    own acquire is the one that decides.
     """
-    if not platform_compat.IS_LINUX:
-        return "this check runs on Linux only"
+    if not (platform_compat.IS_LINUX or platform_compat.IS_MACOS):
+        return "this check runs on Linux and macOS only"
     if _SLOT.locked():
         return _BUSY
     return _short_of_memory()
@@ -1518,19 +1525,27 @@ def verify_page(
         browser = find_browser()
         if browser is None:
             return _skipped(
-                "no system-installed Chromium or Chrome was found on this machine (the gateway "
-                "runs only a browser that this account cannot modify, at one of: "
-                f"{', '.join(_SYSTEM_BROWSERS)}). To fix it, install Google Chrome or the "
-                "distribution's Chromium package system-wide, not as a snap",
+                (
+                    _MACOS_NO_BROWSER
+                    if platform_compat.IS_MACOS
+                    else "no system-installed Chromium or Chrome was found on this machine (the "
+                    "gateway runs only a browser that this account cannot modify, at one of: "
+                    f"{', '.join(_SYSTEM_BROWSERS)}). To fix it, install Google Chrome or the "
+                    "distribution's Chromium package system-wide, not as a snap"
+                ),
                 started,
             )
         python = find_launcher_python()
         if python is None:
             return _skipped(
-                "no system-installed Python was found to start the browser (the gateway runs "
-                "only a Python that this account cannot modify, at one of: "
-                f"{', '.join(_SYSTEM_PYTHONS)}). To fix it, install the distribution's python3 "
-                "package system-wide",
+                (
+                    _MACOS_NO_LAUNCHER
+                    if platform_compat.IS_MACOS
+                    else "no system-installed Python was found to start the browser (the gateway "
+                    "runs only a Python that this account cannot modify, at one of: "
+                    f"{', '.join(_SYSTEM_PYTHONS)}). To fix it, install the distribution's python3 "
+                    "package system-wide"
+                ),
                 started,
             )
         if not _SLOT.acquire(blocking=False):
@@ -1575,3 +1590,14 @@ _EXPORTS.update(_facade_mirror.install(_sys.modules[__name__], _OWNERS, excluded
 _sys.modules[__name__].__class__ = _facade_mirror.MirroredModule
 if TYPE_CHECKING:  # a name served from the owner, named from its home for type checkers
     from kiro_crew import github_runner  # noqa: F401
+    from kiro_crew.dashboard_verify_browser import (  # noqa: F401
+        _MACOS_BROWSER_ROOT,
+        _MACOS_BROWSERS,
+        _MACOS_PYTHONS,
+        _MAX_LINK_HOPS,
+        _WALK_MAX_ENTRIES,
+        _first_on_macos,
+        _refuse_unless_protected_tree,
+        _resolves_inside,
+        _within,
+    )

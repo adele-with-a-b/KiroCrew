@@ -1701,9 +1701,16 @@ It runs in a Chrome or Chromium an administrator installed on the gateway host, 
 by a system Python (each root-owned, not a link, not writable by the gateway's account: a
 program the agent could write would let the agent choose what the gateway runs) over a
 DevTools pipe, with the browser's own sandbox on, a throwaway profile as its working
-directory and a scrubbed environment. It runs on Linux only: macOS keeps apps in a
-directory every administrator account can write, which the same rule refuses, and any
-host that is not Linux answers `skipped`. The script-grant decision is audited like the
+directory and a scrubbed environment. It runs on Linux and macOS only, and any other host
+answers `skipped`. On macOS `/Applications` is never searched (every administrator account
+can write there without `sudo`): the browser is one an administrator unzipped from Chrome
+for Testing into `/Library/Application Support/KiroCrew/browser`, and the Python is the
+Command Line Tools' own `python3.9` by its full path, never the `/usr/bin/python3` shim.
+Before every run that whole browser folder, and the interpreter's framework version
+folder, is walked (`dashboard_verify_browser`): every entry root-owned, with no group or
+other write bit and not writable by the gateway's account, and every link resolving inside
+the folder at every step. One entry that fails, a dangling link, a link loop, an
+unreadable folder or more than `_WALK_MAX_ENTRIES` entries refuses that program. The script-grant decision is audited like the
 tab's, in both directions, and a page the tab would mount without script is not run. The
 page's script runs on the gateway host, so every way out is closed: the page's policy, a
 request filter that answers only the page, no name resolution, a proxy at a closed port

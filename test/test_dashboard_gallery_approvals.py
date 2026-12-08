@@ -521,8 +521,8 @@ def test_the_offline_check_dashboard_save_runs_finds_no_script_error(
     """Run where this host has a browser the check may start, as the save would."""
     from kiro_crew import dashboard_verify, platform_compat
 
-    if not platform_compat.IS_LINUX:
-        pytest.skip("the page check runs on Linux only")
+    if not (platform_compat.IS_LINUX or platform_compat.IS_MACOS):
+        pytest.skip("the page check runs on Linux and macOS only")
     monkeypatch.setattr(dashboard_verify, "find_launcher_python", lambda: sys.executable)
     monkeypatch.setattr(platform_compat, "host_available_mib", lambda: 1 << 20)
     read = dashboard_frame.read_payload(_fields(page, _folded("a1", "a2", answered=("a1",))))
