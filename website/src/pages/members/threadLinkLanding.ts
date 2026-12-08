@@ -2,11 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SetURLSearchParams } from 'react-router-dom'
 
 import type { PaneLanding } from '../../components/ChatPane'
-
-/** The chat page's message deep-link keys, which a Bot thread's link carries too
- *  (`_link` in `dashboard/needs_you_notes.py`). */
-const MSG_PARAM = 'msg'
-const MID_PARAM = 'mid'
+import { THREAD_MID_PARAM as MID_PARAM, THREAD_MSG_PARAM as MSG_PARAM } from '../../lib/memberThreadPage'
 
 interface ThreadLinkLandingOptions {
   /** The address's query (`location.search`). */

@@ -46,7 +46,8 @@ import SidePanel, { SIDE_PANEL_MIN_W, type SidePanelLeadingTab, type SidePanelWi
 import { useRailWidth } from '../../hooks/useRailWidth'
 import { useAnyLiveAppTab, usePanelTabs, type ViewKind } from '../../hooks/usePanelTabs'
 import { uiLocation } from '../../uiLocations/uiLocation'
-import { usePanelTabDescriptors } from '../../hooks/panelTabRegistry'
+import { usePanelTabDescriptors, type PanelTabDescriptor } from '../../hooks/panelTabRegistry'
+import { useLinkPreviewPanelTabs } from '../chat/linkPreviewPanelTabs'
 import { usePanelDocumentActions } from '../../hooks/usePanelDocumentActions'
 import { useMemberDocumentComments } from '../../hooks/useMemberDocumentComments'
 import { useRunInTerminalBridge, useRunInTerminalRefs } from '../../hooks/useRunInTerminalBridge'
@@ -86,6 +87,9 @@ interface MembersPageSidePanelStateOptions {
   active: MemberRosterRow | undefined
   activeMemberName: string
 }
+
+/** The askers whose panel-tab open this page takes (`useLinkPreviewPanelTabs`). */
+const STATUS_GO_ONLY = ['status'] as const
 
 /** The side panel's binding to the confirmed slot, and the Profile tab state declared beside it. */
 export function useMembersPageSidePanel({
@@ -404,6 +408,19 @@ export function useMembersPageSidePanel({
     if (besideRef.current) setDockedOpen(true)
     else setOverlayOpen(true)
   }, [closeReplyThread, setDockedOpen, setOverlayOpen])
+  // A status go to this thread that names one of an app's own tabs opens it here,
+  // by the chat page's rule, for the confirmed thread only. Only a status go's:
+  // a card or control in the thread opened no tab on this page before, and still
+  // opens none. The go is the person's pick of a tab, so this page load's
+  // Dashboard opening (`claimDashboardOnLoad`, below) does not take its place.
+  const memberNameRef = useRef(activeMemberName)
+  memberNameRef.current = activeMemberName
+  const revealPanelTab = useCallback((d: PanelTabDescriptor) => {
+    claimDashboardOnLoad(memberNameRef.current, activeSlotRef.current || '')
+    tabsCtl.openPanelTab(d)
+    revealPanelAfterOpen()
+  }, [tabsCtl, revealPanelAfterOpen])
+  useLinkPreviewPanelTabs(activeSlotRef, panelTabDescriptors, revealPanelTab, STATUS_GO_ONLY)
   const { openFile, openWorkingTreeDiff, openArtifact, saveFile } = usePanelDocumentActions({
     tabsCtl,
     slotRef: activeSlotRef,

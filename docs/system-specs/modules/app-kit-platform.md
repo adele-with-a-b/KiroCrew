@@ -7093,10 +7093,35 @@ draws it; the app supplies only data.
   transcript is never resumed, since a resume of an unknown key starts a new
   empty chat: the go ends with the pane's "gone" notice, and a failed resume
   with its "failed" one. A go into the chat the last go landed in keeps that
-  go's way back. It navigates to `/chat` when elsewhere. The chat page (`pages/chat/useStatusLinks.ts`) hands the tab
+  go's way back. It navigates to `/chat` when elsewhere. A go to a Bot's
+  thread (`isMemberThreadSlot`), which the chat page does not draw, records the
+  page that draws it (`page`, from `lib/memberThreadPage.ts`, the bell note's
+  rule) and navigates to `/members?member=<name>` instead, switching no chat.
+  The Bot is the open slot's `agent`, else the roster's (`memberNameOfThread`:
+  the row bound to the key, else the one row with its slug), so a closed thread,
+  or one whose slot the list has not carried yet, opens there too when the
+  dashboard's own query client (`api/queryClient.ts`, imported, never the
+  nearest one in context) already holds the roster. The go starts no read: when
+  that client holds no roster (a page load before the nav rail's dock has read
+  it, or a failed read), the go keeps the reopen above, as does a thread whose
+  Bot the roster does not list, and the resume's refusal of a Bot's surface
+  shows the chat page's notice. The chat page (`pages/chat/useStatusLinks.ts`) hands the tab
   or control request to the landed chat (`sendAppNav`, `via: 'status'`), retrying
   every 200 ms for 5 s while the panel or composer mounts; a refusal still
-  standing at 5 s is written to the console with its reason. It ends the go when the operator moves to any other chat. While
+  standing at 5 s is written to the console with its reason. It ends a go without
+  a `page` when the operator moves to any other chat. A go
+  with a `page` is the thread's: `pages/members/threadStatusGo.ts` hands its
+  request the same way (`handOverStatusGo`) once the named Bot's thread is on
+  screen, never to another Bot's thread. Another thread on screen before that is
+  the page still opening the named one, so the go is ended instead: when
+  another thread is on screen after the named one was; when the operator picks
+  another Bot once the page has shown the named one; when the Members page goes
+  away; and at `THREAD_GO_GIVE_UP_MS` (15 s) from when the go was made, the
+  thread's open plus the chat page's 5 s, which the chat page needs no part of
+  because its chat is on screen as soon as the switch is. A `panelTab` request
+  is taken there by the side panel (`useLinkPreviewPanelTabs` with `vias:
+  ['status']`, for the thread's confirmed slot), the chat page's rule; a card's
+  or control's own panel-tab open in a Bot's thread is still taken by nothing. While
   the go's chat is on screen the chat header draws "Back to <title>"
   (`StatusGoBackCrumb`); `useStatusGoBack()` is that way back. The phone replaces
   history on a chat switch (`shouldReplaceSessionUrl`), so there the chip is the
@@ -7128,7 +7153,8 @@ Writers: `apps/manifest_status_items.py`, `apps/manifest_route_grammar.py`,
 `website/src/shell/topbar/AppStatusItems.tsx`, `website/src/shell/topbar/shellHeader.tsx`,
 `website/src/lib/statusGo.ts`, `website/src/lib/statusCardRequest.ts`,
 `website/src/pages/chat/useStatusLinks.ts`, `website/src/pages/chat/page/StatusGoBackCrumb.tsx`,
-`website/src/app-sdk/statusGoBack.ts`.
+`website/src/app-sdk/statusGoBack.ts`, `website/src/lib/memberThreadPage.ts`,
+`website/src/pages/members/threadStatusGo.ts`.
 
 ## 18p. An app says its own status changed (seam level 21)
 
@@ -7740,7 +7766,9 @@ changes nothing.
   with that `via` (`'status'` when the go names none, so a status row reads as
   before). The landed chat's listener (`useComposerSessionControls`) checks the
   control is drawn there (`not_declared`, `not_on_screen`) and stores the request
-  with `via: 'control'`. `{ ok: true }` means the switch began; the person can still
+  with `via: 'control'`. A go to a Bot's thread opens the Members page with that
+  Bot, as a status row's does (§18o), and the thread's own listener takes the
+  request there. `{ ok: true }` means the switch began; the person can still
   keep an unsaved draft and stay.
 - **Bounds.** The same as a status row's go: the person's own chats, behind the
   person's click and the unsaved-draft guard, opening only the calling app's own
@@ -7753,9 +7781,10 @@ switch closes it there, as before), and opening another app's control.
 Writers: `website/src/app-sdk/sessionControlRequest.ts`, `website/src/app-sdk/index.ts`,
 `website/public/vendor/kirocrew-app-sdk.mjs`, `website/src/lib/statusGo.ts`,
 `website/src/pages/chat/useStatusLinks.ts`, `website/src/linkPreview/linkPreviewNav.ts`,
-`apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`. Tests:
+`apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`,
+`website/src/pages/members/threadStatusGo.ts`. Tests:
 `website/src/test/sessionControlGo.test.tsx`, `website/src/test/sessionControlOpen.test.tsx`,
-`website/src/test/appSdkTypes.test.ts`. Example: `docs/app-kit/examples/docked-control-app/`.
+`website/src/test/botThreadGo.test.tsx`, `website/src/test/appSdkTypes.test.ts`. Example: `docs/app-kit/examples/docked-control-app/`.
 
 ## 18w. A docked session control puts text in its chat's message box, and reads nothing back (seam level 29)
 
