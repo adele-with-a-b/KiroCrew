@@ -475,12 +475,20 @@ silently and respond only to the current user request, referencing the stopped
 request only when the current request depends on it.
 
 Stopped user request:
+[from: <name> (<login>)]
 <user text>
 [END PREVIOUS REQUEST]
 ```
 
-The block has no partial response and no cap, and it uses the same replay guard and
-one-shot take. Where it is marked, taken and given back:
+The `[from: …]` line is the sender's line the prompt puts before any message
+(`attribution.sender_line`): there in a chat more than one person wrote in, or for a
+person other than the owner, and absent in the owner's own chat. The block has no
+partial response and no cap, and it uses the same replay guard and one-shot take.
+Both restores are written by one builder (`replay._stop_restore`), which rewrites an
+end line inside a payload (`[END PREVIOUS TURN]` or `[END PREVIOUS REQUEST]`, any case
+or spacing) to `[end-marker-removed]`, so a request cannot close its block early.
+Where it is marked, taken and given back, and when a request another person wrote
+drops the owner's standing:
 [session](../../system-specs/modules/session.md), "A Stop during turn preparation".
 
 A mid-turn steer is a `user` row marked `meta.steer`: it was injected into the

@@ -285,20 +285,37 @@ def _note_not_started(slot: Any, reason: ReasonCode | None) -> None:
         logger.debug("shared crew: could not note an unstarted turn", exc_info=True)
 
 
-def note_admission_ended(slot: Any, admission: _gate.Admission) -> None:
-    """A dispatched chat turn whose admission ended before it ran (expiry, refusal).
+def note_admission_ended(slot: Any, admission: _gate.Admission, opener: Any = None) -> None:
+    """A dispatched chat turn whose admission ended before it ran (expiry, refusal, a Stop).
 
     Marks the dispatch unstarted, so its done callback hands the slot's queue off
     and ends the chat cycle (``turn_dispatch.mark_turn_unstarted``), and tells the
-    sender why unless a person stopped it.
+    sender why unless a person stopped it. A Stop carries *opener*, the row the
+    turn was dispatched for (:func:`_stopped_unstarted`).
     """
     from kiro_crew.dashboard.turn_dispatch import mark_turn_unstarted
 
     mark_turn_unstarted(slot)
     work = admission.work
     reason = work.reason if work is not None else None
-    if reason not in (ReasonCode.CANCELLED_BY_USER, ReasonCode.ACCESS_REMOVED):
+    if not _stopped_unstarted(slot, reason, opener) and reason is not ReasonCode.ACCESS_REMOVED:
         _note_not_started(slot, reason)
+
+
+def _stopped_unstarted(slot: Any, reason: ReasonCode | None, opener: Any) -> bool:
+    """Whether a Stop ended the admission; its *opener* row then rides the chat's next turn.
+
+    The one rule for both admissions a Stop ends unstarted, the send's and the gate's:
+    the Stop cancelled the wait, or revalidation found a Stop recorded on the session
+    (the race with the grant included). No model read the row
+    (``dashboard.unread_requests``).
+    """
+    if reason is not ReasonCode.CANCELLED_BY_USER:
+        return False
+    from kiro_crew.dashboard import unread_requests
+
+    unread_requests.note_stopped(slot, opener)
+    return True
 
 
 def session_stop_count(state: Any, slot: Any) -> Callable[[], int]:
@@ -399,7 +416,7 @@ async def gate_turn(
     def _ended() -> None:
         work = admission.work
         reason = work.reason if work is not None else None
-        if reason is not ReasonCode.CANCELLED_BY_USER:
+        if not _stopped_unstarted(slot, reason, kwargs.get("_current_message")):
             _note_not_started(slot, reason)
         state.push_slots_update()
 

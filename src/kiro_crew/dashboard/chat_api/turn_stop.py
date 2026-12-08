@@ -961,7 +961,7 @@ async def stop_slot_turn(
     # is resolved and the reply names the honest state -- there is no running
     # provider turn here to report as "stopped", and no provider turn to kill.
     _idle_running = outcome == "idle" and slot.running
-    if outcome == "idle" and await _stop_before_provider(slot, stop_id, preparing):
+    if outcome == "idle" and await _stop_before_provider(slot, preparing):
         # The turn had no provider turn yet: this press stopped it, and its
         # request rides the chat's next turn (``unread_requests``).
         _idle_running = False
@@ -1091,13 +1091,13 @@ async def _end_runner_past_its_provider_turn(
     return True
 
 
-async def _stop_before_provider(slot: "_ChatSlot", stop_id: str, preparing: Any) -> bool:
-    """End a preparing runner or an admission wait, carrying the stopped request."""
+async def _stop_before_provider(slot: "_ChatSlot", preparing: Any) -> bool:
+    """End a preparing runner or an admission wait; the turn it ended carries its own row."""
     from kiro_crew.dashboard import unread_requests
 
     return await unread_requests.stop_before_provider(
         slot,
-        stop_id,
+        preparing,
         lambda: _cancel_preparing_runner(slot, preparing),
         lambda: _cancel_admission_wait(slot),
     )
@@ -1809,7 +1809,7 @@ async def _interrupt_claimed_turn(
         on_soft=_on_soft,
         on_hard=_on_hard,
     )
-    if outcome == "idle" and not await _stop_before_provider(slot, stop_id, preparing):
+    if outcome == "idle" and not await _stop_before_provider(slot, preparing):
         # Either tail drains the promoted card, as at the end of any stopped turn.
         await _end_runner_past_its_provider_turn(slot, preparing, claim_generation)
     # Same ownership rules as ``stop_slot_turn``: a later press that claimed a

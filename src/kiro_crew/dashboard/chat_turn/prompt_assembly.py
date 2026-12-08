@@ -769,14 +769,13 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
         # turn, so the preamble is built against the replay and left out when
         # the replay carries the stopped request. A request a Stop ended before
         # any provider read it rides the slot instead, prepended here so it
-        # follows a cancelled turn that came before it.
+        # follows a cancelled turn that came before it. Only a request another
+        # person wrote counts as text this sender did not write.
         from kiro_crew.dashboard import unread_requests
 
         _unread = unread_requests.take(slot, turn, skip=bool(_responsive_recovery))
-        if _unread_text := unread_requests.preamble(_unread, replay=compressed or ""):
-            message = _unread_text + "\n\n" + message
-            turn.message = message
-            _carries_other_text = True
+        message, _others = unread_requests.prepend(turn, _unread, message, replay=compressed or "")
+        _carries_other_text = _carries_other_text or _others
         _session = getattr(state.sessions, "_sessions", {}).get(session_key)
         if _session is not None and getattr(_session, "prev_turn_cancelled", False):
             _session.prev_turn_cancelled = False

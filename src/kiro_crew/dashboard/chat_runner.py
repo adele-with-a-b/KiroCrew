@@ -780,7 +780,7 @@ def _hands_off_queue_on_exit(
     async def guarded(
         state: DashboardState, slot: _ChatSlot, /, *args: _P.args, **kwargs: _P.kwargs
     ) -> None:
-        turn_exit = _TurnExit()
+        turn_exit = _TurnExit(kwargs)
         closing = False
         setup_failed = False
         # A Dashboard card's turn is registered for its whole length, so the spawn gate

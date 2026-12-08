@@ -24,6 +24,8 @@ from kiro_crew.dashboard.state import SUBAGENT_FINAL_COMPLETION_NOTE, SUBAGENT_S
 from kiro_crew.messaging.driver import strip_steering_markers
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from kiro_crew.dashboard.chat_runner import (
         SYNTHESIS_CLEAR,
         DashboardState,
@@ -750,6 +752,7 @@ class _TurnExit:
         "depth",
         "handed_off",
         "local_command",
+        "opener",
         "outcome",
         "reached_provider",
         "responsive_owner",
@@ -762,7 +765,13 @@ class _TurnExit:
         "owner_cut",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, kwargs: Mapping[str, Any] | None = None) -> None:
+        # The row that opened this turn, named where the turn was made (the guard
+        # passes the turn's call): a Stop that ends the turn before the model read it
+        # carries that row, never one found by walking the record (``unread_requests``).
+        from kiro_crew.dashboard import unread_requests
+
+        self.opener = unread_requests.opening_row(kwargs) if kwargs is not None else None
         # The agent run's entries (``_dequeue_agent_run``) the model has not started
         # to answer and no put-back has taken, marked by the exit guard before
         # admission: its tail settles them (``_settle_unread_run``), and a hard Stop
@@ -1175,6 +1184,12 @@ async def _turn_record_outcome(turn: _ChatTurn) -> None:
                 state, turn._drained_merge_contexts
             )
     slot._inflight_merge_contexts = []
+    if turn_exit.unread_requests and _merge_cards_reached_the_model(turn):
+        # The stopped requests it carried reached the model on the merge cards'
+        # own terms; any other end gives them back (``unread_requests.give_back``).
+        from kiro_crew.dashboard import unread_requests
+
+        unread_requests.delivered(turn_exit)
     # First: hand back the session-switch lock if this turn exited between
     # its acquire and its post-registration release. Before anything that
     # can await, and before _restore_refusal_fallback (chat_turn/model_fallback.py) takes the

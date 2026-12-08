@@ -748,51 +748,78 @@ def cancelled_turn_preamble(
     )
     if len(user_text) > user_cap:
         user_text = user_text[:user_cap] + "… [truncated]"
-    lines = [
+    sections = [("Cancelled user request:", user_text)]
+    if assistant_text:
+        sections.append(("Partial assistant response before cancel:", assistant_text))
+    return _stop_restore(
         "[PREVIOUS TURN WAS CANCELLED BY THE USER — context restore]",
         "The following user request was interrupted mid-response. "
         "Do not emit any standalone acknowledgment of the cancellation. "
         "Use this restored context silently and respond only to the current "
         "user request, referencing the interrupted work only when the "
         "current request depends on it.",
-        "",
-        f"Cancelled user request:\n{user_text}",
-    ]
-    if assistant_text:
-        lines += ["", f"Partial assistant response before cancel:\n{assistant_text}"]
-    lines.append("[END PREVIOUS TURN]")
+        sections,
+        "[END PREVIOUS TURN]",
+    )
+
+
+#: Either stop restore's end line, in any case or spacing. A payload carrying one
+#: would close the block early, and what follows it would read as the current request.
+_STOP_RESTORE_END_RE = re.compile(r"\[\s*END\s+PREVIOUS\s+(?:TURN|REQUEST)\s*\]", re.IGNORECASE)
+_STOP_RESTORE_END_NEUTRALIZED = "[end-marker-removed]"
+
+
+def _stop_restore_section(label: str, body: str) -> str:
+    """One labelled payload of a stop restore, its end lines neutralized."""
+    return f"{label}\n{_STOP_RESTORE_END_RE.sub(_STOP_RESTORE_END_NEUTRALIZED, body)}"
+
+
+def _stop_restore(header: str, instruction: str, sections: list[tuple[str, str]], end: str) -> str:
+    """The one builder of both stop restores: a header, the instruction, payloads, the end line."""
+    lines = [header, instruction]
+    for label, body in sections:
+        lines += ["", _stop_restore_section(label, body)]
+    lines.append(end)
     return "\n".join(lines)
 
 
-def stopped_unread_preamble(requests: list[str], *, replay: str = "") -> str:
+def stopped_unread_preamble(
+    requests: list[str],
+    *,
+    senders: list[str] | None = None,
+    replay: str = "",
+    message: str = "",
+) -> str:
     """The restore for requests a Stop ended before the model read them, or ``""``.
 
     The not-read form of :func:`cancelled_turn_preamble`: the same frame and the same
     instruction, but no provider ever saw these requests, so the block says so and
     carries no partial output. Each request goes whole, oldest first, since no
-    earlier copy of it reached the model to make a cut safe. A request the history
-    *replay* already holds as a ``User:`` row is left out, by the same guard.
+    earlier copy of it reached the model to make a cut safe, after its *senders*
+    line (``attribution.sender_line``, ``""`` for none). A request the history
+    *replay* already holds as a ``User:`` row is left out, by the same guard, and so
+    is one whose block *message* already carries.
     """
-    texts = [
-        t.strip()
-        for t in requests
+    label = "Stopped user request:"
+    sections = [
+        (label, (senders[i] if senders and i < len(senders) else "") + t.strip())
+        for i, t in enumerate(requests)
         if t.strip() and not (replay and _replay_holds_user_row(replay, t))
     ]
-    if not texts:
+    sections = [s for s in sections if not (message and _stop_restore_section(*s) in message)]
+    if not sections:
         return ""
-    lines = [
+    return _stop_restore(
         "[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT — context restore]",
         (
             "The user request below was stopped before it reached you, so you have not seen it."
-            if len(texts) == 1
+            if len(sections) == 1
             else "The user requests below were stopped before they reached you, "
             "so you have not seen them."
         )
         + " Do not emit any standalone acknowledgment of the stop. Use this restored "
         "context silently and respond only to the current user request, referencing "
         "the stopped request only when the current request depends on it.",
-    ]
-    for text in texts:
-        lines += ["", f"Stopped user request:\n{text}"]
-    lines.append("[END PREVIOUS REQUEST]")
-    return "\n".join(lines)
+        sections,
+        "[END PREVIOUS REQUEST]",
+    )

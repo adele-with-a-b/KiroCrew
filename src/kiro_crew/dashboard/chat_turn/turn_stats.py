@@ -461,6 +461,11 @@ def _native_session_lacks_the_prompt(turn: _ChatTurn) -> bool:
 def _merge_cards_reached_the_model(turn: _ChatTurn) -> bool:
     """Whether the prompt carrying this turn's merge-card frames stays in the native session.
 
+    The one owner of "this turn's prompt reached the model": the merge cards are
+    consumed on it, and the stopped requests the prompt carried
+    (``dashboard.unread_requests``) count as delivered on it, given back otherwise
+    (``queue_cycle._turn_record_outcome``).
+
     The frames went out inside the prompt, so the question is whether
     kiro-cli kept it (``_kiro_cli_kept_the_prompt``), landed or not, and
     whether the session the next turn runs on still holds it

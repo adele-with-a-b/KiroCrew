@@ -991,8 +991,10 @@ async def _start_next_queued_turn(
     # The owner mark reduces like the user one: EVERY consumed entry must carry
     # it, since a batch that folds another dashboard user's words in with the
     # owner's would otherwise run them under the owner's crew-read authority.
-    directive_owner_origin = bool(consumed) and all(
-        item.get("_directive_owner_origin") is True for item in consumed
+    from kiro_crew.shared_crew.attribution import owner_standing
+
+    directive_owner_origin = owner_standing(
+        bool(consumed), *(item.get("_directive_owner_origin") for item in consumed)
     )
     if slot._stopping and not is_system_injection:
         slot.append(

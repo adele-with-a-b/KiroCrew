@@ -3906,32 +3906,71 @@ unstarted at once, its own hand-off drains the queue, and Stop answers
 runner starts finds neither and is not caught. Tests:
 `test/test_stop_during_turn_preparation.py`, `test/test_stop_during_admission_wait.py`.
 
-The request such a press stopped is already in the chat's record, and no provider
-read it, so the chat's next turn carries it (`dashboard/unread_requests.py`). Both
-press roads (`stop_slot_turn` and `_interrupt_claimed_turn`, which "Send now" and
-`session_run_queued` share) end the runner or the wait through
-`unread_requests.stop_before_provider`. It finds the press's own stop card in the
-slot's live window and the plain `user` row that opened the turn before it, and adds
-that row to the slot's one-shot `_unread_requests` before the cancel runs, so a
-successor the stopped turn's hand-off starts already finds it. It withdraws the row
-when neither cancel ended anything. A steer is stepped past; an `assistant`, `tool`,
-`inject`, `nudge` or `subagent` row met first means the turn was answered or was not
-a person's request, and nothing is carried. The dispatch gate's `_stop_pressed()`
-refusal carries the turn's own opener the same way (`note_refused_turn`), which
-covers a Stop recorded on the session from another surface. The next turn's prompt
-takes the rows where it takes `prev_turn_cancelled` (below). A turn whose tail runs
-with the rows taken and no provider stream opened (`_TurnExit.reached_provider`)
-gives them back ahead of any its own Stop carried (`unread_requests.give_back`), so
-a chain of such stops loses none. Tests:
-`test/test_dashboard_stopped_before_model_restore.py`.
+The request such a turn opened with is already in the chat's record, and no
+provider read it, so the chat's next turn carries it (`dashboard/unread_requests.py`).
+The turn names its own opening row where it is made, and every road reads that row,
+never one found by walking the record: in a crewmate chat a message sent while a turn
+prepares writes its `user` row at send, so the newest row is not the stopped turn's.
+The queue drain passes the row in the turn's own call (`_current_message`); a
+dashboard send passes it to its dispatch (`admitted_or_direct(opener=...)`, which
+sets it for the turn's task through `unread_requests.opened_by`); the turn's exit
+record keeps it (`_TurnExit.opener`, claimed once by `unread_requests.opening_row`,
+so a successor or a nested turn does not inherit it). Only a row a person's message
+wrote is carried (`meta.human`, `unread_requests.note_stopped`): an agent run, a
+cron's or an app's turn is not a person's request, and a run the queue puts back
+runs again by itself (`_settle_unread_run`), so a stopped run's next prompt holds each
+note once. Each place a dashboard turn opened by a person's message ends before the
+model read it carries that row into the slot's one-shot `_unread_requests`:
+
+- A Stop during the send's hold before dispatch (`maybe_auto_link_slack`): the send
+  sees the stop generation moved and notes its row (`unread_requests.note_held_send`).
+- A Stop that cancels the send's fair-admission wait, and revalidation ending the
+  wait on a Stop recorded on the session, the race with the grant included (the
+  session record wins and `cancel_waiting_send` finds no wait left): the work ends
+  `cancelled_by_user`, and the send's `on_ended` notes its row
+  (`turn_gate.note_admission_ended`). A drained turn's own wait in `gate_turn`
+  notes its `_current_message` the same way (`turn_gate._stopped_unstarted`).
+- A press that cancels a preparing runner, on both press roads (`stop_slot_turn`
+  and `_interrupt_claimed_turn`, which "Send now" and `session_run_queued` share):
+  `unread_requests.stop_before_provider` notes the record's `opener` before the
+  runner unwinds, so a successor its hand-off starts already finds it.
+- The dispatch gate's `_stop_pressed()` refusal, for a Stop recorded on the slot or
+  on the session from another surface: it notes `turn_exit.opener`.
+
+A hard Stop (forced, or a second press) is not among them: it discards the queue and
+the pending work with it. A Stop pressed after admission grants the send and before
+its runner starts lets the turn run (above), and an agent-started turn is never a
+person's request.
+
+A linked channel's Stop on a dashboard slot's turn is one of these roads, not a
+channel's own: its thread's `!stop` and native Stop call the dashboard's
+`stop_slot_turn` on the slot (`slack/code_channels/stop_helpers.py`, the channel
+session and a helper; `worker_stop.py` through it; `resume.py`), and a Stop it
+records on the session reaches the dispatch gate and the admission wait above. A turn
+a channel sends into a linked dashboard slot runs `_run_chat` there, so it notes and
+takes the carry like any other turn of that slot. A turn the channel pipeline runs
+itself (`messaging/dispatch.py`, `messaging/driver.py`,
+`slack/handler_runtime/turn.py`) keeps its own writer and restore and carries nothing.
+
+The next turn's prompt takes the rows where it takes `prev_turn_cancelled` (below)
+and records them on its exit record. The rows count as delivered only on the terms
+the merge cards are consumed on: `queue_cycle._turn_record_outcome` clears them when
+`turn_stats._merge_cards_reached_the_model(turn)` holds, the one owner of "this
+turn's prompt reached the model". A turn stopped or failed before that (an acked
+cancel, whose prompt kiro-cli drops from its log, or a death before output that a
+continuation recovers) gives them back at its tail ahead of any its own Stop carried
+(`unread_requests.give_back`), so a chain of stops loses none. Tests:
+`test/test_dashboard_stopped_before_model_restore.py`,
+`test/test_stop_during_admission_wait.py`.
 
 A Stop recorded on the session from another surface (a linked channel) while a
 turn waits in fair admission, on the send path or in `gate_turn`, reaches no
 runner either. The wait's revalidation reads the session's Stop count and, when
 it grew since the wait began, ends the turn unstarted once the wait ends
-(`admitted_chat_turn`'s `stop_count`). Only growth counts: a teardown resetting
-the count is not a Stop. An agent-started turn's `gate_turn` wait is left out,
-for the same reason as above: only its own open stream can cancel its cycle.
+(`admitted_chat_turn`'s `stop_count`), and its request is carried (above). Only
+growth counts: a teardown resetting the count is not a Stop. An agent-started turn's
+`gate_turn` wait is left out, for the same reason as above: only its own open stream
+can cancel its cycle.
 
 ### Cancelled-turn context restore
 
@@ -3980,16 +4019,31 @@ because a cold start stopped in admission has no session yet. Right before
 `slot._unread_requests` (`unread_requests.take`). It keeps only rows still in the
 window after its newest `/clear` row, and leaves them for a later turn when the
 prompt is a responsive recovery. Then it prepends
-`replay.stopped_unread_preamble`: `[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT —
-context restore]`, a line saying the model has not seen the request, the same
-instruction, each request whole (no `user_cap`, since no earlier copy reached the
-model), and `[END PREVIOUS REQUEST]`. A request the replay holds as a `User:` row is
-left out by the same `_replay_holds_user_row` guard, and the take is one-shot like the
-flag. It is text the turn's sender did not write, so it sets `_carries_other_text`.
-When both ride one prompt, the cancelled restore walks only the rows before the oldest
-unread request (`unread_requests.cancelled_turn_builder`), so it names the turn the
-provider cancelled, not the unread request after it. The two blocks are oldest first.
-The metering counts both forms as `cancelled_turn`.
+`replay.stopped_unread_preamble` (`unread_requests.prepend`): `[PREVIOUS REQUEST WAS
+STOPPED BEFORE YOU READ IT — context restore]`, a line saying the model has not seen
+the request, the same instruction, each request whole (no `user_cap`, since no earlier
+copy reached the model) after its own sender's line, and `[END PREVIOUS REQUEST]`. The
+sender's line is the one the prompt puts before any message
+(`attribution.sender_line`): `[from: <name> (<login>)]` for a person other than the
+owner, and for the owner too (`[from: owner]`, with a login when one is set) in a chat
+more than one person wrote in; nothing for the owner's own chat. A request the replay holds as a `User:` row is
+left out by the same `_replay_holds_user_row` guard, and so is one whose block the
+message already carries (a verbatim recovery of a turn that took it); the take is
+one-shot like the flag. When any carried request is not the current sender's (another
+person's, or one with no person author), the turn loses the owner's standing the way
+a steer of another's text takes it: through `attribution.owner_standing`, the one
+helper the `chat_delivery` steer and the `queue_drain` batch also read, the turn's
+`slot._turn_owner_sent` is cleared, and it counts as `_carries_other_text`, so
+`forget_turn_requester` sends its tool prompts back to the owner alone. The sender's
+own request does neither. Both stop restores are written by one builder
+(`replay._stop_restore`), which rewrites an end line inside a payload
+(`[END PREVIOUS TURN]` or `[END PREVIOUS REQUEST]`, any case or spacing) to
+`[end-marker-removed]`, so a request cannot close its block early and pass what
+follows as the current request. When both ride one prompt, the cancelled restore
+walks the live window with the unread rows left out
+(`unread_requests.cancelled_turn_builder`), so the request before the newest stop
+card is the turn the provider cancelled, not an unread request. The cancelled block
+is put first. The metering counts both forms as `cancelled_turn`.
 
 ### Owner-fenced deadline cancel: `cancel_owned_turn`
 

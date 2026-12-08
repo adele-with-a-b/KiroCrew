@@ -346,6 +346,18 @@ def is_person(principal: Principal) -> bool:
     return principal.kind is PrincipalKind.HUMAN
 
 
+def owner_standing(standing: object, *origins: object) -> bool:
+    """The owner's standing a turn keeps once text of each of *origins* rides it.
+
+    The owner's crew-read authority holds only while EVERY text in the turn is the
+    owner's own: *standing* is the turn's mark, each origin another text's (a steer,
+    a batched queue entry, a carried stopped request). Any origin that is not
+    ``True`` drops it, so a turn holding another person's words never runs them
+    under the owner's authority.
+    """
+    return standing is True and all(origin is True for origin in origins)
+
+
 _SENDER_LABEL_MAX = 64
 
 
