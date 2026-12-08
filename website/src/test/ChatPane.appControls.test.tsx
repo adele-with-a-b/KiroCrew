@@ -294,6 +294,18 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     expect(await screen.findByText('Session controls unavailable')).toBeTruthy()
   })
 
+  it('the notice keeps the message column, as the bars beside it in the status stack do', async () => {
+    mock(api.listApps).mockRejectedValue(new Error('apps route down'))
+    await renderThread()
+    const notice = await screen.findByText('Session controls unavailable')
+    const stack = screen.getByTestId('composer-status-stack')
+    // The column the card slot below uses: its gutter and the content-width clamp.
+    const column = notice.closest('.px-4.mx-auto.w-full') as HTMLElement | null
+    expect(column).not.toBeNull()
+    expect(stack.contains(column)).toBe(true)
+    expect(column!.style.maxWidth).toBe('var(--mc-content-width, 900px)')
+  })
+
   it('the end of the thread\'s turn asks the app\'s status again, and the sent list comes back with the newer answer', async () => {
     const view = await renderThread()
     const agreed = await screen.findByRole('button', { name: 'Q4a agreed' })

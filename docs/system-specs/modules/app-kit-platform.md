@@ -7551,7 +7551,9 @@ the Bot's name as `member`. When the thread's turn ends the pane asks the app's
 status again for its own slot through the chat page's road
 (`refreshSessionControlStatusesAfterTurn`); a failed app list or status probe draws
 the chat page's own "controls unavailable" notice
-(`pages/chat/page/sessionControlsUnavailable.tsx`); the app's two keys are off
+(`pages/chat/page/sessionControlsUnavailable.tsx`), in the message column's gutter
+and width as the card slot below it (`inColumn`; the chat page's dock draws it in
+the composer's own width); the app's two keys are off
 while the thread is covered or the side panel's session pane holds focus, the
 gate the page's other document-wide keys take.
 A jump to a message or to a question out of view (the box's "go to message", the
