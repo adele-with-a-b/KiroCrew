@@ -157,7 +157,7 @@ describe('only the thread row says something waits', () => {
   it('marks the root alone; no chat under it is marked, folded or unfolded', async () => {
     const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true } }))
     await ready(container)
-    expect(markOf(container)?.textContent).toContain('Needs your answer · in Lead: Atlas')
+    expect(markOf(container)?.textContent).toContain('Needs your answer · in Atlas')
     const unmarked = () => {
       for (const key of BOT_CHATS) {
         const row = rowOf(container, key)
@@ -173,10 +173,25 @@ describe('only the thread row says something waits', () => {
     unmarked()
   })
 
+  it('names the lead in the mark without the "Lead: " its title carries; the lead\'s row and arrow keep the whole title', async () => {
+    const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true } }))
+    await ready(container)
+    expect(markOf(container)?.textContent).toContain('Needs your answer · in Atlas')
+    expect(markOf(container)?.textContent).not.toContain('Lead:')
+    expect(rowOf(container, 'lead-atlas')?.querySelector('[data-session-title]')?.textContent).toBe('Lead: Atlas')
+    expect(toggleOf(container, 'lead-atlas')?.getAttribute('title')).toBe('Unfold Lead: Atlas (5 chats inside)')
+  })
+
+  it('names a top-level row whose title does not start with "Lead: " by its whole title in the mark', async () => {
+    const { container } = renderSidebar(scene({ mine: { needs_input: true, title: 'Leadership notes' } }))
+    await ready(container)
+    expect(markOf(container)?.textContent).toContain('Needs your answer · in Leadership notes')
+  })
+
   it('counts two waiting chats, naming the lead only when both sit under it', async () => {
     const one = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'atlas-docs': { needs_input: true } }))
     await ready(one.container)
-    expect(markOf(one.container)?.textContent).toContain('2 need your answer · in Lead: Atlas')
+    expect(markOf(one.container)?.textContent).toContain('2 need your answer · in Atlas')
     one.unmount()
     const two = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'harbor-fix': { needs_input: true } }))
     await ready(two.container)
@@ -204,7 +219,7 @@ describe('only the thread row says something waits', () => {
     rig.config = { dashboard: { needs_you_group: false } }
     const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true } }), { folders: folders(true) })
     await ready(container)
-    await waitFor(() => expect(markOf(container)?.textContent).toContain('Needs your answer · in Lead: Atlas'))
+    await waitFor(() => expect(markOf(container)?.textContent).toContain('Needs your answer · in Atlas'))
     expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector(`[data-testid="folder-waits-${HOME}"]`)).toBeNull()
     // Still once, in the root's closed body.
@@ -215,7 +230,7 @@ describe('only the thread row says something waits', () => {
   it('lists no chat of the tree while the Needs you filter narrows the list: the thread\'s row stands for them', async () => {
     localStorage.setItem('mc-session-needs-you-only', '1')
     const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'atlas-docs': { needs_input: true } }))
-    await waitFor(() => expect(markOf(container)?.textContent).toContain('2 need your answer · in Lead: Atlas'))
+    await waitFor(() => expect(markOf(container)?.textContent).toContain('2 need your answer · in Atlas'))
     expect(groupKeys(container).filter(k => BOT_CHATS.includes(k ?? ''))).toEqual([])
     for (const key of BOT_CHATS) expect(rowsOf(container, key), key).toHaveLength(0)
   })

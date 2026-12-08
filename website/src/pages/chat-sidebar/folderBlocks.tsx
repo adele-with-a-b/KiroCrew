@@ -2,7 +2,7 @@
  *  hover cluster), its two menus, its body with the pinned conductor card, the
  *  sorted and dormant rows and the hidden-folder reveal, and the folder-scoped
  *  create-failure notice. Built once per shell render (`createFolderBlocks`). */
-import { Fragment } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { X, Eye, EyeOff, FolderPlus, FolderX, MessageSquare, MessageSquarePlus, Plus, Pencil, Pin, PinOff, Link2, MoreVertical, Settings } from 'lucide-react'
 import { FolderBody } from '../../components/FolderBody'
 import { FolderRail } from '../../components/FolderRail'
@@ -1182,6 +1182,8 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
             ? `calc(var(--bot-root-h, var(--folder-row-sticky-h)) + var(--folder-row-sticky-h) * ${depth})`
             : `calc(var(--folder-row-sticky-h) * ${depth + 1})` } as React.CSSProperties} className={`rounded-md transition-all mb-0.5${isOver ? ' ring-1 ring-accent' : ''}`}>
             {renderFolderHeader(folder, dragHandleProps, emptyBody, depth, forceCollapsed)}
+            {/* Only a top-level header pins on the dock's edge; a nested one pins below it. */}
+            {depth === 0 && <HeaderStuckWatch />}
             {renderFolderCreateError(folder.id)}
             {waitNodes}
             {wrapped && <FolderBody key={`folder-body-${folder.id}`} padding={FOLDER_BODY_OPEN_PADDING} open={!folder.collapsed && !forceCollapsed} instantClose={instantCloseId === folder.id}>{wrapped}</FolderBody>}
@@ -1191,6 +1193,48 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     ]
   }
   return { renderFolderBlock, renderHiddenReveal, renderFolderCreateError, folderCreateMountAbsent, renderFolderMenuItems }
+}
+
+/** Marks its folder block's header `data-stuck` while the header is pinned: its block's
+ *  top has scrolled above it and the header is still on screen. The list dock's shelf
+ *  then stands solid above it (`.list-dock-shelf`, sidebar-and-side-panel.css), since
+ *  the rows above a pinned header are its own folder's rows scrolled past it, and the
+ *  shelf's fade would show them. Read once a frame on a scroll of a box holding the
+ *  header, and when the block's size changes. */
+function HeaderStuckWatch() {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const block = ref.current?.parentElement
+    if (!block) return
+    // Asked each time: the header is the block's own row, whatever React renders it as.
+    const headerOf = () => [...block.children].find((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('folder-row-sticky'))
+    let scroller: Element | null = null
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const header = headerOf()
+      if (!header) return
+      const box = header.getBoundingClientRect()
+      const listTop = scroller ? scroller.getBoundingClientRect().top : -Infinity
+      header.toggleAttribute('data-stuck', box.top - block.getBoundingClientRect().top > 0.5 && box.bottom > listTop)
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(check) }
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Element) || !e.target.contains(block)) return
+      scroller = e.target
+      schedule()
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    observer?.observe(block)
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      observer?.disconnect()
+      cancelAnimationFrame(frame)
+      headerOf()?.removeAttribute('data-stuck')
+    }
+  }, [])
+  return <span ref={ref} hidden />
 }
 
 /** What `createFolderBlocks` hands the lanes. */

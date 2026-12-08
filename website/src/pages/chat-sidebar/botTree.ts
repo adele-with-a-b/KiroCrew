@@ -33,6 +33,19 @@ import { isPeerRow } from './rowIdentity'
 import { BOT_TREE_OPEN_LS_KEY, readBotTreeOpen } from './persistence'
 import { mateStoreOfFolder } from './MateFolderFace'
 
+/** The title convention for a Bot's lead chats: a Bot titles each lead it opens
+ *  `Lead: <project>`. */
+export const LEAD_TITLE_PREFIX = 'Lead: '
+
+/** The name the thread's mark gives the top-level row its waits sit under, from that
+ *  row's display *title*: the title with a leading `LEAD_TITLE_PREFIX` left off, so the
+ *  mark reads "in Atlas" for `Lead: Atlas`. Display only: the row, its arrow and every
+ *  other surface keep the whole title. A title with nothing after the prefix is kept. */
+export function markNameOf(title: string): string {
+  const bare = title.startsWith(LEAD_TITLE_PREFIX) ? title.slice(LEAD_TITLE_PREFIX.length).trim() : ''
+  return bare || title
+}
+
 /** One row of a Bot's tree and the rows it holds, in the list's order. */
 export interface BotTreeNode {
   slot: Slot

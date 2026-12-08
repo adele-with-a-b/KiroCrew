@@ -13,7 +13,7 @@ import { useMinuteClock } from '../chat/command-center/ConductorModeCrewPanel'
 import { sessionDisplayTitle } from '../../utils/sessionDisplayTitle'
 import type { ChatFolder } from '../../types'
 import type { Slot } from './types'
-import type { BotTreeMark, BotTreeNode } from './botTree'
+import { markNameOf, type BotTreeMark, type BotTreeNode } from './botTree'
 import { DisclosureChevron, FOLDER_BODY_CLS, FOLDER_BODY_OPEN_PADDING } from './chrome'
 import { MateFolderFace } from './MateFolderFace'
 import { RowStatusContext, withUnreadRow } from './rowStatus'
@@ -136,9 +136,10 @@ export function renderBotTreeLevel({ nodes, open, onToggle, unread, renderRow, c
   })
 }
 
-/** The words of a thread's mark line. */
+/** The words of a thread's mark line. The row its waits sit under is named without
+ *  a lead's title prefix (`markNameOf`). */
 export function botTreeMarkText(mark: BotTreeMark): string {
-  const name = mark.under ? sessionDisplayTitle(mark.under) : null
+  const name = mark.under ? markNameOf(sessionDisplayTitle(mark.under)) : null
   if (mark.count === 1) {
     return name ? i18nT('pages.chatSidebar.bot_tree_needs_answer_in', { name }) : i18nT('pages.chatSidebar.bot_tree_needs_answer')
   }

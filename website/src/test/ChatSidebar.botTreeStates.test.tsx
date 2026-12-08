@@ -2,9 +2,13 @@
  * When a Bot's folder is its tree, and how the tree keeps every chat in it within
  * reach: a home whose thread is not found stays the flat folder; a reveal or the
  * mark's own road unfolds the rows above its chat; a folded row says an unread
- * chat is below it; the mark keeps still under the pointer; and the pinned rows
- * below a marked root sit under its real height.
+ * chat is below it; the mark keeps still under the pointer; the pinned rows
+ * below a marked root sit under its real height; and a pinned header, the root's
+ * or a plain folder's, stands the dock's shelf solid above it.
  */
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { rig } from './botTreeRigState'
@@ -180,7 +184,7 @@ describe('the mark keeps still while the pointer is on the list', () => {
     await waitFor(() => expect(chipOf(view.container)?.textContent).toBe('Needs you1'))
     expect(markOf(view.container)).toBeNull()
     leave(view.container)
-    await waitFor(() => expect(markOf(view.container)?.textContent).toContain('Needs your answer · in Lead: Atlas'))
+    await waitFor(() => expect(markOf(view.container)?.textContent).toContain('Needs your answer · in Atlas'))
   })
 
   it('keeps a shown mark under the pointer after its wait ends, until the pointer leaves', async () => {
@@ -192,7 +196,7 @@ describe('the mark keeps still while the pointer is on the list', () => {
     view.rerenderSlots(scene())
     await waitFor(() => expect(chipOf(view.container)).toBeNull())
     expect(markOf(view.container)).not.toBeNull()
-    expect(markOf(view.container)!.textContent).toContain('Needs your answer · in Lead: Atlas')
+    expect(markOf(view.container)!.textContent).toContain('Needs your answer · in Atlas')
     leave(view.container)
     await waitFor(() => expect(markOf(view.container)).toBeNull())
   })
@@ -236,5 +240,44 @@ describe('the rows pinned under a marked root sit below its real height', () => 
       expect(blockOf(container, SUB).style.getPropertyValue('--folder-pin-stack')).toBe('calc(var(--folder-row-sticky-h) * 2)')
       expect(headerOf(container, SUB).style.getPropertyValue('--bot-pin-top')).toBe('')
     } finally { spy.mockRestore() }
+  })
+})
+
+describe('a folder header pinned under the dock stands the dock\'s shelf solid above it', () => {
+  const blockOf = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`[data-folder-drop="${id}"]`)!
+  const headerOf = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`[data-folder-row="${id}"]`)!
+
+  it('marks a top-level header stuck only while its block has scrolled past it, a plain folder\'s and the Bot root alike', async () => {
+    // No layout engine here: each box sits where the test puts it, 32px tall.
+    const tops = new Map<Element, number>()
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = tops.get(this) ?? 0
+      return { x: 0, y: top, top, left: 0, width: 200, height: 32, right: 200, bottom: top + 32, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      const { container } = renderSidebar(scene())
+      await ready(container)
+      for (const id of [GARDEN, HOME]) {
+        const settle = async (blockTop: number, headerTop: number, stuck: boolean) => {
+          tops.set(blockOf(container, id), blockTop).set(headerOf(container, id), headerTop)
+          fireEvent.scroll(container)
+          await waitFor(() => expect(headerOf(container, id).hasAttribute('data-stuck'), id).toBe(stuck))
+        }
+        // Pinned: the header rides the dock's edge, its block's top scrolled above it.
+        await settle(-200, 60, true)
+        // At its block's top again.
+        await settle(60, 60, false)
+        // Pushed off the top of the list by its block's end.
+        await settle(-400, -40, false)
+      }
+    } finally { spy.mockRestore() }
+  })
+
+  it('keeps the shelf\'s fade where no header is stuck, and stands the shelf solid while one is', () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../styles/sidebar-and-side-panel.css'), 'utf-8')
+    expect(css).toContain(':where(.sidebar) .list-dock-shelf{background:linear-gradient(to bottom,transparent,var(--folder-row-sticky-bg,var(--bg-elevated)) 8px)}')
+    expect(css).toContain(':where([data-theme="kiro-light"] .sidebar-inner) .list-dock-shelf{background:linear-gradient(to bottom,transparent,var(--folder-row-sticky-bg,var(--panel)) 8px)}')
+    expect(css).toContain(':where(.sidebar:has(.folder-row-sticky[data-stuck])) .list-dock-shelf{background:var(--folder-row-sticky-bg,var(--bg-elevated))}')
+    expect(css).toContain(':where([data-theme="kiro-light"] .sidebar-inner:has(.folder-row-sticky[data-stuck])) .list-dock-shelf{background:var(--folder-row-sticky-bg,var(--panel))}')
   })
 })
