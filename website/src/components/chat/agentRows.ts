@@ -8,7 +8,7 @@
  * 'cron'`, stamped only on a send the transport attests as a cron's), a message
  * another chat delivered (`meta.relay`, which only the delivery path writes), or
  * a queued entry the gateway marked the same way (`meta.agentSent`,
- * `store/chat/queueEntryAgentSent`). Never an app's send (`'app'`) and never a
+ * `queueEntryAgentSent`, through the chat-state facade). Never an app's send (`'app'`) and never a
  * row a card sent (`meta.cardOrigin`): those stay the bubble they were.
  * Marks only, never the text, and `meta.human` (the gateway's mark for the
  * person's own send) always wins, so nothing the person types folds.
@@ -32,8 +32,7 @@ import type { ChatMessage } from '../../types'
 import { readRelay } from '../../pages/chat/sessionRelay'
 import { opensTurn } from '../../pages/chat/RecoveryCard'
 import { unseededUserText } from '../../pages/chat/userMessageText'
-import { queueEntryAgentSent } from '../../store/chat/queueEntryAgentSent'
-import { isQuietEndRow } from '../../store/chat/selectors'
+import { isQuietEndRow, queueEntryAgentSent } from '../../store/chatSlice'
 import { endsItsTurn } from '../../lib/turnEnd'
 import { isRetryNotice } from '../../lib/retryNotice'
 import { isCrewmateChatRow, isCrewmateSpeech } from './crewmateBubbles'
