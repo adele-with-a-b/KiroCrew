@@ -31,6 +31,7 @@ import { unseededUserText } from '../../pages/chat/userMessageText'
 import { queueEntryAgentSent } from '../../store/chat/queueEntryAgentSent'
 import { isQuietEndRow } from '../../store/chat/selectors'
 import { endsItsTurn } from '../../lib/turnEnd'
+import { isRetryNotice } from '../../lib/retryNotice'
 import { isCrewmateChatRow, isCrewmateSpeech } from './crewmateBubbles'
 
 /** The state a folded agent row shows. */
@@ -46,10 +47,35 @@ export function isAgentSentRow(m: ChatMessage): boolean {
  *  list a Bot's chat hands the follow-up options scan (`deriveFollowUpOptions`),
  *  so an agent's message under the Bot's question no longer ends the scan and the
  *  question's buttons stay. The person's own message is kept, so it still ends
- *  it. The same array when nothing is dropped, so a memo keyed on it holds. */
+ *  it. The same array when nothing is dropped, so a memo keyed on it holds.
+ *
+ *  One agent row is kept: the one whose turn ended in a terminal error (an
+ *  `error` row that is not a retry notice), the last agent row of its run when
+ *  it opened one. The scan crosses a failed turn by spending the error's one
+ *  licence on that turn's opener; with the opener dropped, the licence would
+ *  reach past the Bot's later reply to a question he already answered and bring
+ *  its buttons back. Kept, the error is spent on its own turn, as in a chat
+ *  that folds nothing: a question still open above that turn keeps its buttons,
+ *  an answered one stays closed. */
 export function withoutAgentRows(messages: ChatMessage[]): ChatMessage[] {
-  const kept = messages.filter(m => !(isAgentSentRow(m) || (m.role === 'queued' && m.meta?.human !== true && queueEntryAgentSent(m.meta).agentSent !== undefined)))
+  const kept = messages.filter((m, i) => {
+    if (m.role === 'queued') return !(m.meta?.human !== true && queueEntryAgentSent(m.meta).agentSent !== undefined)
+    return !isAgentSentRow(m) || turnEndsInError(messages, i)
+  })
   return kept.length === messages.length ? messages : kept
+}
+
+/** Whether the turn the agent row at `at` opened ended in a terminal error, and
+ *  `at` is the row that turn's options scan crosses (the run's last agent row). */
+function turnEndsInError(messages: readonly ChatMessage[], at: number): boolean {
+  const run = agentRunOf(messages[at])
+  for (let j = at + 1; j < messages.length; j++) {
+    const m = messages[j]
+    if (run && agentRunOf(m) === run) { if (isAgentSentRow(m)) return false; continue }
+    if (opensTurn(m) || m.role === 'queued') return false
+    if (m.role === 'error' && !isRetryNotice(m)) return true
+  }
+  return false
 }
 
 /** The sending chat's name: the title stamped at delivery (`meta.relay.senderTitle`,

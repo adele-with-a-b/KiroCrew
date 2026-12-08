@@ -255,6 +255,31 @@ describe('options in a Bot chat', () => {
     expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
   })
 
+  const failed = (ts: string): Row => ({ role: 'error', content: 'The turn failed.', cls: 'msg msg-err', ts })
+
+  it("an agent turn that fails after he answered never brings the answered question's buttons back", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'), ASK,
+      his('2026-12-01T10:01:00Z', 'Alpha'),
+      reply('2026-12-01T10:01:09Z', 'Shipping Alpha.'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      failed('2026-12-01T10:05:09Z'),
+    ])
+    expect(screen.getByText('Shipping Alpha.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Beta' })).toBeNull()
+  })
+
+  it("an agent turn that fails under an open question keeps the question's buttons", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'), ASK,
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
+      failed('2026-12-01T10:05:09Z'),
+    ])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy()
+  })
+
   it('in an ordinary chat a later agent message drops them, as before', async () => {
     await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), ASK, relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' })], { crewmate: false })
     expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
