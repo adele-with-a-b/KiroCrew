@@ -52,8 +52,11 @@ from kiro_crew.dashboard_page_image import PageImage
 from kiro_crew.testing.synthetic_credentials import github_classic
 from kiro_crew.testing.wait import FALLBACK_TIMEOUT_SECS
 
-LINUX_ONLY = pytest.mark.skipif(
-    not platform_compat.IS_LINUX, reason="the page check runs on Linux only"
+#: Where the check runs (``dashboard_verify.preflight``). The tests under it start a fake
+#: browser, a script under this test's own interpreter, never a real one.
+RUNS_THE_CHECK = pytest.mark.skipif(
+    not (platform_compat.IS_LINUX or platform_compat.IS_MACOS),
+    reason="the page check runs on Linux and macOS only",
 )
 
 #: The picture is written through a pinned directory walk, which Windows cannot make.
@@ -331,7 +334,7 @@ def _shots(fake: FakeBrowser) -> list[dict[str, Any]]:
     return [r for r in fake.records("command") if r["method"] == "Page.captureScreenshot"]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_run_asked_for_a_picture_hands_back_the_png_of_the_settled_page(
     monkeypatch, tmp_path, fast
 ):
@@ -346,7 +349,7 @@ def test_a_run_asked_for_a_picture_hands_back_the_png_of_the_settled_page(
     assert shot["params"]["format"] == "png" and shot["params"]["captureBeyondViewport"] is False
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_run_not_asked_for_a_picture_takes_none(monkeypatch, tmp_path, fast):
     """The save's own run takes no picture and holds none."""
     fake = FakeBrowser(tmp_path, screenshots=[_b64(_png())])
@@ -364,7 +367,7 @@ def _evaluates(fake: FakeBrowser) -> list[dict[str, Any]]:
 _DRAWN = {"text": "Fleet\n\n4242\n\n [not current]", "length": 27}
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_run_asked_for_a_picture_also_reads_the_whole_pages_text(monkeypatch, tmp_path, fast):
     """One evaluate after the picture, naming both marks; the text is never on the wire."""
     fake = FakeBrowser(
@@ -385,7 +388,7 @@ def test_a_run_asked_for_a_picture_also_reads_the_whole_pages_text(monkeypatch, 
     assert methods.index("Page.captureScreenshot") < methods.index("Runtime.evaluate")
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_save_check_reads_no_page_text(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, evaluate={"result": _text_reply(_DRAWN)})
 
@@ -395,7 +398,7 @@ def test_the_save_check_reads_no_page_text(monkeypatch, tmp_path, fast):
     assert _evaluates(fake) == []
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_failed_text_read_leaves_the_verdict_and_the_picture_alone(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(
         tmp_path,
@@ -409,7 +412,7 @@ def test_a_failed_text_read_leaves_the_verdict_and_the_picture_alone(monkeypatch
     assert v.image == PageImage(_png(), 4, 3)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_stopped_only_by_a_library_still_hands_back_its_text(monkeypatch, tmp_path, fast):
     """The commonest chart page: skipped, no picture, but its words and values are read."""
     url = "https://cdn.jsdelivr.net/npm/chart.js@4"
@@ -434,7 +437,7 @@ def test_a_page_stopped_only_by_a_library_still_hands_back_its_text(monkeypatch,
     assert v.text == dashboard_page_image.PageText(_DRAWN["text"], 27)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_crashed_page_hands_back_no_text(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(
         tmp_path,
@@ -448,7 +451,7 @@ def test_a_crashed_page_hands_back_no_text(monkeypatch, tmp_path, fast):
     assert v.status == dashboard_verify.STATUS_FAILED and v.text is None
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_failed_page_keeps_its_errors_and_its_picture(monkeypatch, tmp_path, fast):
     page = "<p>x</p>\n<script>\n  boom();\n</script>"
     fake = FakeBrowser(
@@ -464,7 +467,7 @@ def test_a_failed_page_keeps_its_errors_and_its_picture(monkeypatch, tmp_path, f
     assert v.image is not None and v.image.png == _png()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_browser_that_cannot_take_the_picture_leaves_the_verdict_alone(
     monkeypatch, tmp_path, fast
 ):
@@ -477,7 +480,7 @@ def test_a_browser_that_cannot_take_the_picture_leaves_the_verdict_alone(
     assert v.image.reason == "the browser could not take the picture"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_picture_that_never_comes_back_ends_at_the_runs_limit(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, screenshot_silent=True)
 
@@ -487,7 +490,7 @@ def test_a_picture_that_never_comes_back_ends_at_the_runs_limit(monkeypatch, tmp
     assert v.image is not None and "time limit" in v.image.reason
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_that_never_loaded_is_not_pictured(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, load=False, screenshots=[_b64(_png())])
 
@@ -497,7 +500,7 @@ def test_a_page_that_never_loaded_is_not_pictured(monkeypatch, tmp_path, fast):
     assert _shots(fake) == []
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_crashed_page_is_not_pictured(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, events=[{"type": "crash"}], screenshots=[_b64(_png())])
 
@@ -506,7 +509,7 @@ def test_a_crashed_page_is_not_pictured(monkeypatch, tmp_path, fast):
     assert v.status == dashboard_verify.STATUS_FAILED and v.image is None
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_stopped_by_a_library_the_run_cannot_fetch_is_not_pictured(
     monkeypatch, tmp_path, fast
 ):
@@ -533,7 +536,7 @@ def test_a_page_stopped_by_a_library_the_run_cannot_fetch_is_not_pictured(
     assert v.status == dashboard_verify.STATUS_SKIPPED and v.image is None
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_that_guards_a_library_it_could_not_load_is_not_pictured(
     monkeypatch, tmp_path, fast
 ):
@@ -583,7 +586,7 @@ def test_the_largest_viewport_png_fits_the_pictures_reply_cap():
     assert (worst + 2) // 3 * 4 + 4096 < dashboard_page_image.MAX_REPLY_BYTES
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_run_over_the_record_hands_the_page_the_record_itself(monkeypatch, tmp_path, fast):
     """A snapshot of the page in force is drawn over the real read, and says so."""
     fake = FakeBrowser(tmp_path, screenshots=[_b64(_png())])
@@ -597,7 +600,7 @@ def test_a_run_over_the_record_hands_the_page_the_record_itself(monkeypatch, tmp
     assert "4242" in served["document"]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_failure_over_the_record_does_not_call_its_values_invented(monkeypatch, tmp_path, fast):
     page = "<p>x</p>\n<script>\n  boom();\n</script>"
     fake = FakeBrowser(
@@ -611,7 +614,7 @@ def test_a_failure_over_the_record_does_not_call_its_values_invented(monkeypatch
     assert dashboard_verify._INVENTED_NOTE not in v.notes
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_save_check_still_never_hands_the_page_the_record(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path)
     read = dashboard_frame.read_payload({"open_prs": 4242}, agentic=[], seq=1)
@@ -843,7 +846,7 @@ def test_the_snapshot_draws_in_the_stored_ui_language_and_the_save_check_in_engl
     assert seen[1]["locale"] == "zh-CN"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_with_its_own_error_and_a_missing_library_is_not_pictured(
     monkeypatch, tmp_path, fast
 ):
@@ -1347,7 +1350,7 @@ async def test_a_picture_named_older_than_the_rest_is_still_the_one_returned(
     assert "page-2000-aaaa.png" not in _shots_of(home)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 @pytest.mark.asyncio
 @pytest.mark.parametrize("planted", ["root", "crewmate"])
 async def test_a_link_planted_in_the_picture_path_is_not_followed(

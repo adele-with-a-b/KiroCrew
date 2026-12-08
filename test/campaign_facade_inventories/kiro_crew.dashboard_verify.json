@@ -1,0 +1,42 @@
+{
+ "base_public_names": [
+  "DATA_RECORD",
+  "DATA_SYNTHETIC",
+  "DEFAULT_SPAWN_MIN_MEMORY_GB",
+  "MAX_ERRORS",
+  "MAX_MESSAGE_CHARS",
+  "PageError",
+  "REPLY_SECONDS",
+  "RUN_TIMEOUT_SECONDS",
+  "STATUS_FAILED",
+  "STATUS_PASSED",
+  "STATUS_SKIPPED",
+  "STATUS_TIMED_OUT",
+  "Verification",
+  "dashboard_frame",
+  "dashboard_page_image",
+  "dashboard_synth",
+  "find_browser",
+  "find_launcher_python",
+  "github_runner",
+  "logger",
+  "platform_compat",
+  "preflight",
+  "redact_via_context",
+  "rewrite_note",
+  "timed_out_wire",
+  "verify_page"
+ ],
+ "note": "A mirror facade (kiro_crew._facade_mirror) over the dashboard_verify_browser owner beside it, which holds which browser and which launcher Python the page check may run and the environment they start with: the facade binds those names by import for its own code, serves github_runner from the owner, and a write through the facade reaches every module holding the name.",
+ "rebound": {
+  "DEFAULT_SPAWN_MIN_MEMORY_GB": "kiro_crew.constants",
+  "dashboard_frame": "kiro_crew",
+  "dashboard_page_image": "kiro_crew",
+  "dashboard_synth": "kiro_crew",
+  "find_browser": "kiro_crew.dashboard_verify_browser",
+  "find_launcher_python": "kiro_crew.dashboard_verify_browser",
+  "github_runner": "kiro_crew",
+  "platform_compat": "kiro_crew",
+  "redact_via_context": "kiro_crew.platform.context"
+ }
+}

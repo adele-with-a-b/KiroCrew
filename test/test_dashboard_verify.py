@@ -55,8 +55,17 @@ from kiro_crew.platform.context import redact_via_context
 from kiro_crew.testing.synthetic_credentials import github_classic, synth
 from kiro_crew.testing.wait import wait_until
 
+#: Where the check runs (``dashboard_verify.preflight``). The tests under it start no
+#: real browser: a fake one is a script under this test's own interpreter.
+RUNS_THE_CHECK = pytest.mark.skipif(
+    not (platform_compat.IS_LINUX or platform_compat.IS_MACOS),
+    reason="the page check runs on Linux and macOS only",
+)
+
+#: A test of what the check does on Linux alone: its words, its launcher lookup, or a
+#: process state read from ``/proc``.
 LINUX_ONLY = pytest.mark.skipif(
-    not platform_compat.IS_LINUX, reason="the page check runs on Linux only"
+    not platform_compat.IS_LINUX, reason="tests what the page check does on Linux"
 )
 
 PAGE_URL = dashboard_verify._PAGE_URL
@@ -439,7 +448,7 @@ def test_only_the_load_of_the_page_document_counts():
 # --------------------------------------------------------------------------- #
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_an_oversize_message_is_dropped_whole_and_the_stream_stays_in_step(monkeypatch):
     """The browser can be made to send a message of any size; none of it is kept."""
     monkeypatch.setattr(dashboard_verify, "_MAX_MESSAGE_BYTES", 100)
@@ -936,8 +945,15 @@ def provenance(monkeypatch) -> list[dict[str, Any]]:
     return asked
 
 
+@pytest.fixture
+def on_linux(monkeypatch) -> None:
+    """The lookups choose their list by system; these tests are of the Linux list."""
+    monkeypatch.setattr(platform_compat, "IS_LINUX", True)
+    monkeypatch.setattr(platform_compat, "IS_MACOS", False)
+
+
 def test_the_first_installed_browser_wins_and_is_checked_as_protected(
-    tmp_path, monkeypatch, provenance
+    tmp_path, monkeypatch, provenance, on_linux
 ):
     first, second = _executable(tmp_path / "first"), _executable(tmp_path / "second")
     monkeypatch.setattr(
@@ -949,7 +965,7 @@ def test_the_first_installed_browser_wins_and_is_checked_as_protected(
     assert provenance == [{"path": str(first), "require_protected": True}]
 
 
-def test_a_candidate_the_provenance_check_refuses_is_skipped(tmp_path, monkeypatch):
+def test_a_candidate_the_provenance_check_refuses_is_skipped(tmp_path, monkeypatch, on_linux):
     refused, allowed = _executable(tmp_path / "refused"), _executable(tmp_path / "allowed")
     monkeypatch.setattr(dashboard_verify, "_SYSTEM_BROWSERS", (str(refused), str(allowed)))
 
@@ -963,7 +979,7 @@ def test_a_candidate_the_provenance_check_refuses_is_skipped(tmp_path, monkeypat
     assert dashboard_verify.find_browser() == str(allowed)
 
 
-def test_a_build_this_account_can_write_is_never_run(tmp_path, monkeypatch):
+def test_a_build_this_account_can_write_is_never_run(tmp_path, monkeypatch, on_linux):
     """The real check, no stub: a file the agent could have put there is refused.
 
     A file made by the test is owned by the account running it, which is exactly the
@@ -985,6 +1001,7 @@ def test_a_playwright_cache_is_not_searched(tmp_path, monkeypatch, provenance):
     (cache / "chromium_headless_shell-1100" / "INSTALLATION_COMPLETE").write_text("")
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(cache))
     monkeypatch.setattr(dashboard_verify, "_SYSTEM_BROWSERS", ())
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSERS", ())
 
     assert dashboard_verify.find_browser() is None
     assert provenance == []
@@ -1015,7 +1032,7 @@ def test_the_launcher_python_is_a_resolved_file_checked_as_protected(
     assert provenance == [{"path": str(real), "require_protected": True}]
 
 
-def test_a_python_this_account_can_write_is_never_the_launcher(tmp_path, monkeypatch):
+def test_a_python_this_account_can_write_is_never_the_launcher(tmp_path, monkeypatch, on_linux):
     """The real check, no stub: the interpreter that starts the browser is held to the
     same bar as the browser, so an agent cannot swap it for a program of its own."""
     planted = _executable(tmp_path / "python3")
@@ -1029,10 +1046,11 @@ def test_the_launcher_python_candidates_are_the_fixed_system_paths():
 
 
 def test_the_gateways_own_interpreter_is_never_the_launcher(tmp_path, monkeypatch, provenance):
-    """The stub accepts any path, so only the candidate list can keep this one out."""
+    """The stub accepts any path, so only the candidate lists can keep this one out."""
     own = _executable(tmp_path / "venv-python")
     monkeypatch.setattr(sys, "executable", str(own))
     monkeypatch.setattr(dashboard_verify, "_SYSTEM_PYTHONS", ())
+    monkeypatch.setattr(dashboard_verify, "_MACOS_PYTHONS", ())
 
     assert _REAL_FIND_LAUNCHER_PYTHON() is None
     assert provenance == []
@@ -1058,6 +1076,7 @@ def test_the_browser_is_started_by_the_interpreter_it_was_given(monkeypatch):
 
 def test_no_browser_is_none(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "_SYSTEM_BROWSERS", ())
+    monkeypatch.setattr(dashboard_verify, "_MACOS_BROWSERS", ())
 
     assert dashboard_verify.find_browser() is None
 
@@ -1073,9 +1092,14 @@ def test_no_browser_skips_with_a_reason_the_agent_can_read(monkeypatch):
 
     v = dashboard_verify.verify_page("<p>x</p>", _read())
 
+    browsers = ", ".join(dashboard_verify._SYSTEM_BROWSERS)
     assert v.status == STATUS_SKIPPED
-    assert "no system-installed Chromium or Chrome" in v.reason
-    assert "install Google Chrome or the distribution's Chromium package" in v.reason
+    assert v.reason == (
+        "no system-installed Chromium or Chrome was found on this machine "
+        "(the gateway runs only a browser that this account cannot modify, "
+        f"at one of: {browsers}). To fix it, install Google Chrome or the distribution's "
+        "Chromium package system-wide, not as a snap"
+    )
 
 
 @LINUX_ONLY
@@ -1095,9 +1119,14 @@ def test_no_launcher_python_skips_with_a_reason(monkeypatch):
 
     v = dashboard_verify.verify_page("<p>x</p>", _read())
 
+    pythons = ", ".join(dashboard_verify._SYSTEM_PYTHONS)
     assert v.status == STATUS_SKIPPED
-    assert "no system-installed Python" in v.reason
-    assert "install the distribution's python3 package system-wide" in v.reason
+    assert v.reason == (
+        "no system-installed Python was found to start the browser "
+        "(the gateway runs only a Python that this account cannot modify, "
+        f"at one of: {pythons}). To fix it, install the distribution's "
+        "python3 package system-wide"
+    )
 
 
 @LINUX_ONLY
@@ -1113,16 +1142,17 @@ def test_the_no_launcher_python_reason_names_every_accepted_path(monkeypatch):
 
 def test_a_host_that_is_not_linux_skips_before_looking_for_a_browser(monkeypatch):
     monkeypatch.setattr(platform_compat, "IS_LINUX", False)
+    monkeypatch.setattr(platform_compat, "IS_MACOS", False)
     monkeypatch.setattr(
         dashboard_verify, "find_browser", lambda: pytest.fail("looked for a browser")
     )
 
     v = dashboard_verify.verify_page("<p>x</p>", _read())
 
-    assert v.status == STATUS_SKIPPED and "Linux only" in v.reason
+    assert v.status == STATUS_SKIPPED and "Linux and macOS only" in v.reason
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_document_too_large_to_carry_is_skipped(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/bin/true")
     monkeypatch.setattr(dashboard_verify, "_MAX_DOCUMENT_BYTES", 10)
@@ -1132,7 +1162,7 @@ def test_a_document_too_large_to_carry_is_skipped(monkeypatch):
     assert v.status == STATUS_SKIPPED and "too large" in v.reason
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_check_that_blows_up_is_skipped_and_never_raises(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/bin/true")
 
@@ -1147,7 +1177,7 @@ def test_a_check_that_blows_up_is_skipped_and_never_raises(monkeypatch):
     assert "unexpected" not in v.reason, "an internal error text reached the agent"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_check_that_finds_the_slot_taken_is_busy_at_once_and_reads_nothing(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/bin/true")
     reads: list[int] = []
@@ -1167,7 +1197,7 @@ def test_a_check_that_finds_the_slot_taken_is_busy_at_once_and_reads_nothing(mon
     assert dashboard_verify.preflight() == ""
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_machine_short_of_memory_is_skipped_before_the_record_is_read(monkeypatch):
     monkeypatch.setattr(platform_compat, "host_available_mib", lambda: 300)
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/bin/true")
@@ -1182,7 +1212,7 @@ def test_a_machine_short_of_memory_is_skipped_before_the_record_is_read(monkeypa
     assert dashboard_verify.preflight() == v.reason
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_host_whose_memory_cannot_be_read_is_not_held_back(monkeypatch, tmp_path, fast):
     monkeypatch.setattr(platform_compat, "host_available_mib", lambda: 0)
 
@@ -1193,7 +1223,8 @@ def test_a_host_whose_memory_cannot_be_read_is_not_held_back(monkeypatch, tmp_pa
 
 def test_preflight_names_each_reason_a_check_cannot_start(monkeypatch):
     monkeypatch.setattr(platform_compat, "IS_LINUX", False)
-    assert "Linux only" in dashboard_verify.preflight()
+    monkeypatch.setattr(platform_compat, "IS_MACOS", False)
+    assert "Linux and macOS only" in dashboard_verify.preflight()
 
     monkeypatch.setattr(platform_compat, "IS_LINUX", True)
     assert dashboard_verify.preflight() == ""
@@ -1201,7 +1232,7 @@ def test_preflight_names_each_reason_a_check_cannot_start(monkeypatch):
     assert "short of memory" in dashboard_verify.preflight()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_record_that_cannot_be_read_is_a_skip_and_frees_the_slot(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/bin/true")
 
@@ -1214,7 +1245,7 @@ def test_a_record_that_cannot_be_read_is_a_skip_and_frees_the_slot(monkeypatch):
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_record_too_large_to_copy_is_a_skip_and_starts_no_browser(monkeypatch, tmp_path, fast):
     monkeypatch.setattr(dashboard_synth, "MAX_NODES", 3)
     fake = FakeBrowser(tmp_path)
@@ -1226,7 +1257,7 @@ def test_a_record_too_large_to_copy_is_a_skip_and_starts_no_browser(monkeypatch,
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_check_with_no_time_left_starts_no_browser(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path)
 
@@ -1237,7 +1268,7 @@ def test_a_check_with_no_time_left_starts_no_browser(monkeypatch, tmp_path, fast
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_browser_that_failed_to_start_is_not_started_again(monkeypatch):
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/opt/chrome")
     monkeypatch.setattr(dashboard_verify, "_UNUSABLE", {})
@@ -1257,7 +1288,7 @@ def test_a_browser_that_failed_to_start_is_not_started_again(monkeypatch):
     assert calls == ["/opt/chrome"], "a host that cannot run the browser paid the wait twice"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_browser_that_died_mid_run_is_tried_again_next_time(monkeypatch):
     """One page that crashes the browser must not switch the check off for everybody."""
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: "/opt/chrome")
@@ -1305,7 +1336,7 @@ def _run(monkeypatch, fake: FakeBrowser, page: str, read: dict[str, Any] | None 
     return dashboard_verify.verify_page(page, read or _read(), **kw)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_throwing_page_is_reported_with_the_line_it_was_thrown_on(monkeypatch, tmp_path, fast):
     page = "<div>x</div>\n<script>\n  var rows = window.kirocrew.fields.ratio;\n  rows.map(String);\n</script>"
     fake = FakeBrowser(
@@ -1327,14 +1358,14 @@ def test_a_throwing_page_is_reported_with_the_line_it_was_thrown_on(monkeypatch,
     ]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_clean_page_passes(monkeypatch, tmp_path, fast):
     v = _run(monkeypatch, FakeBrowser(tmp_path), "<p>fine</p>")
 
     assert v.status == STATUS_PASSED and v.errors == () and v.notes == ()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_is_given_the_frames_document_over_a_copy_of_the_read(
     monkeypatch, tmp_path, fast
 ):
@@ -1359,7 +1390,7 @@ def test_the_browser_is_given_the_frames_document_over_a_copy_of_the_read(
     assert headers["content-type"].startswith("text/html")
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_is_given_the_keys_the_page_names_and_none_of_the_others(
     monkeypatch, tmp_path, fast
 ):
@@ -1378,7 +1409,7 @@ def test_the_browser_is_given_the_keys_the_page_names_and_none_of_the_others(
     assert "Initech" not in document and "Alpha plan" not in document
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_is_never_handed_a_value_of_the_record(monkeypatch, tmp_path, fast):
     """Every value the record holds, checked against everything the browser received."""
     fake = FakeBrowser(tmp_path)
@@ -1394,7 +1425,7 @@ def test_the_browser_is_never_handed_a_value_of_the_record(monkeypatch, tmp_path
         assert secret not in everything, secret
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_larger_than_a_pipe_buffer_arrives_whole(monkeypatch, tmp_path, fast):
     """The document goes through the pipe in one command; a partial write must resume."""
     page = "<p>" + "0123456789abcdef" * 150_000 + "</p>"
@@ -1407,7 +1438,7 @@ def test_a_page_larger_than_a_pipe_buffer_arrives_whole(monkeypatch, tmp_path, f
     assert served["document"] == dashboard_frame.compose(page, _synthetic(_read()))
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_every_request_but_the_page_is_refused(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(
         tmp_path,
@@ -1438,7 +1469,7 @@ _LIBRARY_REQUEST = {
 }
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_library_page_whose_own_code_throws_on_the_data_is_still_failed(
     monkeypatch, tmp_path, fast
 ):
@@ -1466,7 +1497,7 @@ def test_a_library_page_whose_own_code_throws_on_the_data_is_still_failed(
     assert "chart.js@4" in v.notes[0]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_library_page_that_stops_at_the_library_is_skipped_with_the_name(
     monkeypatch, tmp_path, fast
 ):
@@ -1490,7 +1521,7 @@ def test_a_library_page_that_stops_at_the_library_is_skipped_with_the_name(
     assert "chart.js@4" in v.notes[0]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_is_started_without_a_port_and_with_its_sandbox_on(monkeypatch, tmp_path, fast):
     monkeypatch.setenv("KIROCREW_TEST_SECRET", "must-not-reach-the-browser")
     fake = FakeBrowser(tmp_path)
@@ -1514,7 +1545,7 @@ def test_the_browser_is_started_without_a_port_and_with_its_sandbox_on(monkeypat
     assert start["leaked_fds"] == []
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_and_its_profile_are_gone_afterwards(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path)
 
@@ -1526,7 +1557,7 @@ def test_the_browser_and_its_profile_are_gone_afterwards(monkeypatch, tmp_path, 
     assert list(fast.iterdir()) == [], "the throwaway profile was left behind"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_profile_is_gone_when_a_helper_writes_into_it_while_it_is_removed(
     monkeypatch, tmp_path, fast
 ):
@@ -1595,7 +1626,7 @@ def _run_until_the_limit_passes(
     return out[0]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_that_never_loads_is_stopped_at_the_limit_and_timed_out(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, load=False)
     navigated = threading.Event()
@@ -1622,7 +1653,7 @@ def test_a_page_that_never_loads_is_stopped_at_the_limit_and_timed_out(monkeypat
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_page_the_browser_holds_past_the_limit_has_its_process_group_killed(
     monkeypatch, tmp_path, fast
 ):
@@ -1639,7 +1670,7 @@ def test_a_page_the_browser_holds_past_the_limit_has_its_process_group_killed(
         os.kill(start["pid"], 0)
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_read_that_outlasts_the_limit_starts_no_browser(monkeypatch, tmp_path, fast):
     """The read of the record cannot be interrupted; once it is over, a check that has no
     time left does not start a browser."""
@@ -1660,7 +1691,7 @@ def test_a_read_that_outlasts_the_limit_starts_no_browser(monkeypatch, tmp_path,
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_message_too_large_to_inspect_fails_the_page_instead_of_passing_it(
     monkeypatch, tmp_path, fast
 ):
@@ -1675,7 +1706,7 @@ def test_a_message_too_large_to_inspect_fails_the_page_instead_of_passing_it(
     assert "not inspected" in v.errors[0].message
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_crashed_tab_is_reported(monkeypatch, tmp_path, fast):
     v = _run(monkeypatch, FakeBrowser(tmp_path, events=[{"type": "crash"}], load=False), "<p>x</p>")
 
@@ -1683,7 +1714,7 @@ def test_a_crashed_tab_is_reported(monkeypatch, tmp_path, fast):
     assert [e.kind for e in v.errors] == ["crash"]
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_load_that_arrives_before_the_navigation_reply_still_counts(monkeypatch, tmp_path, fast):
     """The two travel on separate channels; either order is a loaded page and not a timeout."""
     v = _run(monkeypatch, FakeBrowser(tmp_path, load_first=True), "<p>fine</p>")
@@ -1691,7 +1722,7 @@ def test_a_load_that_arrives_before_the_navigation_reply_still_counts(monkeypatc
     assert v.status == STATUS_PASSED and v.errors == ()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_the_browser_starts_in_its_own_profile_directory(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path)
 
@@ -1737,7 +1768,7 @@ def test_a_save_never_waits_on_the_check_past_a_bound_inside_what_the_tool_waits
     assert dashboard_verify.REPLY_SECONDS < 30
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_browser_that_cannot_start_its_sandbox_is_skipped_once_and_remembered(
     monkeypatch, tmp_path, fast
 ):
@@ -1757,7 +1788,7 @@ def test_a_browser_that_cannot_start_its_sandbox_is_skipped_once_and_remembered(
     assert len(fake.records("start")) == 1, "the second save started the browser again"
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_two_checks_at_once_start_one_browser(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, hold=True)
     monkeypatch.setattr(dashboard_verify, "find_browser", lambda: str(fake.executable))
@@ -1781,7 +1812,7 @@ def test_two_checks_at_once_start_one_browser(monkeypatch, tmp_path, fast):
     assert not dashboard_verify._SLOT.locked()
 
 
-@LINUX_ONLY
+@RUNS_THE_CHECK
 def test_a_browser_that_never_answers_is_killed_and_timed_out(monkeypatch, tmp_path, fast):
     fake = FakeBrowser(tmp_path, mode="hang")
 
@@ -1808,9 +1839,12 @@ _CLEAN = (
 
 @pytest.fixture(scope="module")
 def real_browser():
-    """Skip unless this host has a Chromium that can start its sandbox."""
-    if not platform_compat.IS_LINUX:
-        pytest.skip("the page check runs on Linux only")
+    """Skip unless this host has a Chromium that can start its sandbox.
+
+    A Mac with no browser in the administrator's folder is skipped by the probe's own
+    ``skipped`` answer: no browser is looked for anywhere else, so none is started."""
+    if not (platform_compat.IS_LINUX or platform_compat.IS_MACOS):
+        pytest.skip("the page check runs on Linux and macOS only")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(dashboard_verify, "find_launcher_python", lambda: sys.executable)
         probe = dashboard_verify.verify_page(_CLEAN, _read())
