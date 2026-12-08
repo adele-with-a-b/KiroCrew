@@ -125,6 +125,28 @@ function findByType(node: ReactNode, type: unknown): ReactElement<Record<string,
   return findByType(e.props.children as ReactNode, type)
 }
 
+// The Sessions chat's own bubble asks which row draws the turn's end of the
+// live list (`drawsItsTurnEnd`), as the SDK list does: a reply written wholly
+// inside a thinking block above a row that holds only a steering note is drawn
+// as the turn's reply; above an end row that is invisible-only it is not.
+describe('the turn end the Sessions chat draws a reply by', () => {
+  const WHOLE = '<thinking>\nThe whole answer.\n</thinking>'
+  function turnEndOf(end: ChatMessage) {
+    const rows = [msg('user', 'go', 'w1'), msg('assistant', WHOLE, 'w2'), end]
+    const { result } = render({ messages: rows, messagesRef: { current: rows } })
+    return findByType(result.current.renderMessage(1, rows[1]), AssistantMessage)!.props.turnEnd
+  }
+
+  it('is the answer above a steering-note-only end row, stamped or marked live', () => {
+    expect(turnEndOf(msg('assistant', '[STEERING steer-a1b2: also check the docs]', 'w3', { turn_stats: { duration_ms: 900 } }))).toBe(true)
+    expect(turnEndOf(msg('assistant', '[STEERING steer-a1b2: also check the docs]', 'w3', { turnEnded: true }))).toBe(true)
+  })
+
+  it('is not the answer above an end row that ended the turn quiet', () => {
+    expect(turnEndOf(msg('assistant', '\u200b', 'w3', { turn_stats: { duration_ms: 900 } }))).toBe(false)
+  })
+})
+
 describe('message row handlers', () => {
   const user = msg('user', 'question', 'r1', { mid: 'm-user' })
   const reply = msg('assistant', 'answer', 'r2', { mid: 'm-reply' })

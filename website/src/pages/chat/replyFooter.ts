@@ -6,6 +6,7 @@ import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { opensTurn } from './RecoveryCard'
 import { isSubagentCompletionMessage } from '../../lib/subagentCompletion'
 import { isWorkflowCompletionMessage } from '../../lib/workflowCompletion'
+import { endsTheTurnWalk, handsItsEndUp } from './turnEndReply'
 
 /**
  * Whether the reply at `index` draws its end-of-turn footer: the stats line
@@ -77,7 +78,10 @@ export function latestFooterReply(messages: readonly ChatMessage[], running: boo
  * the turn's last reply, so when that row draws nothing the turn's elapsed time
  * and cost would show nowhere; they move up with the footer instead. An
  * invisible-only row keeps its stats to itself, as before. A turn whose only
- * reply is the hidden note has no drawn row to carry them.
+ * reply is the hidden note has no drawn row to carry them. Where the walk stops
+ * (`endsTheTurnWalk`) and which row may hand its stats up (`handsItsEndUp`)
+ * are the turn-end rule's own (`turnEndReply.ts`), asked with this surface's
+ * hiding rule.
  */
 export function replyTurnStats(
   m: ChatMessage,
@@ -89,11 +93,11 @@ export function replyTurnStats(
   if (own || m.role === 'streaming') return own
   for (let j = index + 1; j < messages.length; j++) {
     const later = messages[j]
-    if (later.role === 'user' || opensTurn(later)) return undefined
+    if (endsTheTurnWalk(later)) return undefined
     if (isSystemNoticeRow(later)) continue
     if (later.role === 'assistant' && isHiddenReply(later, messages, j)) {
       const stats = later.meta?.turn_stats as TurnStats | undefined
-      if (stats && !isHiddenInvisibleAssistantRow(later)) return stats
+      if (stats && handsItsEndUp(later, row => isHiddenReply(row, messages, j))) return stats
       continue
     }
     if (later.role === 'assistant' || later.role === 'streaming') return undefined

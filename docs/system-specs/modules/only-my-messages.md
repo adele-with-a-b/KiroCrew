@@ -30,9 +30,13 @@ this turn". Every reader imports it; none re-derives it.
   is a press inside an app the person is using, and counts as theirs.
 - A sub-agent's completion, a synthesis and a workflow's result
   (`injectKind: workflow`) answer the request that started them, so they open
-  no stretch of their own: each belongs to the stretch it lands in. A workflow
-  the person's turn started keeps its result and the reply to it with that
-  turn; one a turn nobody typed started stays nobody's.
+  no stretch of their own: each belongs to the stretch it sits in, the one the
+  last turn-opening row above it opened. Rows carry no turn id, so the result
+  goes by position, not by who started the workflow: when the person's turn is
+  the last one opened above it, its result and the reply to it stay with that
+  turn, but a turn nobody typed that lands between the start and the result
+  takes them (stamped replies aside), and a result that lands after the
+  person's next message goes with that message.
 - `turnActor: app`, a card's reply (`meta.cardOrigin`), and any stamp the list
   does not hold count as the person's.
 

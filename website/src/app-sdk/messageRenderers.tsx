@@ -564,6 +564,11 @@ export interface AssistantBubbleOptions {
    *  them from `ctx.messages`; a host whose drawn transcript omits hidden rows
    *  can resolve them against its unfiltered transcript instead. */
   turnStats?: TurnStats
+  /** Whether the row draws its turn's end (`drawsItsTurnEnd`), as this surface
+   *  resolved it. Omitted, the renderer asks it of `ctx.messages`; a host whose
+   *  drawn transcript omits the row that ended the turn (a reply that is only a
+   *  steering note) resolves it against its unfiltered transcript instead. */
+  turnEnd?: boolean
   /** Session routing for the reply's markdown: open a session chip, plus the
    *  roster and the active key the chip resolver needs. All three or none — the
    *  renderer gates on (`onSessionOpen` AND `sessions`), so a half-wired host
@@ -673,7 +678,7 @@ export function renderAssistantBubble(
     <AssistantMessage
       content={m.content}
       isStreaming={isStreaming}
-      turnEnd={drawsItsTurnEnd(m, ctx.messages, ctx.index)}
+      turnEnd={opts.turnEnd ?? drawsItsTurnEnd(m, ctx.messages, ctx.index)}
       timestamp={formatTs(m.ts)}
       timestampTitle={fmtMessageTimeFull(m.ts)}
       showFooter={showFooter}

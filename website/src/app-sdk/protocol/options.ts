@@ -4,7 +4,7 @@ import { isStopEvent } from '../../lib/stopEvent'
 import { isRetryNotice } from '../../lib/retryNotice'
 import { isNoteRow } from '../../lib/noteContract'
 import { isHiddenInvisibleAssistantRow } from '../../utils/invisibleText'
-import { endsItsTurn } from '../../lib/turnEnd'
+import { drawsItsTurnEnd } from '../../pages/chat/turnEndReply'
 import { findLastOptionMarker, stripMarkersForDisplay, optionsOf } from './optionMarker'
 import { extractInlineThinking } from './inlineThinking'
 import { hasGrillCard } from './grillMarker'
@@ -155,9 +155,7 @@ const rowIdentity = (m: ChatMessage, i: number): string =>
  * agent kept working, so the question is stale (#15926). While the offering row
  * is still the newest one, the pills stay, so a pick can be steered into the
  * turn. The caller passes it only while its turn runs, and defines which rows
- * count, because this module renders nothing and so cannot import the display
- * layer's row classifiers. Callers that hide pills for the whole busy turn pass
- * nothing.
+ * count. Callers that hide pills for the whole busy turn pass nothing.
  */
 export function deriveFollowUpOptions(
   messages: ChatMessage[],
@@ -213,9 +211,11 @@ export function deriveFollowUpOptions(
       // A marker inside an inline `<thinking>` block is the model planning
       // its reply, not an offer: the bubble hides that block, so its choices
       // must not surface as chips either. The one exception is the row that
-      // ended the turn with no prose outside its blocks: the bubble draws the
+      // draws its turn's end with no prose outside its blocks (`drawsItsTurnEnd`,
+      // the rule the bubble reads: the row that ended the turn, or the reply a
+      // steering-note-only end row hands that end up to): the bubble draws the
       // blocks as its answer, so a marker in them is offered like any other.
-      const cleaned = extractInlineThinking(m.content, { wholeIsAnswer: endsItsTurn(m) }).cleaned
+      const cleaned = extractInlineThinking(m.content, { wholeIsAnswer: drawsItsTurnEnd(m, messages, i) }).cleaned
       // A reply with a `[GRILL:]` discussion card offers its choice on the card:
       // its own chips would offer the same turn twice, and it is a finished
       // offer, so no error may reach back past it to an older turn's chips.
