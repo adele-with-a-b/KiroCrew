@@ -80,6 +80,13 @@ describe('agentRowTurn', () => {
     expect(agentRowTurn([row, refused], row, false).state).toBe('none')
     expect(agentRowTurn([row, refused, his('t4', 'next')], row, false).state).toBe('none')
   })
+  it("a steered agent row claims nothing: no state, no reply", () => {
+    const steered: ChatMessage = { ...row, meta: { ...row.meta, steer: true } }
+    const r = reply('t3', 'Your answer.')
+    expect(agentRowTurn([his('t1', 'mine'), steered, r], steered, false)).toEqual({ state: 'none', reply: null })
+    expect(agentRowTurn([his('t1', 'mine'), steered], steered, true)).toEqual({ state: 'none', reply: null })
+    expect(agentRowAnswered([his('t1', 'mine'), steered, r], r)).toBeNull()
+  })
   it('none: no sign the turn ran yet, so never "Read" early', () => {
     expect(agentRowTurn([his('t1', 'hi'), row], row, false).state).toBe('none')
     expect(agentRowTurn([row], { ...row, meta: { ...row.meta, queuedBubble: true } }, false).state).toBe('none')

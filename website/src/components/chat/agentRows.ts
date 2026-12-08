@@ -19,6 +19,8 @@
  * (`endsItsTurn`, the end-of-turn stamp) with nothing drawn answering it. A
  * turn cut short (a restart, a failure, a dropped run) carries no stamp, so its
  * row shows no state: it never says "Read" for a turn that did not finish.
+ * A row steered into a turn already running opens none of its own, so it
+ * claims nothing: no state, no reply.
  *
  * Not "Only my messages": nothing here reads or changes that fold.
  */
@@ -88,7 +90,8 @@ export function agentRowTurn(
   row: ChatMessage,
   running: boolean,
 ): { state: AgentRowState; reply: ChatMessage | null } {
-  if (row.meta?.queuedBubble || !transcript) return { state: 'none', reply: null }
+  // A row steered into a running turn opened none: it claims no state and no reply.
+  if (row.meta?.queuedBubble || !transcript || !opensTurn(row)) return { state: 'none', reply: null }
   const at = indexOfRow(transcript, row)
   if (at < 0) return { state: 'none', reply: null }
   const run = agentRunOf(row)
