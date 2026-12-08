@@ -915,8 +915,12 @@ Bot's message (`system.member`) instead counts as on screen only when its
 `slot` is the active chat on a chat route or the thread the Members page
 registered in `lib/viewedThread`, read at arrival: its `url` is the whole
 Members page, which shows one thread at a time. A needs-you note for a Bot's
-thread (`system.needs_you` whose `url` opens `/members`) reads the same way, so
-it is on screen while that thread is the one open there; a needs-you note for
+thread (`system.needs_you` whose `url` opens `/members`) is on screen only while
+that thread is open there with nothing over its chat: the page registers it a
+second time, as the uncovered thread, while its `chatUncovered` holds (no
+overlay side panel, floating Profile card or phone roster drawer over it), and
+the banner reads that registration at arrival. The roster's read marking and the
+badge keep reading the viewed thread. A needs-you note for
 any other chat keeps the rule above. A stopped-chat alert
 (`system.turn`) is on screen only when its `slot` is the active chat on a chat
 route: its `url` is `/chat?sid=<dying slot>`, so the generic `url`-path branch

@@ -40,7 +40,7 @@ import { useLanguage } from '../../i18n/LanguageProvider'
 import { markSlotRead, confirmOrphanUnread } from '../../store/dashboardSlice'
 import { selectSlotLastTs } from '../../store/slotLastTs'
 import { emitSlotRead, flushSlotRead } from '../../lib/slotReadRelay'
-import { setViewedThreadSlot, clearViewedThreadSlot } from '../../lib/viewedThread'
+import { setViewedThreadSlot, clearViewedThreadSlot, setUncoveredThreadSlot, clearUncoveredThreadSlot } from '../../lib/viewedThread'
 import { setMountedMemberThreadSlot, clearMountedMemberThreadSlot } from '../../lib/mountedMemberThread'
 import { PILL_ACTIVITY_KEY, type PillActivityKind } from './pillActivity'
 import { useSlotActivity } from './useSlotActivity'
@@ -538,6 +538,13 @@ export function useMembersPageThreadView({
       clearViewedThreadSlot(activeSlot)
     }
   }, [activeSlot, threadShown])
+  // The same thread with nothing over its chat: what the banner holds a
+  // question's note back for (`notificationBanner.ts`).
+  useEffect(() => {
+    if (!activeSlot || !chatUncovered) return
+    setUncoveredThreadSlot(activeSlot)
+    return () => clearUncoveredThreadSlot(activeSlot)
+  }, [activeSlot, chatUncovered])
 
   // Presence for return summaries is visible-mount based, not focus based.
   // The unread registry above keeps its stricter focused-window rule.

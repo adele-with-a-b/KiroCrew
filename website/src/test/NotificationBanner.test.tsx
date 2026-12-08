@@ -16,7 +16,7 @@ import NotificationBanner, { computeExitDelta, exitTarget } from '../components/
 import { SWIPE_CLICK_SWALLOW_MS } from '../components/notifications/SwipeToDismiss'
 import { MC_LIVE_NOTIFICATION_EVENT, dispatchLiveNotification } from '../hooks/notificationEvent'
 import { BANNER_AUTO_HIDE_MS, BANNER_ENABLED_KEY, MEMBER_MESSAGE_CHANNEL, NEEDS_YOU_CHANNEL, STOPPED_CHAT_CHANNEL, saveBannerEnabled, shouldBannerNote, targetsCurrentView } from '../hooks/notificationBanner'
-import { _resetViewedThreadForTests, setViewedThreadSlot } from '../lib/viewedThread'
+import { _resetViewedThreadForTests, setUncoveredThreadSlot, setViewedThreadSlot } from '../lib/viewedThread'
 import { addNotification, dismissNotificationByTs } from '../store/notificationsSlice'
 import type { RootState } from '../store'
 import { setActiveId } from '../store/instancesSlice'
@@ -323,13 +323,16 @@ describe('shouldBannerNote / targetsCurrentView (pure)', () => {
     expect(targetsCurrentView(mkN({ url: '/members?member=Ada' }), { ...onMembers, viewedThread: 'member-bo' })).toBe(true)
   })
   it("raises no banner for a needs-you note of the thread open on the Members page, and one for any other", () => {
-    const onAda = { ...base, pathname: '/members', viewedThread: 'member-ada' }
+    const onAda = { ...base, pathname: '/members', viewedThread: 'member-ada', uncoveredThread: 'member-ada' }
     const asks = (slot: string, url: string) => mkN({ channel: NEEDS_YOU_CHANNEL, kind: 'agent', slot, url })
     const ada = asks('member-ada', '/members?member=Ada&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask')
     expect(shouldBannerNote(ada, onAda)).toBe(false)
     // Another Bot's thread: the Members route alone is not its view.
     expect(shouldBannerNote(asks('member-bo', '/members?member=Bo&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask'), onAda)).toBe(true)
-    expect(shouldBannerNote(ada, { ...onAda, viewedThread: null })).toBe(true)
+    expect(shouldBannerNote(ada, { ...onAda, viewedThread: null, uncoveredThread: null })).toBe(true)
+    // Open but covered (an overlay side panel, the floating Profile card, the
+    // phone's Bot list): the question is not in view, so it banners.
+    expect(shouldBannerNote(ada, { ...onAda, uncoveredThread: null })).toBe(true)
     expect(shouldBannerNote(ada, { ...onAda, windowFocused: false })).toBe(true)
     // An ordinary chat's note: banners off its chat, and the chat page keeps its route rule.
     const chat = asks('chat-1', '/chat?sid=chat-1&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask')
@@ -368,6 +371,26 @@ describe("NotificationBanner: a mate's message", () => {
     renderBanner({ route: '/members' })
     setViewedThreadSlot('member-ada')
     arrive(adaNote())
+    expect(cards()).toHaveLength(0)
+  })
+})
+
+describe("NotificationBanner: a question in a Bot's thread", () => {
+  afterEach(() => { _resetViewedThreadForTests() })
+  const asksNote = () => mkN({ channel: NEEDS_YOU_CHANNEL, kind: 'agent', slot: 'member-ada', url: '/members?member=Ada&msg=2027-01-15T07%3A56%3A00.000Z&mid=m-ask', title: 'Ada' })
+
+  it('banners while its thread is open but covered', () => {
+    renderBanner({ route: '/members' })
+    setViewedThreadSlot('member-ada')
+    arrive(asksNote())
+    expect(cards()).toHaveLength(1)
+  })
+
+  it('stays in the bell while its thread is open with nothing over it', () => {
+    renderBanner({ route: '/members' })
+    setViewedThreadSlot('member-ada')
+    setUncoveredThreadSlot('member-ada')
+    arrive(asksNote())
     expect(cards()).toHaveLength(0)
   })
 })
