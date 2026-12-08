@@ -366,6 +366,22 @@ def test_the_launcher_on_macos_is_never_usr_bin_python3(monkeypatch, on_macos, s
         assert "/Versions/Current/" not in python, python
 
 
+def test_a_mac_with_a_browser_and_no_launcher_is_told_to_install_the_command_line_tools(
+    monkeypatch, on_macos
+):
+    """The browser is found and the launcher is not: the Mac is told what to install on a
+    Mac, never the Linux sentence about a distribution's package."""
+    browser = f"{BROWSER_ROOT}/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+    monkeypatch.setattr(dashboard_verify, "find_browser", lambda: browser)
+    monkeypatch.setattr(dashboard_verify, "find_launcher_python", lambda: None)
+
+    v = dashboard_verify.verify_page("<p>x</p>", _read())
+
+    assert v.status == STATUS_SKIPPED
+    assert v.reason == _constant("_MACOS_NO_LAUNCHER")
+    assert "install the distribution's python3 package" not in v.reason
+
+
 # --------------------------------------------------------------------------- #
 # 4. A browser under /Applications
 # --------------------------------------------------------------------------- #
@@ -374,9 +390,11 @@ def test_the_launcher_on_macos_is_never_usr_bin_python3(monkeypatch, on_macos, s
 def test_a_mac_whose_only_browser_is_under_applications_is_told_what_to_install(
     monkeypatch, on_macos, strict_check
 ):
+    """Every path of the Linux list is there too, and none of them is looked at."""
     read = _read()
     chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    monkeypatch.setattr(os.path, "isfile", lambda path: path == chrome)
+    present = {chrome, *_constant("_SYSTEM_BROWSERS")}
+    monkeypatch.setattr(os.path, "isfile", lambda path: path in present)
 
     v = dashboard_verify.verify_page("<p>x</p>", read)
 
@@ -693,7 +711,7 @@ def _four_fixed_variables(profile: Path) -> list[tuple[str, str]]:
     ]
 
 
-def test_on_macos_the_run_also_moves_the_systems_home_folder_to_the_profile(monkeypatch, tmp_path):
+def test_on_macos_the_run_also_sets_cffixed_user_home_to_the_profile(monkeypatch, tmp_path):
     _set_platform(monkeypatch, linux=False, macos=True)
 
     env = _environment_a_run_starts_with(monkeypatch, tmp_path)

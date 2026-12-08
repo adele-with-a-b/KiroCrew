@@ -1092,9 +1092,14 @@ def test_no_browser_skips_with_a_reason_the_agent_can_read(monkeypatch):
 
     v = dashboard_verify.verify_page("<p>x</p>", _read())
 
+    browsers = ", ".join(dashboard_verify._SYSTEM_BROWSERS)
     assert v.status == STATUS_SKIPPED
-    assert "no system-installed Chromium or Chrome" in v.reason
-    assert "install Google Chrome or the distribution's Chromium package" in v.reason
+    assert v.reason == (
+        "no system-installed Chromium or Chrome was found on this machine "
+        "(the gateway runs only a browser that this account cannot modify, "
+        f"at one of: {browsers}). To fix it, install Google Chrome or the distribution's "
+        "Chromium package system-wide, not as a snap"
+    )
 
 
 @LINUX_ONLY
@@ -1114,9 +1119,14 @@ def test_no_launcher_python_skips_with_a_reason(monkeypatch):
 
     v = dashboard_verify.verify_page("<p>x</p>", _read())
 
+    pythons = ", ".join(dashboard_verify._SYSTEM_PYTHONS)
     assert v.status == STATUS_SKIPPED
-    assert "no system-installed Python" in v.reason
-    assert "install the distribution's python3 package system-wide" in v.reason
+    assert v.reason == (
+        "no system-installed Python was found to start the browser "
+        "(the gateway runs only a Python that this account cannot modify, "
+        f"at one of: {pythons}). To fix it, install the distribution's "
+        "python3 package system-wide"
+    )
 
 
 @LINUX_ONLY

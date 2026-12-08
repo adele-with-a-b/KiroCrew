@@ -27,7 +27,7 @@
   "timed_out_wire",
   "verify_page"
  ],
- "note": "A mirror facade (kiro_crew._facade_mirror) over the dashboard_verify_browser owner beside it, which holds which browser and which launcher Python the page check may run: the facade binds those names by import for its own code, serves github_runner from the owner, and a write through the facade reaches every module holding the name.",
+ "note": "A mirror facade (kiro_crew._facade_mirror) over the dashboard_verify_browser owner beside it, which holds which browser and which launcher Python the page check may run and the environment they start with: the facade binds those names by import for its own code, serves github_runner from the owner, and a write through the facade reaches every module holding the name.",
  "rebound": {
   "DEFAULT_SPAWN_MIN_MEMORY_GB": "kiro_crew.constants",
   "dashboard_frame": "kiro_crew",

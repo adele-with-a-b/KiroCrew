@@ -170,12 +170,13 @@ def find_launcher_python() -> str | None:
 def _browser_environment(profile: str) -> dict[str, str]:
     """The whole environment the launcher and the browser start with.
 
-    Nothing of the gateway's own environment is in it, and every folder it names is the
-    run's throwaway *profile*.
+    Nothing of the gateway's own environment is in it. ``HOME``, ``TMPDIR`` and, on macOS,
+    ``CFFIXED_USER_HOME`` name the run's throwaway *profile*; ``PATH`` names ``/usr/bin``
+    and ``/bin``.
     """
     env = {"PATH": "/usr/bin:/bin", "HOME": profile, "TMPDIR": profile, "LANG": "C.UTF-8"}
     if platform_compat.IS_MACOS:
-        # macOS takes ~/Library from the account database, not HOME; this moves it to the profile.
+        # macOS takes ~/Library from the account database, not HOME, so this is set to the profile.
         env["CFFIXED_USER_HOME"] = profile
     return env
 
@@ -211,10 +212,11 @@ def _refuse_unless_protected_tree(root: str) -> None:
     account's to change. Called before every run; its verdict is never kept.
 
     Every entry is read by ``lstat``, so a link is judged as itself: owned by root, no
-    group or other write bit, and, for anything but a link, not writable by this account
-    (``os.access``, which honours ACLs). A link must also resolve inside *root* at every
-    step (:func:`_resolves_inside`). A walk that cannot finish -- an unreadable folder,
-    any error, more than :data:`_WALK_MAX_ENTRIES` entries -- refuses.
+    group or other write bit, and, for anything but a link, the system's own answer to a
+    write probe for this account is no (``os.access(path, os.W_OK)``). A link must also
+    resolve inside *root* at every step (:func:`_resolves_inside`). A walk that cannot
+    finish -- an unreadable folder, any error, more than :data:`_WALK_MAX_ENTRIES`
+    entries -- refuses.
     """
     if os.path.realpath(root) != root:
         raise ValueError(f"{root} is not a canonical path")

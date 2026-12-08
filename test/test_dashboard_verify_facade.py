@@ -2,7 +2,7 @@
 
 ``kiro_crew.dashboard_verify`` is a mirror facade (:mod:`kiro_crew._facade_mirror`) over
 the ``dashboard_verify_*.py`` owners beside it: ``dashboard_verify_browser`` holds which
-browser and which launcher Python the page check may run. The facade binds those names by
+browser and launcher Python may run, and in what environment. The facade binds those names by
 import for its own code (``verify_page`` calls the two lookups and quotes the two candidate
 lists in its skip reasons), and the owner reads them as its own globals, so a patch
 through the facade reaches both only because the mirror writes it into every module
