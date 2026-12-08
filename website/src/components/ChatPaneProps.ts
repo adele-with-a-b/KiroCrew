@@ -3,7 +3,7 @@ import type { ThreadHooks } from '../app-sdk/messageRenderers'
 import type { ComposerBusyMode } from './ChatInput'
 import type { ChatInputProps } from './chat-input/props'
 import type { CrewmateIdentity } from '../pages/chat/CrewmateMessage'
-import type { PaneSessionControls } from './chatPaneAppControls'
+import type { PaneSessionControls } from './paneSessionControls'
 
 /** What the top-left split pane does about the shell's sidebar toggle — see
  *  ChatPane's `leading` prop. */
@@ -177,7 +177,7 @@ export interface ChatPaneProps {
   sessions?: ReadonlyMap<string, string>
   activeSession?: string
   /** An installed app's session controls for this pane's chat, built by the
-   *  host with `usePaneSessionControls` (`chatPaneAppControls`): the chips
+   *  host with `usePaneSessionControls` (`paneSessionControls`): the chips
    *  under the composer, the open box and the answers page. Opt-in: only a Bot's
    *  thread on the Members page passes it, so every other pane draws none. */
   appControls?: PaneSessionControls

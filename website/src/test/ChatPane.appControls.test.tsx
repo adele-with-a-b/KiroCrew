@@ -102,7 +102,7 @@ Object.defineProperty(window, 'matchMedia', {
 
 import ChatPane from '../components/ChatPane'
 import CrewComposer from '../pages/members/CrewComposer'
-import { usePaneSessionControls } from '../components/chatPaneAppControls'
+import { usePaneSessionControls } from '../components/paneSessionControls'
 import { useAnswersPage } from '../pages/chat/page/useAnswersPage'
 import { api } from '../api/client'
 import { crewDisplayName } from '../components/AgentSelector'

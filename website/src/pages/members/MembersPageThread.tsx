@@ -70,7 +70,7 @@ import { type MembersPageNavigation } from './useMembersPageNavigation'
 import { type MembersPageRosterRead, type MembersPageRosterSignals } from './useMembersPageRoster'
 import { type MembersPageTeamsRead, type MembersPageTeamView } from './useMembersPageTeams'
 import { slotRowByKey } from '../../store/slotIndex'
-import { usePaneSessionControls } from '../../components/chatPaneAppControls'
+import { usePaneSessionControls } from '../../components/paneSessionControls'
 
 /** The notice for a refused Fresh start, by the route's refusal code: queued
  *  work says to wait, a turn that would not stop says to stop it first. */
@@ -622,7 +622,7 @@ export function MembersPageThreadColumn({
   } = thread
   // An installed app's session controls for the Bot's thread: its chips, its box
   // and the chat's answers page, as an ordinary chat has them. The thread's pane
-  // is the one that opts in (`chatPaneAppControls`).
+  // is the one that opts in (`paneSessionControls`).
   const appControls = usePaneSessionControls(activeSlot)
   const { pillFaceRef } = profileCard
   const { reduceMotion } = profileFlight

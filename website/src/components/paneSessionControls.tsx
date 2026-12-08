@@ -17,7 +17,7 @@
  * answers page" rule. Only one answers page is live at a time: the chat page and
  * the Members page are separate routes, and the registry holds one.
  *
- * @module components/chatPaneAppControls
+ * @module components/paneSessionControls
  */
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -25,13 +25,17 @@ import { useAppSelector } from '../store'
 import { slotRowByKey } from '../store/slotIndex'
 import SessionControlHost, { SessionControlDockSlot } from './SessionControlHost'
 import type { ChatInputProps } from './chat-input/props'
-import type { PaneSendOutcome } from './useChatPaneSend'
 import {
   openControlIn, pressSessionControlChip, sessionControlContext, useComposerSessionControls,
   useOpenControlInsert, useSessionControlChips,
 } from '../pages/chat/page/sessionControls'
 import { isAppChipSend, useAppChipSent } from '../pages/chat/page/followUpChips'
 import { useAnswersPage, type AnswersPageInputs } from '../pages/chat/page/useAnswersPage'
+
+// The pane's follow-up bar reads the app's reply chips the chat page's way.
+// Handed on from here so this module stays the pane's one route into the chat
+// page's owners (`ChatPage.pageOwners.test.ts`).
+export { deriveChips } from '../pages/chat/page/followUpChips'
 
 const SETTLE_NOTHING = (_sent: boolean) => {}
 
@@ -62,7 +66,11 @@ export function usePaneSessionControls(slot: string) {
 
 export type PaneSessionControls = ReturnType<typeof usePaneSessionControls>
 
-type PaneDoSend = (optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: PaneSendOutcome) => void, ownFiles?: readonly string[], queueOnly?: boolean, rowMeta?: Record<string, unknown>) => void
+/** How a pane's send ended: the answers page's two undelivered kinds, or sent
+ *  (`useChatPaneSend`'s outcome, which the pane hands in; not imported, so this
+ *  module is no ChatPane owner and its host may import it directly). */
+type Undelivered = Parameters<NonNullable<Parameters<AnswersPageInputs['send']>[5]>>[0]
+type PaneDoSend = (optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: 'sent' | Undelivered) => void, ownFiles?: readonly string[], queueOnly?: boolean, rowMeta?: Record<string, unknown>) => void
 
 /**
  * The pane's side: the composer props that draw the chips, the dock slot a
