@@ -25,6 +25,10 @@ interface ComposerSessionControlsOptions {
   activeSlot: string | null
   currentSlot: ChatSlot | undefined
   queryClient: QueryClient
+  /** The host page's own gate on its document-wide keys, off while its chat is
+   *  covered or another chat on it holds focus: the app keys then open nothing.
+   *  The chat page passes none (always on). */
+  keysOff?: boolean
 }
 
 /**
@@ -33,7 +37,7 @@ interface ComposerSessionControlsOptions {
  * folder context each is handed -- the folder list and sort order the
  * folder-suggestion card also reads.
  */
-export function useComposerSessionControls({ activeSlot, currentSlot, queryClient }: ComposerSessionControlsOptions) {
+export function useComposerSessionControls({ activeSlot, currentSlot, queryClient, keysOff = false }: ComposerSessionControlsOptions) {
   // App-contributed session controls (contributes.sessionControls). Discovered once;
   // openSessionControl holds the composite `${app}:${id}` key of the open one
   // plus the slot it was opened in, so at most one control popover is mounted
@@ -83,8 +87,8 @@ export function useComposerSessionControls({ activeSlot, currentSlot, queryClien
   useEffect(() => {
     if (!openSessionControl || openSessionControl.key !== keyOpen.current?.control) keyOpen.current = null
   }, [openSessionControl])
-  const latestOpen = useRef({ activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses })
-  latestOpen.current = { activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses }
+  const latestOpen = useRef({ activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses, keysOff })
+  latestOpen.current = { activeSlot, sessionControls, anchorSessionControl, appKeys, openSessionControl, refreshSessionControlStatuses, keysOff }
   // Open control `sc` on its chip in chat `slot`, handing it `payload`.
   const openOnChip = useCallback((sc: ResolvedSessionControl, slot: string, chip: HTMLElement, payload: unknown, via: SessionControlOpenVia) => {
     putSessionControlRequest(dashboardSessionKey(slot), sc.key, payload, via)
@@ -115,7 +119,7 @@ export function useComposerSessionControls({ activeSlot, currentSlot, queryClien
       // Only the person's own key: a key event a script dispatches (an app
       // module can dispatch its own chord) opens nothing, hands nothing over and
       // starts no insert window.
-      if (e.defaultPrevented || e.isComposing || !isTrustedEvent(e)) return
+      if (e.defaultPrevented || e.isComposing || !isTrustedEvent(e) || latestOpen.current.keysOff) return
       const { activeSlot: slot, appKeys: keys, openSessionControl: open, refreshSessionControlStatuses: refresh } = latestOpen.current
       const hit = keys.length > 0 ? matchAppKeyEvent(e, keys, shortcutPlatform()) : null
       if (!hit || !slot || isTerminalTarget(e.target) || safeGetItem(SHORTCUTS_ENABLED_KEY) === '0') return

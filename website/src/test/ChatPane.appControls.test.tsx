@@ -78,6 +78,12 @@ vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Test', 
 vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [{ name: 'default' }], defaultAgent: 'default' }) }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
+// jsdom marks every event untrusted; the app-key case stands in the person's key.
+const trust = vi.hoisted(() => ({ next: false }))
+vi.mock('../components/trustedClick', async (orig) => ({
+  ...(await orig<typeof import('../components/trustedClick')>()),
+  isTrustedEvent: (e: Event) => trust.next || e.isTrusted === true,
+}))
 
 /** Each mount of the host: which control, and the session it was handed. */
 const hostMounts = vi.hoisted(() => [] as Array<{ key: string; sessionKey: string; member?: string }>)
@@ -118,7 +124,7 @@ const notesApp = {
   enabled: true,
   manifest: {
     displayName: 'Notes',
-    contributes: { sessionControls: [{ id: 'questions', entryPoint: 'dist/questions.mjs', label: 'Questions', icon: 'Tag', width: 396, dock: true, statusPath: 'questions-status' }] },
+    contributes: { sessionControls: [{ id: 'questions', entryPoint: 'dist/questions.mjs', label: 'Questions', icon: 'Tag', width: 396, dock: true, statusPath: 'questions-status', keys: [{ id: 'questions', label: 'Open Questions', default: 'Ctrl+Shift+N' }] }] },
   },
 }
 const rowsFor = (slot: string) => [
@@ -143,9 +149,11 @@ function makeStore() {
   })
 }
 
+/** The Members page's key gate for the thread (`threadKeysOn` there), as the test sets it. */
+const page = vi.hoisted(() => ({ keysOff: false }))
 /** The Members thread's pane, wired as `MembersPageThreadColumn` wires it. */
 function Thread({ slot }: { slot: string }) {
-  const appControls = usePaneSessionControls(slot)
+  const appControls = usePaneSessionControls(slot, { keysOff: page.keysOff })
   return <ChatPane slotKey={slot} agentLocked composerInput={CrewComposer} frameless crewmate={{ name: slot === A ? 'scout' : 'pilot' }} appControls={appControls} />
 }
 
@@ -191,6 +199,8 @@ const chip = () => document.querySelector<HTMLButtonElement>(`[data-session-cont
 beforeEach(() => {
   vi.clearAllMocks()
   hostMounts.length = 0
+  trust.next = false
+  page.keysOff = false
   chatPageSends.length = 0
   sessionStorage.clear()
   localStorage.clear()
@@ -273,6 +283,32 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     expect(mock(api.appSessionStatus)).toHaveBeenLastCalledWith('notes-app', 'questions-status', { session_key: `dashboard:${A}` }, false)
     // The app's answer to that later ask lifts the sent list's hold.
     expect(await screen.findByRole('button', { name: 'Q4a agreed' })).toBeTruthy()
+  })
+})
+
+describe('a Bot thread on the Members page: the app\'s keys', () => {
+  const press = () => {
+    const e = new KeyboardEvent('keydown', { code: 'KeyN', key: 'N', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })
+    act(() => { document.body.dispatchEvent(e) })
+    return e
+  }
+  /** The chip laid out, as a browser draws it (jsdom draws no rects). */
+  const laidOut = (el: HTMLElement) => { el.getClientRects = () => [{ width: 20, height: 20 }] as unknown as DOMRectList }
+
+  it('under the page\'s gate (a cover, or the side panel\'s session in focus) the key opens nothing; with the thread in front it opens the box', async () => {
+    trust.next = true
+    page.keysOff = true
+    const view = await renderThread()
+    await waitFor(() => expect(chip()).toBeTruthy())
+    laidOut(chip()!)
+    expect(press().defaultPrevented).toBe(false)
+    expect(screen.queryByTestId('sc-host')).toBeNull()
+    // The page lifts its gate (the cover closed, focus back in the thread).
+    page.keysOff = false
+    await view.switchTo(A)
+    laidOut(chip()!)
+    expect(press().defaultPrevented).toBe(true)
+    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
   })
 })
 

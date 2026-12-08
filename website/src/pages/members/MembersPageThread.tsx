@@ -623,7 +623,10 @@ export function MembersPageThreadColumn({
   // An installed app's session controls for the Bot's thread: its chips, its box
   // and the chat's answers page, as an ordinary chat has them. The thread's pane
   // is the one that opts in (`paneSessionControls`).
-  const appControls = usePaneSessionControls(activeSlot)
+  // The page's gate on its document-wide keys (dictation below, the app's keys):
+  // off while something covers the thread or the side panel's session holds focus.
+  const threadKeysOn = threadView.chatUncovered && !sidePanel.panelSessionFocused
+  const appControls = usePaneSessionControls(activeSlot, { keysOff: !threadKeysOn })
   const { pillFaceRef } = profileCard
   const { reduceMotion } = profileFlight
   // An agent-missing bot gets Delete bot… only when a successful registry read
@@ -1174,7 +1177,7 @@ export function MembersPageThreadColumn({
                         // overlay it would dictate into (and maybe send to)
                         // the hidden chat.
                         // ...and gives it up while the side panel's open session holds focus.
-                        pushToTalk={threadView.chatUncovered && !sidePanel.panelSessionFocused}
+                        pushToTalk={threadKeysOn}
                         // ⌘F / Ctrl+F: Find in chat, on the same terms as the
                         // dictation key above (#39585).
                         // An open search lives in the side panel, so the panel's

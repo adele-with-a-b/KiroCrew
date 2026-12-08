@@ -45,13 +45,14 @@ const SETTLE_NOTHING = (_sent: boolean) => {}
  * The session controls of chat `slot`, built by the page that owns its pane.
  * The app's reply chips go to the pane's follow-up bar (`deriveChips`), and a
  * send of one of them turns that list off until the app answers again
- * (`noteSend`, the pane's send hook).
+ * (`noteSend`, the pane's send hook). `keysOff`: the host page's own gate on
+ * its document-wide keys (see `useComposerSessionControls`).
  */
-export function usePaneSessionControls(slot: string) {
+export function usePaneSessionControls(slot: string, { keysOff = false }: { keysOff?: boolean } = {}) {
   const queryClient = useQueryClient()
   const activeSlot = slot || null
   const currentSlot = useAppSelector(s => slotRowByKey(s.dashboard.slots, activeSlot))
-  const state = useComposerSessionControls({ activeSlot, currentSlot, queryClient })
+  const state = useComposerSessionControls({ activeSlot, currentSlot, queryClient, keysOff })
   const chips = useSessionControlChips({
     sessionControls: state.sessionControls, openSessionControl: state.openSessionControl,
     activeSlot, sessionControlStatuses: state.sessionControlStatuses, appKeys: state.appKeys,
@@ -74,7 +75,7 @@ export function usePaneSessionControls(slot: string) {
     const unmark = markSent(activeSlot, app.key)
     return (sent: boolean) => { if (!sent) unmark() }
   }, [app, suppressed, markSent, activeSlot])
-  return { ...state, slot, currentSlot, chips, appChipsSuppressed: suppressed, noteSend }
+  return { ...state, slot, currentSlot, chips, appChipsSuppressed: suppressed, noteSend, keysOff }
 }
 
 export type PaneSessionControls = ReturnType<typeof usePaneSessionControls>
