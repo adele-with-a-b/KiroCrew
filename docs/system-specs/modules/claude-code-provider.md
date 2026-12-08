@@ -1789,6 +1789,26 @@ the chat should keep.
   preset). It never adds a tool. The options it builds ride `session/new`,
   `session/load`, a model-substitution retry and a session on a shared claude
   process (`ClaudeHarness.session_meta`), which all build the envelope there.
+- **What it leaves out is also denied.** On a resume (`--resume`) Claude Code sends
+  the conversation's earlier tool shape whatever `--tools` says, and only a deny
+  rule (`--disallowedTools`) takes a tool away. So when a `tools` list was already
+  set before the entry (a Bot's own file, a spec's block, a worker, a Side Chat),
+  the names of that list the entry leaves out also go into the options'
+  `disallowedTools`, in that list's order, after any names already there, each
+  once; the list is never shrunk, and an entry that keeps every name adds none.
+  A deny rule means more than a name in `tools`, so two kinds of name are never
+  denied: one that is not a plain built-in name (`mcp__<server>` would turn off a
+  whole server, `Bash(git *)` a command family), and either spelling of the
+  subagent tool while the entry keeps the other (`Task` and `Agent` are one tool,
+  `CLAUDE_TOOL_IDS_BY_KIRO_TOOL["use_subagent"]` in `acp/harness_tool_names.py`,
+  and a deny on one takes both).
+  Known gaps: only the list set before the entry is subtracted, so what that list
+  never had is not denied. A chat with an entry and no list before it (the
+  adapter's preset) gets no deny, since Crew keeps no list of the preset's names
+  to subtract from; and a conversation first recorded on more than the list (a
+  plain chat's conversation attached to a Bot's thread whose file lists fewer
+  built-ins) keeps the extra names on a resume. Both need the names the
+  conversation was recorded with.
 - **Read at each start.** `chat_claude_tools` reads the watcher's snapshot, else the
   stat-keyed `KiroCrewConfig.load()`, as `configured_conductor_window` does in the
   same function. A config that cannot be read narrows nothing and logs a warning;
@@ -1804,7 +1824,11 @@ the chat should keep.
   session: a gateway restart with no chat keeper loads it again with `session/load`
   on its next turn, Reload session (`dashboard/chat_api/session_relaunch.py`) ends the kept
   process and loads the same conversation, and a conversation reset starts a new
-  one. A chat a chat keeper kept alive through a restart is adopted
+  one. On a `session/load` the conversation keeps what it was first recorded
+  with except what the deny above takes away, so a chat in either known gap gets
+  the narrower list only on a new conversation; unset, the deny goes with the
+  entry and the next load offers the denied built-ins again. A chat a chat keeper
+  kept alive through a restart is adopted
   (`client_start._initialize_session` returns early), so it keeps the tools it
   started with; so does a live model switch or a compaction. Reload session is the
   lightest step that applies a change to a kept chat without losing its
