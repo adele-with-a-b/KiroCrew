@@ -147,7 +147,8 @@ export interface BotTrees {
   treesWaiting: number
 }
 
-const NO_TREES: BotTrees = {
+/** No Bot trees: the answer outside the folder list, and while no folder is a Bot's. */
+export const NO_TREES: BotTrees = {
   on: false, headerOnly: false, byKey: new Map(), inTree: () => false, threadOf: () => null, markOf: () => null, rowsLeaving: 0, treesWaiting: 0,
 }
 

@@ -52,13 +52,24 @@ vi.mock('../pages/chat/ChatSettings', () => ({
 const gatewayFolders = vi.hoisted(() => ({ current: [] as unknown[] }))
 // The owner's "Show “Needs you” at the top of Sessions": on unless a test says off.
 const config = vi.hoisted(() => ({ current: { dashboard: { needs_you_group: true } } as Record<string, unknown> }))
-const collapseAll = vi.hoisted(() => ({ calls: 0 }))
+// `servedAfter` counts the folder lists served after a "Collapse all folders"
+// write: the refetch that write's settle asks for (`invalidateFoldersWhenIdle`).
+const collapseAll = vi.hoisted(() => ({ calls: 0, servedAfter: 0 }))
 vi.mock('../api/client', () => ({
   SEARCH_MIN_CHARS: 2,
   api: new Proxy({} as Record<string, unknown>, {
-    get: (_t, prop) => (prop === 'chatFolders' ? () => Promise.resolve(gatewayFolders.current)
+    get: (_t, prop) => (prop === 'chatFolders' ? () => {
+      if (collapseAll.calls > 0) collapseAll.servedAfter += 1
+      return Promise.resolve(gatewayFolders.current)
+    }
       : prop === 'kirocrewConfig' ? () => Promise.resolve(config.current)
-        : prop === 'collapseAllChatFolders' ? () => { collapseAll.calls += 1; return Promise.resolve({}) }
+        // As the gateway does, one write closes every folder, so the refetch after
+        // it serves them closed rather than painting the old open tree back.
+        : prop === 'collapseAllChatFolders' ? () => {
+          collapseAll.calls += 1
+          gatewayFolders.current = (gatewayFolders.current as Record<string, unknown>[]).map(f => ({ ...f, collapsed: true }))
+          return Promise.resolve({})
+        }
           : vi.fn().mockResolvedValue([])),
   }),
 }))
@@ -199,6 +210,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   where.path = ''
   collapseAll.calls = 0
+  collapseAll.servedAfter = 0
   config.current = { dashboard: { needs_you_group: true } }
 })
 afterEach(() => {
@@ -282,6 +294,9 @@ describe('a Bot folder is its tree', () => {
     fireEvent.keyDown(container.querySelector('[data-ui-location="sessions.list-menu"]')!, { key: 'Enter' })
     fireEvent.click(await findByTestId('collapse-all-folders'))
     await waitFor(() => expect(collapseAll.calls).toBe(1))
+    // The root's fold is the folder's saved flag, so it has landed once the folder
+    // list refetched after the write; the row is read only after that.
+    await waitFor(() => expect(collapseAll.servedAfter).toBeGreaterThan(0))
     await waitFor(() => expect(container.querySelector(`[data-testid="folder-collapse-${HOME}"]`)!.closest('button')!.getAttribute('aria-expanded')).toBe('false'))
     expect(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))).toEqual(stored)
     expect(toggleOf(container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')

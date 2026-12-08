@@ -55,6 +55,7 @@ vi.mock('@dnd-kit/sortable', async (orig) => {
 
 // ── late imports (after vi.mock hoisting) ────────────────────────────────────
 import { createFolderBlocks } from '../pages/chat-sidebar/folderBlocks'
+import { NO_TREES } from '../pages/chat-sidebar/botTree'
 import { useImeGuard } from '../hooks/useImeGuard'
 import type { SidebarScope } from '../pages/chat-sidebar/scope'
 import type { LaneRows } from '../pages/chat-sidebar/laneRows'
@@ -159,6 +160,12 @@ function FolderBlockRig({
     revealedContainers: new Set<string>(),
     // Nothing waits: no list on top, nothing under a collapsed folder.
     needsGroup: { rows: [], hiddenByFilter: 0, underCollapsed: new Map(), drawnElsewhere: new Set<string>() },
+    // No folder is a Bot's: nothing is drawn as a tree.
+    botTrees: NO_TREES,
+    botTreeOpen: new Set<string>(),
+    toggleBotTreeOpen: () => {},
+    openChatAtAsk: () => {},
+    openElsewhere: () => {},
 
     // Stubs for list-rendering helpers
     sidebarRows: {
