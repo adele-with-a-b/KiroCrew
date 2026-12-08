@@ -762,3 +762,37 @@ def cancelled_turn_preamble(
         lines += ["", f"Partial assistant response before cancel:\n{assistant_text}"]
     lines.append("[END PREVIOUS TURN]")
     return "\n".join(lines)
+
+
+def stopped_unread_preamble(requests: list[str], *, replay: str = "") -> str:
+    """The restore for requests a Stop ended before the model read them, or ``""``.
+
+    The not-read form of :func:`cancelled_turn_preamble`: the same frame and the same
+    instruction, but no provider ever saw these requests, so the block says so and
+    carries no partial output. Each request goes whole, oldest first, since no
+    earlier copy of it reached the model to make a cut safe. A request the history
+    *replay* already holds as a ``User:`` row is left out, by the same guard.
+    """
+    texts = [
+        t.strip()
+        for t in requests
+        if t.strip() and not (replay and _replay_holds_user_row(replay, t))
+    ]
+    if not texts:
+        return ""
+    lines = [
+        "[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT — context restore]",
+        (
+            "The user request below was stopped before it reached you, so you have not seen it."
+            if len(texts) == 1
+            else "The user requests below were stopped before they reached you, "
+            "so you have not seen them."
+        )
+        + " Do not emit any standalone acknowledgment of the stop. Use this restored "
+        "context silently and respond only to the current user request, referencing "
+        "the stopped request only when the current request depends on it.",
+    ]
+    for text in texts:
+        lines += ["", f"Stopped user request:\n{text}"]
+    lines.append("[END PREVIOUS REQUEST]")
+    return "\n".join(lines)

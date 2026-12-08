@@ -866,6 +866,10 @@ async def _turn_dispatch_gates(turn: _ChatTurn) -> _Flow | None:
             turn._crew_log_actor,
             depth=_prompt_depth,
         )
+        from kiro_crew.dashboard import unread_requests
+
+        # No provider read the request: the chat's next turn carries it.
+        unread_requests.note_refused_turn(slot, turn._current_replay_message)
         return _Flow.END
     # Conductor mode "Pause all" holds this session: whichever path reached here (a
     # linked thread, Regenerate, Rewind, Edit & Resend, an API send), no turn

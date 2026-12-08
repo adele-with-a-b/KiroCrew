@@ -767,7 +767,16 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
         # A cold start's replay (the first-turn debt stays armed after a
         # cancel) is built from the transcript and already holds the stopped
         # turn, so the preamble is built against the replay and left out when
-        # the replay carries the stopped request.
+        # the replay carries the stopped request. A request a Stop ended before
+        # any provider read it rides the slot instead, prepended here so it
+        # follows a cancelled turn that came before it.
+        from kiro_crew.dashboard import unread_requests
+
+        _unread = unread_requests.take(slot, turn, skip=bool(_responsive_recovery))
+        if _unread_text := unread_requests.preamble(_unread, replay=compressed or ""):
+            message = _unread_text + "\n\n" + message
+            turn.message = message
+            _carries_other_text = True
         _session = getattr(state.sessions, "_sessions", {}).get(session_key)
         if _session is not None and getattr(_session, "prev_turn_cancelled", False):
             _session.prev_turn_cancelled = False
@@ -781,7 +790,8 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
                 )
 
                 preamble = await asyncio.to_thread(
-                    build_cancelled_turn_preamble,
+                    unread_requests.cancelled_turn_builder(slot, _unread)
+                    or build_cancelled_turn_preamble,
                     state.context_builder.conversation_log,
                     session_key,
                     replay=compressed or "",
@@ -864,7 +874,7 @@ async def _turn_build_prompt(turn: _ChatTurn) -> None:
             _carries_other_text = True
         if _carries_other_text:
             # Text this message's sender did not write now rides the turn (queued
-            # context, a cancelled turn's preamble, sub-agent notices), so its tool
+            # context, a stopped or cancelled turn's preamble, sub-agent notices), so its tool
             # prompts go back to the owner alone (``slack.turn_requester``).
             # Imported here: this body runs on the chat runner module's globals.
             from kiro_crew.slack.turn_requester import forget_turn_requester

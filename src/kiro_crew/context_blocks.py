@@ -75,7 +75,8 @@ _MARKERS: Final[tuple[tuple[str, str], ...]] = (
     ("channel_persona", r"\[CHANNEL\]"),
     ("incognito", r"\[INCOGNITO SESSION\]"),
     ("temporary_session", r"\[TEMPORARY SESSION\]"),
-    ("cancelled_turn", r"\[PREVIOUS TURN WAS CANCELLED"),
+    # Both forms of the stop restore: a turn the model had, and a request it never read.
+    ("cancelled_turn", r"\[PREVIOUS (?:TURN WAS CANCELLED|REQUEST WAS STOPPED)"),
     ("interrupted_turn", r"\[INTERRUPTED TURN"),
     ("change_card_results", r"\[CHANGE CARD RESULTS"),
     (REPLY_FORMAT_LABEL, r"\[REPLY FORMAT RULES\]"),
@@ -169,7 +170,7 @@ _CLOSERS: Final[dict[str, re.Pattern[str]]] = {
         ("ui_language", r"\[End of UI language\]"),
         ("tool_names", r"\[End of tool names\]"),
         ("response_preferences", r"\[END RESPONSE PREFERENCES\]"),
-        ("cancelled_turn", r"\[END PREVIOUS TURN\]"),
+        ("cancelled_turn", r"\[END PREVIOUS (?:TURN|REQUEST)\]"),
         ("interrupted_turn", r"\[END INTERRUPTED TURN\]"),
         ("change_card_results", r"\[END CHANGE CARD RESULTS\]"),
     )

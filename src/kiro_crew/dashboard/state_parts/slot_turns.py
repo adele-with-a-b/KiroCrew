@@ -31,7 +31,7 @@ Writes: ``_acp_client``, ``_active_turn_session_key``, ``_approval_futures``,
 ``_synthesis_recheck``, ``_task``, ``_task_started_at``, ``_trust``, ``_trust_reads``, ``_trust_scope``,
 ``_trusted_pattern_deadlines``, ``_trusted_patterns``, ``_turn_admission_reserved``,
 ``_turn_generation``, ``_turn_in_flight_generation``, ``_turn_in_flight_prompt``, ``_turn_lineage``,
-``_turn_project_pin``, ``_turn_reply_mids``, ``_turns_started``, ``_unsent_resends``, ``_unstarted_generation``,
+``_turn_project_pin``, ``_turn_reply_mids``, ``_turns_started``, ``_unread_requests``, ``_unsent_resends``, ``_unstarted_generation``,
 ``_wake_starting_task``,
 ``_window_swap_applying``, ``_window_swap_epoch``, ``credential_evidence``,
 ``event``,
@@ -517,6 +517,9 @@ def init_turns_fields(self: _ChatSlot) -> None:
     # still preparing from a dispatched one, and ends only the former
     # (``turn_stop._cancel_preparing_runner``), clearing the record first.
     self._preparing_turn = None
+    # The request rows a Stop ended before any provider read them, for the next
+    # turn's prompt to carry (``dashboard.unread_requests``).
+    self._unread_requests = []
     # Queued sub-agent completions whose delivery tombstone is still owed:
     # queue-id -> the agent ids whose ``result.txt`` that row promises. A
     # completion routed into a BUSY slot is queued, so the parent's context

@@ -3906,6 +3906,25 @@ unstarted at once, its own hand-off drains the queue, and Stop answers
 runner starts finds neither and is not caught. Tests:
 `test/test_stop_during_turn_preparation.py`, `test/test_stop_during_admission_wait.py`.
 
+The request such a press stopped is already in the chat's record, and no provider
+read it, so the chat's next turn carries it (`dashboard/unread_requests.py`). Both
+press roads (`stop_slot_turn` and `_interrupt_claimed_turn`, which "Send now" and
+`session_run_queued` share) end the runner or the wait through
+`unread_requests.stop_before_provider`. It finds the press's own stop card in the
+slot's live window and the plain `user` row that opened the turn before it, and adds
+that row to the slot's one-shot `_unread_requests` before the cancel runs, so a
+successor the stopped turn's hand-off starts already finds it. It withdraws the row
+when neither cancel ended anything. A steer is stepped past; an `assistant`, `tool`,
+`inject`, `nudge` or `subagent` row met first means the turn was answered or was not
+a person's request, and nothing is carried. The dispatch gate's `_stop_pressed()`
+refusal carries the turn's own opener the same way (`note_refused_turn`), which
+covers a Stop recorded on the session from another surface. The next turn's prompt
+takes the rows where it takes `prev_turn_cancelled` (below). A turn whose tail runs
+with the rows taken and no provider stream opened (`_TurnExit.reached_provider`)
+gives them back ahead of any its own Stop carried (`unread_requests.give_back`), so
+a chain of such stops loses none. Tests:
+`test/test_dashboard_stopped_before_model_restore.py`.
+
 A Stop recorded on the session from another surface (a linked channel) while a
 turn waits in fair admission, on the send path or in `gate_turn`, reaches no
 runner either. The wait's revalidation reads the session's Stop count and, when
@@ -3953,6 +3972,24 @@ reply pushed the request row out of it keeps the restore: nothing else names the
 Slack and the channel pipelines pass no replay and are unchanged. Tests:
 `test/test_dashboard_first_turn_cancel_restore.py` and `TestCancelledTurnPreambleReplay`
 in `test/test_history_restore_preambles.py`.
+
+A request stopped before any provider read it ("A Stop during turn preparation"
+above) gets the restore's not-read form. Its carrier is the slot, not the session,
+because a cold start stopped in admission has no session yet. Right before
+`prev_turn_cancelled` is read, the dashboard prompt build takes
+`slot._unread_requests` (`unread_requests.take`). It keeps only rows still in the
+window after its newest `/clear` row, and leaves them for a later turn when the
+prompt is a responsive recovery. Then it prepends
+`replay.stopped_unread_preamble`: `[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT —
+context restore]`, a line saying the model has not seen the request, the same
+instruction, each request whole (no `user_cap`, since no earlier copy reached the
+model), and `[END PREVIOUS REQUEST]`. A request the replay holds as a `User:` row is
+left out by the same `_replay_holds_user_row` guard, and the take is one-shot like the
+flag. It is text the turn's sender did not write, so it sets `_carries_other_text`.
+When both ride one prompt, the cancelled restore walks only the rows before the oldest
+unread request (`unread_requests.cancelled_turn_builder`), so it names the turn the
+provider cancelled, not the unread request after it. The two blocks are oldest first.
+The metering counts both forms as `cancelled_turn`.
 
 ### Owner-fenced deadline cancel: `cancel_owned_turn`
 

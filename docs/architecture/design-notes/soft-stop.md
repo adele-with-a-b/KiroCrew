@@ -462,6 +462,27 @@ request as a `User:` row. The restore then returns `""`: the request reaches the
 once, through the replay, and the stop note in the session context still says the turn
 was stopped. A replay whose budget dropped the request row keeps the restore.
 
+A Stop that lands while a dashboard turn is still being prepared cancels no provider
+turn, so `prev_turn_cancelled` is never set and the restore above never runs. That
+turn's request is carried on the slot instead (`dashboard/unread_requests.py`). The
+next prompt prepends it, whole, in the restore's not-read form:
+
+```
+[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT — context restore]
+The user request below was stopped before it reached you, so you have not seen it.
+Do not emit any standalone acknowledgment of the stop. Use this restored context
+silently and respond only to the current user request, referencing the stopped
+request only when the current request depends on it.
+
+Stopped user request:
+<user text>
+[END PREVIOUS REQUEST]
+```
+
+The block has no partial response and no cap, and it uses the same replay guard and
+one-shot take. Where it is marked, taken and given back:
+[session](../../system-specs/modules/session.md), "A Stop during turn preparation".
+
 A mid-turn steer is a `user` row marked `meta.steer`: it was injected into the
 running turn and did not open it. When the newest user row before the marker is a
 steer, the request is the plain `user` row before it, and each steer the turn took

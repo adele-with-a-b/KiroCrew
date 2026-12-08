@@ -757,6 +757,7 @@ class _TurnExit:
         "runner",
         "stop_reason",
         "turn_id",
+        "unread_requests",
         "unread_run",
         "owner_cut",
     )
@@ -769,6 +770,8 @@ class _TurnExit:
         # while admission has not let it start and again once its tail has read it.
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
+        # The stopped, unread requests this turn's prompt carries (``unread_requests``).
+        self.unread_requests: list[dict] | None = None
         # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
         # is not the run's one counted put-back.
         self.owner_cut = False
@@ -989,6 +992,13 @@ async def _end_turn_tail(
         slot._responsive.owner = None
         slot._responsive.cancel_grace()
     # Guarded: a raise here would skip the hand-off and strand the whole queue.
+    try:
+        from kiro_crew.dashboard import unread_requests
+
+        # Before the hand-off: a successor it starts carries what this turn took.
+        unread_requests.give_back(slot, turn_exit)
+    except Exception:
+        logger.warning("unread requests not given back for slot %s", slot.key, exc_info=True)
     try:
         _settle_unread_run(state, slot, turn_exit)
     except Exception:

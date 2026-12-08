@@ -232,6 +232,7 @@ class _ChatSlot:
         "_last_turn_auth_required",
         "_cycle_reached_provider",
         "_preparing_turn",
+        "_unread_requests",
         "_slack_linked",
         "_slack_channel",
         "_slack_thread_ts",
@@ -693,6 +694,7 @@ class _ChatSlot:
     _last_turn_auth_required: bool
     _cycle_reached_provider: bool
     _preparing_turn: Any
+    _unread_requests: list[dict[str, Any]]
     _subagent_delivery_pending: dict[str, list[SubagentDelivery]]
     _pending_context: list[dict[str, Any]]
     _inflight_merge_contexts: list[dict[str, Any]]
