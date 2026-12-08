@@ -53,7 +53,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     slotFilter, slotFolders, splitStale, staleExpanded, startsAutomaticSection, suppressMenuRestore, kindSections,
     toggleCollapse, toggleFolderFilter, toggleReveal, unreadSet, updateFolderMutation,
     conductorExpanded, waitsOnPerson, showUnreadDot, unreadDotBright,
-    botTrees, botTreeOpen, toggleBotTreeOpen, openBotTreeRows, openChatAtAsk, openElsewhere } = shell
+    botTrees, botTreeOpen, toggleBotTreeOpen, openBotTreeRows, openChatAtAsk, openElsewhere, expandFolderAncestors } = shell
   /** Whether *folder* is drawn as a Bot's tree (./botTree): a Bot's home whose
    *  thread is found, or a folder inside one, while the folder list is the lane shown. */
   const isBotTree = (folder: ChatFolder): boolean => botTrees.homeOf(folder.id) !== null
@@ -613,7 +613,10 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
             onOpenThread={() => openPageOf(botThread)}
             onOpenMark={mark => {
               if (mark.opens.kind === 'thread') { openPageOf(botThread); return }
-              // The chat's row unfolds too, so the person sees where the ask lives.
+              // The root, any subfolder holding the chat and the rows above it open too,
+              // so the person sees where the ask lives.
+              const chatFolder = slotFolders[mark.opens.slot.key]
+              if (chatFolder) expandFolderAncestors(chatFolder)
               openBotTreeRows(botTrees.pathTo(mark.opens.slot))
               openPageOf(mark.opens.slot)
             }} />

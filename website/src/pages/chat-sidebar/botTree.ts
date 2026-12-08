@@ -168,7 +168,7 @@ export function threadOfHome(rows: readonly Slot[], live: ReadonlyMap<string, Sl
 }
 
 /** The Bot trees for one render, read by the needs-you rule, the chip and the folder
- *  blocks. Off (every answer empty) outside the folder list. */
+ *  blocks. Off (every answer empty but `pathTo`) outside the folder list. */
 export interface BotTrees {
   /** Whether the folder list draws Bot folders as trees this render. */
   on: boolean
@@ -188,8 +188,12 @@ export interface BotTrees {
   /** The home folder's mark, from every chat filed in it and below it. While the
    *  list is frozen under the pointer it keeps the state the freeze began with. */
   markOf: (homeId: string) => BotTreeMark | null
-  /** The tree rows above `slot` in its folder's tree, outermost first; empty
-   *  outside a tree. */
+  /** The tree rows above `slot` in its folder's tree, outermost first: the placement
+   *  `buildBotTree` gives the folder's rows, the one the drawn tree has. Worked out
+   *  whether or not the trees are drawn this render and whether or not the home's
+   *  thread is found yet, so a reveal that clears a search, or arrives on phone
+   *  width, in another lane or before the roster, opens the rows the tree will draw.
+   *  Empty outside a Bot's home. */
   pathTo: (slot: Slot) => string[]
   /** Whether a mark is held back from what is live, so the pointer leaving the
    *  list has something to draw. */
@@ -218,6 +222,36 @@ function pathIn(nodes: readonly BotTreeNode[], key: string): string[] | null {
   return null
 }
 
+/** Where the rows of every Bot's home sit, read from the folders alone (no thread,
+ *  no roster): the home holding each folder inside one, every live row by key, and
+ *  the rows filed in each home (`rowsOfHome`, subfolders included) and in each
+ *  folder of one (`rowsOfFolder`). */
+function placeHomeRows(rows: readonly Slot[], live: readonly Slot[], folders: readonly ChatFolder[],
+  folderOf: Readonly<Record<string, string>>) {
+  const homeOfFolder = new Map<string, string>()
+  for (const f of folders) {
+    if (!isMateManaged(f, folders)) continue
+    const home = mateHomeOf(f, folders)
+    if (home) homeOfFolder.set(f.id, home.id)
+  }
+  const liveByKey = new Map<string, Slot>()
+  for (const s of live) liveByKey.set(s.key, s)
+  for (const s of rows) if (!isPeerRow(s) && !liveByKey.has(s.key)) liveByKey.set(s.key, s)
+  const rowsOfHome = new Map<string, Slot[]>()
+  const rowsOfFolder = new Map<string, Slot[]>()
+  for (const s of rows) {
+    const folder = isPeerRow(s) ? '' : folderOf[s.key] ?? ''
+    const home = homeOfFolder.get(folder)
+    if (!home) continue
+    for (const [map, id] of [[rowsOfHome, home], [rowsOfFolder, folder]] as const) {
+      const list = map.get(id)
+      if (list) list.push(s)
+      else map.set(id, [s])
+    }
+  }
+  return { homeOfFolder, liveByKey, rowsOfHome, rowsOfFolder }
+}
+
 type Marks = ReadonlyMap<string, BotTreeMark | null>
 
 /** The Bot trees over `rows` (every row of the person's list), `live` every live
@@ -242,28 +276,9 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
   const notices = useAppSelector(s => s.chat.restoredQuestionNotices)
   const built = useMemo(() => {
     if (!drawn) return null
+    const placed = placeHomeRows(rows, live, folders, folderOf)
+    const { homeOfFolder, liveByKey, rowsOfHome } = placed
     const byFolder = new Map(folders.map(f => [f.id, f] as const))
-    const homeOfFolder = new Map<string, string>()
-    for (const f of folders) {
-      if (!isMateManaged(f, folders)) continue
-      const home = mateHomeOf(f, folders)
-      if (home) homeOfFolder.set(f.id, home.id)
-    }
-    const liveByKey = new Map<string, Slot>()
-    for (const s of live) liveByKey.set(s.key, s)
-    for (const s of rows) if (!isPeerRow(s) && !liveByKey.has(s.key)) liveByKey.set(s.key, s)
-    const rowsOfHome = new Map<string, Slot[]>()
-    const rowsOfFolder = new Map<string, Slot[]>()
-    for (const s of rows) {
-      const folder = isPeerRow(s) ? '' : folderOf[s.key] ?? ''
-      const home = homeOfFolder.get(folder)
-      if (!home) continue
-      for (const [map, id] of [[rowsOfHome, home], [rowsOfFolder, folder]] as const) {
-        const list = map.get(id)
-        if (list) list.push(s)
-        else map.set(id, [s])
-      }
-    }
     const waitOf = (s: Slot) => ({ needs: needsOf(s), subagents: subagentApprovals[s.key] ?? 0 })
     const threads = new Map<string, Slot>()
     const marks = new Map<string, BotTreeMark | null>()
@@ -288,25 +303,26 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
       const home = homeOfFolder.get(folderId)
       return home && threads.has(home) ? home : null
     }
-    const pathTo = (s: Slot): string[] => {
-      const folder = isPeerRow(s) ? '' : folderOf[s.key] ?? ''
-      const list = homeOf(folder) ? rowsOfFolder.get(folder) : undefined
-      return list ? pathIn(buildBotTree(list, liveByKey), s.key) ?? [] : []
-    }
-    return { liveByKey, homeOf, threads, marks: marks as Marks, pathTo, rowsLeaving, treesWaiting }
+    return { placed, homeOf, threads, marks: marks as Marks, rowsLeaving, treesWaiting }
   }, [drawn, rows, live, folders, folderOf, needsOf, subagentApprovals, threadsWaiting, roster, pending, notices])
   // The mark adds or takes a line of the header's height, so it keeps still while
   // the list is frozen, as the group's joins do (`useJoinHold`); the counts do not.
   const held = useRef<Marks | null>(built?.marks ?? null)
   if (!frozen || !built || !held.current) held.current = built?.marks ?? null
   const marks = held.current
+  // Placed on the call while the trees are not drawn, so an undrawn list costs nothing.
+  const pathTo = useCallback((s: Slot): string[] => {
+    const { liveByKey, rowsOfFolder } = built?.placed ?? placeHomeRows(rows, live, folders, folderOf)
+    const list = isPeerRow(s) ? undefined : rowsOfFolder.get(folderOf[s.key] ?? '')
+    return list ? pathIn(buildBotTree(list, liveByKey), s.key) ?? [] : []
+  }, [built, rows, live, folders, folderOf])
   return useMemo(() => {
-    if (!built || !marks) return NO_TREES
-    const { liveByKey, homeOf, threads, pathTo, rowsLeaving, treesWaiting } = built
+    if (!built || !marks) return { ...NO_TREES, pathTo }
+    const { placed, homeOf, threads, rowsLeaving, treesWaiting } = built
     return {
       on: true,
       headerOnly,
-      byKey: liveByKey,
+      byKey: placed.liveByKey,
       homeOf,
       inTree: s => !isPeerRow(s) && homeOf(folderOf[s.key] ?? '') !== null,
       threadOf: home => threads.get(home) ?? null,
@@ -316,7 +332,7 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
       rowsLeaving,
       treesWaiting,
     }
-  }, [built, marks, headerOnly, folderOf])
+  }, [built, marks, headerOnly, folderOf, pathTo])
 }
 
 /** The rows of the Bot trees the person has unfolded, kept in the browser under

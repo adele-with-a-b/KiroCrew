@@ -33,7 +33,7 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 import {
-  BOT, GARDEN, HOME, WREN_ROSTER_ROW, at, botChat, chipOf, folders, groupKeys, hover, isLoud, leave, markOf, nodeOf,
+  BOT, GARDEN, HOME, WREN_ROSTER_ROW, at, botChat, chipOf, faceOf, folders, groupKeys, hover, isLoud, leave, markOf, nodeOf,
   ready, renderSidebar, rowOf, rowsOf, scene, setUpBotTreeRig, shown, thread, toggleOf,
 } from './botTreeRig'
 import { requestSlotReveal } from '../store/chatSlice'
@@ -145,6 +145,33 @@ describe('a chat below folded rows is reached', () => {
     await waitFor(() => expect(toggleOf(container, 'atlas-build')?.getAttribute('aria-expanded')).toBe('true'))
     expect(toggleOf(container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')
     expect(shown(rowOf(container, 'parser-helper'))).toBe(true)
+    expect(rowOf(container, 'parser-helper')!.closest('[inert]')).toBeNull()
+  })
+
+  it('unfolds every row above a revealed chat that the typed search does not match, while the search draws the folder flat', async () => {
+    rig.search = [{ key: 'garden-plan', title: 'Garden planner' }]
+    const view = renderSidebar(scene())
+    await ready(view.container)
+    fireEvent.change(view.getByPlaceholderText('Search sessions…'), { target: { value: 'planner' } })
+    // The server has ranked the list: the trees are off, not only filtered out of sight.
+    await waitFor(() => expect(view.getByTestId('sidebar-search-count').textContent).toBe('1 match, best first'))
+    expect(view.container.querySelector('[data-testid^="bot-tree-node-"]')).toBeNull()
+    act(() => { view.store.dispatch(requestSlotReveal('parser-helper')) })
+    await waitFor(() => expect(toggleOf(view.container, 'atlas-build')?.getAttribute('aria-expanded')).toBe('true'))
+    expect(toggleOf(view.container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')
+    expect(shown(rowOf(view.container, 'parser-helper'))).toBe(true)
+    expect(rowOf(view.container, 'parser-helper')!.closest('[inert]')).toBeNull()
+  })
+
+  it('opens a folded root when the mark opens a chat below it at its ask', async () => {
+    const options = { has_options: true, options: ['Ship it', 'Hold it'], options_ts: at(4) }
+    const { container, onSelectSlot } = renderSidebar(scene({ 'parser-helper': options }), { folders: folders(true) })
+    await ready(container)
+    expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(markOf(container)!)
+    expect(onSelectSlot).toHaveBeenCalledWith('parser-helper')
+    await waitFor(() => expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('true'))
+    await waitFor(() => expect(shown(rowOf(container, 'parser-helper'))).toBe(true))
     expect(rowOf(container, 'parser-helper')!.closest('[inert]')).toBeNull()
   })
 

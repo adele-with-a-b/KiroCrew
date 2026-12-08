@@ -575,6 +575,8 @@ export interface SidebarScope {
 
   // From `useFolderTree`
   folderSubtrees: ReturnType<typeof useFolderTree>['folderSubtrees']
+  /** Open a folder and every collapsed folder above it, the reveal's own opening. */
+  expandFolderAncestors: ReturnType<typeof useFolderTree>['expandFolderAncestors']
 
   // From `useSidebarReveal`
   revealFlash: ReturnType<typeof useSidebarReveal>['revealFlash']
