@@ -15,7 +15,7 @@ import { isWorkflowRunTool } from './WorkflowRunCard'
 import { isSpawnRunTool } from './SubagentRunCard'
 import { isWorkflowCompletionMessage } from '../../lib/workflowCompletion'
 import { isSubagentCompletionMessage } from '../../lib/subagentCompletion'
-import { isReasoningBurst } from './groupDisplayItems'
+import { hasReasoningContent, isReasoningBurst } from './groupDisplayItems'
 import { findContinuedReplies, isReplyEndRow, isReplyText } from './groupDisplayItems'
 import { isTurnEnd, isRecoveryInjection, isTurnStatusRow, isEnvelopeRow, isSynthesisInjection } from './groupDisplayItems'
 import { isSystemNoticeRow } from '../../lib/systemNotice'
@@ -409,13 +409,14 @@ const isLongAgentText = (it: TurnItem): boolean =>
 
 /**
  * Whether a block a person's message opened (`byPerson`, see the turn item in
- * types.ts) shows its reasoning: it holds no agent text (`isAgentText`), so the
- * reasoning is all the block has of the agent's words. Such a block is the
- * work above a steer of theirs, or a turn that stopped before it said
- * anything.
+ * types.ts) shows its reasoning: it holds no agent text that draws words
+ * (`isAgentText` with a visible length, as the empty-end walk reads a row; a
+ * quiet end or a steering-note-only row draws none), so the reasoning is all
+ * the block has of the agent's words. Such a block is the work above a steer
+ * of theirs, or a turn that stopped before it said anything.
  */
 const showsReasoning = (items: TurnItem[], byPerson: boolean): boolean =>
-  byPerson && !items.some(isAgentText)
+  byPerson && !items.some(it => isAgentText(it) && substantiveLength(it.msg.content) > 0)
 
 /**
  * The one rule for a block a person's message opened: the words the agent
@@ -426,10 +427,11 @@ const showsReasoning = (items: TurnItem[], byPerson: boolean): boolean =>
  * Tool rows and the rest fold as in any other block. The rule reads the
  * block's opener only (`byPerson`), never a live mark or the runner's stamp,
  * so it holds while the turn runs, after it ends and after a reload. Asked by
- * the fold (foldCandidates) and, for the reasoning, by the render.
+ * the fold (foldCandidates) and, for the reasoning, by the render. A reasoning
+ * row is a single here, or a group where ChatMessageList groups reasoning.
  */
 const staysInPersonBlock = (it: TurnItem, reasoningShown: boolean): boolean =>
-  isAgentText(it) || (reasoningShown && isReasoningBurst(it))
+  isAgentText(it) || (reasoningShown && (isReasoningBurst(it) || (it.kind === 'group' && it.msgs.some(hasReasoningContent))))
 
 /** A row the agent produced while working: a tool call, a reasoning burst, or
  *  its own text. */

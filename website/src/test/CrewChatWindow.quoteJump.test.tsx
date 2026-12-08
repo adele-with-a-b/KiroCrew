@@ -160,8 +160,8 @@ describe('CrewChatWindow quote card jump', () => {
   it('opens the closed step fold over a quoted working step, then scrolls to that row', async () => {
     // Display rows: 0 a check-in's wake, 1 a finished turn (the quoted step, a
     // tool call, the answer) whose steps the default Show Thinking Inline
-    // folds, 2 the quoting send. A check-in's turn: in a block a person's
-    // message opened the agent's text never folds.
+    // folds, 2 the quoting send. A check-in opens the turn because the window
+    // keeps the agent's text in view in a block a person's message opened.
     detail = {
       running: false,
       messages: [

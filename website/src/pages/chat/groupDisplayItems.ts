@@ -6,7 +6,7 @@ import { isSystemNoticeRow } from '../../lib/systemNotice'
 import { injectOpensTurn } from './RecoveryCard'
 import { drawnRow } from './carriedOnReply'
 import { isTurnEnd } from '../../lib/turnEnd'
-import { turnOwners } from './turnOwner'
+import { createPersonMarker, opensInterimRegion } from './turnOwner'
 
 /** Roles that fold into a collapsible group in the turn view. Thinking is NOT
  *  here: it carries real content and renders as its own standalone block (a
@@ -352,9 +352,9 @@ export interface GroupedTurns {
  * Always `complete: true` — a region is only folded once the synthesis row that
  * terminates it exists, which by definition is after the interim work finished.
  * The trailing (still-running) turn is never part of a folded region.
- * `byPerson` says, from the region's rows, whether a person's message opened it.
+ * `mark` is the region's `byPerson` field (`createPersonMarker`).
  */
-function foldInterimRegion(turns: DisplayItem[], start: number, byPerson: (items: TurnItem[]) => boolean): void {
+function foldInterimRegion(turns: DisplayItem[], start: number, mark: { byPerson?: true }): void {
   if (start >= turns.length) return
   const region = turns.splice(start)
   const items: TurnItem[] = []
@@ -363,14 +363,8 @@ function foldInterimRegion(turns: DisplayItem[], start: number, byPerson: (items
     else items.push(d)
   }
   if (items.length === 0) return
-  turns.push({ kind: 'turn', items, complete: true, interim: true, ...personMark(byPerson(items)) })
+  turns.push({ kind: 'turn', items, complete: true, interim: true, ...mark })
 }
-
-/** The index in the message list of the row `it` starts at. */
-const rowIdx = (it: TurnItem): number => (it.kind === 'single' ? it.idx : it.startIdx)
-
-/** The `byPerson` field of a turn item, present only when it is true. */
-const personMark = (byPerson: boolean): { byPerson?: true } => (byPerson ? { byPerson: true } : {})
 
 /**
  * Group a slot's messages into transcript display items.
@@ -428,20 +422,9 @@ export function groupDisplayItems(messages: ChatMessage[]): GroupedTurns {
   // ANSWER, which `settlePendingSynthesisAnswer` below splits off before any
   // later fold can reach it.
   let pendingSynthesisAnswer = false
-  // Whether a person's message opened a block: the owner of the turn the row
-  // the block opened on belongs to (`turnOwners`, the one rule "Only my
-  // messages" folds by too) is not `other`. An owner that cannot be told
-  // (`null`) counts as the person's, as `TurnStretch` asks of every reader. The
-  // row is the open batch's opener (an opener row, or the synthesis row that
-  // leads its answer), for an interim region the prompt the region started on,
-  // and the block's first row where no such row is in the list (-1).
-  const owners = turnOwners(messages)
-  let openerIdx = -1
-  let regionOpenerIdx = -1
-  const openedBy = (opener: number) => (items: TurnItem[]): boolean => {
-    const at = opener >= 0 ? opener : items.length > 0 ? rowIdx(items[0]) : -1
-    return at < 0 || owners[at] !== 'other'
-  }
+  // Whether a person's message opened each block (`createPersonMarker`, which
+  // ChatMessageList's grouper marks by too).
+  const marker = createPersonMarker(messages)
   const hasWorkingSteps = (items: TurnItem[]) =>
     items.some(t =>
       (t.kind === 'single' && (t.msg.role === 'tool' || t.msg.role === 'assistant' || t.msg.role === 'streaming')) ||
@@ -476,7 +459,7 @@ export function groupDisplayItems(messages: ChatMessage[]): GroupedTurns {
   const flushTurn = (items: TurnItem[], complete: boolean) => {
     if (hasToolStep(items) || (hasWorkingSteps(items) && items.length > 2) || contentThinkingCount(items) >= 2 ||
       findContinuedReplies(items).size > 0) {
-      turns.push({ kind: 'turn', items, complete, ...personMark(openedBy(openerIdx)(items)) })
+      turns.push({ kind: 'turn', items, complete, ...marker.block() })
     } else {
       turns.push(...items)
     }
@@ -532,11 +515,11 @@ export function groupDisplayItems(messages: ChatMessage[]): GroupedTurns {
       // open batch; get it out before the fold below runs.
       settlePendingSynthesisAnswer()
       if (turnItems.length > 0) { flushTurn(turnItems, true); turnItems = [] }
-      if (!regionHasForeign) foldInterimRegion(turns, regionStart, openedBy(regionOpenerIdx))
+      if (!regionHasForeign) foldInterimRegion(turns, regionStart, marker.region())
       // The synthesis row leads the turn that carries the answer, so it opens
       // the next batch rather than joining the region behind it.
       turnItems.push(item)
-      openerIdx = item.idx
+      marker.opens(item.msg, item.idx)
       regionStart = turns.length
       // ...and that batch will contain the synthesis ANSWER, which is a real
       // answer no LATER synthesis restates. A synthesis turn can itself spawn a
@@ -568,12 +551,11 @@ export function groupDisplayItems(messages: ChatMessage[]): GroupedTurns {
       settlePendingSynthesisAnswer()
       if (turnItems.length > 0) { flushTurn(turnItems, true); turnItems = [] }
       turns.push(item)
-      openerIdx = item.idx
+      marker.opens(item.msg, item.idx)
       // A user/nudge prompt begins a fresh interim region; a sub-agent
       // completion belongs to the one already open.
-      if (item.msg.role !== 'subagent' && item.msg.role !== 'inject') {
+      if (opensInterimRegion(item.msg)) {
         regionStart = turns.length
-        regionOpenerIdx = item.idx
         regionHasForeign = false
         // The prompt ends the previous fan-out outright: any synthesis answer it
         // left behind is now in a region no later fold can reach.

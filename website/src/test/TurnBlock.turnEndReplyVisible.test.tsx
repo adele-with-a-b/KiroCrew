@@ -22,10 +22,12 @@ import type { ChatMessage } from '../types'
  *  - the slot-detail rebuild serves a cron row without its `injectKind`, so in
  *    a live tab it opens no block.
  *
- * Every block here opens on a check-in (`checkIn`), so these pin the fold of a
- * block automation opened: there a short text row folds as a step. In a block
- * a person's message opened every text row of the agent's stays in view
- * (TurnBlock.personOpened.test.tsx).
+ * The blocks here open on a check-in (`checkIn`), so these pin the fold of a
+ * block automation opened: there a short text row folds as a step. One block
+ * opens on a person's steer ("the answer after it closes its own block") and
+ * holds only a tool row and the answer, which a block of either kind keeps in
+ * view. In a block a person's message opened every text row of the agent's
+ * stays in view (TurnBlock.personOpened.test.tsx).
  */
 const Q = 'Open the release PR and tell me when CI is green.'
 const STEP_NOTE = 'Pushing the branch first, then I will open the pull request against main.'

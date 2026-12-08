@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { useContext, useState } from 'react'
 import TurnBlock from '../pages/chat/TurnBlock'
+import ThinkingBlock from '../pages/chat/ThinkingBlock'
+import { RowDisclosureProvider } from '../pages/chat/rowDisclosure'
 import { ExpandStepsContext } from '../hooks/useToolCallsStartExpanded'
 import { applyRunningState, createTurnGrouper, groupDisplayItems } from '../pages/chat/groupDisplayItems'
 import type { DisplayItem, TurnItem } from '../pages/chat/types'
@@ -209,6 +211,168 @@ describe('the reasoning a block a person\'s message opened shows', () => {
     expect(probe(container)?.dataset.open).toBe('true')
     expect(folded(container, 'Which checks matter here?')).toBe(false)
     expect(mounts).toBe(1)
+  })
+})
+
+const REASONING = 'Which checks matter here?'
+/** Draws a reasoning row as its text, and whether the block opens it (`data-open`). */
+const ReasoningProbe = ({ text }: { text: string }) =>
+  <div data-content data-probe data-open={String(useContext(ExpandStepsContext))}>{text}</div>
+const withProbe = (it: TurnItem) =>
+  it.kind === 'single' && it.msg.role === 'thinking' ? <ReasoningProbe text={it.msg.content} /> : renderItem(it)
+const probeOpen = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-probe]')?.dataset.open
+
+describe('the reasoning a block a person\'s message opened shows, by the rows that draw words', () => {
+  it.each([
+    ['a quiet end row (a zero-width space)', String.fromCharCode(0x200b)],
+    ['a steering-note-only end row', '[STEERING steer-c3d4: also update the notes]'],
+  ])('shows the reasoning, open, above %s', (_label, end) => {
+    const msgs = [typed(), row('thinking', REASONING), tool('git status'), tool('gh pr checks'), row('assistant', end, STATS)]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, REASONING)} renderItem={withProbe} collapseAll />)
+    expect(folded(container, REASONING)).toBe(false)
+    expect(probeOpen(container)).toBe('true')
+    expect(folded(container, '🔧 Running: git status')).toBe(true)
+  })
+
+  it('does not show the reasoning of an interim region a person opened that holds the agent\'s text', () => {
+    const msgs = [
+      typed(), row('assistant', NOTE), row('thinking', REASONING), tool('spawn_run'),
+      completion('a1b2c3d4'), row('assistant', 'The audit agent found nothing to fix.', STATS),
+      row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }), row('assistant', ANSWER, STATS),
+    ]
+    const turn = blockWith(msgs, REASONING)
+    expect(turn.interim).toBe(true)
+    expect(turn.byPerson).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={withProbe} collapseAll />)
+    expect(folded(container, NOTE)).toBe(false)
+    expect(folded(container, REASONING)).toBe(true)
+    expect(probeOpen(container)).toBe('false')
+  })
+
+  it('does not open the reasoning of a block automation opened when its fold is opened by hand', () => {
+    const msgs = [checkIn(), row('thinking', REASONING), tool('git status'), tool('gh pr checks')]
+    const { container } = render(<TurnBlock turn={blockWith(msgs, REASONING)} renderItem={withProbe} collapseAll />)
+    expect(folded(container, REASONING)).toBe(true)
+    fireEvent.click(screen.getByRole('button'))
+    expect(folded(container, REASONING)).toBe(false)
+    expect(probeOpen(container)).toBe('false')
+  })
+
+  it('opens the real reasoning box once the block settles, where the host keeps row disclosure', () => {
+    // The host the Sessions chat page is: a RowDisclosureProvider holds each
+    // row's open state, so the box follows the block's default until clicked.
+    const msgs = [typed(), row('thinking', REASONING), tool('git status'), tool('gh pr checks')]
+    const withBox = (it: TurnItem) => it.kind === 'single' && it.msg.role === 'thinking'
+      ? <div data-box><ThinkingBlock content={it.msg.content} disclosureKey="thinking:person-block" /></div>
+      : renderItem(it)
+    const at = (running: boolean) => (
+      <RowDisclosureProvider resetKey="slot">
+        <TurnBlock turn={blockWith(msgs, REASONING, running)} renderItem={withBox} collapseAll />
+      </RowDisclosureProvider>
+    )
+    const box = (root: HTMLElement) => root.querySelector('[data-box] button[aria-expanded]')
+    const { container, rerender } = render(at(true))
+    expect(box(container)?.getAttribute('aria-expanded')).toBe('false')
+    rerender(at(false))
+    expect(box(container)?.getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('the envelopes and notices in a block a person\'s message opened fold as in any block', () => {
+  const CLOSING = 'Recorded the result on the board; nothing else is waiting on me right now.'
+
+  it('folds a long compaction notice and a long unparsed workflow result', () => {
+    const notice = `Context compacted: ${'the earlier steps were summarised to free room for the rest of the turn. '.repeat(4)}`
+    const envelope = `Workflow release-check finished. ${'All three checks passed on the release branch, and the notes need no change. '.repeat(3)}`
+    const msgs = [
+      typed(), row('assistant', notice, { kind: 'compaction' }), tool('git push'),
+      row('assistant', envelope, { kind: 'workflow_result' }), tool('gh pr create'), row('assistant', CLOSING, STATS),
+    ]
+    const turn = blockWith(msgs, CLOSING)
+    expect(turn.byPerson).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, notice)).toBe(true)
+    expect(folded(container, envelope)).toBe(true)
+    expect(folded(container, CLOSING)).toBe(false)
+  })
+
+  it('folds the empty-end notice and the recovery row', () => {
+    const emptyEnd = 'ℹ️ The turn ended without a closing reply — continuing once from what already ran.'
+    const recovery = '[Empty response — automatic recovery]\nAnswer now from what is there.'
+    const msgs = [
+      typed(), row('assistant', NOTE), tool('gh pr checks'),
+      row('notice', emptyEnd, { kind: 'empty_turn', notice: 'empty_turn_continuing_after_work' }),
+      row('inject', recovery, { injectKind: 'recovery' }), row('assistant', CLOSING, STATS),
+    ]
+    const turn = blockWith(msgs, NOTE)
+    expect(turn.byPerson).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, NOTE)).toBe(false)
+    expect(folded(container, emptyEnd)).toBe(true)
+    expect(folded(container, recovery)).toBe(true)
+  })
+})
+
+describe('a block opened on a sub-agent completion or a synthesis row takes its region\'s mark', () => {
+  const SPAWN_NOTE = 'Starting the audit agent on the release branch.'
+  const AFTER_NOTE = 'Checking what the audit agent flagged.'
+  const AFTER_ANSWER = 'The audit agent flagged nothing on the release branch; it is ready to tag.'
+  const SECOND_NOTE = 'Reading the second audit.'
+  const SECOND_ANSWER = 'The second audit agrees: no file on the release branch needs a change.'
+  const SYN_NOTE = 'Reading both reports together.'
+  const FINAL = 'Both audits agree: nothing on the release branch needs a fix before the tag goes out.'
+  const fanOut = (opener: ChatMessage): ChatMessage[] => [
+    opener, row('assistant', SPAWN_NOTE), tool('spawn_run'),
+    completion('a1b2c3d4'), row('assistant', AFTER_NOTE), tool('git log'), row('assistant', AFTER_ANSWER, STATS),
+  ]
+  const synthesisTurn = (): ChatMessage[] => [
+    row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }),
+    row('assistant', SYN_NOTE), tool('read reports'), row('assistant', FINAL, STATS),
+  ]
+  const before: [string, () => ChatMessage[]][] = [
+    ['after a message the person typed', () => [typed(), row('assistant', ANSWER, STATS)]],
+    ['in a list that holds no message of the person\'s', () => []],
+  ]
+
+  it.each(before)('a check-in\'s fan-out %s: the note under the completion folds', (_label, earlier) => {
+    const turn = blockWith([...earlier(), ...fanOut(checkIn())], AFTER_NOTE)
+    expect(turn.byPerson).toBeUndefined()
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, AFTER_NOTE)).toBe(true)
+    expect(folded(container, AFTER_ANSWER)).toBe(false)
+  })
+
+  it.each(before)('a check-in\'s fan-out %s: the synthesis answer\'s block folds its short note, as the region folds', (_label, earlier) => {
+    const msgs = [...earlier(), ...fanOut(checkIn()), ...synthesisTurn()]
+    const region = blockWith(msgs, AFTER_NOTE)
+    expect(region.interim).toBe(true)
+    expect(region.byPerson).toBeUndefined()
+    const turn = blockWith(msgs, SYN_NOTE)
+    expect(turn.byPerson).toBeUndefined()
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, SYN_NOTE)).toBe(true)
+    expect(folded(container, FINAL)).toBe(false)
+  })
+
+  it('a person\'s fan-out keeps every agent text row in view under each completion, in the region and under the synthesis', () => {
+    const wave = [
+      ...fanOut(typed()),
+      completion('e5f6a7b8'), row('assistant', SECOND_NOTE), tool('git diff'), row('assistant', SECOND_ANSWER, STATS),
+    ]
+    for (const [text, others] of [[SPAWN_NOTE, []], [AFTER_NOTE, [AFTER_ANSWER]], [SECOND_NOTE, [SECOND_ANSWER]]] as const) {
+      const { container, unmount } = render(<TurnBlock turn={blockWith(wave, text)} renderItem={renderItem} collapseAll />)
+      for (const t of [text, ...others]) expect(folded(container, t)).toBe(false)
+      unmount()
+    }
+    const msgs = [...wave, ...synthesisTurn()]
+    const region = blockWith(msgs, AFTER_NOTE)
+    expect(region.interim).toBe(true)
+    const shown = render(<TurnBlock turn={region} renderItem={renderItem} collapseAll />)
+    for (const t of [SPAWN_NOTE, AFTER_NOTE, AFTER_ANSWER, SECOND_NOTE, SECOND_ANSWER]) expect(folded(shown.container, t)).toBe(false)
+    expect(folded(shown.container, '🔧 Running: spawn_run')).toBe(true)
+    shown.unmount()
+    const { container } = render(<TurnBlock turn={blockWith(msgs, SYN_NOTE)} renderItem={renderItem} collapseAll />)
+    expect(folded(container, SYN_NOTE)).toBe(false)
   })
 })
 

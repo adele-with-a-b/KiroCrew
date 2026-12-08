@@ -233,8 +233,8 @@ describe('ChatPane quote card jump', () => {
   it('opens the closed step fold over a quoted working step, then ends the glide and scrolls to that row', async () => {
     // Display rows: 0 a check-in's wake, 1 a finished turn (the quoted step, a
     // tool call, the answer) whose steps the default Show Thinking Inline
-    // folds, 2 the quoting send. A check-in's turn: in a block a person's
-    // message opened the agent's text never folds.
+    // folds, 2 the quoting send. A check-in opens the turn because the pane
+    // keeps the agent's text in view in a block a person's message opened.
     const { container } = await renderSettledPane([
       { role: 'nudge', content: '[auto-nudge cycle 1]', cls: '', ts: 't0', meta: { mid: 'm0' } },
       { role: 'assistant', content: 'the quoted reply', cls: '', ts: 't1', meta: { mid: 'm1' } },
