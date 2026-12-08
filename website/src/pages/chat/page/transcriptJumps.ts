@@ -95,6 +95,19 @@ interface TranscriptJumpsOptions {
   scrollBottom?: (instant?: boolean) => void
   /** Split view draws other panes instead of this transcript: a card's jump is not taken. */
   splitView?: boolean
+  /** Whether the loaded window is settled on `activeSlot`, read at the moment a
+   *  deep link or a filed jump is decided. Default: the store's message cursor
+   *  is the active chat's (the chat page). A Bot's thread pane reads its own. */
+  windowSettled?: () => boolean
+  /** Changes when a new `initialMsgRef` target is set after mount (a Bot's
+   *  thread pane given a link while open), so the deep link runs again. */
+  landing?: unknown
+}
+
+/** The chat page's own reading: the store's message cursor is the active chat's. */
+const cursorOnActiveChat = () => {
+  const liveChat = store.getState().chat
+  return liveChat.slotCursorKey === liveChat.activeSlot
 }
 
 /**
@@ -121,6 +134,8 @@ export function useTranscriptJumps({
   isAtBottom = false,
   scrollBottom,
   splitView = false,
+  windowSettled = cursorOnActiveChat,
+  landing,
 }: TranscriptJumpsOptions) {
   // "Show in chat" button on the approval bar dispatches openActivityToTool,
   // which sets `focusToolCallId`. Pulling a virtualised pill back into the DOM
@@ -146,7 +161,7 @@ export function useTranscriptJumps({
     if (!initialMsgRef.current) return
     const timer = setTimeout(() => { initialMsgRef.current = null; initialMidRef.current = null }, 5000)
     return () => clearTimeout(timer)
-  }, [initialMsgRef, initialMidRef])
+  }, [initialMsgRef, initialMidRef, landing])
   useEffect(() => {
     const targetTs = initialMsgRef.current
     const targetMid = initialMidRef.current
@@ -157,8 +172,7 @@ export function useTranscriptJumps({
     if (!cursorIsForActiveSlot) return
     // The captured pair predates the mount effect that dispatches `switchSlot`, whose
     // `pending` nulls the cursor key even on a same-key switch -- so read it live.
-    const liveChat = store.getState().chat
-    if (liveChat.slotCursorKey !== liveChat.activeSlot) return
+    if (!windowSettled()) return
     const resolved = resolveMsgIndex(messages, targetTs, targetMid)
     // A mid that is merely OFF-PAGE falls back to ts in the helper, and that is a
     // DIFFERENT row of the same tick -- treat it as unresolved so the hand-off runs.
@@ -185,7 +199,7 @@ export function useTranscriptJumps({
       const markedMid = (target.meta as Record<string, unknown> | undefined)?.mid
       markJump(target.ts ?? targetTs, true, typeof markedMid === 'string' ? markedMid : undefined)
     }, 500)
-  }, [messages, messageToDisplayIdx, slotHasMore, slotOldestIndex, handleJumpToPinnedMessage, activeSlot, cursorIsForActiveSlot]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, messageToDisplayIdx, slotHasMore, slotOldestIndex, handleJumpToPinnedMessage, activeSlot, cursorIsForActiveSlot, landing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A jump another surface asked for (Search all chats), taken once its chat is
   // the active one and the loaded window belongs to it. It goes through the pins'
@@ -194,11 +208,10 @@ export function useTranscriptJumps({
   const pendingJump = usePendingMessageJump()
   useEffect(() => {
     if (!pendingJump || pendingJump.slotKey !== activeSlot || !cursorIsForActiveSlot) return
-    const liveChat = store.getState().chat
-    if (liveChat.slotCursorKey !== liveChat.activeSlot) return
+    if (!windowSettled()) return
     clearMessageJump(pendingJump)
     handleJumpToPinnedMessage(pendingJump.ts, pendingJump.mid, { origin: 'link' })
-  }, [pendingJump, activeSlot, cursorIsForActiveSlot, handleJumpToPinnedMessage])
+  }, [pendingJump, activeSlot, cursorIsForActiveSlot, handleJumpToPinnedMessage, windowSettled])
 
   // A link-preview card's "jump to it": only in the chat on screen. The spot it
   // leaves from is kept, so the Back pill can return there; a newer jump

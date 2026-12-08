@@ -156,7 +156,8 @@ export function usePaneAppControlsView({ controls, slotKey, agents, chatTitle, m
       })}
     />
   )
-  // A failed app list or status probe says so, as on the chat page.
-  const notice = <SessionControlsUnavailable controls={controls} controlCount={controls.sessionControls.length} />
+  // A failed app list or status probe says so, as on the chat page, in the
+  // column the status stack's other bars keep.
+  const notice = <SessionControlsUnavailable controls={controls} controlCount={controls.sessionControls.length} inColumn />
   return { composer, notice, dock, host }
 }

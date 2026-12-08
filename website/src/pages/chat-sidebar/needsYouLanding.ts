@@ -32,7 +32,9 @@ export function landOnAsk(slot: string, needs: NeedsYou | null, schedule: Schedu
 /** Open a needs-you note's own link (`/chat?sid=<slot>&msg=<ask start>&mid=<row>`,
  *  `dashboard/needs_you_notes.py` `_link`) with `open`, the window's in-app
  *  link opener, then offer the opened chat the same jump to the ask's row. A
- *  link that names no row only opens the chat. */
+ *  link that names no row only opens the chat. A Bot thread's link
+ *  (`/members?member=<Bot>&msg=&mid=`) names no `sid`: the Members page lands
+ *  its own pane on the row (`pages/members/threadLinkLanding.ts`). */
 export function landOnAskLink(url: string, open: (path: string) => void, schedule: Schedule = nextFrame): void {
   open(url)
   let params: URLSearchParams

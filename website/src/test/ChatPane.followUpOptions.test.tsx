@@ -467,6 +467,19 @@ describe('ChatPane discussion-card sends (a deliberate press: sent whatever Quic
     await waitFor(() => expect(cardOutcomes).toEqual(['refused']))
   })
 
+  it('says a refused card send once: the pane\'s error row, with no reason handed to the card', async () => {
+    // A pane with no answers page (split view, the grid, the side panel): the
+    // card's send is not an answer, so the pane's own error row says it and the
+    // card keeps its plain "not sent" line.
+    ;(api.sendChat as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, status: 409, json: () => Promise.resolve({ error: 'slot agent mismatch' }) })
+    await renderPane('pane-o4')
+    expect(cardSend('不用讨论了', 'pane-o4')).toBe('pending')
+    await waitFor(() => expect(cardOutcomes).toEqual(['refused']))
+    expect(cardReasons).toEqual([undefined])
+    await waitFor(() => expect(screen.getAllByTestId('error-card')).toHaveLength(1))
+    expect(screen.getByTestId('error-card').textContent).toMatch(/slot agent mismatch/)
+  })
+
   it('reports a lost answer as not confirmed', async () => {
     ;(api.sendChat as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await renderPane('pane-o2')

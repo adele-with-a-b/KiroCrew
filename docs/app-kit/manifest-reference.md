@@ -847,10 +847,11 @@ makes the user leave the conversation to configure it.
 The chip is drawn in the chat page's composer, wherever the chat page is mounted
 (the App Kit's `ChatPanel` and the `/embed/chat` route mount it too), and in a Bot's
 thread on the Members page, which hands the control the same session
-(`dashboard:<slot>`) and the Bot's name as `member`. In a Bot's thread a question
-already in view can be answered, but a jump to a message or to a question out of
-view (the box's "go to message", the card's step to the next question, show-card)
-is not taken there yet. Split-view and session-grid panes, the Members side panel's
+(`dashboard:<slot>`) and the Bot's name as `member`. In a Bot's thread a jump to
+a message or to a question out of view (the box's "go to message", the card's
+step to the next question, show-card) lands in that thread, for its own chat
+only; a message older than the part of the thread the page has loaded is
+answered `not_on_screen`, and no Back pill is drawn there. Split-view and session-grid panes, the Members side panel's
 session pane, and `ChatEmbed` draw no session controls.
 
 ```json

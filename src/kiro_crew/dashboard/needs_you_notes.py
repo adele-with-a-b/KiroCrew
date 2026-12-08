@@ -411,8 +411,21 @@ def _link(row: dict[str, Any]) -> str:
     (``website/src/pages/chat-sidebar/needsYouLanding.ts``). The ask's start time
     stands in for the row's stamp, as it does there. An ask on no row (a question
     card, an approval with no permission row) opens the chat.
+
+    A Bot's thread (``mode == "member"``) is not drawn by the chat page, so its
+    link is the Members page route its sessions-list row opens
+    (``opensElsewhereOf``, ``website/src/pages/chat-sidebar/rows.ts``),
+    ``/members?member=<agent>``, with the same ``msg`` and ``mid``: the Members
+    page hands them to the thread's own message jump. A thread whose row names
+    no Bot opens the bare Members page.
     """
-    link = f"/chat?sid={quote(row['key'], safe='')}"
+    if row.get("mode") == "member":
+        agent = row.get("agent")
+        if not (isinstance(agent, str) and agent):
+            return "/members"
+        link = f"/members?member={quote(agent, safe='')}"
+    else:
+        link = f"/chat?sid={quote(row['key'], safe='')}"
     value = row.get(FIELD)
     mid = value.get("row_id") if isinstance(value, dict) else None
     began = value.get("oldest_ts") if isinstance(value, dict) else None

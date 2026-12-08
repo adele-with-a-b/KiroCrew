@@ -79,7 +79,9 @@ describe('pages/chat/page owners', () => {
     // components/ChatPaneCrewModeChip.tsx: a pane's chip shares the main chat's crewModeSwitch hook.
     // components/paneSessionControls.tsx: a Bot's thread's pane runs the main chat's session-control,
     // reply-chip and answers-page hooks for its own slot (one copy of their rules).
-    expect(importers.map(p => relative(SRC, p)).sort()).toEqual(['components/ChatPaneCrewModeChip.tsx', 'components/paneSessionControls.tsx', 'pages/ChatPage.tsx'])
+    // components/chatPaneJumps.ts: a Bot's thread's pane runs the main chat's message-jump owners
+    // for its own slot (one copy of the jump rule).
+    expect(importers.map(p => relative(SRC, p)).sort()).toEqual(['components/ChatPaneCrewModeChip.tsx', 'components/chatPaneJumps.ts', 'components/paneSessionControls.tsx', 'pages/ChatPage.tsx'])
   })
 
   it('never switch slots themselves', () => {

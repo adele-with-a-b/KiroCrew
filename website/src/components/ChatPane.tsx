@@ -107,11 +107,13 @@ import { useChatPaneStop, useChatPaneRunSync } from './useChatPaneTurnControl'
 import { useChatPaneContinue } from './useChatPaneContinue'
 import { useChatPaneRenderers, ChatPaneAboveRows } from './ChatPaneTranscript'
 import { useQuoteJump } from '../pages/chat/useQuoteJump'
+import { useChatPaneJumps } from './chatPaneJumps'
 import { slotRowByKey } from '../store/slotIndex'
 import { useMarkTranscriptShown } from '../hooks/useAckCronNotesInView'
 import { platformShortcut } from '../utils/platform'
 
 export type { PaneLeading } from './ChatPaneProps'
+export type { PaneLanding } from './chatPaneJumps'
 // Side Chat runs the same upload flow under a key of its own.
 export { useChatPaneUploads } from './useChatPaneUploads'
 
@@ -166,6 +168,7 @@ export default function ChatPane({
   activeSession,
   foldBefore,
   appControls,
+  messageJumps,
 }: ChatPaneProps) {
   const dispatch = useAppDispatch()
   const provider = useProvider()
@@ -198,8 +201,10 @@ export default function ChatPane({
   // chat does.
   const pin = usePinnedPrompt({ scrollerRef, requiresMountedHandoff: true })
   const { displayItemsRef: pinItemsRef, updatePinnedPrompt, onScrollPin, setPinned, setPinExpanded } = pin
+  const jumpRowsRef = useRef<((items: DisplayItem[]) => void) | null>(null)
   const onDisplayItems = useCallback((items: DisplayItem[]) => {
     pinItemsRef.current = items
+    jumpRowsRef.current?.(items)
     // A new turn shifts geometry with no scroll event of its own (ChatPage
     // recomputes on its rendered list for the same reason). Layout-effect
     // timing: the rows carrying the new indices are already in the DOM.
@@ -862,6 +867,9 @@ export default function ChatPane({
     onHistorySearchOpener(openSearch, closeSearch)
     return () => onHistorySearchOpener(null)
   }, [onHistorySearchOpener, openSearch, closeSearch])
+  // The chat page's message jumps, for a host that opted in (a Bot's thread).
+  const jumps = useChatPaneJumps({ on: !!messageJumps, slotKey, messages: listMessages, scrollerRef, listRef, settled: hydratedSlot === slotKey, hasMore: olderHasMore, isAtBottom, scrollBottom: scrollToBottom, landAt: messageJumps?.landAt, onLandingTaken: messageJumps?.onLandingTaken })
+  jumpRowsRef.current = jumps.onDisplayItems
   // A sent quote card lands its row in THIS pane's transcript, through the
   // pinned prompt's virtualized glide (the row may not be mounted). Exact: the
   // quoted row itself, never the head of the prompt run above it.
@@ -1090,7 +1098,7 @@ export default function ChatPane({
             TranscriptScrollShell for the style contract it enforces. */}
         <ChatProjectDirCtx.Provider value={paneProjectDir}>
           <RunInTerminalOriginSlot.Provider value={crewmate ? slotKey : null}>
-          <JumpRevealContext.Provider value={quoteJump.reveal}>
+          <JumpRevealContext.Provider value={jumps.reveal ?? quoteJump.reveal}>
           <ChatMessageList
             ref={listRef}
             messages={listMessages}

@@ -1700,6 +1700,11 @@ say: the chat shows no notice of its own for it.
 | `{ ok: false, reason: 'not_on_screen' }` | the control's chat is not the one drawn (Split View), or it was left before the message landed |
 | `{ ok: false, reason: 'replaced' }` | a newer jump (yours or any other) took its place before it landed |
 
+In a Bot's thread on the Members page two rows read differently: a message older
+than the rows the thread has loaded is not paged in but answered
+`not_on_screen`, and `not_on_screen` also means the thread has not drawn the
+message. The thread draws no Back pill, so the paragraph below is about the chat page.
+
 The popover stays open, so whatever the person typed in it is kept. A pill above the
 message box offers "Back to where you were" and returns the chat to the view it showed
 before the first jump (the bottom, following new replies again, if it rested there).

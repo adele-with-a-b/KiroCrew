@@ -3,6 +3,7 @@ import type { ThreadHooks } from '../app-sdk/messageRenderers'
 import type { ComposerBusyMode } from './ChatInput'
 import type { ChatInputProps } from './chat-input/props'
 import type { CrewmateIdentity } from '../pages/chat/CrewmateMessage'
+import type { PaneLanding } from './chatPaneJumps'
 import type { PaneSessionControls } from './paneSessionControls'
 
 /** What the top-left split pane does about the shell's sidebar toggle — see
@@ -181,4 +182,10 @@ export interface ChatPaneProps {
    *  under the composer, the open box and the answers page. Opt-in: only a Bot's
    *  thread on the Members page passes it, so every other pane draws none. */
   appControls?: PaneSessionControls
+  /** The chat page's message jumps for this pane's own slot (`useChatPaneJumps`):
+   *  a `jump` request (an app's box, a card's step, show-card), a filed jump,
+   *  and `landAt`, a link's message. Opt-in, as `appControls` is: only a Bot's
+   *  thread on the Members page passes it. `onLandingTaken` hears the `seq` of
+   *  a landing the pane has taken, so the host hands it over only once. */
+  messageJumps?: { landAt?: PaneLanding; onLandingTaken?: (seq: number) => void }
 }

@@ -411,7 +411,9 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
       // proved this send landed outranks a lost or refused answer.
       const outcome = paneSendOutcome(receipt.status, selectSendConfirmed(store.getState(), slotKey, sendId) || (!!crewmate && selectSendAccepted(store.getState(), slotKey, sendId)))
       settleNote?.(outcome !== 'refused')
-      onOutcome?.(outcome, outcome === 'refused' && receipt.status === 'refused'
+      // Only an answer's bar is told why: any other send's refusal is said by
+      // the pane's own error row (`reportFailure` below), once.
+      onOutcome?.(outcome, isAnswer && outcome === 'refused' && receipt.status === 'refused'
         ? refusedSendReason(receipt.body as { code?: unknown; capacity?: CapacityResponse }, receipt.reason)
         : undefined)
       const delivered = receipt.status === 'dispatched' || receipt.status === 'queued'

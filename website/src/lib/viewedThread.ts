@@ -25,9 +25,16 @@
  * Only VISIBLE views register. A hidden or unfocused window is not reading,
  * so its open thread keeps badging (and the page's read effect clears the
  * badge on reveal, as before).
+ *
+ * A second, narrower slot holds the same thread only while nothing covers its
+ * chat either (the page's `chatUncovered`: no overlay side panel, floating
+ * Profile card or phone roster drawer over it). The banner reads that one for
+ * a question's note, which a person under a cover has not seen; the read
+ * marking above keeps its own meaning of a viewed thread.
  */
 
 let viewedThreadSlot: string | null = null
+let uncoveredThreadSlot: string | null = null
 const listeners = new Set<() => void>()
 
 function notify(): void {
@@ -63,8 +70,25 @@ export function getViewedThreadSlot(): string | null {
   return viewedThreadSlot
 }
 
+/** Register *slot* as the thread on screen with nothing over its chat. */
+export function setUncoveredThreadSlot(slot: string): void {
+  uncoveredThreadSlot = slot
+}
+
+/** Retire *slot*'s uncovered registration; a no-op when another slot holds it. */
+export function clearUncoveredThreadSlot(slot: string): void {
+  if (uncoveredThreadSlot === slot) uncoveredThreadSlot = null
+}
+
+/** The thread on screen with nothing over its chat, or `null`. Read at a
+ *  note's arrival, so no render follows it. */
+export function getUncoveredThreadSlot(): string | null {
+  return uncoveredThreadSlot
+}
+
 /** Test-only reset. */
 export function _resetViewedThreadForTests(): void {
   viewedThreadSlot = null
+  uncoveredThreadSlot = null
   notify()
 }

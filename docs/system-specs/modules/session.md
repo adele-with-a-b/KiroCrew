@@ -332,7 +332,7 @@ log at its three call sites: the end of a broadcast, the early return of a
 broadcast every consumer already had as a patch, and `push_slot_removed`). It
 reads the bare rows that broadcast built, after `settle_crew_rows`: `key`,
 `title`, `muted`, `running`, `crew_root`, `executor`, `incarnation`,
-`needs_you` and `needs_you_person`. It reads no store of waiting asks and no
+`mode`, `agent`, `needs_you` and `needs_you_person`. It reads no store of waiting asks and no
 transcript, and touches no file on the serving loop. A pass that built no rows
 only dismisses the notes of chats that left the registry. A chat with nothing
 waiting, nothing told and no note costs a few dictionary reads; a note is published only when
@@ -445,9 +445,11 @@ channel the owner raised. `needs_you_push_hide_words` is read where the push is
 built, not here: on, the phone gets the chat's name and a fixed sentence, and
 the note keeps its words ([app-notifications](app-notifications.md), "Web
 Push"). The note's link opens the chat at its oldest ask's row when the row
-names one (`_link`).
+names one (`_link`); a Bot's thread's link is the Members page's route for that
+Bot (the row's `mode` and `agent`), with the same row, since the chat page does
+not draw that thread.
 
-Tests: `test/test_needs_you_notes.py`.
+Tests: `test/test_needs_you_notes.py`, `test/test_needs_you_notes_bot_thread.py`.
 
 ### Labelled questions from an app's store
 

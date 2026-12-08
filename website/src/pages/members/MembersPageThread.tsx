@@ -40,7 +40,7 @@ import { useLanguage } from '../../i18n/LanguageProvider'
 import { markSlotRead, confirmOrphanUnread } from '../../store/dashboardSlice'
 import { selectSlotLastTs } from '../../store/slotLastTs'
 import { emitSlotRead, flushSlotRead } from '../../lib/slotReadRelay'
-import { setViewedThreadSlot, clearViewedThreadSlot } from '../../lib/viewedThread'
+import { setViewedThreadSlot, clearViewedThreadSlot, setUncoveredThreadSlot, clearUncoveredThreadSlot } from '../../lib/viewedThread'
 import { setMountedMemberThreadSlot, clearMountedMemberThreadSlot } from '../../lib/mountedMemberThread'
 import { PILL_ACTIVITY_KEY, type PillActivityKind } from './pillActivity'
 import { useSlotActivity } from './useSlotActivity'
@@ -62,7 +62,7 @@ import { type MembersPageRosterView } from './MembersPageRoster'
 import { CrewmateEmptyHero } from './MembersPageRosterRows'
 import { type MembersPageSidePanelState } from './MembersPageSidePanel'
 import { MembersPageThreadHeader } from './MembersPageThreadHeader'
-import { createDraftFromHref, type GoneNotice, type PostCreateFailure, type ProfileCardOpen, type TFn } from './membersPageModel'
+import { createDraftFromHref, MEMBER_PARAM, type GoneNotice, type PostCreateFailure, type ProfileCardOpen, type TFn } from './membersPageModel'
 import { type MembersPageCrewEditing } from './useMembersPageCrewEditor'
 import { type MembersPageDrawers } from './useMembersPageDrawers'
 import { type MembersPageLayout } from './useMembersPageLayout'
@@ -71,6 +71,7 @@ import { type MembersPageRosterRead, type MembersPageRosterSignals } from './use
 import { type MembersPageTeamsRead, type MembersPageTeamView } from './useMembersPageTeams'
 import { slotRowByKey } from '../../store/slotIndex'
 import { usePaneSessionControls } from '../../components/paneSessionControls'
+import { useThreadLinkLanding } from './threadLinkLanding'
 
 /** The notice for a refused Fresh start, by the route's refusal code: queued
  *  work says to wait, a turn that would not stop says to stop it first. */
@@ -537,6 +538,13 @@ export function useMembersPageThreadView({
       clearViewedThreadSlot(activeSlot)
     }
   }, [activeSlot, threadShown])
+  // The same thread with nothing over its chat: what the banner holds a
+  // question's note back for (`notificationBanner.ts`).
+  useEffect(() => {
+    if (!activeSlot || !chatUncovered) return
+    setUncoveredThreadSlot(activeSlot)
+    return () => clearUncoveredThreadSlot(activeSlot)
+  }, [activeSlot, chatUncovered])
 
   // Presence for return summaries is visible-mount based, not focus based.
   // The unread registry above keeps its stricter focused-window rule.
@@ -627,6 +635,8 @@ export function MembersPageThreadColumn({
   // off while something covers the thread or the side panel's session holds focus.
   const threadKeysOn = threadView.chatUncovered && !sidePanel.panelSessionFocused
   const appControls = usePaneSessionControls(activeSlot, { keysOff: !threadKeysOn })
+  // A link naming one of the thread's messages (a needs-you note's) lands there.
+  const { landAt, taken: onLandingTaken } = useThreadLinkLanding({ search: location.search, memberParam: MEMBER_PARAM, activeName, setSearchParams })
   const { pillFaceRef } = profileCard
   const { reduceMotion } = profileFlight
   // An agent-missing bot gets Delete bot… only when a successful registry read
@@ -1212,6 +1222,7 @@ export function MembersPageThreadColumn({
                         sessions={connected && slotsLoaded ? sessionRoster : undefined}
                         activeSession={activeSlot}
                         appControls={appControls}
+                        messageJumps={{ landAt, onLandingTaken }}
                       />
                     </ErrorBoundary>
                   </div>

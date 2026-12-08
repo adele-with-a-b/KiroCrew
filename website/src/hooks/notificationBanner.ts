@@ -92,6 +92,9 @@ export interface BannerGateContext {
   /** The thread a non-chat surface (the Members page) registered as on screen
    *  (`lib/viewedThread`); registration already implies a focused window. */
   viewedThread?: string | null
+  /** The same thread while nothing covers its chat either (no overlay side
+   *  panel, floating Profile card or phone roster drawer over it). */
+  uncoveredThread?: string | null
   /** A relay Crew tab fills the page, so no local view is on screen. */
   relayCovered?: boolean
 }
@@ -104,6 +107,14 @@ export const MEMBER_MESSAGE_CHANNEL = 'system.member'
  *  `system.turn`, `dashboard/chat_turn/turn_reply_seams.py`). */
 export const STOPPED_CHAT_CHANNEL = 'system.turn'
 
+/** The channel of a chat's "needs you" note (`dashboard/needs_you_notes.py`). */
+export const NEEDS_YOU_CHANNEL = 'system.needs_you'
+
+/** Whether *url* is a Members page link (`/members`, `/members?member=…`). */
+function opensMembersPage(url: string | undefined): boolean {
+  return !!url && url.split(/[?#]/)[0] === '/members'
+}
+
 /**
  * True when *n* describes something already on the user's screen. A note for
  * the active chat while the window is focused is a fact the transcript shows;
@@ -113,12 +124,16 @@ export const STOPPED_CHAT_CHANNEL = 'system.turn'
  *
  * A crewmate's message is on screen only when its own thread is: its deep link
  * is the Members page, which shows one thread at a time, so matching the route
- * would hide every other crewmate's message while the page is open.
+ * would hide every other crewmate's message while the page is open. A needs-you
+ * note for a crewmate's thread links to the Members page too, and is on screen
+ * only while that thread is open with nothing over its chat: a question behind
+ * a cover is one the person has not seen.
  */
-export function targetsCurrentView(n: Notification, ctx: Pick<BannerGateContext, 'pathname' | 'activeSlot' | 'windowFocused' | 'viewedThread' | 'relayCovered'>): boolean {
+export function targetsCurrentView(n: Notification, ctx: Pick<BannerGateContext, 'pathname' | 'activeSlot' | 'windowFocused' | 'viewedThread' | 'uncoveredThread' | 'relayCovered'>): boolean {
   if (!ctx.windowFocused || ctx.relayCovered) return false
   if (n.slot && ctx.activeSlot && n.slot === ctx.activeSlot && isChatPath(ctx.pathname)) return true
   if (n.channel === MEMBER_MESSAGE_CHANNEL) return !!n.slot && n.slot === ctx.viewedThread
+  if (n.channel === NEEDS_YOU_CHANNEL && opensMembersPage(n.url)) return !!n.slot && n.slot === ctx.uncoveredThread
   // A stopped-chat alert is view-targeted ONLY by its slot (handled above): its
   // deep link is `/chat?sid=<dying slot>`, so the generic url-path branch below
   // would strip the query and match the bare `/chat` route, suppressing the

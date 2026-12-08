@@ -33,6 +33,19 @@ export function drawnSuccessorIdx(messages: ChatMessage[], idx: number): number 
 }
 
 /**
+ * The index in `messages` a jump to `{ ts, mid }` lands on, or -1 when it is not
+ * loaded: by `mid` when one is known, by `ts` only when none is (a ts match with
+ * a mid in hand can take a same-tick twin, the wrong row), then the row drawn in
+ * a superseded steer's place.
+ */
+export function loadedJumpIndex(messages: ChatMessage[], ts: string, mid?: string): number {
+  const at = mid
+    ? messages.findIndex(m => (m.meta as Record<string, unknown> | undefined)?.mid === mid)
+    : messages.findIndex(m => m.ts === ts)
+  return at < 0 ? at : drawnSuccessorIdx(messages, at)
+}
+
+/**
  * Where a jump-to-message came from, because the three entry points owe the
  * reader different copy when the target cannot be found.
  *
@@ -200,12 +213,8 @@ export function useTranscriptPins({
   const jumpToLoadedPinnedMessage = useCallback((messageTs: string, mid?: string, fill = false, landed = false): boolean => {
     const messages = messagesRef.current
     // Mid-based resolution when a mid is known; ts ONLY for legacy pins that carry none.
-    // Falling through to ts with a mid in hand takes a same-tick twin, which is the wrong row.
-    let msgIdx = mid
-      ? messages.findIndex(m => (m.meta as Record<string, unknown> | undefined)?.mid === mid)
-      : messages.findIndex(m => m.ts === messageTs)
+    const msgIdx = loadedJumpIndex(messages, messageTs, mid)
     if (msgIdx < 0) return false
-    msgIdx = drawnSuccessorIdx(messages, msgIdx)
     // By the message, not its index: this list leads the rows on screen while
     // a landed page waits to render.
     if (!navToMessage(messages[msgIdx], { behavior: 'smooth', align: 'center' })) return false
