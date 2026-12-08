@@ -637,7 +637,7 @@ export function MembersPageThreadColumn({
   const threadKeysOn = threadView.chatUncovered && !sidePanel.panelSessionFocused
   const appControls = usePaneSessionControls(activeSlot, { keysOff: !threadKeysOn })
   // A go to this thread from elsewhere hands its request to the controls above.
-  useThreadStatusGo(activeSlot)
+  useThreadStatusGo(activeSlot, activeName)
   // A link naming one of the thread's messages (a needs-you note's) lands there.
   const { landAt, taken: onLandingTaken } = useThreadLinkLanding({ search: location.search, memberParam: MEMBER_PARAM, activeName, setSearchParams })
   const { pillFaceRef } = profileCard

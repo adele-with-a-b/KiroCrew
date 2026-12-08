@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLocation, useSearchParams } from 'react-router-dom'
 
@@ -7,6 +7,7 @@ import { createTestStore, renderWithProviders } from './helpers'
 import NotificationDetailPanel from '../components/notifications/NotificationDetailPanel'
 import { api } from '../api/client'
 import { sseSlots } from '../store/dashboardSlice'
+import { MEMBERS_ROSTER_QUERY_KEY } from '../api/membersQuery'
 import { switchSlot } from '../store/chatSlice'
 import { useThreadLinkLanding } from '../pages/members/threadLinkLanding'
 import type { ChatSlot, Notification } from '../types'
@@ -125,8 +126,11 @@ describe('NotificationDetailPanel session-page navigation', () => {
     expect(api.resumeChatSlot).not.toHaveBeenCalled()
   })
 
-  it('resumes a closed member thread from history when the note names no mate', async () => {
-    renderPanel(note({ slot: 'member-alice-smith', history_key: 'dashboard:member-alice-smith' }))
+  it('resumes a closed member thread from history when neither the note nor the roster names its Bot', async () => {
+    const { queryClient } = renderPanel(note({ slot: 'member-alice-smith', history_key: 'dashboard:member-alice-smith' }))
+    // The roster, as the shell's dock keeps it read, lists no such Bot: there is
+    // no thread page to open.
+    act(() => { queryClient.setQueryData(MEMBERS_ROSTER_QUERY_KEY, []) })
 
     await userEvent.click(screen.getByRole('button', { name: /Resume chat/i }))
 
@@ -162,8 +166,14 @@ describe('NotificationDetailPanel session-page navigation', () => {
       expect(switchSlot).not.toHaveBeenCalled()
     })
 
-    it("Resume chat on a closed thread opens it at that question too", async () => {
-      renderWithLanding(note({ slot: 'member-alice', member: { slug: 'alice', name: 'Alice' }, url: LINK }), [])
+    it("Resume chat on a closed thread opens it at that question too, from the note its publisher sends", async () => {
+      // The needs-you note as `needs_you_notes._publish` sends it: `meta={"slot": key}`
+      // and its link, no `member`. The roster names the thread's Bot.
+      // The roster, as the shell's dock keeps it read and as a read of it answers.
+      const rows = [{ name: 'Alice', slug: 'alice', slot_key: '' }]
+      vi.mocked(api.members).mockResolvedValue({ members: rows } as unknown as Awaited<ReturnType<typeof api.members>>)
+      const { queryClient } = renderWithLanding(note({ slot: 'member-alice', url: LINK }), [])
+      act(() => { queryClient.setQueryData(MEMBERS_ROSTER_QUERY_KEY, rows) })
 
       await userEvent.click(screen.getByRole('button', { name: /Resume chat/i }))
 

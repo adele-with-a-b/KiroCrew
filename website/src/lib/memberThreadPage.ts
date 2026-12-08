@@ -7,7 +7,7 @@
  *
  * @module lib/memberThreadPage
  */
-import { isMemberThreadSlot } from '../hooks/unreadOnAttention'
+import { isMemberThreadSlot, memberSlugOfSlot } from '../hooks/unreadOnAttention'
 
 /** A Members page link's message keys: the thread lands on that message
  *  (`pages/members/threadLinkLanding`). The chat page's deep-link keys, which a
@@ -15,20 +15,45 @@ import { isMemberThreadSlot } from '../hooks/unreadOnAttention'
 export const THREAD_MSG_PARAM = 'msg'
 export const THREAD_MID_PARAM = 'mid'
 
+/** The roster's name for the Bot whose thread is `slotKey`: the row bound to that
+ *  slot, else the one row carrying the key's slug (`memberSlugOfSlot`; the slug
+ *  is lossy, so two rows with it name nobody). Null while the roster is unknown
+ *  or no row is that Bot. */
+export function memberNameOfThread(
+  slotKey: string,
+  rows: ReadonlyArray<{ name: string; slug: string; slot_key?: string }> | undefined,
+): string | null {
+  if (!slotKey || !rows) return null
+  const bound = rows.find(r => !!r.slot_key && r.slot_key === slotKey)
+  if (bound) return bound.name
+  const slug = memberSlugOfSlot(slotKey)
+  if (slug === null) return null
+  const bySlug = rows.filter(r => r.slug === slug)
+  return bySlug.length === 1 ? bySlug[0].name : null
+}
+
 /** The Members page that shows a mate thread, or null for any other session.
- *  The open slot's `agent` names the mate, and an open thread without one opens
- *  the bare Members page. Once the thread has closed, `member` (a note's) names
- *  the mate, and without one this is null. */
+ *  The open slot's `agent` names the mate, else `member` (a note's), else the
+ *  roster (`rows`, `memberNameOfThread`). An open thread none of them names opens
+ *  the bare Members page; a thread in no open slot (closed, or the slot list not
+ *  read yet) that none names is null, and the caller keeps the road it had
+ *  before this page existed. */
 export function memberThreadPage(
   slotKey: string | undefined,
   openSlot: { agent?: string } | null | undefined,
   member: { name: string } | null,
   slots: ReadonlyArray<{ key: string; mode?: string }>,
+  rows?: ReadonlyArray<{ name: string; slug: string; slot_key?: string }>,
 ): string | null {
   if (!slotKey || !isMemberThreadSlot(slotKey, slots)) return null
-  const name = openSlot ? openSlot.agent : member?.name
-  if (name) return `/members?member=${encodeURIComponent(name)}`
+  const name = openSlot?.agent || member?.name || memberNameOfThread(slotKey, rows)
+  if (name) return memberPageOf(name)
   return openSlot ? '/members' : null
+}
+
+/** The Members page with the Bot `name` open. */
+export function memberPageOf(name: string): string {
+  return `/members?member=${encodeURIComponent(name)}`
 }
 
 const BASE = 'http://host.invalid'

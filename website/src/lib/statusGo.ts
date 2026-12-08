@@ -21,15 +21,18 @@
  *
  * @module lib/statusGo
  */
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useContext, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { QueryClientContext } from '@tanstack/react-query'
 
 import { isCrewLinkKey } from './crewDeepLink'
 import { useGuardedLeave } from '../components/NavigationLeaveGuard'
 import { useAppDispatch, useAppSelector, useAppStore } from '../store'
-import { api } from '../api/client'
+import { api, type MemberRosterRow } from '../api/client'
+import { MEMBERS_ROSTER_QUERY_KEY, membersRosterQuery } from '../api/membersQuery'
 import { resumeFromHistory, setSwitchSlotGone, switchSlot } from '../store/chatSlice'
 import { isChatRoute } from './chatRoute'
+import { memberSlugOfSlot } from '../hooks/unreadOnAttention'
 import { memberThreadPage } from './memberThreadPage'
 import { sessionDisplayTitle } from '../utils/sessionDisplayTitle'
 import type { AppOpenTarget } from '../linkPreview/linkPreviewNav'
@@ -243,8 +246,22 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const leave = useGuardedLeave()
+  // Read, never required: a host without one (a test's) names no Bot from the roster.
+  const queryClient = useContext(QueryClientContext)
   return useCallback((appName: string, target: StatusTarget, via?: StatusGoVia) => {
     leave(() => {
+      const { slots } = store.getState().dashboard
+      // A Bot's thread in no open slot (closed, or the list not read yet) is
+      // named by the roster: read it first when it is not known yet.
+      const rows = queryClient?.getQueryData<MemberRosterRow[]>(MEMBERS_ROSTER_QUERY_KEY)
+      if (queryClient && !rows && memberSlugOfSlot(target.sid) !== null && !slots.some(r => r.key === target.sid)) {
+        const { queryKey, queryFn, staleTime } = membersRosterQuery
+        void queryClient.fetchQuery({ queryKey, queryFn, staleTime, retry: false }).then(begin, () => begin(undefined))
+        return
+      }
+      begin(rows)
+    })
+    function begin(rows: readonly MemberRosterRow[] | undefined): void {
       const here = store.getState().chat.activeSlot
       const onChat = isChatRoute(pathname)
       // A second go inside the chat the last one landed in left nothing new:
@@ -252,14 +269,12 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
       const prev = getActiveStatusGo()
       const stay = onChat && here === target.sid && prev?.to === here && !prev.opening
       const from = onChat && here && here !== target.sid ? here : (stay ? prev.from : null)
-      // Not an open tab (closed, or older than the list): reopen it the way the
-      // command palette does, which may give the tab another key.
       const { slots } = store.getState().dashboard
       // A Bot's thread is drawn on the Members page, not the chat page: the go
       // opens that page with the Bot, and the thread there takes the request.
-      // shortcut: a thread that is in no open slot keeps the reopen below, which
-      // lands on the chat page; resolve its Bot from the roster if that happens.
-      const page = memberThreadPage(target.sid, slots.find(r => r.key === target.sid), null, slots)
+      const page = memberThreadPage(target.sid, slots.find(r => r.key === target.sid), null, slots, rows)
+      // Not an open tab (closed, or older than the list): reopen it the way the
+      // command palette does, which may give the tab another key.
       const reopen = !page && here !== target.sid && !slots.some(r => r.key === target.sid)
       const open = statusOpenTarget(target)
       const go: ActiveStatusGo = {
@@ -272,6 +287,7 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
       }
       setActiveStatusGo(go)
       if (page) {
+        boundThreadGo(go)
         navigate(page)
         return
       }
@@ -298,8 +314,24 @@ export function useStatusGo(): (appName: string, target: StatusTarget, via?: Sta
         dispatch(switchSlot({ key: target.sid, announceOnMissing: true, gesture: true }))
       }
       if (!onChat) navigate('/chat')
-    })
-  }, [dispatch, leave, navigate, pathname, store])
+    }
+  }, [dispatch, leave, navigate, pathname, queryClient, store])
+}
+
+/**
+ * How long a go to a Bot's thread may wait, from when it was made, for that
+ * thread to take its request: the Members page's open of the thread (a request
+ * to the gateway, which reopens a closed one), then the chat page's own
+ * hand-off bound (`HANDOFF_GIVE_UP_MS` in `pages/chat/useStatusLinks`). The chat
+ * page has no such wait: its chat is on screen as soon as the switch is.
+ */
+export const THREAD_GO_GIVE_UP_MS = 15_000
+
+/** End `go` at `THREAD_GO_GIVE_UP_MS` unless it was taken or replaced first. */
+function boundThreadGo(go: ActiveStatusGo): void {
+  setTimeout(() => {
+    if (getActiveStatusGo() === go) setActiveStatusGo(null)
+  }, THREAD_GO_GIVE_UP_MS)
 }
 
 /** The way back from a go, while its chat is on screen. */

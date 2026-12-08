@@ -21,6 +21,8 @@ import { safeHttpUrl } from '../../lib/safeUrl'
 import { isGatewayConnected, sendErrorToChat, subscribeGatewayConnected } from '../../utils/errorReport'
 import { buildNotificationPrompt, isCutCronResult, wholeCronResult } from './notificationHandoff.prompt'
 import { memberThreadPage, threadPageAtMessage } from '../../lib/memberThreadPage'
+import { memberSlugOfSlot } from '../../hooks/unreadOnAttention'
+import { membersRosterQuery } from '../../api/membersQuery'
 import { useLoadedInstalledApps } from '../../hooks/panelTabRegistry'
 import { appNavTarget } from '../../appNav'
 import { isChatPageSurface } from '../../utils/channelOrigin'
@@ -185,10 +187,14 @@ export default function NotificationDetailPanel({ n, onClose, onLeave }: { n: No
   const directSlot = n.slot ? slots.find(s => s.key === n.slot) : null
   const { title, body } = noteText(n)
   // The chat page does not render a Bot's thread, so both of the note's buttons
-  // open the page its sidebar row opens; a closed thread whose note names no Bot
-  // has none, so Resume chat resumes it from history. A note whose own link names
-  // the question opens the thread at that question, as that link does.
-  const threadPage = memberThreadPage(n.slot, directSlot, member, slots)
+  // open the page its sidebar row opens. A thread neither its slot nor the note
+  // names the Bot of (a needs-you note names none) is named by the roster; one
+  // nothing names (a Bot gone from the roster) has no page, so Resume chat
+  // resumes it from history. A note whose own link names the question opens the
+  // thread at that question, as that link does.
+  const rosterNames = !!n.slot && !member && !directSlot?.agent && memberSlugOfSlot(n.slot) !== null
+  const roster = useQuery({ ...membersRosterQuery, enabled: rosterNames })
+  const threadPage = memberThreadPage(n.slot, directSlot, member, slots, rosterNames ? roster.data : undefined)
   const memberPage = threadPage && threadPageAtMessage(threadPage, safeInternalUrl(n.url))
   const installedApps = useLoadedInstalledApps()
   const appPage = hiddenChatAppPage(directSlot, installedApps)
