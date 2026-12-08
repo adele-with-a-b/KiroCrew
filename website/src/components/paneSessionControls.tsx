@@ -83,7 +83,7 @@ export type PaneSessionControls = ReturnType<typeof usePaneSessionControls>
  *  (`useChatPaneSend`'s outcome, which the pane hands in; not imported, so this
  *  module is no ChatPane owner and its host may import it directly). */
 type Undelivered = Parameters<NonNullable<Parameters<AnswersPageInputs['send']>[5]>>[0]
-type PaneDoSend = (optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: 'sent' | Undelivered) => void, ownFiles?: readonly string[], queueOnly?: boolean, rowMeta?: Record<string, unknown>) => void
+type PaneDoSend = (optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: 'sent' | Undelivered, reason?: string) => void, ownFiles?: readonly string[], queueOnly?: boolean, rowMeta?: Record<string, unknown>) => void
 
 /**
  * The pane's side: the composer props that draw the chips, the dock slot a
@@ -113,8 +113,8 @@ export function usePaneAppControlsView({ controls, slotKey, agents, chatTitle, m
     canSend: slot => slot === slotKey && canSend(),
     steerFlag: () => steerFlag(),
     send: (text, _target, steer, _isolated, _now, onUndelivered, _confirmed, _files, rowMeta) => new Promise<boolean>(resolve => {
-      doSend(text, steer, outcome => {
-        if (outcome !== 'sent') onUndelivered?.(outcome)
+      doSend(text, steer, (outcome, reason) => {
+        if (outcome !== 'sent') onUndelivered?.(outcome, reason)
         resolve(outcome === 'sent')
       }, [], false, rowMeta)
     }),

@@ -13,6 +13,13 @@ function usage(scope: ScopeUsage | undefined, field: 'active' | 'queued'): { n: 
   return { n: fmtNumber(scope[field]), limit: fmtNumber(limit) }
 }
 
+/** The reason a refused send is reported with, the chat page's and a pane's:
+ *  a Shared Crew limit's own line, else the server's reason framed as a failed
+ *  send, else none (the caller says the plain "not sent"). */
+export function refusedSendReason(body: { code?: unknown; capacity?: CapacityResponse }, reason?: string): string | undefined {
+  return refusalMessage(body) ?? (reason ? i18nT('pages.chatPage.send_failed_with_error', { error: reason }) : undefined)
+}
+
 /** The refusal line for a send the Crew did not accept, or `null` when the
  *  body is not a Shared Crew refusal (the caller keeps its own copy). */
 export function refusalMessage(body: { code?: unknown; capacity?: CapacityResponse }): string | null {

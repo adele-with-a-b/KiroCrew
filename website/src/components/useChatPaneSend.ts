@@ -26,6 +26,8 @@ import { resolveAskAfterSend } from '../lib/resolveAskAfterSend'
 import type { ComposerHandle } from '../chat-core/composer/Composer'
 import { isComposerSendHeld } from '../utils/composerSendHolds'
 import { i18nT } from '../i18n/t'
+import { refusedSendReason } from '../pages/chat/shared-crew/overloadCopy'
+import type { CapacityResponse } from '../api/sharedCrew'
 import type { useChatPaneDraft } from './useChatPaneDraft'
 
 /**
@@ -251,7 +253,7 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
     return true
   }, [input, slotKey, openSideChat, agentLocked, paneAgentName, readPastes, setPasteBlocks, dispatch, composerRef, mountedRef, slotKeyRef, inputRef, setInput])
 
-  const doSend = useCallback((optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: PaneSendOutcome) => void, ownFiles: readonly string[] = [], queueOnly = false, rowMeta?: Record<string, unknown>) => {
+  const doSend = useCallback((optionText?: string, steerNow?: boolean | 'auto', onOutcome?: (outcome: PaneSendOutcome, reason?: string) => void, ownFiles: readonly string[] = [], queueOnly = false, rowMeta?: Record<string, unknown>) => {
     // `optionText` mirrors ChatPage.send's first parameter: the follow-up
     // bar's direct-send gesture (double-click / split button) hands the option
     // label here so it bypasses the setInput race, superseding any composer
@@ -274,6 +276,13 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
     //
     // `rowMeta`: extra fields an option send's row carries (a card's answering
     // mode folds `answers` in, `useAnswersPage`), as ChatPage.send's own.
+    //
+    // An answer (`answers` in `rowMeta`) is ChatPage's isolated send with its
+    // own failure report (`onUndelivered`): the card's bar says a failure once,
+    // with the reason `onOutcome` hands it, so the pane adds no error row and no
+    // "resend" notice; an unconfirmed answer keeps its bubble, marked pending;
+    // it neither ends dictation in the box nor is read aloud.
+    const isAnswer = !!optionText && !!rowMeta && 'answers' in rowMeta
     const text = (optionText || input).trim()
     // A staged quote alone is a sendable message. An option pill's send is its
     // own text and leaves the stage untouched, as it leaves files and pastes.
@@ -297,7 +306,7 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
     const settleNote = noteSend?.(optionText, input.trim())
     // A send while STREAMING dictation is live ends the dictation, before the
     // composer is read and cleared (see useComposerVoice.disarmForSend).
-    composerRef.current?.voice()?.disarmForSend()
+    if (!isAnswer) composerRef.current?.voice()?.disarmForSend()
     // Capture a pending BLOCKING card at ENTRY (before any state updates or
     // yields): this send consumes the answer channel of the card the user saw
     // when they hit send, and a blocking card is resolved over the network, not
@@ -363,7 +372,7 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
     }
     // Spoken at the send, as on ChatPage: a user row at the tail is also what a
     // still-running session looks like on first load.
-    announceSent?.(displayTxt)
+    if (!isAnswer) announceSent?.(displayTxt)
     const sendEpoch = selectSlotRunEpoch(store.getState(), slotKey)
     // Sending is explicit intent to be at the end, so the pane force-pins the
     // transcript exactly as ChatPage does after its own optimistic append: the
@@ -402,7 +411,9 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
       // proved this send landed outranks a lost or refused answer.
       const outcome = paneSendOutcome(receipt.status, selectSendConfirmed(store.getState(), slotKey, sendId) || (!!crewmate && selectSendAccepted(store.getState(), slotKey, sendId)))
       settleNote?.(outcome !== 'refused')
-      onOutcome?.(outcome)
+      onOutcome?.(outcome, outcome === 'refused' && receipt.status === 'refused'
+        ? refusedSendReason(receipt.body as { code?: unknown; capacity?: CapacityResponse }, receipt.reason)
+        : undefined)
       const delivered = receipt.status === 'dispatched' || receipt.status === 'queued'
         || selectSendConfirmed(store.getState(), slotKey, sendId)
       // Receipt policy, owned once in chat-core (issue #9457). This is the
@@ -438,7 +449,12 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
         },
         // Report ONLY -- the error row. The restore is `restore`'s job above;
         // handing the payload back here too would restore a `refused` twice.
-        reportFailure: (reason, status) => reportSendFailure(reason, status, !optionText),
+        // An answer's failure is its card's to say; a lost answer keeps its
+        // bubble with the pending line, as ChatPage's does (`markSendUnconfirmed`).
+        reportFailure: (reason, status) => {
+          if (!isAnswer) { reportSendFailure(reason, status, !optionText); return }
+          if (status === 'transport-error' && bubbleMinted) dispatch(markSendUnconfirmed({ slot: slotKey, sendId }))
+        },
         // A bubble that stayed pending is marked (the mark draws its pending
         // line) and gets the pending notice under it, as ChatPage does. A
         // no-bubble composer send that restored gets the "text is back"
@@ -447,6 +463,7 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
         warnUnconfirmed: () => {
           if (bubbleMinted) {
             dispatch(markSendUnconfirmed({ slot: slotKey, sendId }))
+            if (isAnswer) return
             if (!crewmate) replaced = warnDeliveryUnconfirmed<PaneSentRestore>(slotKey, { sendId, surface: 'pane', epoch: sendEpoch, sent: { text, files, pastes: bubblePastes, quote: sentQuote, ...(wasDictated ? { dictated: true } : {}) } })
             dispatch(appendSlotMessage({ slot: slotKey, message: { role: 'notice', content: '\u26A0\uFE0F ' + i18nT(crewmate ? 'pages.chatPage.delivery_unconfirmed_resend_manually' : 'pages.chatPage.delivery_unconfirmed_pending'), cls: '', meta: { deliveryNoticeFor: sendId } } }))
           } else if (!optionText) {
@@ -468,7 +485,10 @@ export function useChatPaneSend({ slotKey, crewmate, dispatch, draft, composerRe
           // it too -- the queued entry takes the bubble's place and key
           // (appendCorrelatedQueue), so the person's message never leaves the
           // thread to be redrawn at the bottom.
-          if (crewmate && outcome === 'drop' && receipt.status !== 'response-late' && receipt.status !== 'queued') {
+          // A refused answer's bubble goes too, from any pane: it adds no error
+          // row, so the bubble would stand alone looking sent; a lost one stays.
+          if ((crewmate || isAnswer) && outcome === 'drop' && receipt.status !== 'response-late' && receipt.status !== 'queued'
+            && !(isAnswer && receipt.status === 'transport-error')) {
             dispatch(resolveOptimisticSteer({ slot: slotKey, sendId, outcome: 'queued' }))
           }
           if (outcome !== 'turn') return

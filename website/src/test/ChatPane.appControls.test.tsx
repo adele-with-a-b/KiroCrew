@@ -339,6 +339,44 @@ describe('a Bot thread on the Members page: answering mode', () => {
     expect(meta).toMatchObject({ answers: { count: 1, app: 'Notes' } })
   })
 
+  // A failed answer, as the chat page's isolated send with its own failure
+  // report fails (`composerSend.ts`): said once, by the card's bar.
+  const rowsOf = (view: { store: { getState(): unknown } }) => (view.store.getState() as RootState).chat.slotMessages[A] ?? []
+  const answerRows = (view: { store: { getState(): unknown } }) => rowsOf(view).filter(m => m.role === 'user' && m.content === 'Q4a yes, after lunch.')
+
+  it('a lost answer keeps its words in the thread, marked not yet confirmed, and adds no error row', async () => {
+    mock(api.sendChat).mockRejectedValue(new TypeError('Failed to fetch'))
+    const view = await renderThread()
+    const frame = await enterIn(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    // Never shown as sent: the bubble stays, with its pending mark.
+    expect(answerRows(view)).toHaveLength(1)
+    expect(answerRows(view)[0].meta?.deliveryUnconfirmed).toBe(true)
+    // Drawn as the chat page draws it: the answers row, its words behind
+    // "Show full message", with the pending line.
+    expect(await screen.findByText(/Delivery pending/)).toBeTruthy()
+    // Said once: no error row and no notice under it; the mode ended unconfirmed.
+    expect(rowsOf(view).filter(m => m.role === 'error' || m.role === 'notice')).toEqual([])
+    expect(mode.state).toBeNull()
+  })
+
+  it('a refused answer is said once, in the bar, with the server\'s reason; no error row and no bubble', async () => {
+    mock(api.sendChat).mockResolvedValue({ ok: false, status: 409, json: () => Promise.resolve({ error: 'slot agent mismatch' }) })
+    const view = await renderThread()
+    const frame = await enterIn(A)
+    fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
+    await act(async () => { await mode.pressSend() })
+    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    expect(mode.state?.note).toBe('refused')
+    expect(mode.state?.refusal).toContain('slot agent mismatch')
+    // The words stay in the bar, to send again.
+    expect(mode.state?.handed?.text).toBe('Q4a yes, after lunch.')
+    expect(rowsOf(view).filter(m => m.role === 'error')).toEqual([])
+    expect(answerRows(view)).toEqual([])
+  })
+
   it('a card for another chat is refused `not_on_screen`', async () => {
     await renderThread()
     await enterIn(B)
