@@ -297,4 +297,17 @@ describe("the reply's footer names the row its turn started", () => {
     await renderPane([his('2026-12-01T10:00:00Z', 'hello Bot'), reply('2026-12-01T10:00:05Z', 'Hi there.', 'm-1')])
     expect(screen.queryByTestId('agent-reply-link')).toBeNull()
   })
+
+  it('an asking reply in his own turn draws no "Waits on you"', async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:04:00Z', 'Harbor note.', { title: 'Harbor lead', key: 'chat-harbor' }),
+      reply('2026-12-01T10:04:09Z', 'Harbor handled.', 'm-harbor'),
+      his('2026-12-01T10:05:00Z', 'ship it?'),
+      reply('2026-12-01T10:05:09Z', 'Main or the fix branch?', 'm-mine'),
+    ], { slotExtra: { reply_ask: { row_id: 'm-mine', first_words: 'Main or the', set_aside: false } } })
+    expect(screen.getByText(/Main or the fix branch\?/)).toBeTruthy()
+    expect(screen.queryByTestId('agent-reply-waits')).toBeNull()
+    expect(screen.getAllByTestId('agent-reply-link')).toHaveLength(1)
+  })
 })

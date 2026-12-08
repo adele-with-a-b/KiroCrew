@@ -452,6 +452,9 @@ function crewmateReplyMarks(
 ): React.ReactNode {
   if (m.role === 'streaming') return undefined
   const row = agentRowAnswered(transcript, m)
+  // Only a reply whose turn an agent row (or run) opened gets these marks: a
+  // reply in the person's own turn is drawn as it always was.
+  if (!row) return undefined
   const mid = typeof m.meta?.mid === 'string' ? m.meta.mid : undefined
   const rowTs = row?.ts
   const rowMid = typeof row?.meta?.mid === 'string' ? row.meta.mid : undefined
