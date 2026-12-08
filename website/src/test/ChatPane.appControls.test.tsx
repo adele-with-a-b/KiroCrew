@@ -3,13 +3,14 @@
  * as an ordinary chat has them: the chip under its composer with the status and
  * the app's reply chips, the open box (from the chip and from a card's open
  * request), and the chat's answers page, so a card's answering mode sends into
- * that thread. Every other pane (split view, grid, embeds) has none of it.
+ * that thread.
  *
  * `Thread` is the Members thread's own wiring, as `MembersPageThreadColumn`
  * writes it: `usePaneSessionControls(slot)` handed to the thread's `ChatPane`
- * with the crew composer. `SessionControlHost` is a stub that records each
- * mount and the session it is handed: its keying and its module are the real
- * host's, unchanged, and out of this file's subject.
+ * with the crew composer. The box is the real `SessionControlHost`; only the
+ * app's bundle is stood in, by a made-up control that records each mount and
+ * the session it is handed and holds typed words in its own state. That a pane
+ * without the opt-in draws none of it is `ChatPane.appControlsOptOut.test.tsx`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
@@ -29,6 +30,7 @@ import { FrameHost, type PreviewFrame, type ShowScope } from '../linkPreview/lin
 import { readFrameMessage } from '../linkPreview/linkPreviewProtocol'
 import { APP_FRAME_TAG } from '../appFrame/frameProtocol'
 import { AnsweringMode } from '../linkPreview/answering/answeringMode'
+import AnsweringBar from '../linkPreview/answering/AnsweringBar'
 import { answersPage } from '../linkPreview/answering/answersPage'
 import { sendAppNav } from '../linkPreview/linkPreviewNav'
 import { clearSessionControlRequest } from '../app-sdk/sessionControlRequest'
@@ -77,6 +79,8 @@ vi.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ recording: fa
 vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Test', avatar: '' }) }))
 vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [{ name: 'default' }], defaultAgent: 'default' }) }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
+// The bar's keys stand in the person's own presses.
+vi.mock('../linkPreview/answering/personPress', () => ({ isPersonPress: () => true }))
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
 // jsdom marks every event untrusted; the app-key case stands in the person's key.
 const trust = vi.hoisted(() => ({ next: false }))
@@ -85,21 +89,25 @@ vi.mock('../components/trustedClick', async (orig) => ({
   isTrustedEvent: (e: Event) => trust.next || e.isTrusted === true,
 }))
 
-/** Each mount of the host: which control, and the session it was handed. */
-const hostMounts = vi.hoisted(() => [] as Array<{ key: string; sessionKey: string; member?: string }>)
-vi.mock('../components/SessionControlHost', async () => {
-  const { forwardRef, useEffect } = await import('react')
-  type Props = { control: { key: string }; session: { sessionKey: string; member?: { name: string } } }
-  function HostStub({ control, session }: Props) {
-    // Keyed on what it records: a host handed another session without a
-    // remount records it too, so the list shows every session it served.
-    useEffect(() => { hostMounts.push({ key: control.key, sessionKey: session.sessionKey, member: session.member?.name }) }, [control.key, session.sessionKey, session.member?.name])
-    return <div data-testid="sc-host" data-session-key={session.sessionKey} />
+/** Each mount of the app's own control module in the real host, and the session it was handed. */
+const controlMounts = vi.hoisted(() => [] as Array<{ sessionKey: string; member?: string }>)
+vi.mock('../app-sdk', () => ({
+  AppApiProvider: (props: { children: ReactNode }) => <>{props.children}</>,
+}))
+// The app's bundle, stood in: a made-up control that holds the words typed into
+// it in its own state, so a remount is seen as those words gone.
+vi.mock('../components/appBundleImport', async () => {
+  const { useEffect, useState } = await import('react')
+  function MadeUpControl({ session }: { session: { sessionKey: string; member?: { name: string } } }) {
+    const [typed, setTyped] = useState('')
+    useEffect(() => { controlMounts.push({ sessionKey: session.sessionKey, member: session.member?.name }) }, [])
+    return (
+      <div data-testid="sc-control" data-session-key={session.sessionKey}>
+        <input aria-label="note" value={typed} onChange={e => setTyped(e.target.value)} />
+      </div>
+    )
   }
-  return {
-    default: HostStub,
-    SessionControlDockSlot: forwardRef<HTMLDivElement>(function DockSlot(_p, ref) { return <div ref={ref} data-testid="sc-dock-slot" /> }),
-  }
+  return { importAppBundle: () => Promise.resolve({ default: MadeUpControl }) }
 })
 
 Object.defineProperty(window, 'matchMedia', {
@@ -169,7 +177,7 @@ function ChatRoute() {
 let go: (to: string) => void = () => {}
 function Nav() { const n = useNavigate(); go = (to) => n(to); return null }
 
-async function renderThread(slot = A, { plain = false, route = '/members' }: { plain?: boolean; route?: string } = {}) {
+async function renderThread(slot = A, { route = '/members' }: { route?: string } = {}) {
   const store = makeStore()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (s: string) => (
@@ -179,7 +187,7 @@ async function renderThread(slot = A, { plain = false, route = '/members' }: { p
           <MemoryRouter initialEntries={[route]}>
             <Nav />
             <Routes>
-              <Route path="/members" element={plain ? <ChatPane slotKey={s} agentLocked composerInput={CrewComposer} frameless crewmate={{ name: 'scout' }} /> : <Thread slot={s} />} />
+              <Route path="/members" element={<Thread slot={s} />} />
               <Route path="/chat" element={<ChatRoute />} />
               <Route path="/elsewhere" element={<div data-testid="elsewhere" />} />
             </Routes>
@@ -198,7 +206,7 @@ const chip = () => document.querySelector<HTMLButtonElement>(`[data-session-cont
 
 beforeEach(() => {
   vi.clearAllMocks()
-  hostMounts.length = 0
+  controlMounts.length = 0
   trust.next = false
   page.keysOff = false
   chatPageSends.length = 0
@@ -234,11 +242,11 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     await renderThread()
     await waitFor(() => expect(chip()).toBeTruthy())
     fireEvent.click(chip()!)
-    await waitFor(() => expect(screen.getByTestId('sc-host')).toBeTruthy())
-    expect(hostMounts).toEqual([{ key: KEY, sessionKey: `dashboard:${A}`, member: crewDisplayName({ name: 'scout' }) }])
+    await waitFor(() => expect(screen.getByTestId('sc-control')).toBeTruthy())
+    expect(controlMounts).toEqual([{ sessionKey: `dashboard:${A}`, member: crewDisplayName({ name: 'scout' }) }])
     // A second click closes it.
     fireEvent.click(chip()!)
-    await waitFor(() => expect(screen.queryByTestId('sc-host')).toBeNull())
+    await waitFor(() => expect(screen.queryByTestId('sc-control')).toBeNull())
   })
 
   it('a card\'s open request for the thread\'s chat opens the box; one for another chat is not taken', async () => {
@@ -247,11 +255,11 @@ describe('a Bot thread on the Members page: the app\'s chips', () => {
     let other: ReturnType<typeof sendAppNav> = true
     act(() => { other = sendAppNav({ kind: 'open', slot: B, appName: 'notes-app', target: { kind: 'sessionControl', id: 'questions' }, payload: { label: 'Q1a' }, via: 'link' }) })
     expect(other).toBe('not_on_screen')
-    expect(screen.queryByTestId('sc-host')).toBeNull()
+    expect(screen.queryByTestId('sc-control')).toBeNull()
     let mine: ReturnType<typeof sendAppNav> = false
     act(() => { mine = sendAppNav({ kind: 'open', slot: A, appName: 'notes-app', target: { kind: 'sessionControl', id: 'questions' }, payload: { label: 'Q4a' }, via: 'link' }) })
     expect(mine).toBe(true)
-    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
+    await waitFor(() => expect(screen.getByTestId('sc-control').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
   })
 
   it('sending one of the app\'s reply chips turns that list off until the app answers again', async () => {
@@ -314,13 +322,13 @@ describe('a Bot thread on the Members page: the app\'s keys', () => {
     await waitFor(() => expect(chip()).toBeTruthy())
     laidOut(chip()!)
     expect(press().defaultPrevented).toBe(false)
-    expect(screen.queryByTestId('sc-host')).toBeNull()
+    expect(screen.queryByTestId('sc-control')).toBeNull()
     // The page lifts its gate (the cover closed, focus back in the thread).
     page.keysOff = false
     await view.switchTo(A)
     laidOut(chip()!)
     expect(press().defaultPrevented).toBe(true)
-    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
+    await waitFor(() => expect(screen.getByTestId('sc-control').getAttribute('data-session-key')).toBe(`dashboard:${A}`))
   })
 })
 
@@ -371,20 +379,33 @@ describe('a Bot thread on the Members page: answering mode', () => {
     return frame
   }
 
-  it('enters in the thread\'s chat and its Shift+Enter send goes into the thread once, with `meta.answers`', async () => {
+  it('enters in the thread\'s chat; Shift+Enter on Crew\'s line sends into the thread once, with `meta.answers`; the line names the Bot and sits under the thread\'s box', async () => {
+    const rect = (top: number, height: number) => () => ({ left: 10, top, width: 300, height, right: 310, bottom: top + height, x: 10, y: top, toJSON() {} }) as DOMRect
+    // Another message box on the page, ahead of the thread's in the document.
+    const other = document.createElement('div')
+    other.setAttribute('data-testid', 'input-wrapper')
+    other.getBoundingClientRect = rect(700, 40)
+    document.body.prepend(other)
     await renderThread()
+    const box = document.querySelector<HTMLElement>(`[data-pane-slot="${A}"] [data-testid="input-wrapper"]`)!
+    box.getBoundingClientRect = rect(400, 50)
+    render(<AnsweringBar mode={mode} />)
     expect(answersPage()?.slot).toBe(A)
     const frame = await enterIn(A)
     expect(replies).toEqual([true])
     expect(mode.state?.slot).toBe(A)
     fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes, after lunch.', count: 1, rev: mode.state?.lineRev ?? 0 })
-    // What Shift+Enter in the bar calls (`AnsweringBar`'s `takeKey`).
-    await act(async () => { await mode.pressSend() })
-    expect(mock(api.sendChat)).toHaveBeenCalledTimes(1)
+    // The line names the chat it answers into as the thread's row does: the Bot.
+    await waitFor(() => expect(screen.getByTestId('answering-preview').textContent).toContain(`1 answer to ${crewDisplayName({ name: 'scout' })}`))
+    // The mode line hangs under the thread's own message box.
+    expect(screen.getByTestId('answering-mode-line').style.top).toBe('456px')
+    await act(async () => { fireEvent.keyDown(screen.getByTestId('answering-line'), { key: 'Enter', shiftKey: true }) })
+    await waitFor(() => expect(mock(api.sendChat)).toHaveBeenCalledTimes(1))
     const [text, slot, , , meta] = mock(api.sendChat).mock.calls[0]
     expect(text).toBe('Q4a yes, after lunch.')
     expect(slot).toBe(A)
     expect(meta).toMatchObject({ answers: { count: 1, app: 'Notes' } })
+    other.remove()
   })
 
   // A failed answer, as the chat page's isolated send with its own failure
@@ -432,16 +453,19 @@ describe('a Bot thread on the Members page: answering mode', () => {
     expect(mode.state).toBeNull()
   })
 
-  it('switching Bot A to B: no box stays open, the control is mounted again for B, and A\'s armed mode sends nothing into B', async () => {
+  it('switching Bot A to B: no box stays open, the control is mounted afresh for B (A\'s typed words gone), and A\'s armed mode sends nothing into B', async () => {
     const view = await renderThread()
     await waitFor(() => expect(chip()).toBeTruthy())
     fireEvent.click(chip()!)
-    await waitFor(() => expect(screen.getByTestId('sc-host')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('sc-control')).toBeTruthy())
+    // Words typed into A's control, held in its own state.
+    fireEvent.change(screen.getByRole('textbox', { name: 'note' }), { target: { value: 'for scout only' } })
+    expect((screen.getByRole('textbox', { name: 'note' }) as HTMLInputElement).value).toBe('for scout only')
     const frame = await enterIn(A)
     fromFrame(frame, { type: 'answering', op: 'hand', request: 2, text: 'Q4a yes.', count: 1, rev: mode.state?.lineRev ?? 0 })
     expect(mode.state?.slot).toBe(A)
     await view.switchTo(B)
-    expect(screen.queryByTestId('sc-host')).toBeNull()
+    expect(screen.queryByTestId('sc-control')).toBeNull()
     expect(answersPage()?.slot).toBe(B)
     // The chat change ended A's mode; a press now sends nothing anywhere.
     expect(mode.state).toBeNull()
@@ -449,8 +473,10 @@ describe('a Bot thread on the Members page: answering mode', () => {
     expect(mock(api.sendChat)).not.toHaveBeenCalled()
     await waitFor(() => expect(chip()).toBeTruthy())
     fireEvent.click(chip()!)
-    await waitFor(() => expect(screen.getByTestId('sc-host').getAttribute('data-session-key')).toBe(`dashboard:${B}`))
-    expect(hostMounts.map(m => m.sessionKey)).toEqual([`dashboard:${A}`, `dashboard:${B}`])
+    await waitFor(() => expect(screen.getByTestId('sc-control').getAttribute('data-session-key')).toBe(`dashboard:${B}`))
+    // A fresh mount for B, under the real host: nothing of A's typing is in it.
+    expect(controlMounts.map(m => m.sessionKey)).toEqual([`dashboard:${A}`, `dashboard:${B}`])
+    expect((screen.getByRole('textbox', { name: 'note' }) as HTMLInputElement).value).toBe('')
   })
 
   it('leaving the Members page drops its answers page; the ordinary chat page then answers as today', async () => {
@@ -468,18 +494,5 @@ describe('a Bot thread on the Members page: answering mode', () => {
     await act(async () => { await mode.pressSend() })
     expect(chatPageSends).toEqual([{ text: 'Q4a yes.', slot: 'chat-7', meta: { answers: { count: 1, app: 'Notes' } } }])
     expect(mock(api.sendChat)).not.toHaveBeenCalled()
-  })
-})
-
-describe('a pane that does not opt in', () => {
-  it('draws no chip and registers no answers page', async () => {
-    await renderThread(A, { plain: true })
-    // The app list, a chip's only source, is read by nobody here (an opted-in
-    // pane reads it on mount), so no chip can be drawn.
-    expect(mock(api.listApps)).not.toHaveBeenCalled()
-    expect(chip()).toBeNull()
-    expect(mock(api.appSessionStatus)).not.toHaveBeenCalled()
-    expect(answersPage()).toBeNull()
-    expect(screen.queryByTestId('sc-dock-slot')).toBeNull()
   })
 })
