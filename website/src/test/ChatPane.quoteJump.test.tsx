@@ -231,11 +231,12 @@ describe('ChatPane quote card jump', () => {
   })
 
   it('opens the closed step fold over a quoted working step, then ends the glide and scrolls to that row', async () => {
-    // Display rows: 0 the prompt, 1 a finished turn (the quoted step, a tool
-    // call, the answer) whose steps the default Show Thinking Inline folds,
-    // 2 the quoting send.
+    // Display rows: 0 a check-in's wake, 1 a finished turn (the quoted step, a
+    // tool call, the answer) whose steps the default Show Thinking Inline
+    // folds, 2 the quoting send. A check-in's turn: in a block a person's
+    // message opened the agent's text never folds.
     const { container } = await renderSettledPane([
-      { role: 'user', content: 'first prompt', cls: '', ts: 't0', meta: { mid: 'm0' } },
+      { role: 'nudge', content: '[auto-nudge cycle 1]', cls: '', ts: 't0', meta: { mid: 'm0' } },
       { role: 'assistant', content: 'the quoted reply', cls: '', ts: 't1', meta: { mid: 'm1' } },
       { role: 'tool', content: '🔧 Running: cat policy.md', cls: '', ts: 't1a', meta: { tool_call_id: 'c1', tool_input: 'cat policy.md' } },
       { role: 'assistant', content: 'The deploy key rotates every ninety days; the next one is in March.', cls: '', ts: 't2', meta: { mid: 'm2' } },

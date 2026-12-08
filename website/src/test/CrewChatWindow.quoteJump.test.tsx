@@ -158,13 +158,14 @@ describe('CrewChatWindow quote card jump', () => {
   })
 
   it('opens the closed step fold over a quoted working step, then scrolls to that row', async () => {
-    // Display rows: 0 the question, 1 a finished turn (the quoted step, a tool
-    // call, the answer) whose steps the default Show Thinking Inline folds,
-    // 2 the quoting send.
+    // Display rows: 0 a check-in's wake, 1 a finished turn (the quoted step, a
+    // tool call, the answer) whose steps the default Show Thinking Inline
+    // folds, 2 the quoting send. A check-in's turn: in a block a person's
+    // message opened the agent's text never folds.
     detail = {
       running: false,
       messages: [
-        { role: 'user', content: 'When does the key rotate?', ts: 't1', meta: { mid: 'm1' } },
+        { role: 'nudge', content: '[auto-nudge cycle 1]', ts: 't1', meta: { mid: 'm1' } },
         { role: 'assistant', content: 'Reading the rotation policy first.', ts: 't2', meta: { mid: 'm2' } },
         { role: 'tool', content: '🔧 Running: cat policy.md', cls: '', ts: 't2a', meta: { tool_call_id: 'c1', tool_input: 'cat policy.md' } },
         { role: 'assistant', content: `${QUOTED} The next rotation is due in March.`, ts: 't2b', meta: { mid: 'm2b' } },

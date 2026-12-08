@@ -21,6 +21,11 @@ import type { ChatMessage } from '../types'
  *    the reply of the turn that launched it, before the follow-up turn opens;
  *  - the slot-detail rebuild serves a cron row without its `injectKind`, so in
  *    a live tab it opens no block.
+ *
+ * Every block here opens on a check-in (`checkIn`), so these pin the fold of a
+ * block automation opened: there a short text row folds as a step. In a block
+ * a person's message opened every text row of the agent's stays in view
+ * (TurnBlock.personOpened.test.tsx).
  */
 const Q = 'Open the release PR and tell me when CI is green.'
 const STEP_NOTE = 'Pushing the branch first, then I will open the pull request against main.'
@@ -38,6 +43,8 @@ let ts = 0
 const row = (role: string, content: string, meta?: Record<string, unknown>): ChatMessage =>
   ({ role, content, ts: String(++ts), ...(meta ? { meta } : {}) }) as ChatMessage
 const tool = (name: string) => row('tool', `🔧 Running: ${name}`)
+/** The prompt of a turn nobody typed: an auto-nudge cycle. */
+const checkIn = () => row('nudge', '[auto-nudge cycle 2]')
 
 const WORKFLOW_RESULT =
   '[Workflow completion event]\nWorkflow `release-check` (wf_abc123) → **completed**\n\nResult: all three checks passed on the release branch.'
@@ -58,9 +65,9 @@ function folded(root: HTMLElement, text: string): boolean {
   return el === undefined || el.closest('[data-collapsed="true"]') !== null
 }
 
-/** The person's turn, ended on its answer. `answerMeta` is what the backend stamped. */
+/** A check-in's turn, ended on its answer. `answerMeta` is what the backend stamped. */
 const askedTurn = (answerMeta: Record<string, unknown> = STATS): ChatMessage[] => [
-  row('user', Q),
+  checkIn(),
   row('assistant', STEP_NOTE),
   tool('git push'),
   tool('gh pr create'),
@@ -141,7 +148,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
     // The runner stamps the turn's last reply; a reply that is only a steering
     // note draws nothing, and the footer moves up to the answer above it.
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', ANSWER),
       row('assistant', '[STEERING steer-a1b2: also check the docs]', STATS),
       ...agentStartedTurn(),
@@ -185,7 +192,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
   // an answer a later turn followed: it stays in view, one row per cut.
   it('keeps stamped narration a user_replay continued in view, and folds the tool row', () => {
     const msgs = [
-      row('user', Q),
+      checkIn(),
       row('assistant', STEP_NOTE, STATS),
       tool('git push'),
       row('inject', Q, { injectKind: 'user_replay' }),
@@ -200,7 +207,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
   it('keeps stamped narration a recovery resumed in view, and folds the tool and recovery rows', () => {
     const recovery = '[Interrupted turn — automatic recovery]\nContinue from where it stopped.'
     const msgs = [
-      row('user', Q),
+      checkIn(),
       row('assistant', STEP_NOTE, STATS),
       tool('git push'),
       row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' }),
@@ -224,7 +231,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
 
   it('leaves an interim fan-out region folded whole: the synthesis restates it', () => {
     const msgs = [
-      row('user', Q),
+      checkIn(),
       tool('spawn_run'),
       row('assistant', ANSWER, STATS),
       row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }),
@@ -243,7 +250,7 @@ describe('TurnBlock — a turn-ending reply never folds under collapse-all', () 
     const first = 'The first agent found the retry fires before the timeout on the release path.'
     const second = 'The second agent found the same retry order on the hotfix path as well.'
     const msgs = [
-      row('user', Q), tool('spawn_run'),
+      checkIn(), tool('spawn_run'),
       completion('a1b2c3d4'), row('assistant', first, STATS),
       completion('e5f6a7b8'), row('assistant', second, STATS),
       row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }),
@@ -280,7 +287,7 @@ describe('TurnBlock — a stamped reply with text never folds under collapse-all
 
   it('hands the pin of a stamped steering-note-only row to the visible reply above it when a later turn stalls and recovers', () => {
     const msgs = [
-      row('user', Q), row('assistant', ANSWER),
+      checkIn(), row('assistant', ANSWER),
       row('assistant', '[STEERING steer-a1b2: also check the docs]', STATS),
       tool('read background output'), STALLED(), RECOVERY(),
       row('assistant', LATER, { origin: { kind: 'agent' }, ...STATS }),
@@ -345,7 +352,7 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
   })
 
   it('pins nothing new when no text came before the tool call', () => {
-    const msgs = [row('user', Q), ...emptyEnd(tool('git push'))]
+    const msgs = [checkIn(), ...emptyEnd(tool('git push'))]
     const { container } = render(<TurnBlock turn={blockWith(msgs, WRAP_UP)} renderItem={renderItem} collapseAll />)
     expect(folded(container, '🔧 Running: git push')).toBe(true)
     expect(folded(container, EMPTY_END_NOTICE)).toBe(true)
@@ -355,7 +362,7 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
 
   it('keeps stamped narration a stall recovery resumed before the empty end in view, and folds its tool row', () => {
     const msgs = [
-      row('user', Q),
+      checkIn(),
       row('assistant', STEP_NOTE, STATS),
       tool('git push'),
       row('error', '⟳ Tool appeared stalled — recovering…', { kind: 'transient_retry' }),
@@ -391,7 +398,7 @@ describe('TurnBlock — an answer a tool call and the runner continuation follow
   it('keeps an answer of 200 or more visible characters open when the walk pins the narration after it', () => {
     const narration = 'The checks are still running, so I will read the PR page once more before answering.'
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', REPORT), tool('gh pr checks'), row('assistant', narration),
       ...emptyEnd(tool('gh pr view')),
     ]
@@ -466,7 +473,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
   it('keeps the answer open above a tool call and a stamped closing paragraph, and folds the tool row', () => {
     expect(CLOSING.length).toBeGreaterThanOrEqual(50)
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', REPORT), tool('work_report'),
       row('assistant', CLOSING, STATS),
     ]
@@ -483,7 +490,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     [200, false],
   ])('a row of %i visible characters before a tool call folds: %s', (n, folds) => {
     const text = 'x'.repeat(n)
-    const msgs = [row('user', Q), row('assistant', text), tool('git push'), row('assistant', CLOSING, STATS)]
+    const msgs = [checkIn(), row('assistant', text), tool('git push'), row('assistant', CLOSING, STATS)]
     const { container } = render(<TurnBlock turn={blockWith(msgs, text)} renderItem={renderItem} collapseAll />)
     expect(folded(container, text)).toBe(folds)
     expect(folded(container, '🔧 Running: git push')).toBe(true)
@@ -506,7 +513,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     expect(note.length).toBeGreaterThanOrEqual(200)
     expect(note.replace(/[#*_`>\-|]/g, '').trim().length).toBeLessThan(200)
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', note), tool('work_report'),
       row('assistant', CLOSING, STATS),
     ]
@@ -522,7 +529,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     const envelope = `Workflow release-check finished. ${'All three checks passed on the release branch, and the notes need no change. '.repeat(3)}`
     expect(envelope.length).toBeGreaterThanOrEqual(200)
     const msgs = [
-      row('user', Q), tool('git push'),
+      checkIn(), tool('git push'),
       row('assistant', envelope, { kind: 'workflow_result' }), tool('gh pr create'),
       row('assistant', CLOSING, STATS),
     ]
@@ -537,7 +544,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     // The rule does not reach an interim region: its long rows are the
     // per-completion summaries the synthesis restates.
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', REPORT), tool('spawn_run'), SYNTHESIS(), row('assistant', LATER, STATS),
     ]
     const turn = blockWith(msgs, REPORT)
@@ -554,7 +561,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
     const notice = `Context compacted: ${'the earlier steps were summarised to free room for the rest of the turn. '.repeat(4)}`
     expect(notice.trim().length).toBeGreaterThanOrEqual(200)
     const msgs = [
-      row('user', Q), row('assistant', notice, { kind: 'compaction' }), tool('git push'),
+      checkIn(), row('assistant', notice, { kind: 'compaction' }), tool('git push'),
       row('assistant', CLOSING, STATS),
     ]
     const turn = blockWith(msgs, CLOSING)
@@ -565,7 +572,7 @@ describe('TurnBlock — an agent text row of 200 or more visible characters neve
   })
 
   it('with Show Thinking Inline on, keeps the answer in view and folds the tool row as before', () => {
-    const msgs = [row('user', Q), row('assistant', REPORT), tool('work_report'), row('assistant', CLOSING, STATS)]
+    const msgs = [checkIn(), row('assistant', REPORT), tool('work_report'), row('assistant', CLOSING, STATS)]
     const { container } = render(<TurnBlock turn={blockWith(msgs, REPORT)} renderItem={renderItem} />)
     expect(folded(container, REPORT)).toBe(false)
     expect(folded(container, CLOSING)).toBe(false)
@@ -587,7 +594,7 @@ describe('TurnBlock — the cases that already kept the answer open', () => {
 
   it('a steer typed mid-turn: the answer after it closes its own block', () => {
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('user', 'Also check the docs.', { steer: true }), tool('read docs'),
       row('assistant', ANSWER, STATS),
     ]
@@ -597,7 +604,7 @@ describe('TurnBlock — the cases that already kept the answer open', () => {
 
   it('a reply a restart cut, carried on by the adopted turn, draws as one open bubble', () => {
     const msgs = [
-      row('user', Q), row('assistant', STEP_NOTE), tool('git push'),
+      checkIn(), row('assistant', STEP_NOTE), tool('git push'),
       row('assistant', 'PR 64 is open and CI is', { carries_on: true, ...STATS }),
       row('assistant', ' green. Should I merge it now, or wait for the review?', { origin: { kind: 'agent' }, ...STATS }),
     ]
