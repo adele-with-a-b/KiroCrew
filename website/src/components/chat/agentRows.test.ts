@@ -12,7 +12,8 @@ const relayed = (ts: string, body: string, title?: string): ChatMessage => ({
 })
 const his = (ts: string, text: string): ChatMessage => ({ role: 'user', content: text, cls: 'msg msg-u', ts, meta: { human: true } })
 const reply = (ts: string, text: string): ChatMessage => ({ role: 'assistant', content: text, cls: 'msg msg-a', ts })
-const quiet = (ts: string): ChatMessage => ({ role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts })
+/** A quiet turn end: the say-nothing row carrying the turn's stats (`_attach_turn_stats`). */
+const quiet = (ts: string): ChatMessage => ({ role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts, meta: { turn_stats: { duration_ms: 900 } } })
 
 describe('isAgentSentRow', () => {
   it('is a crew actor, a delivered relay or a queued entry marked agent-sent', () => {
@@ -59,9 +60,25 @@ describe('agentRowTurn', () => {
   it('running: the turn is still going', () => {
     expect(agentRowTurn([his('t1', 'hi'), row], row, true).state).toBe('running')
   })
-  it('read: the turn ended with no words for him', () => {
+  it('read: the turn ended with no words for him, on its end-of-turn stamp', () => {
     expect(agentRowTurn([row, quiet('t3')], row, false).state).toBe('read')
-    expect(agentRowTurn([row, his('t3', 'next')], row, false).state).toBe('read')
+    expect(agentRowTurn([row, quiet('t3'), his('t4', 'next')], row, false).state).toBe('read')
+  })
+  it('no "Read" for a turn a restart cut: his next message is no end-of-turn stamp', () => {
+    const cut: ChatMessage = { role: 'notice', content: 'The turn was interrupted by a restart.', cls: 'msg msg-notice', ts: 't3', meta: { kind: 'turn_interrupted' } }
+    const tool: ChatMessage = { role: 'tool', content: '🔧 Run Command', cls: 'msg msg-tool', ts: 't3a', meta: { tool_call_id: 'a' } }
+    expect(agentRowTurn([row, tool, cut, his('t4', 'next')], row, false).state).toBe('none')
+    expect(agentRowTurn([row, his('t4', 'next')], row, false).state).toBe('none')
+    // A say-nothing row with no stamp is no end either.
+    const bare: ChatMessage = { role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts: 't3' }
+    expect(agentRowTurn([row, bare, his('t4', 'next')], row, false).state).toBe('none')
+  })
+  it('read on the applied quiet-end tool row (no reply row); none when the call was refused', () => {
+    const applied: ChatMessage = { role: 'tool', content: '🔧 @kirocrew-core/nothing_to_do', cls: 'msg msg-tool', ts: 't3', meta: { tool_call_id: 'b', tool_name: 'nothing_to_do', mcp_server: 'kirocrew-core', ends_turn: true } }
+    expect(agentRowTurn([row, applied], row, false).state).toBe('read')
+    const refused: ChatMessage = { ...applied, meta: { tool_call_id: 'b', tool_name: 'nothing_to_do', mcp_server: 'kirocrew-core' } }
+    expect(agentRowTurn([row, refused], row, false).state).toBe('none')
+    expect(agentRowTurn([row, refused, his('t4', 'next')], row, false).state).toBe('none')
   })
   it('none: no sign the turn ran yet, so never "Read" early', () => {
     expect(agentRowTurn([his('t1', 'hi'), row], row, false).state).toBe('none')

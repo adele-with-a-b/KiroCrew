@@ -205,7 +205,8 @@ describe('the folded row says where its turn stands', () => {
     await renderPane([
       his('2026-12-01T10:00:00Z', 'hello Bot'),
       relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead' }),
-      { role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts: '2026-12-01T10:05:09Z' },
+      // The quiet end: the say-nothing row carries the turn's stats.
+      { role: 'assistant', content: '\u200b', cls: 'msg msg-a', ts: '2026-12-01T10:05:09Z', meta: { turn_stats: { duration_ms: 900 } } },
     ])
     const [row] = folded()
     expect(row.dataset.agentRowState).toBe('read')

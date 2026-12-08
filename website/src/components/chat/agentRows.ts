@@ -12,11 +12,13 @@
  *
  * Its state comes from turn order in the UNFILTERED transcript: the turn the
  * row started runs from the row to the next row that opens a turn
- * (`opensTurn`). The Bot spoke in that turn (`replied`, no state text: the reply
- * sits under the row), it is still running (`running`), or it ended with no
- * words for the person (`read`). `read` needs a sign the turn ran and ended:
- * a later row in the transcript while the chat is not running. Until then the
- * row has no state, so it never reads "Read" before its turn is over.
+ * (`opensTurn`); the rows of one agent run (`meta.agentRun`) are one turn. The
+ * Bot spoke in that turn (`replied`, no state text: the reply sits under the
+ * row), it is still running (`running`), or it ended with no words for the
+ * person (`read`). `read` needs the gateway's own sign that the turn ENDED
+ * (`endsItsTurn`, the end-of-turn stamp) with nothing drawn answering it. A
+ * turn cut short (a restart, a failure, a dropped run) carries no stamp, so its
+ * row shows no state: it never says "Read" for a turn that did not finish.
  *
  * Not "Only my messages": nothing here reads or changes that fold.
  */
@@ -25,6 +27,8 @@ import { readRelay } from '../../pages/chat/sessionRelay'
 import { opensTurn } from '../../pages/chat/RecoveryCard'
 import { unseededUserText } from '../../pages/chat/userMessageText'
 import { queueEntryAgentSent } from '../../store/chat/queueEntryAgentSent'
+import { isQuietEndRow } from '../../store/chat/selectors'
+import { endsItsTurn } from '../../lib/turnEnd'
 import { isCrewmateChatRow, isCrewmateSpeech } from './crewmateBubbles'
 
 /** The state a folded agent row shows. */
@@ -90,7 +94,9 @@ export function agentRowTurn(
   const run = agentRunOf(row)
   let reply: ChatMessage | null = null
   let answered = false
-  let later = false
+  // The turn's own end-of-turn stamp: the per-turn stats (or the live end
+  // mark) on its last reply row, or the applied quiet-end tool row.
+  let stamped = false
   let ended = false
   // The run's reply is shown under its last agent row only.
   let last = true
@@ -99,15 +105,16 @@ export function agentRowTurn(
     // A row of the same agent run is the same turn, a wake row among them too.
     if (run && agentRunOf(m) === run) { if (isAgentSentRow(m)) last = false; continue }
     if (opensTurn(m)) { ended = true; break }
-    later = true
+    if (endsItsTurn(m) || isQuietEndRow(m)) stamped = true
     if (isCrewmateSpeech(m)) { reply = m; answered = true; continue }
     // Anything else the chat draws under the row (an error, a stop, a pending
     // approval, a change card) answers it as a reply does: no state text.
     if (m.role !== 'user' && isCrewmateChatRow(m)) answered = true
   }
   if (answered) return { state: 'replied', reply: last ? reply : null }
+  if (stamped) return { state: 'read', reply: null }
   if (!ended && running) return { state: 'running', reply: null }
-  return { state: ended || later ? 'read' : 'none', reply: null }
+  return { state: 'none', reply: null }
 }
 
 /** The agent run (`meta.agentRun`) a drained row came out of: the gateway's
