@@ -1734,7 +1734,9 @@ returns `go(sid, payload?)`, or `null` outside a session control. `sid` is the c
 slot key, as `/chat?sid=` takes it, or its session key (`dashboard:<slot>`, the
 `session.sessionKey` each box is handed). The box in that chat reads `payload` from
 `useSessionControlRequest()` with `via: 'control'`, and `useStatusGoBack()` there is
-the way back to the chat the person left.
+the way back to the chat the person left. A Bot's thread opens on the Members page
+with that Bot, where its box reads the request the same way; there
+`useStatusGoBack()` is `null`, and the browser's Back is the way back.
 
 - **Only your own box.** The control is the one the hook is called in; nothing you
   pass can name another app's control, or another control of yours.

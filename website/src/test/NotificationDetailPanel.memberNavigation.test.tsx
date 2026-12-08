@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 
 import { createTestStore, renderWithProviders } from './helpers'
 import NotificationDetailPanel from '../components/notifications/NotificationDetailPanel'
 import { api } from '../api/client'
 import { sseSlots } from '../store/dashboardSlice'
 import { switchSlot } from '../store/chatSlice'
+import { useThreadLinkLanding } from '../pages/members/threadLinkLanding'
 import type { ChatSlot, Notification } from '../types'
 
 vi.mock('../api/client', () => ({
@@ -131,6 +132,56 @@ describe('NotificationDetailPanel session-page navigation', () => {
 
     await waitFor(() => expect(api.resumeChatSlot).toHaveBeenCalledWith('dashboard:member-alice-smith', 'Review ready'))
     expect(screen.getByTestId('location')).not.toHaveTextContent('/members')
+  })
+
+  describe("a Bot's thread note whose link names the question", () => {
+    const AT = '2026-12-01T00:00:00.000Z'
+    const LINK = `/members?member=Alice&msg=${encodeURIComponent(AT)}&mid=m-q1`
+    /** The Members page's own link reader, for the Bot the address names. */
+    function LandingProbe() {
+      const location = useLocation()
+      const [, setSearchParams] = useSearchParams()
+      const name = new URLSearchParams(location.search).get('member') ?? ''
+      const { landAt } = useThreadLinkLanding({ search: location.search, memberParam: 'member', activeName: name, setSearchParams })
+      return <output data-testid="landing">{landAt ? `${name} ${landAt.ts} ${landAt.id ?? ''}` : ''}</output>
+    }
+    function renderWithLanding(n: Notification, slots: ChatSlot[]) {
+      const store = createTestStore()
+      store.dispatch(sseSlots(slots))
+      return renderWithProviders(<><NotificationDetailPanel n={n} onClose={() => {}} /><LocationProbe /><LandingProbe /></>, { store, route: '/notifications' })
+    }
+
+    it('Go to chat opens the thread at that question, as the note\'s link does', async () => {
+      renderWithLanding(note({ slot: 'member-alice', url: LINK }), [slot({ key: 'member-alice', mode: 'member', agent: 'Alice' })])
+
+      await userEvent.click(screen.getByRole('button', { name: /Go to chat/i }))
+
+      await waitFor(() => expect(screen.getByTestId('landing')).toHaveTextContent(`Alice ${AT} m-q1`))
+      // The thread's page, with that Bot, once the link's message was taken.
+      await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/members\?member=Alice$/))
+      expect(switchSlot).not.toHaveBeenCalled()
+    })
+
+    it("Resume chat on a closed thread opens it at that question too", async () => {
+      renderWithLanding(note({ slot: 'member-alice', member: { slug: 'alice', name: 'Alice' }, url: LINK }), [])
+
+      await userEvent.click(screen.getByRole('button', { name: /Resume chat/i }))
+
+      await waitFor(() => expect(screen.getByTestId('landing')).toHaveTextContent(`Alice ${AT} m-q1`))
+      expect(api.resumeChatSlot).not.toHaveBeenCalled()
+    })
+
+    it('a link naming another Bot, or no message, opens the thread as before', async () => {
+      for (const url of ['/members?member=Bo&msg=t1&mid=m1', '/members?member=Alice', '/chat?sid=member-alice&msg=t1&mid=m1']) {
+        cleanup()
+        renderWithLanding(note({ slot: 'member-alice', url }), [slot({ key: 'member-alice', mode: 'member', agent: 'Alice' })])
+
+        await userEvent.click(screen.getByRole('button', { name: /Go to chat/i }))
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/members\?member=Alice$/))
+        expect(screen.getByTestId('landing')).toHaveTextContent(/^$/)
+      }
+    })
   })
 
   it('keeps an active ordinary chat on the chat page', async () => {

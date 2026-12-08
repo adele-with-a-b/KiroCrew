@@ -20,7 +20,7 @@ import { CrewmateNoteFace, CrewmateNoteName, CrewmateRosterError, noteMember } f
 import { safeHttpUrl } from '../../lib/safeUrl'
 import { isGatewayConnected, sendErrorToChat, subscribeGatewayConnected } from '../../utils/errorReport'
 import { buildNotificationPrompt, isCutCronResult, wholeCronResult } from './notificationHandoff.prompt'
-import { isMemberThreadSlot } from '../../hooks/unreadOnAttention'
+import { memberThreadPage, threadPageAtMessage } from '../../lib/memberThreadPage'
 import { useLoadedInstalledApps } from '../../hooks/panelTabRegistry'
 import { appNavTarget } from '../../appNav'
 import { isChatPageSurface } from '../../utils/channelOrigin'
@@ -32,24 +32,6 @@ import { uiLocation } from '../../uiLocations/uiLocation'
 function logError(msg: string, err: unknown): void {
   // eslint-disable-next-line no-console -- intentional failure diagnostic
   console.error(msg, err)
-}
-
-/** The Members page that shows a note's mate thread, or null for a note from any
- *  other session. The chat page does not render a mate's DM thread, so both of the
- *  note's buttons open the page its sidebar row opens: the open slot's `agent`
- *  names the mate, and an open thread without one opens the bare Members page.
- *  Once the thread has closed, the note's `member` names the mate, and a note
- *  without one returns null so Resume chat resumes it from history. */
-function memberThreadPage(
-  slotKey: string | undefined,
-  openSlot: { agent?: string } | null | undefined,
-  member: { name: string } | null,
-  slots: ReadonlyArray<{ key: string; mode?: string }>,
-): string | null {
-  if (!slotKey || !isMemberThreadSlot(slotKey, slots)) return null
-  const name = openSlot ? openSlot.agent : member?.name
-  if (name) return `/members?member=${encodeURIComponent(name)}`
-  return openSlot ? '/members' : null
 }
 
 /** The page of the app that keeps this open chat out of the session lists
@@ -202,7 +184,12 @@ export default function NotificationDetailPanel({ n, onClose, onLeave }: { n: No
   // Direct slot link from notification meta
   const directSlot = n.slot ? slots.find(s => s.key === n.slot) : null
   const { title, body } = noteText(n)
-  const memberPage = memberThreadPage(n.slot, directSlot, member, slots)
+  // The chat page does not render a Bot's thread, so both of the note's buttons
+  // open the page its sidebar row opens; a closed thread whose note names no Bot
+  // has none, so Resume chat resumes it from history. A note whose own link names
+  // the question opens the thread at that question, as that link does.
+  const threadPage = memberThreadPage(n.slot, directSlot, member, slots)
+  const memberPage = threadPage && threadPageAtMessage(threadPage, safeInternalUrl(n.url))
   const installedApps = useLoadedInstalledApps()
   const appPage = hiddenChatAppPage(directSlot, installedApps)
 

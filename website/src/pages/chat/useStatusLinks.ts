@@ -14,7 +14,7 @@ import { useEffect, useRef } from 'react'
 
 import { sendAppNav, type AppOpenTarget, type OpenRefusal } from '../../linkPreview/linkPreviewNav'
 import { requestStatusCard } from '../../lib/statusCardRequest'
-import { getActiveStatusGo, parseStatusCardParam, setActiveStatusGo, useActiveStatusGo, type StatusGoVia } from '../../lib/statusGo'
+import { getActiveStatusGo, parseStatusCardParam, setActiveStatusGo, useActiveStatusGo, type ActiveStatusGo, type StatusGoVia } from '../../lib/statusGo'
 
 /** Open `target` of `appName` in chat `slot` with `arg`: true when the chat took it, else why not. */
 export type OpenAppTarget = (slot: string, appName: string, target: AppOpenTarget, arg: unknown, via?: StatusGoVia) => true | OpenRefusal
@@ -33,6 +33,45 @@ export const openStatusTarget: OpenAppTarget = (slot, appName, target, arg, via)
 const HANDOFF_RETRY_MS = 200
 const HANDOFF_GIVE_UP_MS = 5_000
 
+/**
+ * Hand a landed go's request to its chat, now on screen, through `open`:
+ * retried while the chat cannot take it yet, given up after
+ * `HANDOFF_GIVE_UP_MS`. Returns the stop, or nothing when there is nothing
+ * left to hand. The chat page and a Bot's thread (`pages/members/threadStatusGo`)
+ * both hand over through it.
+ */
+export function handOverStatusGo(go: ActiveStatusGo, open: () => OpenAppTarget): (() => void) | undefined {
+  const pending = go.pending
+  if (!pending) return
+  const started = Date.now()
+  let refusal: OpenRefusal | null = null
+  const hand = (): boolean => {
+    // A newer go replaced this one: it owns its own hand-off.
+    if (getActiveStatusGo() !== go) return true
+    if (Date.now() - started > HANDOFF_GIVE_UP_MS) {
+      // Refused for good: the chat stays open alone, and the reason is named
+      // where the app's author looks (the route has no way to be told).
+      // eslint-disable-next-line no-console -- an app's refused open is its author's to see
+      console.warn(`[status go] ${go.appName} could not open ${pending.target.kind} "${pending.target.id}": ${refusal ?? 'not_on_screen'}`)
+      setActiveStatusGo({ ...go, pending: null })
+      return true
+    }
+    // A status go names no `via`: its open is made exactly as before.
+    const r = pending.via
+      ? open()(go.to, go.appName, pending.target, pending.arg, pending.via)
+      : open()(go.to, go.appName, pending.target, pending.arg)
+    if (r !== true) {
+      refusal = r
+      return false
+    }
+    setActiveStatusGo({ ...go, pending: null })
+    return true
+  }
+  if (hand()) return
+  const t = setInterval(() => { if (hand()) clearInterval(t) }, HANDOFF_RETRY_MS)
+  return () => clearInterval(t)
+}
+
 export function useStatusLinks({ statusParam, activeSlot, open }: {
   /** The URL's `status` parameter. */
   statusParam: string | null
@@ -48,8 +87,9 @@ export function useStatusLinks({ statusParam, activeSlot, open }: {
   const openRef = useRef(open)
   openRef.current = open
   useEffect(() => {
-    // A closed chat still reopening has not landed yet.
-    if (!go || !activeSlot || go.opening) return
+    // A closed chat still reopening has not landed yet. A go another page draws
+    // (a Bot's thread) is that page's.
+    if (!go || !activeSlot || go.opening || go.page) return
     // `switchSlot` makes the target active as it is dispatched, so another
     // chat on screen means the operator left it (or the switch was refused,
     // the chat gone): the go is over.
@@ -57,34 +97,6 @@ export function useStatusLinks({ statusParam, activeSlot, open }: {
       setActiveStatusGo(null)
       return
     }
-    const pending = go.pending
-    if (!pending) return
-    const started = Date.now()
-    let refusal: OpenRefusal | null = null
-    const hand = (): boolean => {
-      // A newer go replaced this one: it owns its own hand-off.
-      if (getActiveStatusGo() !== go) return true
-      if (Date.now() - started > HANDOFF_GIVE_UP_MS) {
-        // Refused for good: the chat stays open alone, and the reason is named
-        // where the app's author looks (the route has no way to be told).
-        // eslint-disable-next-line no-console -- an app's refused open is its author's to see
-        console.warn(`[status go] ${go.appName} could not open ${pending.target.kind} "${pending.target.id}": ${refusal ?? 'not_on_screen'}`)
-        setActiveStatusGo({ ...go, pending: null })
-        return true
-      }
-      // A status go names no `via`: its open is made exactly as before.
-      const r = pending.via
-        ? openRef.current(go.to, go.appName, pending.target, pending.arg, pending.via)
-        : openRef.current(go.to, go.appName, pending.target, pending.arg)
-      if (r !== true) {
-        refusal = r
-        return false
-      }
-      setActiveStatusGo({ ...go, pending: null })
-      return true
-    }
-    if (hand()) return
-    const t = setInterval(() => { if (hand()) clearInterval(t) }, HANDOFF_RETRY_MS)
-    return () => clearInterval(t)
+    return handOverStatusGo(go, () => openRef.current)
   }, [go, activeSlot])
 }

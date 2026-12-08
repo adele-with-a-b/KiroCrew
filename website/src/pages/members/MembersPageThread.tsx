@@ -72,6 +72,7 @@ import { type MembersPageTeamsRead, type MembersPageTeamView } from './useMember
 import { slotRowByKey } from '../../store/slotIndex'
 import { usePaneSessionControls } from '../../components/paneSessionControls'
 import { useThreadLinkLanding } from './threadLinkLanding'
+import { useThreadStatusGo } from './threadStatusGo'
 
 /** The notice for a refused Fresh start, by the route's refusal code: queued
  *  work says to wait, a turn that would not stop says to stop it first. */
@@ -635,6 +636,8 @@ export function MembersPageThreadColumn({
   // off while something covers the thread or the side panel's session holds focus.
   const threadKeysOn = threadView.chatUncovered && !sidePanel.panelSessionFocused
   const appControls = usePaneSessionControls(activeSlot, { keysOff: !threadKeysOn })
+  // A go to this thread from elsewhere hands its request to the controls above.
+  useThreadStatusGo(activeSlot)
   // A link naming one of the thread's messages (a needs-you note's) lands there.
   const { landAt, taken: onLandingTaken } = useThreadLinkLanding({ search: location.search, memberParam: MEMBER_PARAM, activeName, setSearchParams })
   const { pillFaceRef } = profileCard
