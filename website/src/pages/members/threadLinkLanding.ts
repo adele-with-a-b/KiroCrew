@@ -24,9 +24,11 @@ interface ThreadLinkLandingOptions {
  * message the thread's pane lands on. The link's `msg`/`mid` leave the address
  * at once, so a reload does not land again. The landing is held here, by the
  * column, and handed to the pane only while the link's Bot is the one whose
- * thread is open; the pane reports it through `taken` once it has taken it, and
- * it is dropped then. A pane that mounts again later (another Bot opened, then
- * this one) is handed nothing; the same link opened again is a new landing.
+ * thread is open. A pane takes it only once that pane's page has landed and
+ * reports it through `taken`; it is dropped then, so a pane that mounts again
+ * later (another Bot opened, then this one) is handed nothing. A landing no pane
+ * took, because its page had not landed, is still handed to the next mount. The
+ * same link opened again is a new landing.
  */
 export function useThreadLinkLanding({ search, memberParam, activeName, setSearchParams }: ThreadLinkLandingOptions): {
   landAt: PaneLanding | undefined

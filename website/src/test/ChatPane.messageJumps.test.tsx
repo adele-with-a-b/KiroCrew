@@ -343,22 +343,6 @@ describe("a Bot's thread pane takes the chat page's message jumps for its own sl
     expect(ringed(rows[1], 'the waiting question')).not.toBeNull()
   })
 
-  it("a jump asked for before the thread's rows load is held, then lands once they do", async () => {
-    const view = renderPane({})
-    const done: JumpOutcome[] = []
-    let taken: unknown
-    act(() => { taken = sendAppNav({ kind: 'jump', slot: SLOT, target: { ts: 't1', id: 'm1' }, from: 'view', onDone: o => { done.push(o) } }) })
-    expect(taken).toBe(true)
-    // Not answered "not found" while the thread's page is still on its way.
-    expect(done).toEqual([])
-    await waitFor(() => expect(modelsDegraded('acp')).toBe(true))
-    await rowsDrawn(view.container)
-    flushFrames(5000)
-    await waitFor(() => expect(done).toEqual([true]))
-    const rows = Array.from(view.container.querySelectorAll('[data-display-index]')) as HTMLElement[]
-    expect(ringed(rows[1], 'the waiting question')).not.toBeNull()
-  })
-
   it('a message the whole thread does not hold is not found', async () => {
     const { container } = await renderSettled({})
     flushFrames(16)

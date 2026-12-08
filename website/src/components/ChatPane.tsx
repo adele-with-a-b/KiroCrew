@@ -433,7 +433,6 @@ export default function ChatPane({
     getDisplayItems,
     mountIndex: mountRowIndex,
     restoreOwned: transcriptRestoreOwned,
-    linkLanding: messageJumps?.landAt != null,
   })
   // What the crewmate is doing right now, for the status line above the
   // working indicator: read through the SAME seam the DM header's identity

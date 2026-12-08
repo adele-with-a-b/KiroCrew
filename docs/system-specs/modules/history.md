@@ -593,11 +593,7 @@ placement:
   bounded number of frames; a start the list holds no row for is not landed on.
   **The reader's own position outranks the landing**: a saved reading anchor for the
   same transcript (they left mid-history) is restored by the virtualizer as always, the
-  landing stands down, and the divider still marks the run. So does a **link's own
-  landing** (a needs-you note's `msg`/`mid`, handed to the pane through
-  `messageJumps.landAt`): the hook latches `linkLanding` for the visit, because the
-  host hands the link over only until the pane has taken it, which can be before a
-  walk back has decided the run (`useUnreadLanding.test.tsx`).
+  landing stands down, and the divider still marks the run.
 - The marker is the newest row with a SERVER identity (`newestDurableMessage`): an
   optimistic send awaiting its echo, a queued send drawn as a bubble or a row still
   streaming is renamed when the server's copy lands, so a marker saved from one would

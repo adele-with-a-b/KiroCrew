@@ -59,10 +59,8 @@ interface ChatPaneJumpsOptions {
  * the loaded page is refused `not_on_screen`, as it was before this pane took
  * jumps (upgrade when the pane gets the pins' paging jump).
  *
- * Like the pins' jump on the chat page, which waits for its cursor, nothing is
- * decided before the slot's page has landed: a link's landing is taken then
- * (and only then reported to the host as taken), and a jump asked for earlier
- * is held until then.
+ * A link's landing is taken only once the slot's page has landed, and only
+ * then reported to the host as taken.
  */
 export function useChatPaneJumps({ on, slotKey, messages, scrollerRef, listRef, settled, hasMore, isAtBottom, scrollBottom, landAt, onLandingTaken }: ChatPaneJumpsOptions) {
   // The list draws one ring for a marked row (`JumpReveal`), so the two kinds
@@ -87,17 +85,10 @@ export function useChatPaneJumps({ on, slotKey, messages, scrollerRef, listRef, 
   )
   const { navToMessage, rowOfMessage, cancelNavScroll } = useNavToDisplayIndex({ scrollerRef, displayItemsRef: itemsRef, mountIndex, scrollToDisplayIndex })
   const list = on ? messages : NO_MESSAGES
-  const live = useRef({ list, hasMore, settled, slotKey })
-  live.current = { list, hasMore, settled, slotKey }
-  /** A jump asked for before the slot's page landed, taken once it has. */
-  const early = useRef<{ slot: string; ts: string; mid?: string; onDone?: (o: JumpOutcome) => void } | null>(null)
+  const live = useRef({ list, hasMore })
+  live.current = { list, hasMore }
   /** The pins' jump in the chat page's terms, over the rows this pane holds. */
   const jumpToMessage = useCallback((ts: string, mid: string | undefined, { onDone }: { origin: 'link'; onDone?: (o: JumpOutcome) => void }) => {
-    if (!live.current.settled) {
-      early.current?.onDone?.('replaced')
-      early.current = { slot: live.current.slotKey, ts, mid, onDone }
-      return
-    }
     const { list: held, hasMore: more } = live.current
     const at = loadedJumpIndex(held, ts, mid)
     if (at >= 0 && navToMessage(held[at], { behavior: 'smooth', align: 'center' })) {
@@ -108,21 +99,6 @@ export function useChatPaneJumps({ on, slotKey, messages, scrollerRef, listRef, 
     }
     onDone?.(at < 0 && !more ? 'not_found' : 'not_on_screen')
   }, [navToMessage, markJump])
-  // The rows on screen are this slot's by now: the list reports them in its own
-  // layout effect, which runs before this one.
-  useEffect(() => {
-    const e = early.current
-    if (!e) return
-    if (e.slot !== slotKey) { early.current = null; e.onDone?.('not_on_screen'); return }
-    if (!settled) return
-    early.current = null
-    jumpToMessage(e.ts, e.mid, { origin: 'link', ...(e.onDone ? { onDone: e.onDone } : {}) })
-  }, [slotKey, settled, jumpToMessage])
-  useEffect(() => () => {
-    const e = early.current
-    early.current = null
-    e?.onDone?.('not_on_screen')
-  }, [])
   const initialMsgRef = useRef<string | null>(null)
   const initialMidRef = useRef<string | null>(null)
   const initialSidRef = useRef<string | null>(null)

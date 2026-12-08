@@ -100,7 +100,6 @@ function renderLanding(scroller: ReturnType<typeof makeScroller>, init: {
   shown?: boolean
   older?: { hasMore: boolean; loading: boolean; load: (() => void) | null }
   slotKey?: string
-  linkLanding?: boolean
 } = {}) {
   const slot = init.slotKey ?? SLOT
   const props = {
@@ -116,7 +115,6 @@ function renderLanding(scroller: ReturnType<typeof makeScroller>, init: {
     getDisplayItems: init.getDisplayItems ?? noRows,
     mountIndex: init.mountIndex ?? (() => {}),
     restoreOwned: init.restoreOwned ?? (() => false),
-    linkLanding: init.linkLanding ?? false,
   }
   const hook = renderHook((p: typeof props) => useUnreadLanding(p), { initialProps: props })
   return { ...hook, props }
@@ -369,25 +367,6 @@ describe('useUnreadLanding', () => {
     expect(result.current.unreadRun).toEqual({ startId: T[1], count: 3 })
     expect(scroller.scrollTopNow()).toBe(scroller.max + (-900 - UNREAD_LANDING_PAD_PX))
     expect(load).toHaveBeenCalledTimes(1)
-  })
-
-  it("a link's own landing outranks the walk back's landing, after the link is handed over; the divider still marks the run", () => {
-    saveSeenTail(SLOT, T[0])
-    const scroller = makeScroller(null)
-    const load = vi.fn()
-    const page1 = [msg(T[2]), msg(T[3])]
-    // A Bot's thread opened from a needs-you note: the host hands the link over
-    // while the walk back is still looking for the marker's row...
-    const { result, rerender, props } = renderLanding(scroller, { messages: page1, older: { hasMore: true, loading: false, load }, linkLanding: true })
-    expect(load).toHaveBeenCalledTimes(1)
-    // ...and drops it once the pane has taken it, before the older page lands.
-    rerender({ ...props, linkLanding: false })
-    const before = scroller.scrollTopNow()
-    scroller.addDivider(-900)
-    rerender({ ...props, linkLanding: false, messages: [msg(T[0], 'user'), msg(T[1]), ...page1], older: { hasMore: true, loading: false, load } })
-    act(runFrame)
-    expect(result.current.unreadRun).toEqual({ startId: T[1], count: 3 })
-    expect(scroller.scrollTopNow()).toBe(before)
   })
 
   it('a marker never found within the walk holds until the reader first reaches the bottom', () => {

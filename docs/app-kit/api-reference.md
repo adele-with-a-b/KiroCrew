@@ -1703,8 +1703,7 @@ say: the chat shows no notice of its own for it.
 In a Bot's thread on the Members page two rows read differently: a message older
 than the rows the thread has loaded is not paged in but answered
 `not_on_screen`, and `not_on_screen` also means the thread has not drawn the
-message. A jump asked for before the thread's rows have loaded waits for them.
-The thread draws no Back pill, so the paragraph below is about the chat page.
+message. The thread draws no Back pill, so the paragraph below is about the chat page.
 
 The popover stays open, so whatever the person typed in it is kept. A pill above the
 message box offers "Back to where you were" and returns the chat to the view it showed

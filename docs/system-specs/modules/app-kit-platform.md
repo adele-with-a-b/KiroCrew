@@ -7563,8 +7563,7 @@ slot only, by the chat page's own jump owners mounted over the pane's rows (`mes
 `components/chatPaneJumps.ts`; see [app-notifications](app-notifications.md),
 "A needs-you banner's click opens its chat"). The thread draws no Back pill, and
 a message older than the rows it has loaded is refused `not_on_screen`: the pane
-pages nothing. A jump asked for before the thread's page has loaded is held
-until it has, never answered `not_found` for rows still on their way. The thread registers its answers page while the Members
+pages nothing. The thread registers its answers page while the Members
 side panel's session pane is open beside it; that pane never registers one. Not
 covered: every other `ChatPane` (split-view and session-grid panes,
 `SessionGridView`, and the Members side panel's session pane,
