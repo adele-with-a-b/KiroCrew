@@ -1,8 +1,9 @@
 /**
  * ChatMessageList marks the blocks a person's message opened only when its
  * host passes `personBlocks` (the dashboard's own hosts do), by the same
- * marker the Sessions chat's grouping uses; an app's list, passing nothing,
- * marks none. The reconcile hands back a fresh block when the mark flips.
+ * marker the Sessions chat's grouping uses, handed each opener's index in
+ * `messages`; an app's list, passing nothing, marks none. The reconcile hands
+ * back a fresh block when the mark flips.
  */
 import { render, screen } from '@testing-library/react'
 import type { ChatMessage } from '../types'
@@ -52,6 +53,33 @@ describe('ChatMessageList personBlocks', () => {
 
   it('marks the block under a check-in\'s sub-agent completion as the check-in\'s', () => {
     const msgs = [row('nudge', '[auto-nudge cycle 2]'), row('tool', '🔧 Running: spawn_run'), completion(),
+      row('assistant', AFTER), row('tool', '🔧 Running: git log'), row('assistant', 'Nothing in the log needs a follow-up from the audit.')]
+    render(<ChatMessageList messages={msgs} running={false} collapseAllSteps personBlocks />)
+    expect(markOf(AFTER)).toBe('false')
+  })
+
+  it('marks a block by its opener\'s index in the transcript, not by its place among the drawn rows', () => {
+    // The check-in's three reasoning rows draw as one group, so the person's
+    // message is the fourth drawn row and the sixth row of the transcript.
+    const msgs = [row('nudge', '[auto-nudge cycle 2]'), row('thinking', 'Which branch?'), row('thinking', 'The release one.'),
+      row('thinking', 'Its checks first.'), row('tool', '🔧 Running: git fetch'), prompt, ...turnRows]
+    render(<ChatMessageList messages={msgs} running={false} collapseAllSteps personBlocks />)
+    expect(markOf(NOTE)).toBe('true')
+  })
+
+  it('marks the block under a sub-agent completion by the app press that opened its turn, after a check-in', () => {
+    const msgs = [row('nudge', '[auto-nudge cycle 2]'), row('thinking', 'Anything new on the board?'), row('thinking', 'One card moved.'),
+      row('assistant', 'The board has one card waiting on review.'),
+      row('inject', '[MCP app message from "board"]\nAudit the card.\n[End of MCP app message]', { injectKind: 'mcp_app' }),
+      row('tool', '🔧 Running: spawn_run'), completion(),
+      row('assistant', AFTER), row('tool', '🔧 Running: git log'), row('assistant', 'Nothing in the log needs a follow-up from the audit.')]
+    render(<ChatMessageList messages={msgs} running={false} collapseAllSteps personBlocks />)
+    expect(markOf(AFTER)).toBe('true')
+  })
+
+  it('leaves the block under a scheduled delivery\'s sub-agent completion unmarked where the loaded part begins mid-turn', () => {
+    const msgs = [row('assistant', 'Still reading the nightly logs.'), row('tool', '🔧 Running: read logs'),
+      row('inject', '[Cron notification from "digest"] ping', { injectKind: 'cron' }), row('tool', '🔧 Running: spawn_run'), completion(),
       row('assistant', AFTER), row('tool', '🔧 Running: git log'), row('assistant', 'Nothing in the log needs a follow-up from the audit.')]
     render(<ChatMessageList messages={msgs} running={false} collapseAllSteps personBlocks />)
     expect(markOf(AFTER)).toBe('false')

@@ -2,7 +2,8 @@
  * The crew chat window marks the blocks a person's message opened by the
  * Sessions chat's own rule. Under the default Show Thinking Inline (off), the
  * agent's text in such a block stays in view while its tool calls fold, and a
- * block with no text of the agent's shows its reasoning.
+ * block with no text of the agent's shows its reasoning. A block a check-in
+ * opened folds its note as a step.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, within } from '@testing-library/react'
@@ -123,5 +124,21 @@ describe('the crew chat window keeps the agent\'s words in view in a block a per
     const bodies = within(screen.getByTestId('crew-chat-window')).queryAllByTestId('thinking-body')
     expect(bodies.map(b => b.textContent)).toEqual([REASONING])
     expect(inView(REASONING)).toBe(true)
+  })
+
+  it('folds the note of a block a check-in opened, as automation\'s', async () => {
+    detail = {
+      running: false,
+      messages: [
+        { role: 'nudge', content: '[auto-nudge cycle 2]', ts: 't0', meta: { mid: 'm0' } },
+        { role: 'assistant', content: NOTE, ts: 't1', meta: { mid: 'm1' } },
+        ...twoTools,
+        { role: 'assistant', content: ANSWER, ts: 't4', meta: { mid: 'm4', turn_stats: { elapsed_ms: 4200 } } },
+      ],
+    }
+    renderWindow()
+    await screen.findAllByText(ANSWER, {}, PEER_ROW_WAIT)
+    expect(inView(ANSWER)).toBe(true)
+    expect(inView(NOTE)).toBe(false)
   })
 })

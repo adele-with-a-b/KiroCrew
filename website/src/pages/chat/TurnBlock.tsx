@@ -905,9 +905,11 @@ function TurnBlock({ turn, renderItem, collapseAll = false, appToolCallIds = EMP
             ? null
             // Every row gets the provider, so a flip of its value (a reasoning
             // row gaining its content, the block settling) never re-parents and
-            // so remounts the content. It opens only the reasoning the one rule
-            // keeps in view (staysInPersonBlock); every other row reads the
-            // value it would read without it.
+            // so remounts the content. Where the block shows its reasoning it
+            // is true for every row the one rule keeps in view
+            // (staysInPersonBlock): the reasoning, which it opens, and an agent
+            // text row that draws no words, which reads nothing from it. Every
+            // other row reads the value it would read without it.
             : <ExpandStepsContext.Provider value={expandSteps || (reasoningShown && staysInPersonBlock(it, reasoningShown))}><RowActivityContext.Provider value={reporterFor(k)}>{renderItem(it, i)}</RowActivityContext.Provider></ExpandStepsContext.Provider>}
         </div>
       </div>,

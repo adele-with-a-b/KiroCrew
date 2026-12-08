@@ -76,15 +76,20 @@ export type DisplayItem =
       interim?: boolean
       /**
        * A person's message opened this block: the row the grouping started it
-       * on (for an interim region, and a block opened on a sub-agent
-       * completion or a synthesis row, the prompt that started the region)
+       * on (for an interim region, the prompt that started the region; for a
+       * block opened on a sub-agent completion or a synthesis row, the row
+       * that opened the run turn it lands in, a prompt or a turn-opening
+       * inject, never a steer)
        * belongs to a turn `turnOwners` does not read as `other`, so a message
        * they typed, a steer they sent into a running turn and a row that
        * continues their turn all count, and so does a turn whose owner cannot
        * be told (`createPersonMarker`). Set by `groupDisplayItems` and by
        * ChatMessageList under `personBlocks`, and read by TurnBlock, whose fold
        * then leaves every text row of the agent's in view. Absent on a block
-       * automation opened and on every block an app's ChatMessageList builds.
+       * automation opened, and on every block a builder that sets no mark
+       * builds: a ChatMessageList whose host passes no `personBlocks` (an
+       * app's, the search preview's) and the MCP App promotion pass
+       * (`transcriptRows.ts`).
        */
       byPerson?: boolean
     }

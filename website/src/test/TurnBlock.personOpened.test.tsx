@@ -374,6 +374,87 @@ describe('a block opened on a sub-agent completion or a synthesis row takes its 
     const { container } = render(<TurnBlock turn={blockWith(msgs, SYN_NOTE)} renderItem={renderItem} collapseAll />)
     expect(folded(container, SYN_NOTE)).toBe(false)
   })
+
+  const cron = () => row('inject', '[Cron notification from "digest"] ping', { injectKind: 'cron' })
+  const appPress = () => row('inject', '[MCP app message from "board"]\nMove the card to done.\n[End of MCP app message]', { injectKind: 'mcp_app' })
+  const PERSON_REPLY = 'The first audit agent found nothing to fix.'
+
+  it.each([
+    ['after a person\'s fan-out its synthesis closed', () => [
+      typed(), row('assistant', NOTE), tool('spawn_run'), completion('c9d8e7f6'), row('assistant', PERSON_REPLY, STATS),
+      row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }), row('assistant', ANSWER, STATS),
+    ]],
+    ['in a list whose loaded part begins mid-turn', () => [
+      row('assistant', 'Still reading the nightly logs.'), tool('read logs'), row('assistant', 'The nightly logs are read.', STATS),
+    ]],
+  ])('a scheduled delivery\'s fan-out %s: the blocks under its completion and its synthesis fold their short notes', (_label, earlier) => {
+    const msgs = [...earlier(), ...fanOut(cron()), ...synthesisTurn()]
+    const under = blockWith(msgs, AFTER_NOTE)
+    expect(under.byPerson).toBeUndefined()
+    const shown = render(<TurnBlock turn={under} renderItem={renderItem} collapseAll />)
+    expect(folded(shown.container, AFTER_NOTE)).toBe(true)
+    expect(folded(shown.container, AFTER_ANSWER)).toBe(false)
+    shown.unmount()
+    const syn = blockWith(msgs, SYN_NOTE)
+    expect(syn.byPerson).toBeUndefined()
+    const { container } = render(<TurnBlock turn={syn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, SYN_NOTE)).toBe(true)
+    expect(folded(container, FINAL)).toBe(false)
+  })
+
+  it('the region of a person\'s closed fan-out keeps its mark when a scheduled delivery follows it', () => {
+    const msgs = [
+      typed(), row('assistant', NOTE), tool('spawn_run'), completion('c9d8e7f6'), row('assistant', PERSON_REPLY, STATS),
+      row('inject', 'Synthesize the results.', { injectKind: 'synthesis' }), row('assistant', ANSWER, STATS),
+      ...fanOut(cron()),
+    ]
+    const region = blockWith(msgs, NOTE)
+    expect(region.interim).toBe(true)
+    expect(region.byPerson).toBe(true)
+  })
+
+  it('a fan-out a person\'s press in an app started after a check-in: the note under the completion stays in view', () => {
+    const msgs = [checkIn(), row('assistant', ANSWER, STATS), ...fanOut(appPress())]
+    const turn = blockWith(msgs, AFTER_NOTE)
+    expect(turn.byPerson).toBe(true)
+    const { container } = render(<TurnBlock turn={turn} renderItem={renderItem} collapseAll />)
+    expect(folded(container, AFTER_NOTE)).toBe(false)
+    expect(folded(container, '🔧 Running: git log')).toBe(true)
+  })
+
+  it('a steer of theirs into a scheduled delivery\'s turn keeps its own block, and the completion after it folds as the delivery\'s', () => {
+    // The steer opens a display block but not a run turn: the completion
+    // belongs to the turn the delivery opened.
+    const STEER_NOTE = 'Adding the docs job to the audit.'
+    const msgs = [
+      cron(), tool('spawn_run'),
+      row('user', 'Also look at the docs job.', { steer: true }), row('assistant', STEER_NOTE), tool('read docs'),
+      completion('a1b2c3d4'), row('assistant', AFTER_NOTE), tool('git log'), row('assistant', AFTER_ANSWER, STATS),
+    ]
+    const steered = blockWith(msgs, STEER_NOTE)
+    expect(steered.byPerson).toBe(true)
+    const shownSteer = render(<TurnBlock turn={steered} renderItem={renderItem} collapseAll />)
+    expect(folded(shownSteer.container, STEER_NOTE)).toBe(false)
+    shownSteer.unmount()
+    const under = blockWith(msgs, AFTER_NOTE)
+    expect(under.byPerson).toBeUndefined()
+    const { container } = render(<TurnBlock turn={under} renderItem={renderItem} collapseAll />)
+    expect(folded(container, AFTER_NOTE)).toBe(true)
+    expect(folded(container, AFTER_ANSWER)).toBe(false)
+  })
+
+  it('before any prompt is loaded the first loaded row is the reference only until a scheduled delivery opens a turn', () => {
+    // The loaded part begins on a completion: nothing says whose it is, so its
+    // block counts as the person's. The completion after the delivery belongs
+    // to the delivery's turn.
+    const EARLY = 'Reading what the earlier agent left.'
+    const msgs = [
+      completion('a0b1c2d3'), row('assistant', EARLY), tool('git status'), row('assistant', 'The earlier agent left nothing.', STATS),
+      ...fanOut(cron()),
+    ]
+    expect(blockWith(msgs, EARLY).byPerson).toBe(true)
+    expect(blockWith(msgs, AFTER_NOTE).byPerson).toBeUndefined()
+  })
 })
 
 describe('the grouping\'s reconcile reads the opener', () => {
