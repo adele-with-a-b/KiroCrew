@@ -116,9 +116,18 @@ export default function CrewApprovalCards({ root, compact = false, tree = 'crew'
  *  approval: the stack reads the mate's worker list for each card's task line,
  *  and a mate chat with nothing pending has no reason to poll it. */
 export function MateApprovalCards({ root }: { root: string }) {
-  const waiting = useAppSelector(s => s.dashboard.slots.some(slot =>
-    !!root && mateRootOf(slot) === root && !!slot.pending_approval && !!slot.pending_approval_info?.request_id))
+  const waiting = useAppSelector(s => s.dashboard.slots.some(slot => mateApprovalShown(slot, root)))
   return waiting ? <CrewApprovalCards root={root} tree="mate" /> : null
+}
+
+/** Whether the crewmate thread *root*'s pane shows *slot*'s tool approval as a
+ *  card: a session the thread dispatched, waiting on an approval the server named
+ *  by its request. The sidebar's Bot tree asks the same before it sends the person
+ *  to the thread to answer (pages/chat-sidebar/botTree.ts). */
+export function mateApprovalShown(
+  slot: Pick<ChatSlot, 'mate_root' | 'pending_approval' | 'pending_approval_info'>, root: string,
+): boolean {
+  return !!root && mateRootOf(slot) === root && !!slot.pending_approval && !!slot.pending_approval_info?.request_id
 }
 
 function CrewApprovalCard({ root, request, compact = false, tree = 'crew' }: { root: string; request: CrewApprovalRequest; compact?: boolean; tree?: ApprovalTree }) {

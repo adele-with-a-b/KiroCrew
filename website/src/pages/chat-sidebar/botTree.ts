@@ -5,6 +5,9 @@
  *  whose opener is closed or outside the folder hangs under its nearest ancestor
  *  in the folder, else directly under the thread, as does a chat nobody opened, so
  *  no chat of the folder drops out and the root's number stays the folder's.
+ *  A home is a tree only while its thread is found (`BotTrees.homeOf`): the thread
+ *  of the Bot that owns the folder, else the one its chats name. Without one it is
+ *  the plain folder, its rows drawn and counted as any folder's.
  *
  *  Only the thread's row says that something waits on the person (`botTreeMark`):
  *  the chats below it are drawn quiet, the "Needs you" group lifts none of them,
@@ -14,14 +17,21 @@
  *  are a set of opened rows stored in the browser (`useBotTreeOpen`,
  *  `BOT_TREE_OPEN_LS_KEY`): a row starts folded,
  *  and a fold the person set survives a reload. */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { membersRosterQuery } from '../../api/membersQuery'
+import type { MemberRosterRow } from '../../api/client'
+import { mateApprovalShown } from '../../components/crew/CrewApprovalCards'
+import { mateQuestionShown } from '../../components/crew/MateWorkerQuestions'
 import { buildLineage } from '../../lib/sessionLineage'
+import { useAppSelector } from '../../store'
 import { isMateManaged, mateHomeOf } from '../../utils/mateFolders'
 import { safeSetItem } from '../../utils/safeStorage'
 import type { ChatFolder, NeedsYou, NeedsYouKind } from '../../types'
 import type { Slot } from './types'
 import { isPeerRow } from './rowIdentity'
 import { BOT_TREE_OPEN_LS_KEY, readBotTreeOpen } from './persistence'
+import { mateStoreOfFolder } from './MateFolderFace'
 
 /** One row of a Bot's tree and the rows it holds, in the list's order. */
 export interface BotTreeNode {
@@ -71,23 +81,24 @@ export interface BotTreeMark {
   under: Slot | null
   /** The oldest wait's start, epoch seconds, 0 when unknown. */
   oldestTs: number
-  /** Where the line goes: the thread, or one chat opened at its ask. */
-  opens: { kind: 'thread' } | { kind: 'chat'; slot: Slot }
+  /** Where the line goes: the thread (`answersHere` when its pane shows every
+   *  wait counted), or one chat opened at its ask. */
+  opens: { kind: 'thread'; answersHere: boolean } | { kind: 'chat'; slot: Slot }
 }
-
-/** The waits a thread shows and answers itself: a tool approval and a question card
- *  (`MateApprovalCards`, `MateWorkerQuestions`, mounted on a Bot's thread pane). */
-const ANSWERED_IN_THREAD: ReadonlySet<NeedsYouKind> = new Set(['approval', 'question'])
 
 /** The mark for one Bot's tree. `waitOf` says what a chat waits on (the Needs-you
  *  rule's answer, and its sub-agents held at the spawn gate); `threadNeeds` is the
- *  thread's own wait. One wait the thread cannot show (an options reply, a
- *  labelled ask, a sub-agent approval) opens that chat at its ask; everything else,
- *  two or more waits included, opens the thread, so the line never picks one of two. */
+ *  thread's own wait; `shownInThread` says whether the thread's pane shows a chat's
+ *  wait of one kind as a card it answers there. A lone wait the pane does not show
+ *  (an options reply, a labelled ask, a sub-agent approval, an approval or question
+ *  of a chat the thread did not dispatch) opens that chat at its ask; everything
+ *  else, two or more waits included, opens the thread, so the line never picks one
+ *  of two. */
 export function botTreeMark(
   roots: readonly BotTreeNode[],
   waitOf: (slot: Slot) => { needs: NeedsYou | null; subagents: number },
   threadNeeds: NeedsYou | null,
+  shownInThread: (slot: Slot, kind: NeedsYouKind) => boolean,
 ): BotTreeMark | null {
   const waiting: { slot: Slot; top: Slot; needs: NeedsYou | null; subagents: number }[] = []
   const walk = (nodes: readonly BotTreeNode[], top: Slot | null) => {
@@ -104,10 +115,24 @@ export function botTreeMark(
   const under = !threadNeeds && tops.size === 1 ? waiting[0].top : null
   const starts = [threadNeeds?.oldest_ts ?? 0, ...waiting.map(w => w.needs?.oldest_ts ?? 0)].filter(ts => ts > 0)
   const oldestTs = starts.length > 0 ? Math.min(...starts) : 0
+  const answeredHere = (w: (typeof waiting)[number]) => w.subagents === 0 && !!w.needs && w.needs.kinds.length > 0
+    && w.needs.kinds.every(k => shownInThread(w.slot, k))
   const only = count === 1 ? waiting[0] : undefined
-  const inThread = !only || (only.subagents === 0 && !!only.needs && only.needs.kinds.length > 0
-    && only.needs.kinds.every(k => ANSWERED_IN_THREAD.has(k)))
-  return { count, under, oldestTs, opens: inThread ? { kind: 'thread' } : { kind: 'chat', slot: only.slot } }
+  if (only && !answeredHere(only)) return { count, under, oldestTs, opens: { kind: 'chat', slot: only.slot } }
+  return { count, under, oldestTs, opens: { kind: 'thread', answersHere: waiting.every(answeredHere) } }
+}
+
+/** The live thread of the Bot that owns *home*: the roster row on the folder's
+ *  memory store (`mateStoreOfFolder`, the rule the folder's face reads) names its
+ *  thread by `slot_key`. Null when the roster has no such row or the thread is not live. */
+export function ownerThreadOf(
+  home: ChatFolder, roster: readonly Pick<MemberRosterRow, 'memory_store' | 'slot_key'>[] | undefined,
+  live: ReadonlyMap<string, Slot>,
+): Slot | null {
+  const store = mateStoreOfFolder(home)
+  const key = store ? roster?.find(r => r.memory_store === store)?.slot_key : undefined
+  const thread = key ? live.get(key) : undefined
+  return thread?.mode === 'member' ? thread : null
 }
 
 /** The Bot's thread a home folder stands for: the live member thread its chats name
@@ -134,27 +159,54 @@ export interface BotTrees {
   headerOnly: boolean
   /** Every live row by key, the chain a row's place in its tree is read through. */
   byKey: ReadonlyMap<string, Slot>
-  /** Whether `slot` sits in a Bot's tree: filed in a Bot's home or a folder inside it. */
+  /** The one answer to "is this folder drawn as a tree": the Bot's home holding
+   *  *folderId* (the home itself included) when that home's thread is found, else
+   *  null. A home whose thread is not found is the plain folder, in every reader. */
+  homeOf: (folderId: string) => string | null
+  /** Whether `slot` sits in a Bot's tree: filed in a tree's home or a folder inside it. */
   inTree: (slot: Slot) => boolean
   /** The home folder's thread, or null when no live thread is found for it. */
   threadOf: (homeId: string) => Slot | null
-  /** The home folder's mark, from every chat filed in it and below it. */
+  /** The home folder's mark, from every chat filed in it and below it. While the
+   *  list is frozen under the pointer it keeps the state the freeze began with. */
   markOf: (homeId: string) => BotTreeMark | null
+  /** The tree rows above `slot` in its folder's tree, outermost first; empty
+   *  outside a tree. */
+  pathTo: (slot: Slot) => string[]
+  /** Whether a mark is held back from what is live, so the pointer leaving the
+   *  list has something to draw. */
+  holding: boolean
   /** How the Needs you numbers change: the waiting chats in trees leave them
    *  (`rowsLeaving`), and each tree that waits counts once (`treesWaiting`), its
-   *  thread not counted again when it already waits on its own. */
+   *  thread not counted again when it already waits on its own. Never held. */
   rowsLeaving: number
   treesWaiting: number
 }
 
 /** No Bot trees: the answer outside the folder list, and while no folder is a Bot's. */
 export const NO_TREES: BotTrees = {
-  on: false, headerOnly: false, byKey: new Map(), inTree: () => false, threadOf: () => null, markOf: () => null, rowsLeaving: 0, treesWaiting: 0,
+  on: false, headerOnly: false, byKey: new Map(), homeOf: () => null, inTree: () => false, threadOf: () => null,
+  markOf: () => null, pathTo: () => [], holding: false, rowsLeaving: 0, treesWaiting: 0,
 }
 
+/** The keys from a root of *nodes* down to the row above *key*, or null when *key*
+ *  is not in them. */
+function pathIn(nodes: readonly BotTreeNode[], key: string): string[] | null {
+  for (const n of nodes) {
+    if (n.slot.key === key) return []
+    const below = pathIn(n.children, key)
+    if (below) return [n.slot.key, ...below]
+  }
+  return null
+}
+
+type Marks = ReadonlyMap<string, BotTreeMark | null>
+
 /** The Bot trees over `rows` (every row of the person's list), `live` every live
- *  slot (the threads are among them), `on` while the folder list is the lane shown. */
-export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, needsOf, subagentApprovals, threadsWaiting }: {
+ *  slot (the threads are among them), `on` while the folder list is the lane shown,
+ *  `frozen` while the list holds still under the pointer (the Needs you group's own
+ *  hold). */
+export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, needsOf, subagentApprovals, threadsWaiting, frozen }: {
   on: boolean
   headerOnly: boolean
   rows: readonly Slot[]
@@ -164,9 +216,14 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
   needsOf: (slot: Slot) => NeedsYou | null
   subagentApprovals: Readonly<Record<string, number>>
   threadsWaiting: readonly string[]
+  frozen: boolean
 }): BotTrees {
-  return useMemo(() => {
-    if (!on || !folders.some(f => f.mate_home)) return NO_TREES
+  const drawn = on && folders.some(f => f.mate_home)
+  const { data: roster } = useQuery({ ...membersRosterQuery, enabled: drawn })
+  const pending = useAppSelector(s => s.chat.pendingQuestions)
+  const notices = useAppSelector(s => s.chat.restoredQuestionNotices)
+  const built = useMemo(() => {
+    if (!drawn) return null
     const byFolder = new Map(folders.map(f => [f.id, f] as const))
     const homeOfFolder = new Map<string, string>()
     for (const f of folders) {
@@ -174,44 +231,74 @@ export function useBotTrees({ on, headerOnly, rows, live, folders, folderOf, nee
       const home = mateHomeOf(f, folders)
       if (home) homeOfFolder.set(f.id, home.id)
     }
-    const homeOfRow = (s: Slot): string | undefined => (isPeerRow(s) ? undefined : homeOfFolder.get(folderOf[s.key] ?? ''))
     const liveByKey = new Map<string, Slot>()
     for (const s of live) liveByKey.set(s.key, s)
     for (const s of rows) if (!isPeerRow(s) && !liveByKey.has(s.key)) liveByKey.set(s.key, s)
     const rowsOfHome = new Map<string, Slot[]>()
+    const rowsOfFolder = new Map<string, Slot[]>()
     for (const s of rows) {
-      const home = homeOfRow(s)
+      const folder = isPeerRow(s) ? '' : folderOf[s.key] ?? ''
+      const home = homeOfFolder.get(folder)
       if (!home) continue
-      const list = rowsOfHome.get(home)
-      if (list) list.push(s)
-      else rowsOfHome.set(home, [s])
+      for (const [map, id] of [[rowsOfHome, home], [rowsOfFolder, folder]] as const) {
+        const list = map.get(id)
+        if (list) list.push(s)
+        else map.set(id, [s])
+      }
     }
     const waitOf = (s: Slot) => ({ needs: needsOf(s), subagents: subagentApprovals[s.key] ?? 0 })
-    const threads = new Map<string, Slot | null>()
+    const threads = new Map<string, Slot>()
     const marks = new Map<string, BotTreeMark | null>()
     let rowsLeaving = 0
     let treesWaiting = 0
     const waitingThreads = new Set(threadsWaiting)
     for (const [home, list] of rowsOfHome) {
-      if (!byFolder.has(home)) continue
-      const thread = threadOfHome(list, liveByKey)
+      const folder = byFolder.get(home)
+      if (!folder) continue
+      const thread = ownerThreadOf(folder, roster, liveByKey) ?? threadOfHome(list, liveByKey)
+      if (!thread) continue
       threads.set(home, thread)
+      // The waits the thread's pane shows as cards: the same rules its two card mounts read.
+      const shownInThread = (s: Slot, kind: NeedsYouKind) => kind === 'approval' ? mateApprovalShown(s, thread.key)
+        : kind === 'question' ? mateQuestionShown(s, thread.key, pending, notices) : false
       rowsLeaving += list.filter(s => needsOf(s) !== null).length
-      const mark = botTreeMark(buildBotTree(list, liveByKey), waitOf, thread ? needsOf(thread) : null)
+      const mark = botTreeMark(buildBotTree(list, liveByKey), waitOf, needsOf(thread), shownInThread)
       marks.set(home, mark)
-      if (mark && !(thread && waitingThreads.has(thread.key))) treesWaiting += 1
+      if (mark && !waitingThreads.has(thread.key)) treesWaiting += 1
     }
+    const homeOf = (folderId: string): string | null => {
+      const home = homeOfFolder.get(folderId)
+      return home && threads.has(home) ? home : null
+    }
+    const pathTo = (s: Slot): string[] => {
+      const folder = isPeerRow(s) ? '' : folderOf[s.key] ?? ''
+      const list = homeOf(folder) ? rowsOfFolder.get(folder) : undefined
+      return list ? pathIn(buildBotTree(list, liveByKey), s.key) ?? [] : []
+    }
+    return { liveByKey, homeOf, threads, marks: marks as Marks, pathTo, rowsLeaving, treesWaiting }
+  }, [drawn, rows, live, folders, folderOf, needsOf, subagentApprovals, threadsWaiting, roster, pending, notices])
+  // The mark adds or takes a line of the header's height, so it keeps still while
+  // the list is frozen, as the group's joins do (`useJoinHold`); the counts do not.
+  const held = useRef<Marks | null>(built?.marks ?? null)
+  if (!frozen || !built || !held.current) held.current = built?.marks ?? null
+  const marks = held.current
+  return useMemo(() => {
+    if (!built || !marks) return NO_TREES
+    const { liveByKey, homeOf, threads, pathTo, rowsLeaving, treesWaiting } = built
     return {
       on: true,
       headerOnly,
       byKey: liveByKey,
-      inTree: s => homeOfRow(s) !== undefined,
+      homeOf,
+      inTree: s => !isPeerRow(s) && homeOf(folderOf[s.key] ?? '') !== null,
       threadOf: home => threads.get(home) ?? null,
-      markOf: home => marks.get(home) ?? null,
+      markOf: home => (homeOf(home) === home ? marks.get(home) ?? null : null),
+      pathTo,
+      holding: marks !== built.marks,
       rowsLeaving,
       treesWaiting,
     }
-  }, [on, headerOnly, rows, live, folders, folderOf, needsOf, subagentApprovals, threadsWaiting])
+  }, [built, marks, headerOnly, folderOf])
 }
 
 /** The rows of the Bot trees the person has unfolded, kept in the browser under
@@ -227,7 +314,9 @@ export function useBotTreeOpen() {
       return next
     })
   }, [])
-  /** Unfold every row in `keys`, idempotently (a reveal of a chat below them). */
+  /** Unfold every row in `keys`, idempotently. Called with `BotTrees.pathTo` by the
+   *  sidebar's reveal (`expandRevealAncestors`) and by the mark when it opens a chat
+   *  at its ask (folderBlocks), so the chat's row is in an open body. */
   const openBotTreeRows = useCallback((keys: readonly string[]) => {
     setOpen(prev => {
       if (keys.every(k => prev.has(k))) return prev

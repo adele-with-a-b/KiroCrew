@@ -53,10 +53,16 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
     slotFilter, slotFolders, splitStale, staleExpanded, startsAutomaticSection, suppressMenuRestore, kindSections,
     toggleCollapse, toggleFolderFilter, toggleReveal, unreadSet, updateFolderMutation,
     conductorExpanded, waitsOnPerson, showUnreadDot, unreadDotBright,
-    botTrees, botTreeOpen, toggleBotTreeOpen, openChatAtAsk, openElsewhere } = shell
-  /** Whether *folder* is drawn as a Bot's tree (./botTree): a Bot's home, or a
-   *  folder inside one, while the folder list is the lane shown. */
-  const isBotTree = (folder: ChatFolder): boolean => botTrees.on && isMateManaged(folder, folders)
+    botTrees, botTreeOpen, toggleBotTreeOpen, openBotTreeRows, openChatAtAsk, openElsewhere } = shell
+  /** Whether *folder* is drawn as a Bot's tree (./botTree): a Bot's home whose
+   *  thread is found, or a folder inside one, while the folder list is the lane shown. */
+  const isBotTree = (folder: ChatFolder): boolean => botTrees.homeOf(folder.id) !== null
+  /** Whether *folder* sits in a Bot's home whose root row carries a mark, so the
+   *  rows pinned below the root sit under its measured height (`--bot-root-h`). */
+  const inMarkedHome = (folder: ChatFolder): boolean => {
+    const home = botTrees.homeOf(folder.id)
+    return home !== null && botTrees.markOf(home) !== null
+  }
   const openPageOf = (slot: Slot) => {
     const page = opensElsewhereOf(slot)
     if (page) openElsewhere(page)
@@ -588,7 +594,11 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
         // The opaque surface and the row height live in index.css
         // (`.folder-row-sticky`); `sticky` also serves as the containing block
         // the old `relative` provided for the absolutely-positioned children.
-        style={{ top: `calc(var(--folder-row-sticky-h) * ${depth} - var(--folder-row-sticky-inset))`, zIndex: FOLDER_ROW_STICKY_Z - depth }}
+        // Below a marked Bot root the first pinned row is the root's measured height
+        // (`--bot-root-h`, published by its header), not one row's.
+        style={depth > 0 && inMarkedHome(folder)
+          ? { '--bot-pin-top': `calc(var(--bot-root-h, var(--folder-row-sticky-h)) + var(--folder-row-sticky-h) * ${depth - 1} - var(--folder-row-sticky-inset))`, top: 'var(--bot-pin-top)', zIndex: FOLDER_ROW_STICKY_Z - depth } as React.CSSProperties
+          : { top: `calc(var(--folder-row-sticky-h) * ${depth} - var(--folder-row-sticky-inset))`, zIndex: FOLDER_ROW_STICKY_Z - depth }}
         className={`folder-row folder-row-sticky focus-ring-accent-inset group sticky flex items-center gap-2 px-3.5 py-1.5 rounded-md text-sm text-muted transition-all${botMark ? ' bot-thread-marked' : ''}${emptyRow ? '' : ' hover:text-text hover:bg-bg-hover'} ${draggable ? 'cursor-grab active:cursor-grabbing' : ''}${folderFlash ? ` session-reveal-flash${folderFlash === 'fade' ? ' session-reveal-flash-fade' : ''}` : ''}`}>
         {editingId === folder.id && editScope === 'list' ? (
           <>
@@ -601,7 +611,12 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
             foldable={!emptyRow && !botTrees.headerOnly} mark={botMark} unreadDot={unreadDot}
             onFold={from => toggleListFolderCollapse(folder, from)}
             onOpenThread={() => openPageOf(botThread)}
-            onOpenMark={mark => openPageOf(mark.opens.kind === 'chat' ? mark.opens.slot : botThread)} />
+            onOpenMark={mark => {
+              if (mark.opens.kind === 'thread') { openPageOf(botThread); return }
+              // The chat's row unfolds too, so the person sees where the ask lives.
+              openBotTreeRows(botTrees.pathTo(mark.opens.slot))
+              openPageOf(mark.opens.slot)
+            }} />
         ) : (
           <>
             {/* The collapse toggle is the real interactive control — a native
@@ -1060,6 +1075,7 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
         nodes: buildBotTree(allChildSlots, botTrees.byKey),
         open: botTreeOpen,
         onToggle: toggleBotTreeOpen,
+        unread: unreadSet,
         container: `tree:folder:${folder.id}`,
         hold: (list, container) => heldLane(list, 'list', container),
         renderRow: (s, _node, next, navScope, container) =>
@@ -1162,7 +1178,9 @@ export function createFolderBlocks(shell: SidebarScope & LaneRows) {
           // rows reach down the lane (this header plus every ancestor's), so a
           // row that keyboard roving or a reveal scrolls into view lands below
           // them instead of behind them (`scroll-margin-top` in index.css).
-          <div ref={setNodeRef} data-folder-drop={folder.id} style={{ '--folder-pin-stack': `calc(var(--folder-row-sticky-h) * ${depth + 1})` } as React.CSSProperties} className={`rounded-md transition-all mb-0.5${isOver ? ' ring-1 ring-accent' : ''}`}>
+          <div ref={setNodeRef} data-folder-drop={folder.id} style={{ '--folder-pin-stack': inMarkedHome(folder)
+            ? `calc(var(--bot-root-h, var(--folder-row-sticky-h)) + var(--folder-row-sticky-h) * ${depth})`
+            : `calc(var(--folder-row-sticky-h) * ${depth + 1})` } as React.CSSProperties} className={`rounded-md transition-all mb-0.5${isOver ? ' ring-1 ring-accent' : ''}`}>
             {renderFolderHeader(folder, dragHandleProps, emptyBody, depth, forceCollapsed)}
             {renderFolderCreateError(folder.id)}
             {waitNodes}

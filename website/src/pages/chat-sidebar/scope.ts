@@ -505,6 +505,8 @@ export interface SidebarScope {
   botTrees: BotTrees
   botTreeOpen: ReadonlySet<string>
   toggleBotTreeOpen: (key: string) => void
+  /** Unfold every tree row in `keys` (the rows above a chat the mark opens). */
+  openBotTreeRows: (keys: readonly string[]) => void
   /** Open one chat at the ask it waits on, or the page it lives on. */
   openChatAtAsk: (key: string) => void
   /** Navigate to a page of the dashboard (a Bot's thread, `opensElsewhereOf`). */

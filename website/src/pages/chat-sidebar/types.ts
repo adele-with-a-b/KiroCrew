@@ -1,6 +1,6 @@
 /** View types the sidebar's owners share. `Slot` is the sidebar's narrowed view of a
  *  chat slot; the wire type is `ChatSlot` in ../../types. */
-import type { CodeChannelInfo, CrewWorkFacts, NeedsYou, ReplyAsk, SessionLink, SourceProviderId, WorkAggregate } from '../../types'
+import type { CodeChannelInfo, CrewWorkFacts, NeedsYou, PendingApproval, ReplyAsk, SessionLink, SourceProviderId, WorkAggregate } from '../../types'
 import type { PublicPrincipal, SessionAttribution } from '../../api/sharedCrew'
 
 export interface Slot {
@@ -74,6 +74,9 @@ export interface Slot {
   // `pending_approval` rides on every ChatSlot payload; the sidebar reads it to
   // suppress the "your turn" dot and show the yellow "Needs approval" subtitle.
   pending_approval?: boolean
+  /** The tool approval's request (`ChatSlot.pending_approval_info`). A Bot's tree
+   *  reads it to tell whether the thread's pane shows the approval as a card. */
+  pending_approval_info?: PendingApproval | null
   // An unanswered question card the turn is parked on. Its own subtitle, and it
   // suppresses the "your turn" dot for the same reason an approval does.
   needs_input?: boolean

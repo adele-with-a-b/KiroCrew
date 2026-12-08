@@ -6,73 +6,18 @@
  * the list, and only the thread's row says that something waits on the person.
  * Plain folders stay flat.
  */
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Provider } from 'react-redux'
-import { MemoryRouter, useLocation } from 'react-router-dom'
-import { createTestStore } from './helpers'
-import { ThemeProvider } from '../hooks/useTheme'
+import { describe, it, expect, vi } from 'vitest'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
+import { rig } from './botTreeRigState'
 
-vi.mock('framer-motion', async () => {
-  const React = await import('react')
-  const FRAMER_PROPS = new Set([
-    'layout', 'layoutId', 'layoutScroll', 'initial', 'animate', 'exit',
-    'transition', 'variants', 'whileHover', 'whileTap', 'whileInView',
-    'drag', 'dragConstraints', 'dragElastic', 'onAnimationComplete',
-  ])
-  const make = (tag: string) =>
-    React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
-      const clean: Record<string, unknown> = {}
-      for (const k of Object.keys(props)) {
-        if (k === 'children' || FRAMER_PROPS.has(k)) continue
-        clean[k] = props[k]
-      }
-      return React.createElement(tag, { ...clean, ref }, props.children as React.ReactNode)
-    })
-  const byTag = new Map<string, ReturnType<typeof make>>()
-  const motion = new Proxy({}, {
-    get: (_t, tag: string) => {
-      if (!byTag.has(tag)) byTag.set(tag, make(tag))
-      return byTag.get(tag)
-    },
-  })
-  return {
-    motion,
-    AnimatePresence: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-    LayoutGroup: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-  }
-})
-
+vi.mock('framer-motion', async () => (await import('./botTreeRigState')).framerMotionMock())
 vi.mock('../components/ProjectPicker', () => ({ default: () => null }))
 vi.mock('../pages/chat/ChatSettings', () => ({
   loadChatConfig: () => ({ tagColumnsEnabled: false, confirmCloseSession: false }),
   saveChatConfig: vi.fn(),
 }))
-const gatewayFolders = vi.hoisted(() => ({ current: [] as unknown[] }))
-// The owner's "Show “Needs you” at the top of Sessions": on unless a test says off.
-const config = vi.hoisted(() => ({ current: { dashboard: { needs_you_group: true } } as Record<string, unknown> }))
-// `servedAfter` counts the folder lists served after a "Collapse all folders"
-// write: the refetch that write's settle asks for (`invalidateFoldersWhenIdle`).
-const collapseAll = vi.hoisted(() => ({ calls: 0, servedAfter: 0 }))
-vi.mock('../api/client', () => ({
-  SEARCH_MIN_CHARS: 2,
-  api: new Proxy({} as Record<string, unknown>, {
-    get: (_t, prop) => (prop === 'chatFolders' ? () => {
-      if (collapseAll.calls > 0) collapseAll.servedAfter += 1
-      return Promise.resolve(gatewayFolders.current)
-    }
-      : prop === 'kirocrewConfig' ? () => Promise.resolve(config.current)
-        // As the gateway does, one write closes every folder, so the refetch after
-        // it serves them closed rather than painting the old open tree back.
-        : prop === 'collapseAllChatFolders' ? () => {
-          collapseAll.calls += 1
-          gatewayFolders.current = (gatewayFolders.current as Record<string, unknown>[]).map(f => ({ ...f, collapsed: true }))
-          return Promise.resolve({})
-        }
-          : vi.fn().mockResolvedValue([])),
-  }),
-}))
+vi.mock('../api/client', async () => (await import('./botTreeRigState')).apiClientMock())
+vi.mock('../hooks/useIsMobile', async () => (await import('./botTreeRigState')).isMobileMock())
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -83,149 +28,24 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 })
 
-import ChatSidebar from '../pages/ChatSidebar'
-import type { RootState } from '../store'
-import type { ChatSlot } from '../types'
+import {
+  BOT_CHATS, GARDEN, HOME, NOW, at, chipOf, faceOf, folders, groupKeys, markOf, nodeOf, placedUnder, ready, renderSidebar,
+  rowOf, rowsOf, scene, setUpBotTreeRig, shown, toggleOf, where, type Extra, type RenderOpts,
+} from './botTreeRig'
 
-const NOW = Date.parse('2026-12-08T12:00:00Z')
-const at = (min: number) => new Date(NOW - min * 60_000).toISOString()
-
-const BOT = 'member-wren'
-const HOME = 'f-wren'
-const GARDEN = 'f-garden'
-
-type Extra = Record<string, unknown>
-/** A chat in the Bot's folder, opened by `opener` (a key) or by nobody. */
-const botChat = (key: string, title: string, mins: number, opener: string | null, extra: Extra = {}) => ({
-  key, title, running: false, messages: 4, agent: 'Wren', last_ts: at(mins), last_turn_ts: at(mins), folder_id: HOME,
-  ...(opener ? { parent: { slot: opener, key: opener }, created_by: opener, mate_root: BOT, mate_dispatched_by: opener } : {}),
-  ...extra,
-})
-const thread = (extra: Extra = {}) => ({
-  key: BOT, title: 'Wren', running: false, messages: 40, mode: 'member', surface: 'member', agent: 'Wren',
-  bot_sessions_listed: true, last_ts: at(3), ...extra,
-})
-
-/** The scene, newest first inside every level. `waits` puts wait fields on chats by key. */
-function scene(waits: Record<string, Extra> = {}, threadExtra: Extra = {}): ChatSlot[] {
-  const w = (key: string) => waits[key] ?? {}
-  return [
-    thread(threadExtra),
-    botChat('lead-harbor', 'Lead: Harbor', 1, BOT, w('lead-harbor')),
-    botChat('atlas-build', 'Atlas: build the parser', 2, 'lead-atlas', w('atlas-build')),
-    botChat('parser-helper', 'Parser: grammar check', 3, 'atlas-build', w('parser-helper')),
-    botChat('harbor-fix', 'Harbor: fix the upload', 5, 'lead-harbor', w('harbor-fix')),
-    botChat('inbox', 'Inbox sweep', 6, BOT, w('inbox')),
-    botChat('lead-atlas', 'Lead: Atlas', 9, BOT, w('lead-atlas')),
-    botChat('atlas-docs', 'Atlas: docs pass', 14, 'lead-atlas', w('atlas-docs')),
-    // Its opener closed: the gateway placed it under the nearest open ancestor.
-    { ...botChat('atlas-late', 'Atlas: late helper', 16, null, w('atlas-late')),
-      parent: { slot: 'chat-closed', key: 'lead-atlas', ancestor: true }, mate_root: BOT },
-    // Its opener closed with no open ancestor left: an orphan.
-    { ...botChat('orphan', 'Orphaned helper', 20, null, w('orphan')), parent: { slot: 'chat-gone', key: null }, mate_root: BOT },
-    // Opened by a chat outside this folder, which Lead: Atlas opened.
-    botChat('via-outside', 'Opened from outside', 22, 'outside', w('via-outside')),
-    // One the person made in the folder themselves.
-    botChat('mine', 'My own note', 25, null, w('mine')),
-    botChat('lead-cedar', 'Lead: Cedar', 60, BOT, w('lead-cedar')),
-    // Outside the Bot's folder, unfiled.
-    { key: 'outside', title: 'Outside chat', running: false, messages: 4, agent: 'kirocrew', last_ts: at(30),
-      parent: { slot: 'lead-atlas', key: 'lead-atlas' } },
-    // A plain folder whose chats have the same shape: one opened the other two.
-    { key: 'garden-plan', title: 'Garden planner', running: false, messages: 4, agent: 'kirocrew', last_ts: at(11), folder_id: GARDEN },
-    { key: 'garden-beds', title: 'Garden: raised beds', running: false, messages: 4, agent: 'kirocrew', last_ts: at(8), folder_id: GARDEN,
-      parent: { slot: 'garden-plan', key: 'garden-plan' }, created_by: 'garden-plan' },
-    { key: 'garden-seeds', title: 'Garden: seed order', running: false, messages: 4, agent: 'kirocrew', last_ts: at(35), folder_id: GARDEN,
-      parent: { slot: 'garden-plan', key: 'garden-plan' }, created_by: 'garden-plan' },
-  ] as unknown as ChatSlot[]
-}
-const BOT_CHATS = ['lead-harbor', 'atlas-build', 'parser-helper', 'harbor-fix', 'inbox', 'lead-atlas', 'atlas-docs',
-  'atlas-late', 'orphan', 'via-outside', 'mine', 'lead-cedar']
-
-const folders = (collapsed = false) => [
-  { id: HOME, name: 'Wren', order: 0, mate_home: true, owner_app: 'member:default', collapsed },
-  { id: GARDEN, name: 'Garden', order: 1, collapsed: false },
-]
-
-const where = { path: '' }
-function LocationProbe() {
-  const loc = useLocation()
-  where.path = loc.pathname + loc.search
-  return null
-}
-
-function renderSidebar(list: ChatSlot[], opts: { folders?: unknown[]; slotActivity?: Record<string, unknown> } = {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  gatewayFolders.current = opts.folders ?? folders()
-  qc.setQueryData(['chat-folders'], gatewayFolders.current)
-  qc.setQueryData(['kirocrewConfig'], config.current)
-  const store = createTestStore({
-    dashboard: {
-      status: {}, connected: true, slots: list, approvalMode: 'normal',
-      channelTrusted: false, refreshTrigger: 0, unreadSlots: [], updateProgress: null,
-      slotsLoaded: true,
-      subagentRunning: {}, subagentDetails: {}, subagentText: {},
-      sessionDefaultColor: null, sessionColorsMode: 'tint', sessionColorsPalette: 'horizon', sessionColorsIntensity: 'clear',
-    } as unknown as RootState['dashboard'],
-    chat: {
-      activeSlot: null, slotStatusDetail: {}, workflowRuns: {}, subagents: {}, slotActivity: opts.slotActivity ?? {}, automations: {},
-    } as unknown as RootState['chat'],
-  })
-  const onSelectSlot = vi.fn()
-  const view = () => (
-    <QueryClientProvider client={qc}>
-      <Provider store={store}>
-        <ThemeProvider>
-          <MemoryRouter initialEntries={['/chat']}>
-            <LocationProbe />
-            <ChatSidebar
-              slots={list as never} activeSlot={null} unreadSlots={[]} onSelectSlot={onSelectSlot}
-              history={[]} historyHasMore={false} defaultAgent="" installedAgents={[]}
-            />
-          </MemoryRouter>
-        </ThemeProvider>
-      </Provider>
-    </QueryClientProvider>
-  )
-  const utils = render(view())
-  return { ...utils, store, qc, onSelectSlot }
-}
-
-const rowOf = (c: HTMLElement, key: string) => c.querySelector<HTMLElement>(`[data-slot-key="${key}"] .session-row`)
-/** Drawn and not inside a folded body. */
-const shown = (el: Element | null) => !!el && el.closest('[aria-hidden="true"]') === null
-const nodeOf = (c: HTMLElement, key: string) => c.querySelector<HTMLElement>(`[data-testid="bot-tree-node-${key}"]`)
-/** The key of the tree row a row hangs under, or the root for a row under the thread. */
-const placedUnder = (c: HTMLElement, key: string) => {
-  const node = nodeOf(c, key)
-  const parent = node?.parentElement?.closest<HTMLElement>('[data-bot-tree-node]')
-  return node ? (parent?.dataset.botTreeNode ?? 'root') : null
-}
-const toggleOf = (c: HTMLElement, key: string) => c.querySelector<HTMLElement>(`[data-testid="bot-tree-toggle-${key}"]`)
-const markOf = (c: HTMLElement) => c.querySelector<HTMLElement>(`[data-testid="bot-thread-mark-${HOME}"]`)
-const ready = async (c: HTMLElement) => { await waitFor(() => expect(rowOf(c, 'lead-atlas')).not.toBeNull()) }
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(NOW)
-  where.path = ''
-  collapseAll.calls = 0
-  collapseAll.servedAfter = 0
-  config.current = { dashboard: { needs_you_group: true } }
-})
-afterEach(() => {
-  vi.useRealTimers()
-  localStorage.clear()
-  vi.clearAllMocks()
-})
+setUpBotTreeRig()
 
 describe('a Bot folder is its tree', () => {
-  it('keeps every chat of the folder, the root counting what the folder counts, each placed under its nearest open opener', async () => {
+  it('keeps every chat of the folder, each drawn once, the root counting what the folder counts, each placed under its nearest open opener', async () => {
     const { container } = renderSidebar(scene())
     await ready(container)
     // The root's number is the folder's number today: every chat filed there.
     expect(container.querySelector(`[data-folder-row="${HOME}"]`)?.textContent).toContain(String(BOT_CHATS.length))
-    for (const key of BOT_CHATS) expect(nodeOf(container, key), key).not.toBeNull()
+    // Every chat is one tree row holding one session row: none dropped, none drawn twice.
+    for (const key of BOT_CHATS) {
+      expect(container.querySelectorAll(`[data-testid="bot-tree-node-${key}"]`), key).toHaveLength(1)
+      expect(rowsOf(container, key), key).toHaveLength(1)
+    }
     // Every level, by the chat that opened it.
     expect(placedUnder(container, 'lead-atlas')).toBe('root')
     expect(placedUnder(container, 'atlas-build')).toBe('lead-atlas')
@@ -282,8 +102,16 @@ describe('a Bot folder is its tree', () => {
     await ready(container)
     fireEvent.click(container.querySelector(`[data-testid="bot-thread-open-${HOME}"]`)!)
     expect(where.path).toBe('/members?member=Wren')
-    const face = container.querySelector<HTMLElement>(`[data-testid="folder-collapse-${HOME}"]`)!.closest('button')!
-    expect(face.getAttribute('aria-expanded')).toBe('true')
+    expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('true')
+    expect(shown(nodeOf(container, 'lead-atlas'))).toBe(true)
+    // Pressing the face folds the whole tree, the folder's own saved fold.
+    fireEvent.click(faceOf(container)!)
+    await waitFor(() => expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('false'))
+    expect(rig.folders.find(f => f.id === HOME)?.collapsed).toBe(true)
+    await waitFor(() => expect(shown(nodeOf(container, 'lead-atlas'))).toBe(false))
+    // Pressing it again unfolds it.
+    fireEvent.click(faceOf(container)!)
+    await waitFor(() => expect(shown(nodeOf(container, 'lead-atlas'))).toBe(true))
   })
 
   it('"Collapse all folders" folds each root and leaves every fold below it as it was', async () => {
@@ -293,11 +121,11 @@ describe('a Bot folder is its tree', () => {
     const stored = Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))
     fireEvent.keyDown(container.querySelector('[data-ui-location="sessions.list-menu"]')!, { key: 'Enter' })
     fireEvent.click(await findByTestId('collapse-all-folders'))
-    await waitFor(() => expect(collapseAll.calls).toBe(1))
+    await waitFor(() => expect(rig.collapseAll.calls).toBe(1))
     // The root's fold is the folder's saved flag, so it has landed once the folder
     // list refetched after the write; the row is read only after that.
-    await waitFor(() => expect(collapseAll.servedAfter).toBeGreaterThan(0))
-    await waitFor(() => expect(container.querySelector(`[data-testid="folder-collapse-${HOME}"]`)!.closest('button')!.getAttribute('aria-expanded')).toBe('false'))
+    await waitFor(() => expect(rig.collapseAll.servedAfter).toBeGreaterThan(0))
+    await waitFor(() => expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('false'))
     expect(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))).toEqual(stored)
     expect(toggleOf(container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')
   })
@@ -348,10 +176,38 @@ describe('only the thread row says something waits', () => {
   })
 
   it('counts the thread once on the Needs you chip, never the chats below it', async () => {
-    config.current = { dashboard: { needs_you_group: false } }
-    const { container, findByTestId } = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'harbor-fix': { pending_approval: true } }))
+    rig.config = { dashboard: { needs_you_group: false } }
+    const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'harbor-fix': { pending_approval: true } }))
     await ready(container)
-    expect((await findByTestId('needs-you-off-chip')).textContent).toContain('1')
+    await waitFor(() => expect(chipOf(container)?.textContent).toBe('Needs you1'))
+  })
+
+  it('counts the thread once when it waits itself and chats below it wait too', async () => {
+    rig.config = { dashboard: { needs_you_group: false } }
+    const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'harbor-fix': { pending_approval: true } }, { needs_input: true }))
+    await ready(container)
+    await waitFor(() => expect(chipOf(container)?.textContent).toBe('Needs you1'))
+    expect(markOf(container)?.textContent).toContain('3 need your answer')
+  })
+
+  it('lifts no chat of the tree into a collapsed folder\'s strip, and keeps the mark on the folded root', async () => {
+    rig.config = { dashboard: { needs_you_group: false } }
+    const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true } }), { folders: folders(true) })
+    await ready(container)
+    await waitFor(() => expect(markOf(container)?.textContent).toContain('Needs your answer · in Lead: Atlas'))
+    expect(faceOf(container)?.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector(`[data-testid="folder-waits-${HOME}"]`)).toBeNull()
+    // Still once, in the root's closed body.
+    expect(rowsOf(container, 'parser-helper')).toHaveLength(1)
+    expect(shown(rowOf(container, 'parser-helper'))).toBe(false)
+  })
+
+  it('lists no chat of the tree while the Needs you filter narrows the list: the thread\'s row stands for them', async () => {
+    localStorage.setItem('mc-session-needs-you-only', '1')
+    const { container } = renderSidebar(scene({ 'parser-helper': { needs_input: true }, 'atlas-docs': { needs_input: true } }))
+    await waitFor(() => expect(markOf(container)?.textContent).toContain('2 need your answer · in Lead: Atlas'))
+    expect(groupKeys(container).filter(k => BOT_CHATS.includes(k ?? ''))).toEqual([])
+    for (const key of BOT_CHATS) expect(rowsOf(container, key), key).toHaveLength(0)
   })
 
   it('lifts nothing under a Bot thread into the Needs you group, and keeps the thread row in its place', async () => {
@@ -368,18 +224,25 @@ describe('only the thread row says something waits', () => {
 })
 
 describe('the mark line goes where the person can answer', () => {
-  const answeredInThread: [string, Extra][] = [
-    ['a tool approval', { pending_approval: true }],
-    ['a question card', { needs_input: true }],
+  /** Atlas: docs pass's question card, as the chat store holds it. */
+  const docsCard = { 'atlas-docs': { slot: 'atlas-docs', questions: [{ question: 'Keep the old page?', options: [{ label: 'Keep' }, { label: 'Drop' }] }] } }
+  const approval = { pending_approval: true, pending_approval_info: { request_id: 'req-docs' } }
+  const answeredInThread: [string, Extra, RenderOpts?][] = [
+    ['a tool approval', approval],
+    ['a question card', { needs_input: true }, { pendingQuestions: docsCard }],
   ]
-  const answeredInChat: [string, Extra, Record<string, unknown>?][] = [
+  const answeredInChat: [string, Extra, RenderOpts?][] = [
     ['an options reply', { has_options: true, options: ['Ship it', 'Hold it'], options_ts: at(4) }],
     ['a labelled ask', { needs_you: { count: 1, oldest_ts: (NOW - 4 * 60_000) / 1000, first_words: 'Q1a Ship tonight?', row_id: 'm-1', kinds: ['labelled'] } }],
-    ['a sub-agent approval', {}, { 'atlas-docs': { subagents: { s1: { status: 'pending', approval_id: 'ap-1' } } } }],
+    ['a sub-agent approval', {}, { slotActivity: { 'atlas-docs': { subagents: { s1: { status: 'pending', approval_id: 'ap-1' } } } } }],
+    // The thread's pane has no card for these, so the line does not send the person there.
+    ['a tool approval the server named no request for', { pending_approval: true }],
+    ['a question with no card in the store', { needs_input: true }],
+    ['an approval on a chat stamped with another thread', { ...approval, mate_root: 'member-other' }],
   ]
-  for (const [kind, extra] of answeredInThread) {
+  for (const [kind, extra, opts] of answeredInThread) {
     it(`opens the thread for ${kind}, with the hint "Answer it here"`, async () => {
-      const { container, onSelectSlot } = renderSidebar(scene({ 'atlas-docs': extra }))
+      const { container, onSelectSlot } = renderSidebar(scene({ 'atlas-docs': extra }), opts)
       await ready(container)
       const mark = markOf(container)!
       expect(mark.getAttribute('title')).toBe('Answer it here')
@@ -388,9 +251,9 @@ describe('the mark line goes where the person can answer', () => {
       expect(onSelectSlot).not.toHaveBeenCalled()
     })
   }
-  for (const [kind, extra, slotActivity] of answeredInChat) {
+  for (const [kind, extra, opts] of answeredInChat) {
     it(`opens that chat at its ask for ${kind}; the row's name still opens the thread`, async () => {
-      const { container, onSelectSlot } = renderSidebar(scene({ 'atlas-docs': extra }), { slotActivity })
+      const { container, onSelectSlot } = renderSidebar(scene({ 'atlas-docs': extra }), opts)
       await ready(container)
       const mark = markOf(container)!
       expect(mark.getAttribute('title')).toBe('Open Atlas: docs pass at the question')
@@ -402,17 +265,36 @@ describe('the mark line goes where the person can answer', () => {
     })
   }
 
-  it('counts two waits of different kinds and opens the thread, picking neither', async () => {
+  it('opens a chat the person made at its ask when its tool approval waits', async () => {
+    const { container, onSelectSlot } = renderSidebar(scene({ mine: approval }))
+    await ready(container)
+    const mark = markOf(container)!
+    expect(mark.getAttribute('title')).toBe('Open My own note at the question')
+    fireEvent.click(mark)
+    expect(onSelectSlot).toHaveBeenCalledWith('mine')
+    expect(where.path).toBe('/chat')
+  })
+
+  it('counts two waits of different kinds and opens the thread, picking neither, under the thread\'s open label', async () => {
     const { container, onSelectSlot } = renderSidebar(scene({
       'atlas-docs': { has_options: true, options: ['Ship it', 'Hold it'], options_ts: at(4) },
-      'harbor-fix': { pending_approval: true },
+      'harbor-fix': approval,
     }))
     await ready(container)
     const mark = markOf(container)!
     expect(mark.textContent).toContain('2 need your answer')
-    expect(mark.getAttribute('title')).toBe('Answer it here')
+    // The thread cannot answer the options reply, so the hint promises no answer there.
+    expect(mark.getAttribute('title')).toBe('Open the thread with Wren')
     act(() => { fireEvent.click(mark) })
     expect(where.path).toBe('/members?member=Wren')
     expect(onSelectSlot).not.toHaveBeenCalled()
+  })
+
+  it('says "Answer it here" for two waits when the thread\'s pane shows both', async () => {
+    const { container } = renderSidebar(scene({ 'atlas-docs': { needs_input: true }, 'harbor-fix': approval }), { pendingQuestions: docsCard })
+    await ready(container)
+    const mark = markOf(container)!
+    expect(mark.textContent).toContain('2 need your answer')
+    expect(mark.getAttribute('title')).toBe('Answer it here')
   })
 })

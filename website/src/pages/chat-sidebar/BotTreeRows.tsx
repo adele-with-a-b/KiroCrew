@@ -3,7 +3,7 @@
  *  many chats it holds; its chats in a folder body under it; and the thread's own
  *  row, the root, whose name opens the thread, whose face folds the tree, and whose
  *  mark line says what waits below it and goes where the person can answer. */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Hand } from 'lucide-react'
 import { FolderBody } from '../../components/FolderBody'
 import { fmtNumber } from '../../i18n/format'
@@ -16,6 +16,7 @@ import type { Slot } from './types'
 import type { BotTreeMark, BotTreeNode } from './botTree'
 import { DisclosureChevron, FOLDER_BODY_CLS, FOLDER_BODY_OPEN_PADDING } from './chrome'
 import { MateFolderFace } from './MateFolderFace'
+import { RowStatusContext, withUnreadRow } from './rowStatus'
 
 /** Where the title line sits in a row, measured, so the arrow and the number sit on
  *  it whatever the card above it shows (its agent line, a crewmate's head). */
@@ -48,16 +49,21 @@ function useTitleBox() {
   return { ref, box }
 }
 
-/** One row of a Bot's tree, the row itself drawn by the lane (`row`). */
-export function BotTreeNodeRow({ slot, count, open, onToggle, row, children }: {
+/** One row of a Bot's tree, the row itself drawn by the lane (`row`). While
+ *  `unreadBelow` (folded over an unread chat) the row reads as unread, so it shows
+ *  its own unread dot. */
+export function BotTreeNodeRow({ slot, count, open, onToggle, row, unreadBelow = false, children }: {
   slot: Slot
   count: number
   open: boolean
   onToggle: (key: string) => void
   row: ReactNode
+  unreadBelow?: boolean
   children?: ReactNode
 }) {
   const { ref, box } = useTitleBox()
+  const status = useContext(RowStatusContext)
+  const rolledUp = useMemo(() => withUnreadRow(status, slot.key), [status, slot.key])
   const name = sessionDisplayTitle(slot)
   const hint = open
     ? i18nT('pages.chatSidebar.bot_tree_fold', { name, count })
@@ -66,7 +72,7 @@ export function BotTreeNodeRow({ slot, count, open, onToggle, row, children }: {
     <div data-bot-tree-node={slot.key} data-testid={`bot-tree-node-${slot.key}`}>
       {/* The title keeps clear of the number at its line's end. */}
       <div ref={ref} className={`relative${count > 0 ? ' [&_[data-session-title]]:pr-6' : ''}`}>
-        {row}
+        <RowStatusContext.Provider value={unreadBelow ? rolledUp : status}>{row}</RowStatusContext.Provider>
         {count > 0 && (
           <>
             {/* A sibling of the row, never inside it: the row's own click opens the
@@ -94,10 +100,12 @@ export function BotTreeNodeRow({ slot, count, open, onToggle, row, children }: {
 }
 
 /** The rows of one level of a Bot's tree and, under each open row, its own. */
-export function renderBotTreeLevel({ nodes, open, onToggle, renderRow, container, hold }: {
+export function renderBotTreeLevel({ nodes, open, onToggle, unread, renderRow, container, hold }: {
   nodes: readonly BotTreeNode[]
   open: ReadonlySet<string>
   onToggle: (key: string) => void
+  /** The chats the person has not read: a folded row over one shows the unread dot. */
+  unread: ReadonlySet<string>
   /** The lane's own row for `slot`, `next` the row drawn below it at this level. */
   renderRow: (slot: Slot, node: BotTreeNode | undefined, next: Slot | null, navScope: string, container: string) => ReactNode
   /** The hover hold's container for this level, unique per parent. */
@@ -111,12 +119,15 @@ export function renderBotTreeLevel({ nodes, open, onToggle, renderRow, container
     const isOpen = !!node && node.count > 0 && open.has(s.key)
     const next = isOpen ? null : held.rows[i + 1] ?? null
     const row = renderRow(s, node, next, held.navScope, held.container)
+    const unreadBelow = !isOpen && !!node && node.children.some(function below(c): boolean {
+      return unread.has(c.slot.key) || c.children.some(below)
+    })
     return (
-      <BotTreeNodeRow key={`bot-tree-${s.key}`} slot={s} count={node?.count ?? 0} open={isOpen} onToggle={onToggle} row={row}>
+      <BotTreeNodeRow key={`bot-tree-${s.key}`} slot={s} count={node?.count ?? 0} open={isOpen} onToggle={onToggle} row={row} unreadBelow={unreadBelow}>
         {node && node.children.length > 0 && (
           <FolderBody padding={FOLDER_BODY_OPEN_PADDING} open={isOpen}>
             <div className={FOLDER_BODY_CLS} data-testid={`bot-tree-children-${s.key}`}>
-              {renderBotTreeLevel({ nodes: node.children, open, onToggle, renderRow, container: `${container}>${s.key}`, hold })}
+              {renderBotTreeLevel({ nodes: node.children, open, onToggle, unread, renderRow, container: `${container}>${s.key}`, hold })}
             </div>
           </FolderBody>
         )}
@@ -136,11 +147,38 @@ export function botTreeMarkText(mark: BotTreeMark): string {
     : i18nT('pages.chatSidebar.bot_tree_need_answer_count', { count: mark.count })
 }
 
-/** What the mark line's hover hint says: where a press on it goes. */
-export function botTreeMarkHint(mark: BotTreeMark): string {
-  return mark.opens.kind === 'thread'
+/** What the mark line's hover hint says: where a press on it goes. "Answer it here"
+ *  only when the thread's pane shows every wait counted; else the thread's open label. */
+export function botTreeMarkHint(mark: BotTreeMark, thread: Slot): string {
+  if (mark.opens.kind === 'chat') {
+    return i18nT('pages.chatSidebar.bot_tree_open_at_question', { name: sessionDisplayTitle(mark.opens.slot) })
+  }
+  return mark.opens.answersHere
     ? i18nT('pages.chatSidebar.bot_tree_answer_here')
-    : i18nT('pages.chatSidebar.bot_tree_open_at_question', { name: sessionDisplayTitle(mark.opens.slot) })
+    : i18nT('pages.chatSidebar.bot_thread_open', { name: sessionDisplayTitle(thread) })
+}
+
+/** Publish the marked root's real height on its folder block as `--bot-root-h`, so
+ *  the rows pinned below it (folderBlocks) sit under it; removed with the mark. */
+function useRootHeight(marked: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const header = ref.current?.closest<HTMLElement>('.folder-row-sticky')
+    const block = header?.closest<HTMLElement>('[data-folder-drop]')
+    if (!marked || !header || !block) return
+    const measure = () => {
+      const height = Math.round(header.getBoundingClientRect().height)
+      if (height > 0) block.style.setProperty('--bot-root-h', `${height}px`)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(header)
+    return () => {
+      observer?.disconnect()
+      block.style.removeProperty('--bot-root-h')
+    }
+  }, [marked])
+  return ref
 }
 
 /** The thread's row: the Bot's face (its arrow folds the tree, the folder's own
@@ -167,8 +205,9 @@ export function BotThreadHeaderBody({ folder, thread, count, collapsed, foldable
   const openLabel = i18nT('pages.chatSidebar.bot_thread_open', { name: sessionDisplayTitle(thread) })
   const age = mark ? needsYouAge(mark.oldestTs, now) : ''
   const face = <MateFolderFace folder={folder} open={!collapsed || !foldable} testId={`folder-collapse-${folder.id}`} />
+  const rootRef = useRootHeight(mark !== null)
   return (
-    <div className="flex flex-col flex-1 min-w-0">
+    <div ref={rootRef} className="flex flex-col flex-1 min-w-0">
       <div className="flex items-center gap-[5px] min-w-0">
         {foldable ? (
           <button type="button" aria-expanded={!collapsed} aria-label={foldLabel} title={foldLabel}
@@ -189,7 +228,7 @@ export function BotThreadHeaderBody({ folder, thread, count, collapsed, foldable
         </button>
       </div>
       {mark && (
-        <button type="button" data-testid={`bot-thread-mark-${folder.id}`} title={botTreeMarkHint(mark)}
+        <button type="button" data-testid={`bot-thread-mark-${folder.id}`} title={botTreeMarkHint(mark, thread)}
           onClick={() => onOpenMark(mark)}
           className="mt-0.5 flex items-start gap-1 w-full p-0 border-none bg-transparent text-left text-[11.5px] font-medium text-needs cursor-pointer whitespace-normal">
           <Hand size={11} aria-hidden="true" className="shrink-0 mt-[3px]" />

@@ -712,11 +712,15 @@ function ChatSidebarBody({
   // only its thread's row says that something below waits, so the rule below lifts
   // none of its chats, and the Needs you numbers count each waiting tree once in
   // place of the chats in it. Not at phone width, whose list keeps its own shape.
-  const { botTreeOpen, toggleBotTreeOpen } = useBotTreeOpen()
+  const { botTreeOpen, toggleBotTreeOpen, openBotTreeRows } = useBotTreeOpen()
+  // The pointer is read from its ref: a chat that starts waiting re-renders the
+  // list itself, and with the unread-first option off a hover sets no state.
+  const listFrozen = listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null
   const botTrees = useBotTrees({
     on: shownLane === 'tree' && !searchRanked && !isMobile, headerOnly: needsNarrows,
     rows: allRows, live: allLiveSlots as unknown as Slot[], folders, folderOf: slotFolders,
     needsOf: sidebarRows.needsOf, subagentApprovals: subagentApprovalCounts, threadsWaiting: botThreadKeysWaiting,
+    frozen: listFrozen,
   })
   const offListWaiting = botThreadsWaiting + botTrees.treesWaiting
   const filterCounts = useMemo(() => {
@@ -728,9 +732,7 @@ function ChatSidebarBody({
     listOnTop: (needsNarrows || needsYouChoices.group) && !boardLaneActive && !searchRanked,
     grouped: needsYouChoices.group && !needsNarrows,
     folderTree: shownLane === 'tree' && !searchRanked,
-    // The pointer is read from its ref: a chat that starts waiting re-renders the
-    // list itself, and with the unread-first option off a hover sets no state.
-    frozen: listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null,
+    frozen: listFrozen,
     hiddenByFilter: needsNarrows ? allRows.length - rowCounts.needs_you : 0,
     offListWaiting,
   })
@@ -808,6 +810,8 @@ function ChatSidebarBody({
       expandSpaces(...crewSpaceChain(crew, folders, row?.peer_folder_id))
     }
     expandConductorAncestors(identity)
+    // A Bot's tree: every row above the target unfolds (the root is its folder).
+    if (row) openBotTreeRows(botTrees.pathTo(row))
     // The folder view folds a Slack code channel conductor's workers under its
     // row: a reveal aimed at one of them opens that fold (codeChannelCrew.ts).
     const cited = row && !isPeerRow(row) ? row.parent?.key : undefined
@@ -816,7 +820,7 @@ function ChatSidebarBody({
       // itself resolves folders.
       && (slotFolders[s.key] ?? '') === (slotFolders[row!.key] ?? '')) : undefined
     if (creator) openConductor(sessionRowIdentity(creator))
-  }, [allRows, shownCrewRows, shownCrewGroups, expandCrew, expandSpaces, expandConductorAncestors, openConductor, slotFolders])
+  }, [allRows, shownCrewRows, shownCrewGroups, expandCrew, expandSpaces, expandConductorAncestors, openConductor, slotFolders, openBotTreeRows, botTrees])
 
   const {
     availableLanes, nextLane, laneSwitchLabel, cycleLane,
@@ -1163,7 +1167,7 @@ function ChatSidebarBody({
     historySearchScan, hoverPinRef, ime, installedAgents, instanceSessions, instantCloseId, isFolderFilteredOut,
     isFolderHidden, isMobile, isStaleExempt, keepCrewWorkerShown, lane, laneRowWindow, laneScrollMemory, laneSlots,
     laneSwitchLabel, lineage, listNarrowed, localSlots, missingLanes, modelFilterInverted, modelFilterRows,
-    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, botTrees, botTreeOpen, toggleBotTreeOpen, openChatAtAsk, openElsewhere, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
+    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, botTrees, botTreeOpen, toggleBotTreeOpen, openBotTreeRows, openChatAtAsk, openElsewhere, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
     onDropSessionRef, onShowSessionInPane, onMenuCloseAutoFocus, onOpenSlotInNewTab, onSelectSlot,
     openHistoryPane, orderedColumns, paintedSidebarWidth, pinned, pinnedBandCaption, pinnedOrderError, popoverPos, queryClient, rawColumns,
     recentAmountDraft, recentUnitDraft, recentWindowMs, refetchColumns, refetchFolders, refetchTags,
@@ -1199,7 +1203,7 @@ function ChatSidebarBody({
     <>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="slot-rename-status">{renameAnnouncement}</span>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="folder-rename-status">{folderRenameAnnouncement}</span>
-      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (needsGroup.holding) setNeedsJoinRelease(n => n + 1); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
+      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (needsGroup.holding || botTrees.holding) setNeedsJoinRelease(n => n + 1); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
       {/* Scroll peek: full titles in a floating, click-through layer. The
           card itself keeps `sidebarWidth`. */}
       <ScrollPeekLayer titles={peekTitles} />

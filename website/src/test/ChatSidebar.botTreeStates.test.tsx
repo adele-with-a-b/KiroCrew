@@ -1,0 +1,240 @@
+/**
+ * When a Bot's folder is its tree, and how the tree keeps every chat in it within
+ * reach: a home whose thread is not found stays the flat folder; a reveal or the
+ * mark's own road unfolds the rows above its chat; a folded row says an unread
+ * chat is below it; the mark keeps still under the pointer; and the pinned rows
+ * below a marked root sit under its real height.
+ */
+import { describe, it, expect, vi } from 'vitest'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
+import { rig } from './botTreeRigState'
+
+vi.mock('framer-motion', async () => (await import('./botTreeRigState')).framerMotionMock())
+vi.mock('../components/ProjectPicker', () => ({ default: () => null }))
+vi.mock('../pages/chat/ChatSettings', () => ({
+  loadChatConfig: () => ({ tagColumnsEnabled: false, confirmCloseSession: false }),
+  saveChatConfig: vi.fn(),
+}))
+vi.mock('../api/client', async () => (await import('./botTreeRigState')).apiClientMock())
+vi.mock('../hooks/useIsMobile', async () => (await import('./botTreeRigState')).isMobileMock())
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((q: string) => ({
+    matches: false, media: q, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  })),
+})
+
+import {
+  BOT, GARDEN, HOME, WREN_ROSTER_ROW, at, botChat, chipOf, folders, groupKeys, hover, isLoud, leave, markOf, nodeOf,
+  ready, renderSidebar, rowOf, rowsOf, scene, setUpBotTreeRig, shown, thread, toggleOf,
+} from './botTreeRig'
+import { requestSlotReveal } from '../store/chatSlice'
+import type { ChatSlot } from '../types'
+
+setUpBotTreeRig()
+
+const groupOff = () => { rig.config = { dashboard: { needs_you_group: false } } }
+const unreadDot = (c: HTMLElement, key: string) => within(rowOf(c, key)!).queryByTestId('session-unread-dot')
+
+describe('a Bot home is a tree only while its thread is found', () => {
+  // The thread is closed: no live member thread for the folder's chats to name.
+  const noThread = (waits: Record<string, Record<string, unknown>>) => scene(waits).filter(s => s.key !== BOT)
+  const waits = { 'parser-helper': { needs_input: true }, 'atlas-docs': { needs_input: true } }
+
+  it('draws a home with no live thread as the flat folder: its waiting chats loud and lifted into the group', async () => {
+    const { container } = renderSidebar(noThread(waits))
+    await ready(container)
+    expect(container.querySelector(`[data-testid="bot-tree-node-lead-atlas"]`)).toBeNull()
+    expect(container.querySelector(`[data-testid="bot-thread-open-${HOME}"]`)).toBeNull()
+    expect([...groupKeys(container)].sort()).toEqual(['atlas-docs', 'parser-helper'])
+    for (const key of ['parser-helper', 'atlas-docs']) {
+      expect(rowsOf(container, key), key).toHaveLength(1)
+      expect(isLoud(container, key), key).toBe(true)
+    }
+  })
+
+  it('counts each waiting chat of a home with no live thread on the chip, as any folder\'s', async () => {
+    groupOff()
+    const { container } = renderSidebar(noThread(waits))
+    await ready(container)
+    await waitFor(() => expect(chipOf(container)?.textContent).toBe('Needs you2'))
+    expect(isLoud(container, 'parser-helper')).toBe(true)
+  })
+
+  // The thread is live, but the folder's only chat is one the person made: it names no thread.
+  const onlyMine = () => [thread(), botChat('mine', 'My own note', 25, null, { needs_input: true })] as unknown as ChatSlot[]
+
+  it('draws a home whose only chat is one the person made as the flat folder, its wait loud, lifted and counted', async () => {
+    const { container } = renderSidebar(onlyMine())
+    await ready(container, 'mine')
+    expect(nodeOf(container, 'mine')).toBeNull()
+    expect(container.querySelector(`[data-testid="bot-thread-open-${HOME}"]`)).toBeNull()
+    expect(groupKeys(container)).toEqual(['mine'])
+    expect(isLoud(container, 'mine')).toBe(true)
+  })
+
+  it('counts the only chat of such a home on the chip', async () => {
+    groupOff()
+    const { container } = renderSidebar(onlyMine())
+    await ready(container, 'mine')
+    await waitFor(() => expect(chipOf(container)?.textContent).toBe('Needs you1'))
+    expect(isLoud(container, 'mine')).toBe(true)
+  })
+
+  it('finds the thread from the Bot that owns the folder when no chat names it', async () => {
+    rig.roster = [WREN_ROSTER_ROW]
+    const { container } = renderSidebar(onlyMine())
+    await waitFor(() => expect(container.querySelector(`[data-testid="bot-thread-open-${HOME}"]`)).not.toBeNull())
+    expect(nodeOf(container, 'mine')).not.toBeNull()
+    expect(markOf(container)?.textContent).toContain('Needs your answer')
+    expect(isLoud(container, 'mine')).toBe(false)
+    expect(groupKeys(container)).toEqual([])
+  })
+})
+
+describe('the trees are off where the list keeps its own shape', () => {
+  it('draws the Bot folder flat at phone width', async () => {
+    rig.mobile = true
+    const { container } = renderSidebar(scene())
+    await ready(container)
+    expect(container.querySelector('[data-testid^="bot-tree-node-"]')).toBeNull()
+    expect(shown(rowOf(container, 'parser-helper'))).toBe(true)
+  })
+
+  it('draws the Bot folder flat while a search ranks the list', async () => {
+    rig.search = [{ key: 'atlas-build', title: 'Atlas: build the parser' }, { key: 'lead-atlas', title: 'Lead: Atlas' }]
+    const view = renderSidebar(scene())
+    await ready(view.container)
+    expect(nodeOf(view.container, 'atlas-build')).not.toBeNull()
+    fireEvent.change(view.getByPlaceholderText('Search sessions…'), { target: { value: 'Atlas' } })
+    await waitFor(() => expect(view.container.querySelector('[data-testid^="bot-tree-node-"]')).toBeNull())
+    expect(shown(rowOf(view.container, 'atlas-build'))).toBe(true)
+  })
+})
+
+describe('a chat below folded rows is reached', () => {
+  it('unfolds every row above a chat the sidebar is asked to reveal', async () => {
+    const { container, store } = renderSidebar(scene())
+    await ready(container)
+    expect(shown(rowOf(container, 'parser-helper'))).toBe(false)
+    act(() => { store.dispatch(requestSlotReveal('parser-helper')) })
+    await waitFor(() => expect(toggleOf(container, 'atlas-build')?.getAttribute('aria-expanded')).toBe('true'))
+    expect(toggleOf(container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')
+    expect(shown(rowOf(container, 'parser-helper'))).toBe(true)
+    expect(rowOf(container, 'parser-helper')!.closest('[inert]')).toBeNull()
+    // Nothing else unfolds.
+    expect(toggleOf(container, 'lead-harbor')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('unfolds every row above the chat the mark opens at its ask', async () => {
+    const options = { has_options: true, options: ['Ship it', 'Hold it'], options_ts: at(4) }
+    const { container, onSelectSlot } = renderSidebar(scene({ 'parser-helper': options }))
+    await ready(container)
+    const mark = markOf(container)!
+    expect(mark.getAttribute('title')).toBe('Open Parser: grammar check at the question')
+    fireEvent.click(mark)
+    expect(onSelectSlot).toHaveBeenCalledWith('parser-helper')
+    await waitFor(() => expect(toggleOf(container, 'atlas-build')?.getAttribute('aria-expanded')).toBe('true'))
+    expect(toggleOf(container, 'lead-atlas')?.getAttribute('aria-expanded')).toBe('true')
+    expect(shown(rowOf(container, 'parser-helper'))).toBe(true)
+    expect(rowOf(container, 'parser-helper')!.closest('[inert]')).toBeNull()
+  })
+
+  it('puts the unread dot on a folded row with an unread chat below it, and only while it is folded', async () => {
+    const { container } = renderSidebar(scene(), { unread: ['parser-helper'] })
+    await ready(container)
+    // As first seen: the root open, Lead: Atlas folded over the unread chat two levels down.
+    const dot = unreadDot(container, 'lead-atlas')
+    expect(dot).not.toBeNull()
+    expect(dot!.getAttribute('aria-label')).toBe('Agent finished — your turn')
+    expect(unreadDot(container, 'lead-harbor')).toBeNull()
+    // Unfolded, the lead shows only its own state; the row still folded over the chat says it.
+    fireEvent.click(toggleOf(container, 'lead-atlas')!)
+    await waitFor(() => expect(unreadDot(container, 'lead-atlas')).toBeNull())
+    expect(unreadDot(container, 'atlas-build')).not.toBeNull()
+    fireEvent.click(toggleOf(container, 'atlas-build')!)
+    await waitFor(() => expect(unreadDot(container, 'atlas-build')).toBeNull())
+    expect(unreadDot(container, 'parser-helper')).not.toBeNull()
+  })
+
+  it('hides the folded row\'s unread dot with the owner\'s setting that hides every unread dot', async () => {
+    rig.config = { dashboard: { needs_you_group: true, show_unread_dot: false } }
+    const { container } = renderSidebar(scene(), { unread: ['parser-helper'] })
+    await ready(container)
+    await waitFor(() => expect(container.querySelector('[data-testid="session-unread-dot"]')).toBeNull())
+    expect(unreadDot(container, 'lead-atlas')).toBeNull()
+  })
+})
+
+describe('the mark keeps still while the pointer is on the list', () => {
+  it('holds back a mark that appears under the pointer, the chip counting it at once', async () => {
+    groupOff()
+    const view = renderSidebar(scene())
+    await ready(view.container)
+    expect(markOf(view.container)).toBeNull()
+    hover(view.container, 'lead-harbor')
+    view.rerenderSlots(scene({ 'parser-helper': { needs_input: true } }))
+    await waitFor(() => expect(chipOf(view.container)?.textContent).toBe('Needs you1'))
+    expect(markOf(view.container)).toBeNull()
+    leave(view.container)
+    await waitFor(() => expect(markOf(view.container)?.textContent).toContain('Needs your answer · in Lead: Atlas'))
+  })
+
+  it('keeps a shown mark under the pointer after its wait ends, until the pointer leaves', async () => {
+    groupOff()
+    const view = renderSidebar(scene({ 'parser-helper': { needs_input: true } }))
+    await ready(view.container)
+    await waitFor(() => expect(markOf(view.container)).not.toBeNull())
+    hover(view.container, 'lead-harbor')
+    view.rerenderSlots(scene())
+    await waitFor(() => expect(chipOf(view.container)).toBeNull())
+    expect(markOf(view.container)).not.toBeNull()
+    expect(markOf(view.container)!.textContent).toContain('Needs your answer · in Lead: Atlas')
+    leave(view.container)
+    await waitFor(() => expect(markOf(view.container)).toBeNull())
+  })
+})
+
+describe('the rows pinned under a marked root sit below its real height', () => {
+  const SUB = 'f-wren-notes'
+  const withSub = (collapsed = false) => [...folders(collapsed), { id: SUB, name: 'Notes', order: 0, parent_id: HOME, collapsed: false }]
+  const withSubChat = (waits: Record<string, Record<string, unknown>> = {}) =>
+    [...scene(waits), botChat('sub-note', 'Notes: the outline', 30, null, { folder_id: SUB })] as unknown as ChatSlot[]
+  const blockOf = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`[data-folder-drop="${id}"]`)!
+  const headerOf = (c: HTMLElement, id: string) => c.querySelector<HTMLElement>(`[data-folder-row="${id}"]`)!
+  /** No layout engine here: the marked root measures 52px tall, every other box 0. */
+  const measureRoot = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const height = this.classList.contains('bot-thread-marked') ? 52 : 0
+    return { x: 0, y: 0, top: 0, left: 0, width: 200, height, right: 200, bottom: height, toJSON: () => ({}) } as DOMRect
+  })
+
+  it('publishes the marked root\'s height on its block, and the pinned rows below it read it', async () => {
+    const spy = measureRoot()
+    try {
+      const { container } = renderSidebar(withSubChat({ 'parser-helper': { needs_input: true } }), { folders: withSub() })
+      await ready(container, 'sub-note')
+      await waitFor(() => expect(blockOf(container, HOME).style.getPropertyValue('--bot-root-h')).toBe('52px'))
+      expect(blockOf(container, HOME).style.getPropertyValue('--folder-pin-stack')).toContain('var(--bot-root-h')
+      expect(blockOf(container, SUB).style.getPropertyValue('--folder-pin-stack')).toContain('var(--bot-root-h')
+      expect(headerOf(container, SUB).style.getPropertyValue('--bot-pin-top')).toContain('var(--bot-root-h')
+      // A plain folder keeps the one-row stack.
+      expect(blockOf(container, GARDEN).style.getPropertyValue('--folder-pin-stack')).toBe('calc(var(--folder-row-sticky-h) * 1)')
+    } finally { spy.mockRestore() }
+  })
+
+  it('keeps the one-row offsets in a home with no mark', async () => {
+    const spy = measureRoot()
+    try {
+      const { container } = renderSidebar(withSubChat(), { folders: withSub() })
+      await ready(container, 'sub-note')
+      expect(markOf(container)).toBeNull()
+      expect(blockOf(container, HOME).style.getPropertyValue('--bot-root-h')).toBe('')
+      expect(blockOf(container, HOME).style.getPropertyValue('--folder-pin-stack')).toBe('calc(var(--folder-row-sticky-h) * 1)')
+      expect(blockOf(container, SUB).style.getPropertyValue('--folder-pin-stack')).toBe('calc(var(--folder-row-sticky-h) * 2)')
+      expect(headerOf(container, SUB).style.getPropertyValue('--bot-pin-top')).toBe('')
+    } finally { spy.mockRestore() }
+  })
+})
