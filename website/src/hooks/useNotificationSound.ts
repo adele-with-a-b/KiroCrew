@@ -214,6 +214,30 @@ function isOutsideSoundHours(s: SoundSettings, now: number): boolean {
 export const soundMayPlay = (s: SoundSettings, now = Date.now()): boolean =>
   s.enabled && s.volume > 0 && !isTimedMuteRunning(s, now) && !isOutsideSoundHours(s, now)
 
+/** The next moment after `now` at which the clock alone may change
+ *  `soundMayPlay`'s answer: a running timed mute ends, or a day's sound hours
+ *  begin or end. Null when nothing the clock does can change it (the switch is
+ *  off, the volume is 0, or no mute runs and no sound hours are on). A moment
+ *  returned may leave the answer as it was (one day's hours ending where the
+ *  next day's begin); asking again then names the one after. */
+export function nextSoundAnswerChange(s: SoundSettings, now = Date.now()): number | null {
+  if (!s.enabled || s.volume <= 0) return null
+  let next = isTimedMuteRunning(s, now) ? s.mutedUntil as number : Infinity
+  if (s.schedule?.on) {
+    const today = new Date(now)
+    // Today and the next seven days hold every weekday's hours at least once.
+    for (let d = 0; d <= 7; d++) {
+      const hours = s.schedule.days[(today.getDay() + d + 6) % 7]
+      if (!hours) continue
+      for (const minute of [hours.from, hours.to]) {
+        const at = new Date(today.getFullYear(), today.getMonth(), today.getDate() + d, 0, minute).getTime()
+        if (at > now && at < next) next = at
+      }
+    }
+  }
+  return Number.isFinite(next) ? next : null
+}
+
 /** A stored schedule, or undefined for anything that is not one: seven days,
  *  each `null` or whole minutes with `0 <= from < to <= MINUTES_PER_DAY`. A
  *  schedule that fails is dropped whole, so sound plays as with none set. */
@@ -277,6 +301,18 @@ export function loadSoundSettings(): SoundSettings {
   } catch {
     return { ...DEFAULTS, perCategory: { ...DEFAULTS.perCategory } }
   }
+}
+
+/** True for a `storage` event that may have changed the sound settings: a
+ *  write of their key in another tab or window, or a clear of all of
+ *  localStorage (`key` null). A sessionStorage write is not one. */
+export function isSoundSettingsStorageEvent(e: StorageEvent): boolean {
+  try {
+    if (e.storageArea && e.storageArea !== localStorage) return false
+  } catch {
+    /* locked-down storage: fall through to the key filter alone */
+  }
+  return e.key === null || e.key === STORAGE_KEY
 }
 
 export function saveSoundSettings(s: SoundSettings): boolean {
@@ -635,13 +671,7 @@ export function useNotificationSound(): void {
     // loadSoundSettings' validation/clamping (and correctly adopt DEFAULTS on a
     // cross-tab key removal, where e.newValue is null).
     const onStorage = (e: StorageEvent) => {
-      try {
-        if (e.storageArea && e.storageArea !== localStorage) return
-      } catch {
-        /* locked-down storage: fall through to the key filter alone */
-      }
-      if (e.key !== null && e.key !== STORAGE_KEY) return
-      current = loadSoundSettings()
+      if (isSoundSettingsStorageEvent(e)) current = loadSoundSettings()
     }
     const onNotification = (e: Event) => {
       if (!soundMayPlay(current)) return

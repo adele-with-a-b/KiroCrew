@@ -693,6 +693,223 @@ describe('ThemeExperienceLayer', () => {
     }
   })
 
+  // A looping theme sound plays exactly while sound may play: it stops however
+  // the answer turns to no, and the bed comes back when it turns to yes.
+  describe('looping theme sound follows whether sound may play', () => {
+    const SOUND_KEY = 'mc-notification-sound'
+    const SOUND_ON = { enabled: true, volume: 0.35, perCategory: { all: 'chime' as const } }
+    const origAudio = (globalThis as unknown as { Audio: unknown }).Audio
+    let instances: FakeAudio[] = []
+    class FakeAudio {
+      url: string
+      src: string
+      loop = false
+      volume = 1
+      ended = false
+      paused = true
+      play = vi.fn(() => {
+        this.paused = false
+        return Promise.resolve()
+      })
+      pause = vi.fn(() => {
+        this.paused = true
+      })
+      addEventListener = vi.fn()
+      constructor(src: string) {
+        this.url = src
+        this.src = src
+        instances.push(this)
+      }
+    }
+    const built = (name: string) => instances.filter((a) => a.url.includes(name))
+    const playing = (name: string) => built(name).filter((a) => !a.paused)
+
+    beforeEach(() => {
+      instances = []
+      ;(globalThis as unknown as { Audio: unknown }).Audio = FakeAudio
+      localStorage.setItem('mc-theme-consent-bikini-bottom', 'consented-v2')
+    })
+    afterEach(() => {
+      ;(globalThis as unknown as { Audio: unknown }).Audio = origAudio
+    })
+
+    const audioTheme = (extra: Record<string, unknown> = {}) =>
+      setTheme({
+        assets: l2Assets({
+          audio: {
+            triggers: { activate: { src: 'audio/act.wav', volume: 1, maxDuration: 2 } },
+            ambient: { src: 'audio/amb.wav', volume: 0.3, loop: true },
+          },
+          ...extra,
+        }),
+      })
+    // A theme frame whose messages the router accepts.
+    const frameWin = (container: HTMLElement) => {
+      const win = {} as unknown as Window
+      Object.defineProperty(frames(container)[0], 'contentWindow', { configurable: true, value: win })
+      return (data: unknown) =>
+        act(() => {
+          window.dispatchEvent(new MessageEvent('message', { data, source: win }))
+        })
+    }
+
+    it('builds no audio for a frame theme:sound request with the Sounds switch off', () => {
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, enabled: false }))
+      setTheme({
+        assets: l2Assets({
+          overlays: [],
+          audio: { triggers: { notification: { src: 'audio/note.wav', volume: 0.5 } }, ambient: null },
+        }),
+      })
+      const { container, unmount } = render(<ThemeExperienceLayer />)
+      const send = frameWin(container)
+      send({ type: 'theme:sound', trigger: 'notification' })
+      send({ type: 'theme:sound', name: 'chime.wav' })
+      send({ type: 'theme:sound', name: 'loop.wav', loop: true })
+      expect(instances).toHaveLength(0)
+      unmount()
+    })
+
+    it('builds no deactivate cue on a theme switch with the Sounds switch off', () => {
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, enabled: false }))
+      localStorage.setItem('mc-theme-consent-alpha-town', 'consented-v2')
+      localStorage.setItem('mc-theme-consent-beta-town', 'consented-v2')
+      const entry = (slug: string) => ({
+        slug,
+        name: slug,
+        emoji: '🎨',
+        level: 2,
+        assets: l2Assets({
+          overlays: [],
+          audio: { triggers: { deactivate: { src: `${slug}-bye.wav`, volume: 1, maxDuration: 2 } }, ambient: null },
+        }),
+      })
+      const themeOf = (slug: string) => ({
+        theme: 'dark',
+        colorTheme: `custom-${slug}`,
+        customThemeDataMap: new Map<string, unknown>([[slug, entry(slug)]]),
+        setColorTheme,
+      })
+      mockTheme = themeOf('alpha-town')
+      const { rerender, unmount } = render(<ThemeExperienceLayer />)
+      mockTheme = themeOf('beta-town')
+      act(() => {
+        rerender(<ThemeExperienceLayer />)
+      })
+      expect(instances).toHaveLength(0)
+      unmount()
+    })
+
+    it.each([
+      ['the Sounds switch is turned off and on', { ...SOUND_ON, enabled: false }],
+      ['the volume is set to 0 and raised', { ...SOUND_ON, volume: 0 }],
+      ['a timed mute is set and set back to Off', { ...SOUND_ON, mutedUntil: Number.MAX_SAFE_INTEGER }],
+    ])('plays the bed again, once, without the activate cue, when %s', (_label, silent) => {
+      audioTheme()
+      const { unmount } = render(<ThemeExperienceLayer />)
+      expect(built('act.wav')).toHaveLength(1)
+      expect(playing('amb.wav')).toHaveLength(1)
+      act(() => {
+        saveSoundSettings(silent)
+      })
+      expect(playing('amb.wav')).toHaveLength(0)
+      act(() => {
+        saveSoundSettings(SOUND_ON)
+      })
+      expect(playing('amb.wav')).toHaveLength(1)
+      expect(built('amb.wav')).toHaveLength(2)
+      expect(built('act.wav')).toHaveLength(1)
+      // A second save that allows sound stacks no second bed.
+      act(() => {
+        saveSoundSettings({ ...SOUND_ON, volume: 0.5 })
+      })
+      expect(built('amb.wav')).toHaveLength(2)
+      unmount()
+    })
+
+    it('starts the bed, without the activate cue, when sound is allowed after a page loaded silent', () => {
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, enabled: false }))
+      audioTheme()
+      const { unmount } = render(<ThemeExperienceLayer />)
+      expect(instances).toHaveLength(0)
+      act(() => {
+        saveSoundSettings(SOUND_ON)
+      })
+      expect(playing('amb.wav')).toHaveLength(1)
+      expect(built('amb.wav')).toHaveLength(1)
+      expect(built('act.wav')).toHaveLength(0)
+      unmount()
+    })
+
+    it('leaves a playing bed untouched on a save that still lets sound play', () => {
+      audioTheme()
+      const { unmount } = render(<ThemeExperienceLayer />)
+      const [bed] = built('amb.wav')
+      act(() => {
+        saveSoundSettings({ ...SOUND_ON, volume: 0.6 })
+      })
+      expect(bed.pause).not.toHaveBeenCalled()
+      expect(built('amb.wav')).toEqual([bed])
+      unmount()
+    })
+
+    it('stops the bed and a frame loop when another window turns the switch off', () => {
+      audioTheme({ overlays: [] })
+      const { container, unmount } = render(<ThemeExperienceLayer />)
+      frameWin(container)({ type: 'theme:sound', name: 'loop.wav', loop: true })
+      expect(playing('amb.wav')).toHaveLength(1)
+      expect(playing('loop.wav')).toHaveLength(1)
+      // Another window saved it: the value changes and only a storage event says so.
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, enabled: false }))
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: SOUND_KEY, storageArea: localStorage }))
+      })
+      expect(playing('amb.wav')).toHaveLength(0)
+      expect(playing('loop.wav')).toHaveLength(0)
+      unmount()
+    })
+
+    it('starts the bed when the sound hours begin and stops it when they end, by the clock alone', () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 10, 24, 7, 59))
+      const days = Array(7).fill({ from: 480, to: 1080 })
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, schedule: { on: true, days } }))
+      audioTheme({ overlays: [], topbar: undefined })
+      const { unmount } = render(<ThemeExperienceLayer />)
+      expect(instances).toHaveLength(0)
+      act(() => {
+        vi.advanceTimersByTime(60_000) // 8:00, the hours begin
+      })
+      expect(playing('amb.wav')).toHaveLength(1)
+      expect(built('act.wav')).toHaveLength(0)
+      act(() => {
+        vi.advanceTimersByTime(10 * 60 * 60_000) // 18:00, they end
+      })
+      expect(playing('amb.wav')).toHaveLength(0)
+      unmount()
+    })
+
+    it('starts the bed when a timed mute runs out, by the clock alone', () => {
+      vi.useFakeTimers()
+      const t0 = new Date(2026, 10, 24, 12, 0).getTime()
+      vi.setSystemTime(t0)
+      localStorage.setItem(SOUND_KEY, JSON.stringify({ ...SOUND_ON, mutedUntil: t0 + 60 * 60_000 }))
+      audioTheme({ overlays: [], topbar: undefined })
+      const { unmount } = render(<ThemeExperienceLayer />)
+      expect(instances).toHaveLength(0)
+      act(() => {
+        vi.advanceTimersByTime(60 * 60_000 - 1)
+      })
+      expect(instances).toHaveLength(0)
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(playing('amb.wav')).toHaveLength(1)
+      expect(built('act.wav')).toHaveLength(0)
+      unmount()
+    })
+  })
+
   // ── §3.1 manifest-driven overlay placement ──
   it('renders a declared corner overlay with corner placement and a legacy string overlay fullscreen', () => {
     setTheme({

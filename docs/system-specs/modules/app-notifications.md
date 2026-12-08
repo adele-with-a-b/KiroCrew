@@ -431,9 +431,13 @@ path:
   `useNotificationSound`, approvals and the dictation cue included);
 - every theme pack sound: `ThemeExperienceLayer`'s `enqueueAudio`, which plays
   the pack's activate and deactivate cues, its ambient bed and its app-event
-  sounds, asks it before it builds an audio element, and a settings change that
-  makes the answer no stops the sounds already playing (the bed comes back at
-  the next theme activation);
+  sounds, asks it before it builds an audio element. The layer's `syncSound`
+  asks it again whenever the answer may have changed (a save in this window,
+  a `storage` event for the settings key from another tab or window, and one
+  timer set to `nextSoundAnswerChange`, the next moment a timed mute ends or
+  the sound hours begin or end): on no it stops every theme sound playing,
+  the bed and a loop a theme's frame asked for; on yes the active theme's bed
+  plays again, once, without replaying the activate cue;
 - a crew avatar's state cue in `useCrewAvatarState`;
 - the OS sound of every dashboard banner: `nativeNotify.ts`'s
   `postNativeNotification` posts `silent: true` while the answer is no, whatever
@@ -441,11 +445,15 @@ path:
   does the same with its own settings for a note a pane relays. The banner
   itself still shows.
 
-Volume 0 counts as no sound because the in-page tone plays nothing at 0. A Test
+Volume 0 counts as no sound because the in-page tone plays nothing at 0. With
+the volume at 0 no theme pack sound plays either, and the theme's ambient bed
+comes back when the volume is raised. A Test
 button still plays: it is the user asking for a sound. The desktop shell's own
 notices (an update found or ready, the close-to-tray notice) are posted by the
 main process, which cannot read this browser setting, and keep the OS's sound;
-so does a web push banner shown while the dashboard is closed.
+so does a web push banner, which the service worker shows whenever no visible,
+connected dashboard answers it (the dashboard closed, or open only in a hidden
+tab).
 `useNotificationSound.test.ts`, `ThemeExperienceLayer.test.tsx`,
 `chatCompleteNotify.test.ts` and `lib/nativeNotify.test.ts` pin the answer and
 each path.
@@ -455,14 +463,17 @@ each path.
 The Sound card's **Mute sounds** select silences sound for 1 hour, 2 hours or
 until the next 8:00 local time, and turns it back on by itself. It stores only
 `mutedUntil` (epoch ms), and `soundMayPlay(settings)` compares it with the clock
-at play time, so expiry needs no timer and no write; the panel re-renders when it
-runs out so the select reads Off again. The select reads `isTimedMuteRunning`,
+at play time, so expiry needs no write; the panel re-renders when it
+runs out so the select reads Off again, and the theme layer's one timer fires
+then, so a theme's ambient bed plays again at that moment (setting the select
+back to Off does the same at once). The select reads `isTimedMuteRunning`,
 the timed half alone, so being outside the sound hours below never shows as a
 mute. While a timed mute runs, every path in "May a sound play now" plays
-nothing, as with the Sounds switch off. The feed, badges and banners are
+nothing, as with the Sounds switch off; a bed already playing stops when the
+mute is set. The feed, badges and banners are
 untouched (a banner only loses its OS sound), and a Test button still plays:
-it is the user asking for a sound. A web push banner shown while
-the dashboard is closed comes from the service worker, which cannot read this
+it is the user asking for a sound. A web push banner the service worker shows
+(whenever no visible, connected dashboard answers it) cannot read this
 browser setting, so its sound stays the OS's.
 
 ### Sound hours
@@ -478,10 +489,11 @@ for a day without sound); switching it off keeps the days. `soundMayPlay` is
 also false while the schedule is on and the local time falls outside that day's
 hours, so the same paths stay silent, and so does the OS sound of the
 opt-in finished-chat toast (`postNativeNotification` posts it `silent`; the
-toast itself still shows).
+toast itself still shows). A theme's ambient bed stops when the day's hours end
+and starts when they begin, by the theme layer's one timer, with nothing saved.
 The same exceptions hold: the feed, badges and banners are untouched, a Test
-button still plays, and a web push banner shown while the dashboard is closed
-keeps the OS's sound. The check reads the clock when a sound would play, so a computer that slept
+button still plays, and a web push banner the service worker shows (whenever no
+visible, connected dashboard answers it) keeps the OS's sound. The check reads the clock when a sound would play, so a computer that slept
 plays nothing while asleep and nothing on a wake outside the hours.
 `loadSoundSettings` keeps a stored schedule only when it is seven days of `null`
 or whole minutes with `0 <= from < to <= 1440`; anything else is dropped whole,

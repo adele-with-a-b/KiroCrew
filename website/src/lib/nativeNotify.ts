@@ -17,7 +17,8 @@
  * currently-warm tunnel ports (`resolveTunnelOrigin`) before constructing the
  * `Notification` itself. The pane keeps every one of its own guards (mute rule,
  * `document.hidden`, `silent`) -- only a note the pane would have shown is
- * relayed, so no policy is duplicated here. The parent is the gate.
+ * relayed. The parent is the gate, and it adds one rule of its own: its own
+ * sound settings (`soundMayPlay`) can make the banner silent, never louder.
  *
  * Two call sites: `hooks/useNativeNotification.ts` (bell notes, which is also
  * how an approval reaches the OS) and `hooks/websocket/turnCompletion.ts`

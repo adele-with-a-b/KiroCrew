@@ -371,7 +371,9 @@ dashboard load into header-only round trips.
   **Parts and the consent dialog.** An installed Level-2 pack has up to three
   parts, each on or off on its own: **Sounds** (audio and the mute button; the
   audio also plays only while the dashboard's own sound settings let a sound
-  play, see `app-notifications.md` § May a sound play now),
+  play, see `app-notifications.md` § May a sound play now; with the dashboard's
+  volume at 0 no theme sound plays, and the ambient bed comes back when the
+  volume is raised),
   **Overlays** (overlays and the topbar strip) and **Persona**. The palette,
   branding and `overrides.css` always apply while the pack is selected. A pack
   that ships sounds or a persona shows a dialog on first activation with one
