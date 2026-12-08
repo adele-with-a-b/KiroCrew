@@ -6,9 +6,10 @@ import { readRelay } from './sessionRelay'
 import { pasteBlocksOf, unseededUserText } from './userMessageText'
 import SenderAvatar from './SenderAvatar'
 import { motion } from 'framer-motion'
-import { Pencil, Send, Copy, Check, Link2, MessageSquare, Target, Pin, PinOff, X, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronDown, ChevronRight, ShieldOff, type LucideIcon } from 'lucide-react'
+import { Pencil, Send, Copy, Check, Link2, Target, Pin, PinOff, Clock, Quote, MoreHorizontal, Undo2, ArrowUpFromLine, ChevronDown, ChevronRight, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useDoneFlash } from '../../hooks/useDoneFlash'
-import QuotedMark, { QUOTED_BTN_CLS } from './QuotedMark'
+import QuotedMark from './QuotedMark'
+import { CopyMessageButton, QuoteMessageButton, ReplyInThreadButton, copyOutcomeIcon, copyOutcomeLabel, type CopyOutcome } from './MessageRowActions'
 import { copyToClipboard } from '../../utils/clipboard'
 import { copySessionLink } from '../../utils/shareUrl'
 import { ICON_ACTION_ROW_CLS } from '../../utils/touchActions'
@@ -210,7 +211,6 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
   // previously the icon simply never flipped, so the person could not tell
   // whether the text was copied. Not an ErrorNotice — a clipboard refusal has
   // no journal context and is not something the agent can fix.
-  type CopyOutcome = 'idle' | 'ok' | 'failed'
   const [copied, setCopied] = useState<CopyOutcome>('idle')
   const [linkCopied, setLinkCopied] = useState<CopyOutcome>('idle')
   // Open state of the More menu the row shows once Quote is offered.
@@ -239,14 +239,6 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
     rowBanner && messageTs ? `user-banner:${messageTs}` : undefined,
     false,
   )
-  const copyOutcomeIcon = (state: CopyOutcome, idle: ReactNode) =>
-    state === 'ok' ? <Check size={14} className="text-ok" />
-      : state === 'failed' ? <X size={14} className="text-danger" />
-        : idle
-  const copyOutcomeLabel = (state: CopyOutcome, idle: string) =>
-    state === 'ok' ? i18nT('pages.chat.userMessage.copied')
-      : state === 'failed' ? i18nT('pages.chat.userMessage.copy_failed')
-        : idle
   const taRef = useRef<HTMLTextAreaElement>(null)
   // The edit bubble: the `$` skill menu anchors to it, as the composer's does.
   const editBubbleRef = useRef<HTMLDivElement>(null)
@@ -1146,37 +1138,10 @@ const UserMessage = memo(function UserMessage({ content, meta, timestamp: timest
           is re-shown in place — visible outright, because the card lives in an
           overlay outside this row and its hover can never be `group-hover/msg`. */}
       <div data-message-actions="" className={`flex items-center gap-y-1 mt-1 opacity-0 transition-opacity duration-300 delay-100 group-hover/msg:opacity-100 group-hover/msg:delay-300 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-300 has-[[data-state=open]]:opacity-100 ${ICON_ACTION_ROW_CLS}`}>
-        {onReplyInThread && (
-          <button
-            onClick={onReplyInThread}
-            className="text-muted hover:text-text p-0.5 rounded transition-colors"
-            data-testid="reply-in-thread"
-            title={i18nT('pages.chat.thread.reply_in_thread')}
-            aria-label={i18nT('pages.chat.thread.reply_in_thread')}
-          >
-            <MessageSquare size={14} />
-          </button>
-        )}
-        {quoteInRow && (
-          <button
-            onClick={quoteShown}
-            className={`inline-flex items-center gap-1 text-muted hover:text-text p-0.5 rounded transition-colors ${quoted ? QUOTED_BTN_CLS : ''}`}
-            data-testid="quote-message"
-            title={i18nT('pages.chat.userMessage.quote_message')}
-            aria-label={i18nT('pages.chat.userMessage.quote_message')}
-          >
-            {quoted ? <QuotedMark /> : <Quote size={14} />}
-          </button>
-        )}
+        {onReplyInThread && <ReplyInThreadButton onClick={onReplyInThread} />}
+        {quoteInRow && <QuoteMessageButton onClick={quoteShown} quoted={!!quoted} />}
         {quoted && !quoteInRow && <span className="inline-flex items-center gap-1 p-0.5" data-testid="quote-done"><QuotedMark /></span>}
-        <button
-          onClick={copyMessage}
-          className="text-muted hover:text-text p-0.5 rounded transition-colors"
-          title={i18nT('pages.chat.userMessage.copy')}
-          aria-label={copyOutcomeLabel(copied, i18nT('pages.chat.userMessage.copy'))}
-        >
-          {copyOutcomeIcon(copied, <Copy size={14} />)}
-        </button>
+        <CopyMessageButton onClick={copyMessage} outcome={copied} />
         {editInRow && (
           <button
             onClick={startEdit}

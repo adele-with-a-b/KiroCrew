@@ -45,6 +45,7 @@ vi.mock('../hooks/useBranding', () => ({ useBranding: () => ({ botName: 'Kiro Cr
 vi.mock('../hooks/useAgents', () => ({ useAgents: () => ({ agents: [], defaultAgent: 'default' }) }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: ({ content }: { content: string }) => <span>{content}</span> }))
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
+vi.mock('../utils/clipboard', async (orig) => ({ ...(await orig<typeof import('../utils/clipboard')>()), copyToClipboard: vi.fn().mockResolvedValue(true) }))
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -53,6 +54,8 @@ Object.defineProperty(window, 'matchMedia', {
 
 import ChatPane from '../components/ChatPane'
 import { api } from '../api/client'
+import { copyToClipboard } from '../utils/clipboard'
+import type { ThreadHooks } from '../app-sdk/messageRenderers'
 
 const SLOT = 'member-bot'
 const bot = { name: 'Bot' }
@@ -88,7 +91,7 @@ function makeStore(slotExtra: Record<string, unknown> = {}) {
   })
 }
 
-async function renderPane(rows: Row[], opts: { crewmate?: boolean; running?: boolean; slotExtra?: Record<string, unknown>; detailExtra?: Record<string, unknown>; settled?: RegExp } = {}) {
+async function renderPane(rows: Row[], opts: { crewmate?: boolean; running?: boolean; slotExtra?: Record<string, unknown>; detailExtra?: Record<string, unknown>; settled?: RegExp; threads?: ThreadHooks } = {}) {
   ;(api.chatSlotDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
     messages: rows, running: !!opts.running, has_more: false, total: rows.length, ...opts.detailExtra,
   })
@@ -99,7 +102,7 @@ async function renderPane(rows: Row[], opts: { crewmate?: boolean; running?: boo
         <QueryClientProvider client={qc}>
           <ThemeProvider>
             <MemoryRouter>
-              <ChatPane slotKey={SLOT} crewmate={opts.crewmate === false ? undefined : bot} />
+              <ChatPane slotKey={SLOT} crewmate={opts.crewmate === false ? undefined : bot} threads={opts.threads} />
             </MemoryRouter>
           </ThemeProvider>
         </QueryClientProvider>
@@ -354,6 +357,52 @@ describe("the reply's footer names the row its turn started", () => {
     expect(screen.getByText(/Main or the fix branch\?/)).toBeTruthy()
     expect(screen.queryByTestId('agent-reply-waits')).toBeNull()
     expect(screen.getAllByTestId('agent-reply-link')).toHaveLength(1)
+  })
+})
+
+describe("the folded row keeps the bubble's offers", () => {
+  const threadOn = (mid: string): ThreadHooks & { onOpen: ReturnType<typeof vi.fn> } => ({
+    summaryOf: (m: string) => (m === mid ? { count: 2, last_reply_ts: '2026-12-01T10:07:00Z', participants: ['user', 'assistant'] } : undefined),
+    onOpen: vi.fn(),
+    crewmateName: 'Bot',
+  })
+
+  it("draws the row's thread footer whether the row is closed or open", async () => {
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead', mid: 'u-atlas' }),
+      reply('2026-12-01T10:05:09Z', 'Thanks, noted.'),
+    ], { threads: threadOn('u-atlas') })
+    const [row] = folded()
+    expect(within(row).queryByTestId('agent-fold-row-body')).toBeNull()
+    expect(screen.getAllByTestId('thread-footer')).toHaveLength(1)
+    expect(screen.getByTestId('thread-footer')).toHaveTextContent('2 replies')
+    fireEvent.click(header(row))
+    expect(within(row).getByTestId('agent-fold-row-body')).toBeTruthy()
+    expect(screen.getAllByTestId('thread-footer')).toHaveLength(1)
+  })
+
+  it('the opened row offers Reply in thread, Quote and Copy; Copy takes the text without the delivery line', async () => {
+    const threads = threadOn('u-other')
+    await renderPane([
+      his('2026-12-01T10:00:00Z', 'hello Bot'),
+      relayed('2026-12-01T10:05:00Z', ATLAS_BODY, { title: 'Atlas lead', mid: 'u-atlas' }),
+      reply('2026-12-01T10:05:09Z', 'Thanks, noted.'),
+    ], { threads })
+    const [row] = folded()
+    // Closed, the row offers none of them.
+    expect(within(row).queryByTestId('copy-message')).toBeNull()
+    fireEvent.click(header(row))
+    const actions = within(row).getByTestId('agent-fold-row-actions')
+    expect(within(actions).getByTestId('reply-in-thread')).toHaveAccessibleName('Reply in thread')
+    expect(within(actions).getByTestId('quote-message')).toHaveAccessibleName('Quote message')
+    expect(within(actions).getByTestId('copy-message')).toHaveAccessibleName('Copy')
+    fireEvent.click(within(actions).getByTestId('reply-in-thread'))
+    expect(threads.onOpen).toHaveBeenCalledWith('u-atlas')
+    await act(async () => { fireEvent.click(within(actions).getByTestId('copy-message')) })
+    expect(copyToClipboard).toHaveBeenCalledWith(ATLAS_BODY)
+    fireEvent.click(within(actions).getByTestId('quote-message'))
+    expect(within(actions).getByTestId('quote-message')).toHaveTextContent('Quoted')
   })
 })
 

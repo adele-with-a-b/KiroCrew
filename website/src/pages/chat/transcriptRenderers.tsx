@@ -1016,7 +1016,9 @@ export function createTranscriptRenderers(
             const text = agentRowText(m)
             const { state, reply } = agentRowTurn(crewmateTranscriptOf(), m, ctx.running)
             const replyMid = typeof reply?.meta?.mid === 'string' ? reply.meta.mid : undefined
+            const quote = quoteMessageFor(m, ctx, 'user')
             return ctx.row(
+              <>
               <AgentRowEntry
                 message={m}
                 sender={sender}
@@ -1040,7 +1042,15 @@ export function createTranscriptRenderers(
                   messageTs: m.ts,
                   previewSlot: o.slot,
                 })}
-              />,
+                // The bubble's own offers, on the opened message: Copy and
+                // Quote take the text without the delivery line.
+                text={text}
+                onQuote={quote ? t => quote(t) : undefined}
+                onReplyInThread={replyInThreadFor(m, ctx)}
+              />
+              {/* The thread's footer is drawn open or closed, as under a bubble. */}
+              {threadFooterFor(m, ctx, 'start')}
+              </>,
             )
           },
         } satisfies MessageRenderer]
