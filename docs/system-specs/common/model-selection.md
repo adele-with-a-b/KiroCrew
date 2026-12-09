@@ -781,9 +781,18 @@ its own once the cache refreshes with a list that carries it.
   model namespace: their live session's model ids, then their persisted
   namespace cache (`_advertised_cc_models`), so "no session is up" is never read
   as "nothing advertised". Claude labels each advertised row with the backend's
-  own name; a row the backend sent without a name of its own shows the
-  registry's display name or, for a bare family alias such as `opus`, its own
-  id. Live and cached rows pass the same admission: an id over 256 characters,
+  own name. No name or the id itself is not a name of its own
+  (`agents_cc_model_rows.is_own_model_name`), and neither is the id without its
+  provider prefix (`claude-fable-5-2` for `us.anthropic.claude-fable-5-2`) when
+  the id is the slot row's own model: the two ids are equal once their provider
+  prefixes are stripped. When such an id takes a registry row's slot, the row
+  shows the registry's display name or, for a bare family alias such as `opus`,
+  its own id; a plain id that only folds onto a 1M row
+  (`global.anthropic.claude-opus-5-5` onto Opus 5.5 (1M context)) keeps the text
+  it was sent, and any other row shows what the backend sent, else its id. The
+  page applies the same test (`rowDisplayName` in `providers/adapters/acp.ts`,
+  `registryDisplayName` in `providers/modelRegistry.ts`), else keeps the text as
+  served. Live and cached rows pass the same admission: an id over 256 characters,
   or past the 512th, is refused, and a label's name and description are cut to
   400 characters (`ADVERTISED_LABEL_MAX_CHARS`). Claude shows the registry
   unfiltered only when the cache is empty too. When the user's Claude settings

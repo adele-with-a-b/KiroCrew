@@ -97,6 +97,8 @@ _FALLBACK_PROVIDER_IDS: dict[str, str] = {
     "claude-fable-5.1": "global.anthropic.claude-fable-5-1[1m]",
     "claude-fable-5-1": "global.anthropic.claude-fable-5-1[1m]",
     "claude-fable-5-1[1m]": "global.anthropic.claude-fable-5-1[1m]",
+    "fable-5.2": "us.anthropic.claude-fable-5-2",
+    "fable-5.2-1m": "us.anthropic.claude-fable-5-2[1m]",
     "sonnet-4.6-1m": "global.anthropic.claude-sonnet-4-6[1m]",
     "sonnet": "global.anthropic.claude-sonnet-4-6[1m]",
     "claude-sonnet-4.6": "global.anthropic.claude-sonnet-4-6[1m]",

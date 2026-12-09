@@ -1,8 +1,8 @@
 // SLIM static fallback source for AcpAdapter.fetchAvailableModels
 // (gateway-restart / kiro-cli cold-start timeout on /api/models).
-// displayModels() is the only consumer-backed export — there is no full
-// registry reader (defaultModel / modelLabel / modelSupportsAuto /
-// contextWindow and their indexes).
+// Its readers are the per-id lookups and displayModels() below — there is no
+// full registry reader (defaultModel / modelSupportsAuto / contextWindow and
+// their indexes).
 // Imports the SAME data file the Python backend uses (model_registry.json,
 // parity-guarded by test_model_registry_parity.py) so canonical keys,
 // display names, and context windows agree without an API round-trip.
@@ -144,6 +144,20 @@ export function supportsImage(name: string): boolean | null {
 export function releasedAt(name: string): string | null {
   const key = canonicalKey(name)
   return (key !== null && REGISTRY[key].released_at) || null
+}
+
+/** The display name of the registry row `id` folds onto, when `id` is that row's
+ *  own model, or `null`. Its own model: `id` and the row's `claude_code` id are
+ *  equal once their routing prefixes are stripped, so a `us.` and a `global.`
+ *  spelling both qualify. An id that only folds onto a row (the plain
+ *  `global.anthropic.claude-opus-5-5` onto the 1M Opus 5.5 row) is not the model
+ *  that row's name describes. Mirrors the slot test in the gateway's
+ *  `agents_cc_model_rows.is_own_model_name`. */
+export function registryDisplayName(id: string): string | null {
+  const key = canonicalKey(id)
+  const own = key === null ? '' : (REGISTRY[key].providers[PROVIDER] ?? '')
+  const bare = (s: string) => s.replace(ROUTING_PREFIX_RE, '')
+  return key !== null && own && bare(own) === bare(id) ? REGISTRY[key].display : null
 }
 
 /** Dropdown rows (canonical key + display + window), default first. */

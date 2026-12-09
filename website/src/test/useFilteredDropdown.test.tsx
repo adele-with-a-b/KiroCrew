@@ -1,9 +1,15 @@
 import { act, render, renderHook, screen } from '@testing-library/react'
 import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Mock } from 'vitest'
 
+vi.mock('../api/client', () => ({ api: { models: vi.fn() } }))
+
+import { api } from '../api/client'
 import { useFilteredDropdown } from '../hooks/useFilteredDropdown'
 import { usePressActivation } from '../hooks/usePressActivation'
+import { AcpAdapter } from '../providers/adapters/acp'
+import { BARE_ID_SERVED_ROWS } from './bareIdModelRows'
 
 /** Click-outside dismissal of the shared filtered dropdown. The listener is
  *  attached on a zero timeout after open, so every case advances fake timers
@@ -121,5 +127,24 @@ describe('useFilteredDropdown search by displayName', () => {
     expect(hook.result.current.filtered).toEqual([items[0]])
     act(() => { hook.result.current.setFilter('opus') })
     expect(hook.result.current.filtered).toEqual([items[0]])
+  })
+
+  it('finds a row named by the registry by its version and its family', async () => {
+    ;(api.models as Mock).mockResolvedValue(BARE_ID_SERVED_ROWS)
+    localStorage.clear()
+    const models = await new AcpAdapter().fetchAvailableModels()
+    localStorage.clear()
+    const hook = renderHook(() => useFilteredDropdown(models))
+    act(() => { hook.result.current.setFilter('5.2') })
+    expect(hook.result.current.filtered.map(m => [m.name, m.displayName])).toEqual([
+      ['us.anthropic.claude-fable-5-2', 'Fable 5.2'],
+      ['us.anthropic.claude-fable-5-2[1m]', 'Fable 5.2 (1M context)'],
+    ])
+    act(() => { hook.result.current.setFilter('fable') })
+    expect(hook.result.current.filtered.map(m => m.name)).toEqual([
+      'global.anthropic.claude-fable-5[1m]',
+      'us.anthropic.claude-fable-5-2',
+      'us.anthropic.claude-fable-5-2[1m]',
+    ])
   })
 })

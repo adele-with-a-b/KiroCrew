@@ -132,6 +132,20 @@
     "aliases": ["claude-fable-5.1", "claude-fable-5-1", "claude-fable-5-1[1m]"],
     "providers": { "claude_code": "global.anthropic.claude-fable-5-1[1m]", "acp": "claude-fable-5.1" }
   },
+  "fable-5.2": {
+    "display": "Fable 5.2",
+    "description": "Demanding reasoning and agentic work",
+    "window": 1000000,
+    "supports_effort": true,
+    "providers": { "claude_code": "us.anthropic.claude-fable-5-2" }
+  },
+  "fable-5.2-1m": {
+    "display": "Fable 5.2 (1M context)",
+    "description": "Demanding reasoning and agentic work, 1M context",
+    "window": 1000000,
+    "supports_effort": true,
+    "providers": { "claude_code": "us.anthropic.claude-fable-5-2[1m]" }
+  },
   "auto": {
     "display": "Auto",
     "description": "Let the provider pick the model",

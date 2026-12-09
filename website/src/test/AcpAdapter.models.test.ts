@@ -17,6 +17,7 @@ import {
   modelListRefetchInterval,
 } from '../providers/modelListHealth'
 import type { ModelInfo } from '../providers/types'
+import { BARE_ID_PAGE_LABELS, BARE_ID_SERVED_ROWS } from './bareIdModelRows'
 
 /** The /api/models rows these fixtures feed the adapter. The adapter's own
  *  RawModel is module-private, so mirror only the fields set here. */
@@ -354,5 +355,50 @@ describe('model-list liveness (self-heal signal)', () => {
 
   it('does not poll an unmarked/unknown provider', () => {
     expect(modelListRefetchInterval({ queryKey: ['available-models', 'other'] })).toBe(false)
+  })
+})
+
+describe('AcpAdapter row labels when a name is only the bare id', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
+
+  it('shows the registry name for such a row, and every other name as served', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue(BARE_ID_SERVED_ROWS)
+    const models = await new AcpAdapter().fetchAvailableModels()
+    expect(models.map(m => [m.name, m.displayName ?? m.name])).toEqual(BARE_ID_PAGE_LABELS)
+  })
+
+  it('keeps the served text of a bare-id name the registry does not name', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      { model_name: 'us.anthropic.claude-not-in-the-registry-9', display_name: 'claude-not-in-the-registry-9' },
+      { model_name: 'global.anthropic.claude-opus-4-7', display_name: 'claude-opus-4-7' },
+      { model_name: 'global.anthropic.claude-opus-5-5', display_name: 'claude-opus-5-5' },
+    ])
+    const models = await new AcpAdapter().fetchAvailableModels()
+    expect(models.map(m => m.displayName)).toEqual([
+      'claude-not-in-the-registry-9',
+      'claude-opus-4-7',
+      'claude-opus-5-5',
+    ])
+  })
+
+  it('keeps the served name of a plain id whose registry row names its 1M twin', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      { model_name: 'global.anthropic.claude-opus-5-5', display_name: 'claude-opus-5-5' },
+      { model_name: 'global.anthropic.claude-opus-5-5[1m]', display_name: 'Opus 5.5 (1M context)' },
+    ])
+    const models = await new AcpAdapter().fetchAvailableModels()
+    expect(models.map(m => m.displayName)).toEqual(['claude-opus-5-5', 'Opus 5.5 (1M context)'])
+  })
+
+  it('names another provider spelling of a registry row by that row', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      // The registry row's own id is the global. spelling of this model.
+      { model_name: 'us.anthropic.claude-opus-4-7[1m]', display_name: 'claude-opus-4-7[1m]' },
+    ])
+    const models = await new AcpAdapter().fetchAvailableModels()
+    expect(models.map(m => m.displayName)).toEqual(['Opus 4.7 (1M context)'])
   })
 })

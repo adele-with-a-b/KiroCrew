@@ -1094,6 +1094,12 @@ class TestClaude55Rows:
                     "global.anthropic.claude-fable-5-1[1m]",
                 )
             ),
+            # The bare Fable 5.2 spellings are no registry alias, so a kiro pin of one
+            # passes through as an unregistered id.
+            *(
+                pytest.param(pin, id=f"no_bare_fable_5_2_spelling_lacks_an_acp_id-{pin}")
+                for pin in ("claude-fable-5-2", "claude-fable-5-2[1m]", "claude-fable-5.2")
+            ),
             *(
                 pytest.param(
                     pin, id=f"a_kiro_served_row_auto_or_an_unknown_id_does_not_lack_one-{pin}"
