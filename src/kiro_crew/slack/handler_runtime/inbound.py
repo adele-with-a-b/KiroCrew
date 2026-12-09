@@ -1240,7 +1240,7 @@ async def _route_linked_thread(
     # broadcast_user=True: append delivers the ONE identity-carrying frame
     # (a frame without ``meta.mid`` lets a client receiving the row through a
     # second door render it a second time as a duplicate).
-    append_and_surface(
+    _user_row = append_and_surface(
         _dashboard_state,  # type: ignore[arg-type]
         _linked_slot,
         "user",
@@ -1288,25 +1288,32 @@ async def _route_linked_thread(
 
         _seated = seat_opener(_linked_slot, channel, reply_ts, user_id)
     if _starts:
+        from kiro_crew.dashboard import unread_requests
         from kiro_crew.dashboard.chat import _run_chat
 
+        # The person's row opens the turn: a Stop before the model read it carries
+        # that row (``unread_requests``), as the turn's user-origin flag says.
         _chat_task = asyncio.create_task(
-            _run_chat(
-                _dashboard_state,  # type: ignore[arg-type]
-                _linked_slot,
-                _queued_text,
-                _directive_user_origin=True,
-                _directive_channel_origin=True,
-                # Admission judges the turn by this channel even if the thread
-                # is unlinked or relinked before the turn starts.
-                _directive_source_channels=(channel,),
-                # An OPTIONS answer is the slot's answer, never a ``/`` command,
-                # and its ``@prompt`` / ``$skill`` mentions stay text.
-                _commands_off=not interpret_commands,
-                _expansions_off=not interpret_commands,
-                _slack_voice=(
-                    None if had_voice_input is None else (session_key, user_id, had_voice_input)
+            unread_requests.opened_by(
+                _user_row,
+                _run_chat(
+                    _dashboard_state,  # type: ignore[arg-type]
+                    _linked_slot,
+                    _queued_text,
+                    _directive_user_origin=True,
+                    _directive_channel_origin=True,
+                    # Admission judges the turn by this channel even if the thread
+                    # is unlinked or relinked before the turn starts.
+                    _directive_source_channels=(channel,),
+                    # An OPTIONS answer is the slot's answer, never a ``/`` command,
+                    # and its ``@prompt`` / ``$skill`` mentions stay text.
+                    _commands_off=not interpret_commands,
+                    _expansions_off=not interpret_commands,
+                    _slack_voice=(
+                        None if had_voice_input is None else (session_key, user_id, had_voice_input)
+                    ),
                 ),
+                person=True,
             )
         )
         _linked_slot.task = _chat_task

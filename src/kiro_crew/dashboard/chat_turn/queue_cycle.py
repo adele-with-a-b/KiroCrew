@@ -766,9 +766,10 @@ class _TurnExit:
     )
 
     def __init__(self, kwargs: Mapping[str, Any] | None = None) -> None:
-        # The row that opened this turn, named where the turn was made (the guard
-        # passes the turn's call): a Stop that ends the turn before the model read it
-        # carries that row, never one found by walking the record (``unread_requests``).
+        # The row that opened this turn and what its maker said of it, named where the
+        # turn was made (the guard passes the turn's call): a Stop that ends the turn
+        # before the model read it carries that row, never one found by walking the
+        # record (``unread_requests.Opener``).
         from kiro_crew.dashboard import unread_requests
 
         self.opener = unread_requests.opening_row(kwargs) if kwargs is not None else None
@@ -780,7 +781,7 @@ class _TurnExit:
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
         # The stopped, unread requests this turn's prompt carries (``unread_requests``).
-        self.unread_requests: list[dict] | None = None
+        self.unread_requests: list[Any] | None = None
         # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
         # is not the run's one counted put-back.
         self.owner_cut = False

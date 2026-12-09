@@ -2749,7 +2749,12 @@ message to the dashboard slot instead (`_handle_resumed_busy` →
   when the steer is declined or requeued (narrowing is the direction that cannot
   be wrong; a requeued text runs as its own channel-origin turn), and the turn
   resets it at its end and at the next turn's start, whose provenance is its own
-  opener's. The composer's own steer narrows nothing.
+  opener's. The composer's own steer narrows nothing. The steer, the drained
+  batch and a channel's request carried into a later turn after a Stop ended it
+  before the model read it narrow through one reduction
+  (`attribution.turn_standing`, applied by `narrow_turn`): the carrying turn is
+  channel-narrowed and not user-sent, as if that text had been steered into it
+  (session.md, "A Stop during turn preparation").
 - **queue** → `chat_delivery.queue_for_next_turn` on the slot's queue, drained by
   the dashboard turn loop (so ordering is the dashboard's and the Discord-side
   drain never sees the entry), stamped with the drain's admission snapshot and

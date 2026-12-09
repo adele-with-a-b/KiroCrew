@@ -811,8 +811,7 @@ def _hands_off_queue_on_exit(
             # (shared_crew.turn_gate); a pass-through when admission is off.
             from kiro_crew.shared_crew.turn_gate import gate_turn
 
-            # The turn is the chat output seam: with the owner's redaction setting
-            # off, nothing it streams, saves or shows is redacted (redaction_seams).
+            # The chat output seam (redaction_seams): with redaction off, none is redacted.
             with redaction_seams.output_seam(redaction_seams.CHAT):
                 await gate_turn(
                     state,
@@ -821,6 +820,7 @@ def _hands_off_queue_on_exit(
                     kwargs,
                     lambda: fn(state, slot, turn_exit, *args, **kwargs),
                     stop_reason=lambda: turn_exit.stop_reason,
+                    opener=turn_exit.opener,
                 )
         except GeneratorExit:
             closing = True

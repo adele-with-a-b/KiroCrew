@@ -979,22 +979,25 @@ async def _start_next_queued_turn(
     # retried, so its reply belongs before the boundary.
     if not turn_ended and not _is_own_recovery(consumed, predecessor_actor, predecessor_turn_id):
         _mark_turn_end(slot)
-    directive_user_origin = bool(consumed) and all(
-        item.get("_directive_user_origin") is True for item in consumed
-    )
-    # Channel authority is the narrower credential boundary. If batching combines
-    # channel and dashboard entries, the whole turn must retain that boundary so a
-    # directive derived from either message cannot inherit dashboard-owner secrets.
-    directive_channel_origin = bool(consumed) and any(
-        item.get("_directive_channel_origin") is True for item in consumed
-    )
-    # The owner mark reduces like the user one: EVERY consumed entry must carry
-    # it, since a batch that folds another dashboard user's words in with the
-    # owner's would otherwise run them under the owner's crew-read authority.
-    from kiro_crew.shared_crew.attribution import owner_standing
+    # The batch's marks, by the one reduction a steer and a carried request read
+    # (``attribution.turn_standing``). The user and owner marks need EVERY consumed
+    # entry to carry them, since a batch that folds another user's words in with the
+    # owner's would otherwise run them under the owner's crew-read authority. Channel
+    # authority is the narrower credential boundary: if batching combines channel and
+    # dashboard entries, the whole turn keeps that boundary so a directive derived
+    # from either message cannot inherit dashboard-owner secrets.
+    from kiro_crew.shared_crew.attribution import TurnStanding, turn_standing
 
-    directive_owner_origin = owner_standing(
-        bool(consumed), *(item.get("_directive_owner_origin") for item in consumed)
+    directive_user_origin, directive_channel_origin, directive_owner_origin = turn_standing(
+        TurnStanding(user=bool(consumed), channel=False, owner=bool(consumed)),
+        *(
+            TurnStanding(
+                item.get("_directive_user_origin"),
+                item.get("_directive_channel_origin"),
+                item.get("_directive_owner_origin"),
+            )
+            for item in consumed
+        ),
     )
     if slot._stopping and not is_system_injection:
         slot.append(

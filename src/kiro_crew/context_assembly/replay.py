@@ -15,9 +15,11 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 
 from kiro_crew.context_assembly import budget as _budgets
+from kiro_crew.context_assembly import markers as _markers
 
 # Message roles included in session replay, thread-history compression, and the
 # context-builder recent-message path. "inject" is included so cron results and
@@ -763,24 +765,31 @@ def cancelled_turn_preamble(
     )
 
 
-#: Either stop restore's end line, in any case or spacing. A payload carrying one
-#: would close the block early, and what follows it would read as the current request.
-_STOP_RESTORE_END_RE = re.compile(r"\[\s*END\s+PREVIOUS\s+(?:TURN|REQUEST)\s*\]", re.IGNORECASE)
-_STOP_RESTORE_END_NEUTRALIZED = "[end-marker-removed]"
+def _stop_restore_section(label: str, body: str, lead: str = "", note: str = "") -> str:
+    """One labelled payload of a stop restore: *lead*, then *body* scrubbed, then *note*.
+
+    *body* is the payload: ``markers.neutralize_stop_restore_payload`` takes the
+    frame's own lines out of it, so it can neither close its block nor open a
+    section. *lead* (a sender line) and *note* are minted here and kept as written.
+    """
+    return f"{label}\n{lead}{_markers.neutralize_stop_restore_payload(body)}{note}"
 
 
-def _stop_restore_section(label: str, body: str) -> str:
-    """One labelled payload of a stop restore, its end lines neutralized."""
-    return f"{label}\n{_STOP_RESTORE_END_RE.sub(_STOP_RESTORE_END_NEUTRALIZED, body)}"
-
-
-def _stop_restore(header: str, instruction: str, sections: list[tuple[str, str]], end: str) -> str:
+def _stop_restore(
+    header: str, instruction: str, sections: Sequence[tuple[str, ...]], end: str
+) -> str:
     """The one builder of both stop restores: a header, the instruction, payloads, the end line."""
     lines = [header, instruction]
-    for label, body in sections:
-        lines += ["", _stop_restore_section(label, body)]
+    for section in sections:
+        lines += ["", _stop_restore_section(*section)]
     lines.append(end)
     return "\n".join(lines)
+
+
+#: The line after a stopped request that names a picture.
+_STOPPED_PICTURES_NOTE = (
+    "\nPictures were sent with this request and are not included here, only their paths."
+)
 
 
 def stopped_unread_preamble(
@@ -794,15 +803,25 @@ def stopped_unread_preamble(
 
     The not-read form of :func:`cancelled_turn_preamble`: the same frame and the same
     instruction, but no provider ever saw these requests, so the block says so and
-    carries no partial output. Each request goes whole, oldest first, since no
+    carries no partial output. Each request's text goes uncut, oldest first, since no
     earlier copy of it reached the model to make a cut safe, after its *senders*
-    line (``attribution.sender_line``, ``""`` for none). A request the history
-    *replay* already holds as a ``User:`` row is left out, by the same guard, and so
-    is one whose block *message* already carries.
+    line (``attribution.sender_line``, ``""`` for none). A file the request names
+    stays a path in that text, as in any request; a picture becomes an image block
+    only from the current request's own text (``acp.prompt_blocks``), so a request
+    that names one is followed by :data:`_STOPPED_PICTURES_NOTE`. A request the
+    history *replay* already holds as a ``User:`` row is left out, by the same guard,
+    and so is one whose block *message* already carries.
     """
+    from kiro_crew.image_refs import strip_image_refs
+
     label = "Stopped user request:"
     sections = [
-        (label, (senders[i] if senders and i < len(senders) else "") + t.strip())
+        (
+            label,
+            t.strip(),
+            senders[i] if senders and i < len(senders) else "",
+            _STOPPED_PICTURES_NOTE if strip_image_refs(t) != t else "",
+        )
         for i, t in enumerate(requests)
         if t.strip() and not (replay and _replay_holds_user_row(replay, t))
     ]

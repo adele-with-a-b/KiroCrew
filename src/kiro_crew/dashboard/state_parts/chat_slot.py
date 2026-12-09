@@ -694,7 +694,7 @@ class _ChatSlot:
     _last_turn_auth_required: bool
     _cycle_reached_provider: bool
     _preparing_turn: Any
-    _unread_requests: list[dict[str, Any]]
+    _unread_requests: list[Any]
     _subagent_delivery_pending: dict[str, list[SubagentDelivery]]
     _pending_context: list[dict[str, Any]]
     _inflight_merge_contexts: list[dict[str, Any]]

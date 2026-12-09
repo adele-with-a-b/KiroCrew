@@ -365,6 +365,7 @@ async def gate_turn(
     run: Callable[[], Coroutine[Any, Any, None]],
     *,
     stop_reason: Callable[[], str | None] | None = None,
+    opener: Any = None,
 ) -> None:
     """Run *run()* as one admitted chat turn, or note why it did not start.
 
@@ -372,7 +373,9 @@ async def gate_turn(
     creates later (the queue drain starting the next entry) copies this
     context, and must face admission itself rather than inherit this turn's.
     *stop_reason* reads the turn's terminal stop reason once it returned (None
-    for no terminal event); a failed turn settles its work ``failed``.
+    for no terminal event); a failed turn settles its work ``failed``. *opener*
+    is the turn's opener (``_TurnExit.opener``), which a Stop that ends the
+    admission carries.
     """
     admitted = _ADMITTED_WORK.get()
     initiator = _INITIATOR.get()
@@ -416,7 +419,7 @@ async def gate_turn(
     def _ended() -> None:
         work = admission.work
         reason = work.reason if work is not None else None
-        if not _stopped_unstarted(slot, reason, kwargs.get("_current_message")):
+        if not _stopped_unstarted(slot, reason, opener):
             _note_not_started(slot, reason)
         state.push_slots_update()
 

@@ -401,7 +401,7 @@ async def test_a_session_stop_during_the_wait_keeps_the_turn_from_running(
 
 def _carried(slot: Any) -> list[str]:
     """The requests *slot* carries into its next turn (``dashboard.unread_requests``)."""
-    return [str(row.get("content")) for row in slot._unread_requests]
+    return [str(carried.row.get("content")) for carried in slot._unread_requests]
 
 
 @pytest.mark.asyncio

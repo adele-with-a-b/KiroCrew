@@ -377,6 +377,38 @@ def neutralize_background_context_frame(text: str) -> str:
     return _apply_marker_spans(text, _marker_spans(text, _BACKGROUND_CONTEXT_FRAME_RES))
 
 
+# The frame ``replay._stop_restore`` mints around a cancelled or a stopped request:
+# its two headers and two end lines, its section labels, and the ``[from: ...]``
+# sender line ahead of a stopped request. Not in ``_STRUCTURAL_MARKER_RES``, for the
+# member-marker reason above: the genuine frame rides the user turn, which that
+# scrub covers. Each payload is scrubbed of these instead, before its frame is
+# minted, so a request can neither close its block early nor open a second section.
+_STOP_RESTORE_FRAME_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\[\s*PREVIOUS\s*(?:TURN\s*WAS\s*CANCELLED|REQUEST\s*WAS\s*STOPPED)\b", re.IGNORECASE
+    ),
+    re.compile(r"\[\s*END\s*PREVIOUS\s*(?:TURN|REQUEST)\s*\]", re.IGNORECASE),
+    re.compile(r"\b(?:CANCELLED|STOPPED)\s*USER\s*REQUEST\s*:", re.IGNORECASE),
+    re.compile(r"\bPARTIAL\s*ASSISTANT\s*RESPONSE\s*BEFORE\s*CANCEL\s*:", re.IGNORECASE),
+    re.compile(r"\[\s*FROM\s*:", re.IGNORECASE),
+)
+
+
+def neutralize_stop_restore_payload(text: str) -> str:
+    """One payload of a stop restore, made safe to place inside its frame.
+
+    Loses every look-alike of the frame's own lines (:data:`_STOP_RESTORE_FRAME_RES`),
+    matched on the normalized view, so a zero-width, control or full-width spelling
+    is caught too, and then the primary boundary markers.
+    """
+    from kiro_crew import context as ctx  # circular import: the facade imports this owner
+
+    framed = _apply_marker_spans(
+        text, _marker_spans(text, _STOP_RESTORE_FRAME_RES, drop_controls=True)
+    )
+    return ctx._neutralize_structural_markers(framed)
+
+
 # The fence ``dashboard.mate_user_actions.terminal_line`` mints around a command the
 # user ran from a crewmate's card or code block. Only the closer is scrubbed: a copy
 # of the opener inside the fence is data, and ``<<< command`` is a bash here-string.

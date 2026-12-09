@@ -3836,7 +3836,7 @@ A dashboard request whose turn a Stop ended before any provider read it is not r
 from this log. The periodic flush writes the slot's live window here, and a successor
 the stop's hand-off starts can build its prompt before that. So the stop keeps the
 row the turn opened with on the slot (`dashboard/unread_requests.py`), and the next prompt carries
-it whole in the restore's not-read form, `[PREVIOUS REQUEST WAS STOPPED BEFORE YOU
+its text uncut in the restore's not-read form, `[PREVIOUS REQUEST WAS STOPPED BEFORE YOU
 READ IT — context restore]`, under the same replay guard (see "Cancelled-turn context
 restore" in `docs/system-specs/modules/session.md`).
 

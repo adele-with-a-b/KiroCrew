@@ -24,7 +24,7 @@ import contextvars
 import logging
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from kiro_crew.shared_crew.codec import SCHEMA_VERSION
 from kiro_crew.shared_crew.contracts import (
@@ -346,16 +346,54 @@ def is_person(principal: Principal) -> bool:
     return principal.kind is PrincipalKind.HUMAN
 
 
-def owner_standing(standing: object, *origins: object) -> bool:
-    """The owner's standing a turn keeps once text of each of *origins* rides it.
+class TurnStanding(NamedTuple):
+    """The three marks a turn's text sets, or one text's origin on the same terms.
 
-    The owner's crew-read authority holds only while EVERY text in the turn is the
-    owner's own: *standing* is the turn's mark, each origin another text's (a steer,
-    a batched queue entry, a carried stopped request). Any origin that is not
-    ``True`` drops it, so a turn holding another person's words never runs them
-    under the owner's authority.
+    *user*: the person sent it (``_turn_user_sent``); *channel*: it came in through
+    a channel (``_turn_channel_narrowed``); *owner*: the owner sent it
+    (``_turn_owner_sent``).
     """
-    return standing is True and all(origin is True for origin in origins)
+
+    user: bool
+    channel: bool
+    owner: bool
+
+
+#: A turn's marks before any text narrows them: what :func:`narrow_turn` starts from.
+_UNNARROWED = TurnStanding(user=True, channel=False, owner=True)
+
+
+def turn_standing(standing: TurnStanding, *texts: TurnStanding) -> TurnStanding:
+    """The marks a turn holds once each of *texts* rides it: the one reduction.
+
+    Read by the steer (one steered text), the queue drain's batch (each consumed
+    entry) and the carry of a stopped request (each carried row). Authority narrows
+    and never widens: the user and owner marks hold only while EVERY text holds
+    them, and ANY channel text narrows the turn to the channel's authority. Only
+    ``True`` counts, so a missing origin fails closed.
+    """
+    return TurnStanding(
+        user=standing.user is True and all(t.user is True for t in texts),
+        channel=standing.channel is True or any(t.channel is True for t in texts),
+        owner=standing.owner is True and all(t.owner is True for t in texts),
+    )
+
+
+def narrow_turn(slot: Any, *texts: TurnStanding) -> TurnStanding:
+    """Narrow *slot*'s running turn for *texts* now riding it; the marks they leave.
+
+    Only ever narrows: a mark every text keeps is left as the turn has it, so the
+    turn's own opener (``turn_entry``) and an earlier narrowing stand. ``chat_runner``
+    resets the marks at the turn's end and at the next turn's start.
+    """
+    marks = turn_standing(_UNNARROWED, *texts)
+    if marks.channel:
+        slot._turn_channel_narrowed = True
+    if not marks.user:
+        slot._turn_user_sent = False
+    if not marks.owner:
+        slot._turn_owner_sent = False
+    return marks
 
 
 _SENDER_LABEL_MAX = 64

@@ -1095,10 +1095,14 @@ request's author (`with_request_author`). Brackets, parentheses and control
 characters are stripped from the label. Only the prompt carries it: the stored row,
 the transcript the UI shows, the channel mirror and the system prompt are unchanged.
 A request a Stop ended before the model read it, carried into the slot's next turn,
-keeps its own sender's line inside its block, and when it is not the current
-sender's it drops that turn's owner standing through the one helper a steer and a
-queue batch of another's text also read (`attribution.owner_standing`; session.md,
-"A Stop during turn preparation").
+keeps its own sender's line inside its block, and narrows the turn that carries it
+as a steer of that text narrows a running turn: a channel's request sets
+`_turn_channel_narrowed`, one the turn's sender did not write clears
+`_turn_user_sent`, and one the owner did not write clears `_turn_owner_sent`. The
+steer, the queue batch and the carry read one reduction for the three marks
+(`attribution.turn_standing`, applied by `narrow_turn`), which only narrows: a turn
+carrying the owner's own request keeps the marks an ordinary owner turn has
+(session.md, "A Stop during turn preparation").
 
 Trigger attribution. A session a schedule, a webhook or the Crew started names
 that trigger instead of a person (`trigger.trigger_of`): `created_by` of
