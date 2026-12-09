@@ -1095,12 +1095,15 @@ request's author (`with_request_author`). Brackets, parentheses and control
 characters are stripped from the label. Only the prompt carries it: the stored row,
 the transcript the UI shows, the channel mirror and the system prompt are unchanged.
 A request a Stop ended before the model read it, carried into the slot's next turn,
-keeps its own sender's line inside its block, and narrows the turn that carries it
-as a steer of that text narrows a running turn: a channel's request sets
-`_turn_channel_narrowed`, one the turn's sender did not write clears
-`_turn_user_sent`, and one the owner did not write clears `_turn_owner_sent`. The
-steer, the queue batch and the carry read one reduction for the three marks
-(`attribution.turn_standing`, applied by `narrow_turn`), which only narrows: a turn
+keeps its own sender's line inside its block, and narrows the turn that carries it:
+a channel's request sets `_turn_channel_narrowed`, one the turn's sender did not
+write, a channel's included, clears `_turn_user_sent`, and one the owner did not
+write clears `_turn_owner_sent`. On the user mark this is stricter than a steer of
+that text: a channel's steer passes `user_origin=True` and the composer's steer
+passes `user_origin=_person_send`, so a steer of a channel's text or of another
+member's does not clear `_turn_user_sent`. The steer, the queue batch and the carry
+read one reduction for the three marks (`attribution.turn_standing`, applied by
+`narrow_turn`), each with its own standing, which only narrows: a turn
 carrying the owner's own request keeps the marks an ordinary owner turn has
 (session.md, "A Stop during turn preparation").
 

@@ -3931,8 +3931,16 @@ the edited or rewound text. A Regenerate carries nothing (`regenerate_hint`): th
 model already holds its request and the answer it is replacing. An agent run, a
 cron's or an app's turn is not a person's request, and a run the queue puts back runs
 again by itself (`_settle_unread_run`), so a stopped run's next prompt holds each
-note once. Each place a dashboard turn opened by a person's message ends before the
-model read it carries that row into the slot's one-shot `_unread_requests`:
+note once. The Crew API's turn (`crew_api_responses._run`) and the compatibility
+API's (`openai_compat.api_completions`) carry nothing: each calls `_run_chat` with no
+`_current_message` and outside `opened_by`, so `opening_row` finds no opener, though
+the Crew API passes `_directive_user_origin=True` and the compatibility API passes
+it for a dashboard caller. The sub-agent synthesis turn
+(`queue_cycle._run_pending_synthesis`) is automation with nothing to carry: its
+prompt is an `inject` row (`injectKind: synthesis`), and it runs `_run_chat` with
+`_synthetic_payload=True` and `_turn_actor="subagent"`, naming no opener. Each place
+a dashboard turn opened by a person's message ends before the model read it carries
+that row into the slot's one-shot `_unread_requests`:
 
 - A Stop during the send's hold before dispatch (`maybe_auto_link_slack`): the send
   sees the stop generation moved and notes its row (`unread_requests.note_held_send`).
@@ -4057,9 +4065,13 @@ owner, and for the owner too (`[from: owner]`, with a login when one is set) in 
 more than one person wrote in; nothing for the owner's own chat. A request the replay holds as a `User:` row is
 left out by the same `_replay_holds_user_row` guard, and so is one whose block the
 message already carries (a verbatim recovery of a turn that took it); the take is
-one-shot like the flag. The turn takes the narrowings a steer of the carried text
-would, through `attribution.narrow_turn` over `attribution.turn_standing`, the one
-reduction the `chat_delivery` steer and the `queue_drain` batch also read. Each
+one-shot like the flag. The turn is narrowed through `attribution.narrow_turn` over
+`attribution.turn_standing`, the one reduction the `chat_delivery` steer and the
+`queue_drain` batch also read, each with its own standing. On the user mark the
+carry is stricter than a steer of the same text: a channel's steer passes
+`user_origin=True` and the composer's steer passes `user_origin=_person_send`, so a
+steer of a channel's text or of another member's does not clear
+`slot._turn_user_sent`, and the carry of either does. Each
 carried row's standing: user when it is not a channel's and the turn's sender wrote
 it (the author of the turn's opening row, `turn_exit.opener`, else of the row the
 turn found for its text); channel when its turn came in through a channel; owner
