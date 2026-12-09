@@ -16095,7 +16095,24 @@
         "open_in_chat": "Abrir no chat",
         "answer_hint": "Uma resposta vai para a caixa de mensagem do chat. Quem envia é você.",
         "loading": "Lendo o que espera…"
-      }
+      },
+      "bot_tree_unfold_many": "Expandir {{name}} ({{count}} chats dentro)",
+      "bot_tree_unfold_one": "Expandir {{name}} ({{count}} chat dentro)",
+      "bot_tree_unfold_other": "Expandir {{name}} ({{count}} chats dentro)",
+      "bot_tree_fold_many": "Recolher {{name}} ({{count}} chats dentro)",
+      "bot_tree_fold_one": "Recolher {{name}} ({{count}} chat dentro)",
+      "bot_tree_fold_other": "Recolher {{name}} ({{count}} chats dentro)",
+      "bot_tree_needs_answer": "Precisa da sua resposta",
+      "bot_tree_needs_answer_in": "Precisa da sua resposta · em {{name}}",
+      "bot_tree_need_answer_count_many": "{{count}} precisam da sua resposta",
+      "bot_tree_need_answer_count_one": "{{count}} precisa da sua resposta",
+      "bot_tree_need_answer_count_other": "{{count}} precisam da sua resposta",
+      "bot_tree_need_answer_count_in_many": "{{count}} precisam da sua resposta · em {{name}}",
+      "bot_tree_need_answer_count_in_one": "{{count}} precisa da sua resposta · em {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} precisam da sua resposta · em {{name}}",
+      "bot_tree_answer_here": "Responder aqui",
+      "bot_tree_open_at_question": "Abrir {{name}} na pergunta",
+      "bot_thread_open": "Abrir a conversa com {{name}}"
     },
     "connectionsPage": {
       "action_failed": "Falha na ação: {{error}}",

@@ -15215,7 +15215,16 @@
         "open_in_chat": "在聊天中打开",
         "answer_hint": "回答会填入聊天的消息框，由你来发送。",
         "loading": "正在读取等待处理的内容…"
-      }
+      },
+      "bot_tree_unfold_other": "展开 {{name}}（内含 {{count}} 个聊天）",
+      "bot_tree_fold_other": "折叠 {{name}}（内含 {{count}} 个聊天）",
+      "bot_tree_needs_answer": "等待你回答",
+      "bot_tree_needs_answer_in": "等待你回答 · 在 {{name}} 中",
+      "bot_tree_need_answer_count_other": "{{count}} 个等待你回答",
+      "bot_tree_need_answer_count_in_other": "{{count}} 个等待你回答 · 在 {{name}} 中",
+      "bot_tree_answer_here": "在此回答",
+      "bot_tree_open_at_question": "在提问处打开 {{name}}",
+      "bot_thread_open": "打开与 {{name}} 的话题"
     },
     "connectionsPage": {
       "action_failed": "操作失败：{{error}}",

@@ -28,9 +28,18 @@ type QuestionNotices = Readonly<Record<string, unknown>> | undefined
 export function mateQuestionWorkers(
   slots: readonly ChatSlot[], root: string, pending: PendingQuestions, notices?: QuestionNotices,
 ): ChatSlot[] {
-  if (!root) return []
-  return slots.filter(s => mateRootOf(s) === root
-    && (!!pendingQuestionFor(pending, s.key) || (!!notices && Object.prototype.hasOwnProperty.call(notices, s.key))))
+  return slots.filter(s => mateQuestionShown(s, root, pending, notices))
+}
+
+/** Whether the crewmate thread *root*'s pane shows a question card for *slot*: a
+ *  session the thread dispatched, with an open card or a notice left by one. The
+ *  sidebar's Bot tree asks the same before it sends the person to the thread to
+ *  answer (pages/chat-sidebar/botTree.ts). */
+export function mateQuestionShown(
+  slot: Pick<ChatSlot, 'key' | 'mate_root'>, root: string, pending: PendingQuestions, notices?: QuestionNotices,
+): boolean {
+  return !!root && mateRootOf(slot) === root
+    && (!!pendingQuestionFor(pending, slot.key) || (!!notices && Object.prototype.hasOwnProperty.call(notices, slot.key)))
 }
 
 /**

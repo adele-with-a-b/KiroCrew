@@ -16095,7 +16095,24 @@
         "open_in_chat": "Abrir en el chat",
         "answer_hint": "Una respuesta va al cuadro de mensaje del chat. Tú la envías.",
         "loading": "Leyendo lo que espera…"
-      }
+      },
+      "bot_tree_unfold_many": "Expandir {{name}} ({{count}} chats dentro)",
+      "bot_tree_unfold_one": "Expandir {{name}} ({{count}} chat dentro)",
+      "bot_tree_unfold_other": "Expandir {{name}} ({{count}} chats dentro)",
+      "bot_tree_fold_many": "Contraer {{name}} ({{count}} chats dentro)",
+      "bot_tree_fold_one": "Contraer {{name}} ({{count}} chat dentro)",
+      "bot_tree_fold_other": "Contraer {{name}} ({{count}} chats dentro)",
+      "bot_tree_needs_answer": "Necesita tu respuesta",
+      "bot_tree_needs_answer_in": "Necesita tu respuesta · en {{name}}",
+      "bot_tree_need_answer_count_many": "{{count}} necesitan tu respuesta",
+      "bot_tree_need_answer_count_one": "{{count}} necesita tu respuesta",
+      "bot_tree_need_answer_count_other": "{{count}} necesitan tu respuesta",
+      "bot_tree_need_answer_count_in_many": "{{count}} necesitan tu respuesta · en {{name}}",
+      "bot_tree_need_answer_count_in_one": "{{count}} necesita tu respuesta · en {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} necesitan tu respuesta · en {{name}}",
+      "bot_tree_answer_here": "Responder aquí",
+      "bot_tree_open_at_question": "Abrir {{name}} en la pregunta",
+      "bot_thread_open": "Abrir el hilo con {{name}}"
     },
     "connectionsPage": {
       "action_failed": "La acción falló: {{error}}",

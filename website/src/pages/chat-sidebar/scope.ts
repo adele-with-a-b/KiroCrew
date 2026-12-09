@@ -12,6 +12,7 @@ import type { RootState, useAppDispatch } from '../../store'
 import type { ChatFolder } from '../../types'
 import type { KindSections } from './kindSections'
 import type { NeedsGroup } from './needsGroup'
+import type { BotTrees } from './botTree'
 import type { SortKey } from '../chat/sessionOrder'
 import type { useSessionRowWindowRoot } from '../chat/sessionRowWindow'
 import type { useCollapsedCrewSpaces, useCollapsedCrews, useCrewEnable } from './CrewGroups'
@@ -499,6 +500,17 @@ export interface SidebarScope {
   heldLane: ReturnType<typeof useHoverHold>['heldLane']
   /** The "Needs you" group on top of the list lanes (./needsGroup). */
   needsGroup: NeedsGroup
+  /** Each Bot's folder drawn as its tree (./botTree), and the rows of those trees
+   *  the person has unfolded. */
+  botTrees: BotTrees
+  botTreeOpen: ReadonlySet<string>
+  toggleBotTreeOpen: (key: string) => void
+  /** Unfold every tree row in `keys` (the rows above a chat the mark opens). */
+  openBotTreeRows: (keys: readonly string[]) => void
+  /** Open one chat at the ask it waits on, or the page it lives on. */
+  openChatAtAsk: (key: string) => void
+  /** Navigate to a page of the dashboard (a Bot's thread, `opensElsewhereOf`). */
+  openElsewhere: (path: string) => void
   /** `dashboard.show_unread_dot`: false hides every unread dot the list draws. */
   showUnreadDot: boolean
   /** The owner chose the bright unread dot (`dashboard.unread_dot_style`). */
@@ -563,6 +575,8 @@ export interface SidebarScope {
 
   // From `useFolderTree`
   folderSubtrees: ReturnType<typeof useFolderTree>['folderSubtrees']
+  /** Open a folder and every collapsed folder above it, the reveal's own opening. */
+  expandFolderAncestors: ReturnType<typeof useFolderTree>['expandFolderAncestors']
 
   // From `useSidebarReveal`
   revealFlash: ReturnType<typeof useSidebarReveal>['revealFlash']

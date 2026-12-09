@@ -15215,7 +15215,16 @@
         "open_in_chat": "채팅에서 열기",
         "answer_hint": "답은 채팅의 메시지 입력란에 들어갑니다. 보내는 것은 직접 하세요.",
         "loading": "기다리는 내용을 읽는 중…"
-      }
+      },
+      "bot_tree_unfold_other": "{{name}} 펼치기 (안에 채팅 {{count}}개)",
+      "bot_tree_fold_other": "{{name}} 접기 (안에 채팅 {{count}}개)",
+      "bot_tree_needs_answer": "답변을 기다리는 중",
+      "bot_tree_needs_answer_in": "답변을 기다리는 중 · {{name}} 안",
+      "bot_tree_need_answer_count_other": "{{count}}개가 답변을 기다리는 중",
+      "bot_tree_need_answer_count_in_other": "{{count}}개가 답변을 기다리는 중 · {{name}} 안",
+      "bot_tree_answer_here": "여기서 답변",
+      "bot_tree_open_at_question": "{{name}}을(를) 질문 위치에서 열기",
+      "bot_thread_open": "{{name}}와(과)의 스레드 열기"
     },
     "connectionsPage": {
       "action_failed": "작업에 실패했습니다: {{error}}",

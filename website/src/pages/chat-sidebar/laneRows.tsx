@@ -163,7 +163,7 @@ export function createLaneRows(shell: SidebarScope) {
   // total across scopes, which is what the clamp counts.
   const sessionRowStamps = new Map<string, Map<string, number>>()
   let sessionRowStampCount = 0
-  const renderSessionRow = (s: Slot, _indent: number, dividerNext: Slot | null, scope = 'list', navScope = scope, holdContainer = navScope, conductor?: ConductorRowView, folderConductor?: boolean, crew?: CodeChannelCrewView, folderCrumb?: ChatFolder) => {
+  const renderSessionRow = (s: Slot, _indent: number, dividerNext: Slot | null, scope = 'list', navScope = scope, holdContainer = navScope, conductor?: ConductorRowView, folderConductor?: boolean, crew?: CodeChannelCrewView, folderCrumb?: ChatFolder, quiet?: boolean) => {
     // Clamped, not raw: rows past the window share a stamp and bail out of a
     // displacement above them (see SIDEBAR_DISPLACEMENT_WINDOW).
     let scopeStamps = sessionRowStamps.get(scope)
@@ -179,7 +179,7 @@ export function createLaneRows(shell: SidebarScope) {
       scopeStamps.set(stampKey, orderStamp)
     }
     const view = rowViews.view(s, {
-      scope, navScope, holdContainer, dividerNext, orderStamp, conductor, folderConductor, crew, folderCrumb,
+      scope, navScope, holdContainer, dividerNext, orderStamp, conductor, folderConductor, crew, folderCrumb, quiet,
       // staticRows (the compositor drawer) folds into the one row-animation
       // gate: projection under a WAAPI-driven ancestor mis-attributes the
       // panel's motion to the rows, so the drawer disables row animation

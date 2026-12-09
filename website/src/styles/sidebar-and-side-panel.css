@@ -86,6 +86,14 @@
    bottom edge, so the dock sets --list-dock-pin-inset to that gap. */
 .sidebar,.folder-row-sticky{--folder-row-sticky-h:32px;--folder-row-sticky-inset:var(--list-dock-pin-inset,0.5rem)}
 .folder-row-sticky{height:var(--folder-row-sticky-h)}
+/* A Bot's thread row while something below it waits (chat-sidebar/BotTreeRows.tsx
+   BotThreadHeaderBody): its mark line sits under the name and wraps at any width,
+   so the row grows to hold it and is never cut; the bar down its left edge and the
+   tint are the needs-you look a waiting row wears. The tint is layered over the
+   opaque sticky surface, so the rows scrolling under the pinned row stay hidden. */
+.folder-row-sticky.bot-thread-marked{height:auto;min-height:var(--folder-row-sticky-h);box-shadow:inset 3px 0 0 var(--needs)}
+:where(.sidebar) .folder-row-sticky.bot-thread-marked{background-image:linear-gradient(var(--needs-subtle,transparent),var(--needs-subtle,transparent))}
+.bot-thread-face-arrow{background-color:var(--folder-row-sticky-bg,var(--bg-elevated))}
 /* The clickable connector line down an open folder's body (components/FolderRail.tsx).
    The body's own border-l still draws the line at rest; this is an out-of-flow
    8px hit strip over it (-5..3 from the body's padding edge, stopping short of
@@ -112,6 +120,13 @@
    surface (kiro-light's --panel, the /embed/sessions host's --bg). */
 :where(.sidebar) .list-dock-shelf{background:linear-gradient(to bottom,transparent,var(--folder-row-sticky-bg,var(--bg-elevated)) 8px)}
 :where([data-theme="kiro-light"] .sidebar-inner) .list-dock-shelf{background:linear-gradient(to bottom,transparent,var(--folder-row-sticky-bg,var(--panel)) 8px)}
+/* While a folder header is pinned on the shelf's bottom edge (`data-stuck`, set by
+   chat-sidebar/folderBlocks.tsx `HeaderStuckWatch`), the rows above it are its own
+   folder's, scrolled past it, and the fade's see-through band would show them
+   between the field and the chips. The shelf is then solid from the pane down;
+   with no header pinned it keeps the fade above. */
+:where(.sidebar:has(.folder-row-sticky[data-stuck])) .list-dock-shelf{background:var(--folder-row-sticky-bg,var(--bg-elevated))}
+:where([data-theme="kiro-light"] .sidebar-inner:has(.folder-row-sticky[data-stuck])) .list-dock-shelf{background:var(--folder-row-sticky-bg,var(--panel))}
 /* Stalled goal loop (chat-sidebar/SessionRow.tsx `goalLoopStalled`): the loop is armed but its
    last turn died and nothing is executing — the whole card flashes danger-red
    until the user resumes. Two-class specificity outranks the Tailwind

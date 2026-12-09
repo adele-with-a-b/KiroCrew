@@ -16095,7 +16095,24 @@
         "open_in_chat": "Ouvrir dans le chat",
         "answer_hint": "Une réponse va dans la zone de message du chat. C’est toi qui l’envoies.",
         "loading": "Lecture de ce qui attend…"
-      }
+      },
+      "bot_tree_unfold_many": "Développer {{name}} ({{count}} conversations dedans)",
+      "bot_tree_unfold_one": "Développer {{name}} ({{count}} conversation dedans)",
+      "bot_tree_unfold_other": "Développer {{name}} ({{count}} conversations dedans)",
+      "bot_tree_fold_many": "Réduire {{name}} ({{count}} conversations dedans)",
+      "bot_tree_fold_one": "Réduire {{name}} ({{count}} conversation dedans)",
+      "bot_tree_fold_other": "Réduire {{name}} ({{count}} conversations dedans)",
+      "bot_tree_needs_answer": "Attend ta réponse",
+      "bot_tree_needs_answer_in": "Attend ta réponse · dans {{name}}",
+      "bot_tree_need_answer_count_many": "{{count}} attendent ta réponse",
+      "bot_tree_need_answer_count_one": "{{count}} attend ta réponse",
+      "bot_tree_need_answer_count_other": "{{count}} attendent ta réponse",
+      "bot_tree_need_answer_count_in_many": "{{count}} attendent ta réponse · dans {{name}}",
+      "bot_tree_need_answer_count_in_one": "{{count}} attend ta réponse · dans {{name}}",
+      "bot_tree_need_answer_count_in_other": "{{count}} attendent ta réponse · dans {{name}}",
+      "bot_tree_answer_here": "Répondre ici",
+      "bot_tree_open_at_question": "Ouvrir {{name}} à la question",
+      "bot_thread_open": "Ouvrir le fil avec {{name}}"
     },
     "connectionsPage": {
       "action_failed": "Échec de l’action : {{error}}",

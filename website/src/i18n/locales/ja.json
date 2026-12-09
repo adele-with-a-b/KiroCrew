@@ -15215,7 +15215,16 @@
         "open_in_chat": "チャットで開く",
         "answer_hint": "回答はチャットのメッセージ欄に入ります。送信はあなたが行います。",
         "loading": "待っている内容を読み込んでいます…"
-      }
+      },
+      "bot_tree_unfold_other": "{{name}} を展開（中に {{count}} 件のチャット）",
+      "bot_tree_fold_other": "{{name}} を折りたたむ（中に {{count}} 件のチャット）",
+      "bot_tree_needs_answer": "あなたの回答待ち",
+      "bot_tree_needs_answer_in": "あなたの回答待ち · {{name}} 内",
+      "bot_tree_need_answer_count_other": "{{count}} 件があなたの回答待ち",
+      "bot_tree_need_answer_count_in_other": "{{count}} 件があなたの回答待ち · {{name}} 内",
+      "bot_tree_answer_here": "ここで回答",
+      "bot_tree_open_at_question": "{{name}} を質問の位置で開く",
+      "bot_thread_open": "{{name}} とのスレッドを開く"
     },
     "connectionsPage": {
       "action_failed": "操作に失敗しました: {{error}}",

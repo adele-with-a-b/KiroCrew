@@ -114,6 +114,27 @@ function sameStatus(a: RowStatus, b: RowStatus): boolean {
       && a.crewWindow.instanceId === b.crewWindow.instanceId && a.crewWindow.key === b.crewWindow.key))
 }
 
+/** *parent* as seen by one row that also reads as unread: a folded Bot tree row with
+ *  an unread chat below it shows its own unread dot (./BotTreeRows), as a collapsed
+ *  folder's header does. Reads and subscriptions go to *parent*; it writes nothing. */
+export function withUnreadRow(parent: RowStatusStore, key: string): RowStatusStore {
+  let from: RowStatus | null = null
+  let view: RowStatus = EMPTY
+  return {
+    get() {
+      const st = parent.get()
+      if (st !== from) {
+        from = st
+        view = st.unread.has(key) ? st : { ...st, unread: new Set([...st.unread, key]) }
+      }
+      return view
+    },
+    set() {},
+    publish() {},
+    subscribe: listener => parent.subscribe(listener),
+  }
+}
+
 /** The store a list's rows read. Outside a provider (a row rendered on its own, as
  *  in tests) every row reads as inactive and read. */
 export const RowStatusContext = createContext<RowStatusStore>(createRowStatusStore())

@@ -1,6 +1,6 @@
 /** View types the sidebar's owners share. `Slot` is the sidebar's narrowed view of a
  *  chat slot; the wire type is `ChatSlot` in ../../types. */
-import type { CodeChannelInfo, CrewWorkFacts, NeedsYou, ReplyAsk, SessionLink, SourceProviderId, WorkAggregate } from '../../types'
+import type { CodeChannelInfo, CrewWorkFacts, NeedsYou, PendingApproval, ReplyAsk, SessionLink, SourceProviderId, WorkAggregate } from '../../types'
 import type { PublicPrincipal, SessionAttribution } from '../../api/sharedCrew'
 
 export interface Slot {
@@ -34,6 +34,10 @@ export interface Slot {
   /** On a session a Crew Mode root dispatched: the root's key. Such rows are left
    *  out of the list before it is built (`crewModeView`). */
   crew_root?: string
+  /** On a session a Bot's thread dispatched, directly or through another session:
+   *  that thread's key (`ChatSlot.mate_root`). A Bot's tree reads its thread off it
+   *  (./botTree). */
+  mate_root?: string
   /** Peer OWNERSHIP, present ONLY on a row sourced from a connected remote
    *  instance's live slot list (see `useInstanceSessions`). Absent on every local
    *  slot, so a consumer tests presence to decide whether the local-only
@@ -70,6 +74,9 @@ export interface Slot {
   // `pending_approval` rides on every ChatSlot payload; the sidebar reads it to
   // suppress the "your turn" dot and show the yellow "Needs approval" subtitle.
   pending_approval?: boolean
+  /** The tool approval's request (`ChatSlot.pending_approval_info`). A Bot's tree
+   *  reads it to tell whether the thread's pane shows the approval as a card. */
+  pending_approval_info?: PendingApproval | null
   // An unanswered question card the turn is parked on. Its own subtitle, and it
   // suppresses the "your turn" dot for the same reason an approval does.
   needs_input?: boolean

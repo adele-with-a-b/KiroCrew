@@ -624,5 +624,9 @@
   "pages.chat.ownTurns.fold_count",
   "pages.chatSidebar.needsList.show_count",
   "pages.chatSidebar.needsList.more",
-  "crewEditorNext.rules_too_long"
+  "crewEditorNext.rules_too_long",
+  "pages.chatSidebar.bot_tree_fold",
+  "pages.chatSidebar.bot_tree_need_answer_count",
+  "pages.chatSidebar.bot_tree_need_answer_count_in",
+  "pages.chatSidebar.bot_tree_unfold"
 ]

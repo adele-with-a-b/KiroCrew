@@ -205,6 +205,9 @@ export interface RowPlacement {
   /** The folder this copy names in front of its agent: set only in the "Needs you"
    *  filter's list, where no folder is drawn around the row (./needsGroup). */
   folderCrumb?: ChatFolder
+  /** A row under a Bot's thread (./botTree): drawn with no wait of its own, since
+   *  the thread's row alone says that something below it waits. */
+  quiet?: boolean
 }
 
 /** The shell values every row shows the same way. The shell builds it once per change
@@ -1090,7 +1093,21 @@ export function buildSidebarRows(inputs: SidebarRowInputs, previous?: SidebarRow
 
 /** One placement's view. The origin is checked once, here: `local` is the row's local
  *  key or null, and every local key-indexed value below is read only through it. */
-function rowView(slot: Slot, placement: RowPlacement, scene: RowScene, model: ViewModel): SessionRowView {
+/** `slot` with no wait on it, one copy per slot object, so a quiet row's view keeps
+ *  comparing equal while its slot does not change. The row reads every wait it
+ *  shows from its slot (`needsYouOf`) and its sub-agents' spawn approvals. */
+const quietSlots = new WeakMap<Slot, Slot>()
+function quietSlot(slot: Slot): Slot {
+  let quiet = quietSlots.get(slot)
+  if (!quiet) {
+    quiet = { ...slot, needs_you: null, pending_approval: false, needs_input: false, has_options: false }
+    quietSlots.set(slot, quiet)
+  }
+  return quiet
+}
+
+function rowView(given: Slot, placement: RowPlacement, scene: RowScene, model: ViewModel): SessionRowView {
+  const slot = placement.quiet ? quietSlot(given) : given
   const local = localKeyOf(slot)
   const identity = sessionRowIdentity(slot)
   const { renaming, revealFlash, digits } = scene.local
@@ -1123,7 +1140,7 @@ function rowView(slot: Slot, placement: RowPlacement, scene: RowScene, model: Vi
     isRunning: model.isRunning(slot),
     recent: local === null ? undefined : scene.local.recentRank.get(local),
     subagentCount: local === null ? 0 : (scene.local.subagentCounts[local] || 0),
-    subagentApprovalCount: local === null ? 0 : (scene.local.subagentApprovalCounts[local] || 0),
+    subagentApprovalCount: local === null || placement.quiet ? 0 : (scene.local.subagentApprovalCounts[local] || 0),
     digitBadge: local !== null && digits ? digits.get(local) : undefined,
     isRenaming,
     renamingHere,

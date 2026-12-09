@@ -124,6 +124,7 @@ import { SIDEBAR_MIN } from './chat/sidebarWidth'
 import { askAppConfirm } from '../lib/appConfirm'
 import { crewWaitingApprovals } from './chat/command-center/model'
 import { useNeedsGroup } from './chat-sidebar/needsGroup'
+import { useBotTreeOpen, useBotTrees } from './chat-sidebar/botTree'
 import { selectBotThreadsWaitingOnYou } from '../lib/needsYouCount'
 import { needsYouSettingsOf } from '../lib/needsYouSettings'
 import { landOnAsk } from './chat-sidebar/needsYouLanding'
@@ -639,12 +640,9 @@ function ChatSidebarBody({
   } = sidebarRows.lanes
   // A Bot's thread is no row here, so the "Needs you" numbers add each one that
   // waits, once, through the reader the tab title counts with (lib/needsYouCount).
-  const botThreadsWaiting = useAppSelector(state => selectBotThreadsWaitingOnYou(state).length)
+  const botThreadKeysWaiting = useAppSelector(selectBotThreadsWaitingOnYou)
+  const botThreadsWaiting = botThreadKeysWaiting.length
   const rowCounts = sidebarRows.statusCounts
-  const filterCounts = useMemo(
-    () => (botThreadsWaiting > 0 ? { ...rowCounts, needs_you: rowCounts.needs_you + botThreadsWaiting } : rowCounts),
-    [rowCounts, botThreadsWaiting],
-  )
   const [collapsedCrews, toggleCrewCollapsed, expandCrew] = useCollapsedCrews()
   const [collapsedSpaces, toggleSpaceCollapsed, expandSpaces] = useCollapsedCrewSpaces()
   const enableCrew = useCallback((id: string) => setCrewEnabled(dispatch, id, true)
@@ -710,16 +708,33 @@ function ChatSidebarBody({
   // which have no row here (`offListWaiting`), so it counts what the tab title and
   // the filter chip count.
   const needsNarrows = activeFilters.has('needs_you') && !pausedFilters.has('needs_you')
+  // Each Bot's folder in the folder list is that Bot's tree (./chat-sidebar/botTree):
+  // only its thread's row says that something below waits, so the rule below lifts
+  // none of its chats, and the Needs you numbers count each waiting tree once in
+  // place of the chats in it. Not at phone width, whose list keeps its own shape.
+  const { botTreeOpen, toggleBotTreeOpen, openBotTreeRows } = useBotTreeOpen()
+  // The pointer is read from its ref: a chat that starts waiting re-renders the
+  // list itself, and with the unread-first option off a hover sets no state.
+  const listFrozen = listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null
+  const botTrees = useBotTrees({
+    on: shownLane === 'tree' && !searchRanked && !isMobile, headerOnly: needsNarrows,
+    rows: allRows, live: allLiveSlots as unknown as Slot[], folders, folderOf: slotFolders,
+    needsOf: sidebarRows.needsOf, subagentApprovals: subagentApprovalCounts, threadsWaiting: botThreadKeysWaiting,
+    frozen: listFrozen,
+  })
+  const offListWaiting = botThreadsWaiting + botTrees.treesWaiting
+  const filterCounts = useMemo(() => {
+    const needs = rowCounts.needs_you - botTrees.rowsLeaving + offListWaiting
+    return needs === rowCounts.needs_you ? rowCounts : { ...rowCounts, needs_you: needs }
+  }, [rowCounts, botTrees.rowsLeaving, offListWaiting])
   const needsGroup = useNeedsGroup({
-    listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders,
+    listRows: flatSlots, needsOf: sidebarRows.needsOf, folders, folderOf: slotFolders, inBotTree: botTrees.inTree,
     listOnTop: (needsNarrows || needsYouChoices.group) && !boardLaneActive && !searchRanked,
     grouped: needsYouChoices.group && !needsNarrows,
     folderTree: shownLane === 'tree' && !searchRanked,
-    // The pointer is read from its ref: a chat that starts waiting re-renders the
-    // list itself, and with the unread-first option off a hover sets no state.
-    frozen: listHovered || pointerInListRef.current || dragFrozen || nativeSessionDrag !== null,
+    frozen: listFrozen,
     hiddenByFilter: needsNarrows ? allRows.length - rowCounts.needs_you : 0,
-    offListWaiting: botThreadsWaiting,
+    offListWaiting,
   })
   // The pointer's leave draws the rows the join hold kept back, and re-renders
   // nothing when it kept none.
@@ -795,6 +810,9 @@ function ChatSidebarBody({
       expandSpaces(...crewSpaceChain(crew, folders, row?.peer_folder_id))
     }
     expandConductorAncestors(identity)
+    // A Bot's tree: every row above the target unfolds, drawn this render or not
+    // (a search the reveal clears draws none), and the root is its folder.
+    if (row) openBotTreeRows(botTrees.pathTo(row))
     // The folder view folds a Slack code channel conductor's workers under its
     // row: a reveal aimed at one of them opens that fold (codeChannelCrew.ts).
     const cited = row && !isPeerRow(row) ? row.parent?.key : undefined
@@ -803,7 +821,7 @@ function ChatSidebarBody({
       // itself resolves folders.
       && (slotFolders[s.key] ?? '') === (slotFolders[row!.key] ?? '')) : undefined
     if (creator) openConductor(sessionRowIdentity(creator))
-  }, [allRows, shownCrewRows, shownCrewGroups, expandCrew, expandSpaces, expandConductorAncestors, openConductor, slotFolders])
+  }, [allRows, shownCrewRows, shownCrewGroups, expandCrew, expandSpaces, expandConductorAncestors, openConductor, slotFolders, openBotTreeRows, botTrees])
 
   const {
     availableLanes, nextLane, laneSwitchLabel, cycleLane,
@@ -1140,7 +1158,7 @@ function ChatSidebarBody({
     deleteFolderWithConfirm, deleteHistorySessionWithConfirm, derivedHintCol, disarmHold, dismissSortError, dismissUnfiledAboveFoldersError, dispatch,
     dndSensors, dropSlotMutation, editingId, editName, editScope, filterCounts, filterHiddenFolders,
     filterSortOpen, filtersPaused, pausedFilters, flatLaneActive, flatSlots, flatView, folderActionError, folderCleanupOpen, folderOfflineNotice,
-    folderCompare, folderConductorPin, countSubfolderContents, folderCreateError, folderDragWithheld, folderEditInputRef, folderCancelEscapeRef,
+    folderCompare, folderConductorPin, countSubfolderContents, folderCreateError, folderDragWithheld, folderEditInputRef, folderCancelEscapeRef, expandFolderAncestors,
     folderFilterRows, folderModeCompare, folderNameMatchIds, folderReorderable, folderReorderHint, folderReorderHintRef,
     folderRowsDrawn, folders, allFolders, foldersError, foldersFailed, folderSortMode, folderSortMut, folderSortRead,
     foldersShelved, foldersUnreadFirst, groupByKind, kindSections, toggleGroupByKind, folderSubtrees, foldersHoldingSessions, foldersWithActiveSubtree, pinnedFolderSubtree, pinnedFolderAncestors, handleSidebarDragCancel, handleSidebarDragEnd,
@@ -1150,7 +1168,7 @@ function ChatSidebarBody({
     historySearchScan, hoverPinRef, ime, installedAgents, instanceSessions, instantCloseId, isFolderFilteredOut,
     isFolderHidden, isMobile, isStaleExempt, keepCrewWorkerShown, lane, laneRowWindow, laneScrollMemory, laneSlots,
     laneSwitchLabel, lineage, listNarrowed, localSlots, missingLanes, modelFilterInverted, modelFilterRows,
-    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
+    moveByDrag, moveFolderTo, nativeSessionDrag, navigate, needsGroup, botTrees, botTreeOpen, toggleBotTreeOpen, openBotTreeRows, openChatAtAsk, openElsewhere, showUnreadDot, unreadDotBright, newChatError, newChatMenuOpen, nextLane, prStatusRefreshError,
     onDropSessionRef, onShowSessionInPane, onMenuCloseAutoFocus, onOpenSlotInNewTab, onSelectSlot,
     openHistoryPane, orderedColumns, paintedSidebarWidth, pinned, pinnedBandCaption, pinnedOrderError, popoverPos, queryClient, rawColumns,
     recentAmountDraft, recentUnitDraft, recentWindowMs, refetchColumns, refetchFolders, refetchTags,
@@ -1186,7 +1204,7 @@ function ChatSidebarBody({
     <>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="slot-rename-status">{renameAnnouncement}</span>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="folder-rename-status">{folderRenameAnnouncement}</span>
-      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (needsGroup.holding) setNeedsJoinRelease(n => n + 1); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
+      <div role="region" aria-label={i18nT('pages.chatSidebar.sessions')} {...uiLocation('sessions.list', sidebarRootRef)} data-row-anim={rowAnimSettled ? 'settled' : 'holding'} onPointerOver={onRootPointerOver} onPointerEnter={() => { pointerInListRef.current = true; if (foldersUnreadFirst) setListHovered(true) }} onPointerLeave={e => { pointerInListRef.current = false; releaseHoverPin(); if (foldersUnreadFirst || listHovered) setListHovered(false); if (needsGroup.holding || botTrees.holding) setNeedsJoinRelease(n => n + 1); if (listPressed && e.pointerType !== 'touch') setListPressed(false) }} onPointerDownCapture={e => { if (e.pointerType === 'touch') pressListInside(e) }} onKeyDownCapture={pressListInside} className={`${LIST_SHELL_CLS} flex flex-col shrink-0 relative h-full`} style={rootStyle}>
       {/* Scroll peek: full titles in a floating, click-through layer. The
           card itself keeps `sidebarWidth`. */}
       <ScrollPeekLayer titles={peekTitles} />
