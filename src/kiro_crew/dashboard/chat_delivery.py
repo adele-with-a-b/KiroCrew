@@ -58,7 +58,7 @@ from kiro_crew.dashboard.slot_queue_repository import (
 from kiro_crew.dashboard.steer_supersedes_approval import reject_approvals_superseded_by_steer
 from kiro_crew.history import HUMAN_TURN_META_KEY
 from kiro_crew.security import redact_credentials, redact_exfiltration_urls
-from kiro_crew.shared_crew.attribution import message_author
+from kiro_crew.shared_crew.attribution import TurnStanding, message_author, narrow_turn
 from kiro_crew.shared_crew.contracts import MESSAGE_AUTHOR_META_KEY
 from kiro_crew.slack.turn_requester import forget_turn_requester
 
@@ -792,32 +792,23 @@ async def steer_into_running_turn(
     # Any text steered in, from anyone, ends "one shared user asked for this
     # turn": its tool prompts go back to the owner alone. Before the RPC, as below.
     forget_turn_requester(slot)
-    if channel_origin:
-        # NARROW the running turn's directive provenance, at admission. The turn's
-        # ``_directive_channel_origin`` is its opener's -- False for a
-        # dashboard-driven turn -- and a channel human's text injected into it can
-        # shape every directive the model emits from here on (``monitor_watch`` and
-        # the like), which the turn stamps with its own provenance: unchanged, a
-        # channel-shaped input would carry the dashboard's authority. Set BEFORE
-        # the RPC: the client can inject the text and the model can act on it
-        # before ``steer()`` returns, and the ``steering_consumed`` echo arrives
-        # later still. Held for the remainder of this turn, a declined or requeued
-        # steer included -- narrowing authority is the direction that cannot be
-        # wrong, and a requeued text runs as its own channel-origin turn anyway;
-        # ``chat_runner`` resets it at the turn's end and at the next turn's start.
-        slot._turn_channel_narrowed = True
-    if not user_origin:
-        # The same narrowing for "the person sent this turn": a peer's or an
-        # app's text steered into it can ask the model for a user-only action
-        # (``update_self``), so the turn counts as one the user did not send.
-        # Set before the RPC for the reason above; ``chat_runner`` resets it.
-        slot._turn_user_sent = False
-    if not owner_origin:
-        # And for "the owner sent this turn": text that is not the owner's --
-        # a peer's, an app's, a channel user's who holds a dashboard token --
-        # can ask the model for a crew-scoped session read, which only the
-        # owner's own turn may make. Same timing, same reset.
-        slot._turn_owner_sent = False
+    # NARROW the running turn's directive provenance, at admission, by the one
+    # reduction the batch and a carried request read (``attribution.narrow_turn``).
+    # The turn's marks are its opener's, and a channel human's text injected into it
+    # can shape every directive the model emits from here on (``monitor_watch`` and
+    # the like), which the turn stamps with its own provenance: unchanged, a
+    # channel-shaped input would carry the dashboard's authority. So channel text
+    # narrows ``_turn_channel_narrowed``; a peer's or an app's text clears
+    # ``_turn_user_sent`` (it can ask for a user-only action, ``update_self``); and
+    # text that is not the owner's (a peer's, an app's, a channel user's who holds a
+    # dashboard token) clears ``_turn_owner_sent``, which only the owner's own turn
+    # may hold for a crew-scoped session read. Set BEFORE the RPC: the client can
+    # inject the text and the model can act on it before ``steer()`` returns, and
+    # the ``steering_consumed`` echo arrives later still. Held for the remainder of
+    # this turn, a declined or requeued steer included -- narrowing authority is the
+    # direction that cannot be wrong, and a requeued text runs as its own turn
+    # anyway; ``chat_runner`` resets them at the turn's end and the next turn's start.
+    narrow_turn(slot, TurnStanding(bool(user_origin), bool(channel_origin), owner_origin))
     # A patrol wake is admitted to `crew=` because its opener is gateway text. A steer adds
     # text that is not; the mark stays for that patrol's own news and the owner's words.
     if patrol_news is not True and not without_owner_rights:

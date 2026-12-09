@@ -462,6 +462,44 @@ request as a `User:` row. The restore then returns `""`: the request reaches the
 once, through the replay, and the stop note in the session context still says the turn
 was stopped. A replay whose budget dropped the request row keeps the restore.
 
+A Stop that lands while a dashboard turn is still being prepared cancels no provider
+turn, so `prev_turn_cancelled` is never set and the restore above never runs. That
+turn's request is carried on the slot instead (`dashboard/unread_requests.py`): the
+row the turn opened with, named where the turn was made (a send, the queue drain, a
+linked channel's reply, Edit & Resend, Rewind, the outer turn of a nested `/prompts
+get`), never one a Regenerate opened, whose request the model already holds. Any next
+turn of the chat takes it, an agent run or a wake included. The next prompt prepends
+its text, uncut, in the restore's not-read form:
+
+```
+[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT — context restore]
+The user request below was stopped before it reached you, so you have not seen it.
+Do not emit any standalone acknowledgment of the stop. Use this restored context
+silently and respond only to the current user request, referencing the stopped
+request only when the current request depends on it.
+
+Stopped user request:
+[from: <name> (<login>)]
+<user text>
+[END PREVIOUS REQUEST]
+```
+
+The `[from: …]` line is the sender's line the prompt puts before any message
+(`attribution.sender_line`): there in a chat more than one person wrote in, or for a
+person other than the owner, and absent in the owner's own chat. The block has no
+partial response and no cap, and it uses the same replay guard and one-shot take. The
+files the request was sent with are not carried beside it: a file stays the path its
+text names, and a picture becomes an image block only from the current request's own
+text, so a request naming one is followed by a line saying its pictures are not
+included, only their paths. Both restores are written by one builder
+(`replay._stop_restore`), and each payload goes through the marker owner first
+(`markers.neutralize_stop_restore_payload`): any spelling of the frame's own lines
+(headers, end lines, section labels, the `[from:` line) on its normalized view,
+zero-width and full-width ones included, becomes `[marker-removed]`, so a request can
+neither close its block early nor open a second section. Where it is marked, taken
+and given back, and which of the turn's marks a carried request clears:
+[session](../../system-specs/modules/session.md), "A Stop during turn preparation".
+
 A mid-turn steer is a `user` row marked `meta.steer`: it was injected into the
 running turn and did not open it. When the newest user row before the marker is a
 steer, the request is the plain `user` row before it, and each steer the turn took

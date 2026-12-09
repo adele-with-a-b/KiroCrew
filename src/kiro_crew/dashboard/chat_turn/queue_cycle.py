@@ -24,6 +24,8 @@ from kiro_crew.dashboard.state import SUBAGENT_FINAL_COMPLETION_NOTE, SUBAGENT_S
 from kiro_crew.messaging.driver import strip_steering_markers
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from kiro_crew.dashboard.chat_runner import (
         SYNTHESIS_CLEAR,
         DashboardState,
@@ -750,6 +752,7 @@ class _TurnExit:
         "depth",
         "handed_off",
         "local_command",
+        "opener",
         "outcome",
         "reached_provider",
         "responsive_owner",
@@ -757,11 +760,19 @@ class _TurnExit:
         "runner",
         "stop_reason",
         "turn_id",
+        "unread_requests",
         "unread_run",
         "owner_cut",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, kwargs: Mapping[str, Any] | None = None) -> None:
+        # The row that opened this turn and what its maker said of it, named where the
+        # turn was made (the guard passes the turn's call): a Stop that ends the turn
+        # before the model read it carries that row, never one found by walking the
+        # record (``unread_requests.Opener``).
+        from kiro_crew.dashboard import unread_requests
+
+        self.opener = unread_requests.opening_row(kwargs) if kwargs is not None else None
         # The agent run's entries (``_dequeue_agent_run``) the model has not started
         # to answer and no put-back has taken, marked by the exit guard before
         # admission: its tail settles them (``_settle_unread_run``), and a hard Stop
@@ -769,6 +780,8 @@ class _TurnExit:
         # while admission has not let it start and again once its tail has read it.
         self.unread_run: list[dict] | None = None
         self.run_turn: Any = None
+        # The stopped, unread requests this turn's prompt carries (``unread_requests``).
+        self.unread_requests: list[Any] | None = None
         # The owner's message cut this turn (``_owner_cut_owed``): its run's put-back
         # is not the run's one counted put-back.
         self.owner_cut = False
@@ -990,6 +1003,13 @@ async def _end_turn_tail(
         slot._responsive.cancel_grace()
     # Guarded: a raise here would skip the hand-off and strand the whole queue.
     try:
+        from kiro_crew.dashboard import unread_requests
+
+        # Before the hand-off: a successor it starts carries what this turn took.
+        unread_requests.give_back(slot, turn_exit)
+    except Exception:
+        logger.warning("unread requests not given back for slot %s", slot.key, exc_info=True)
+    try:
         _settle_unread_run(state, slot, turn_exit)
     except Exception:
         logger.warning("unread agent run settle failed for slot %s", slot.key, exc_info=True)
@@ -1165,6 +1185,12 @@ async def _turn_record_outcome(turn: _ChatTurn) -> None:
                 state, turn._drained_merge_contexts
             )
     slot._inflight_merge_contexts = []
+    if turn_exit.unread_requests and _merge_cards_reached_the_model(turn):
+        # The stopped requests it carried reached the model on the merge cards'
+        # own terms; any other end gives them back (``unread_requests.give_back``).
+        from kiro_crew.dashboard import unread_requests
+
+        unread_requests.delivered(turn_exit)
     # First: hand back the session-switch lock if this turn exited between
     # its acquire and its post-registration release. Before anything that
     # can await, and before _restore_refusal_fallback (chat_turn/model_fallback.py) takes the

@@ -472,6 +472,7 @@ from kiro_crew.dashboard.chat_api.turn_stop import (  # noqa: F401
     _settle_approval_rejected,
     _settle_discarded_stage_deliveries,
     _start_chosen_restored_card,
+    _stop_before_provider,
     _unchoose_restored_card,
     api_chat_slot_interrupt,
     api_chat_slot_stop,

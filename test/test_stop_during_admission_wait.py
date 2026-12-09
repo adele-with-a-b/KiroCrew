@@ -24,6 +24,11 @@ hand-off's dispatch, which records the successor instead of running it.
   Stop: only its own open stream can cancel its cycle.
 * A send whose turn ends after a later send on the same slot began to wait
   leaves that send's entry, so a Stop still ends the later send.
+* Every one of those Stops, and a Stop during the send's hold before dispatch,
+  carries the person's request into the chat's next turn
+  (``dashboard.unread_requests``): no model read it. That includes a dashboard
+  Stop whose session record wins the race with the grant, so revalidation ends
+  the wait before the press can cancel it.
 """
 
 from __future__ import annotations
@@ -342,11 +347,15 @@ async def _wait_in_gate_turn(state: Any, service: ag.AdmissionService) -> tuple[
     """A drained turn on slot s1 waiting in ``gate_turn``'s own admission."""
     from kiro_crew.dashboard.chat_handlers import _run_chat
     from kiro_crew.dashboard.chat_utils import effective_session_key
+    from kiro_crew.history_schema import HUMAN_TURN_META_KEY
 
     slot = state.get_or_create_slot("s1")
-    slot.append("user", "drained", "msg msg-u")
+    # As the drain writes a person's queued row and calls the turn it opens.
+    row = slot.append("user", "drained", "msg msg-u", meta={HUMAN_TURN_META_KEY: True})
     with turn_gate.initiated_by(ALICE.id):
-        turn = asyncio.ensure_future(_run_chat(state, slot, "drained"))
+        turn = asyncio.ensure_future(
+            _run_chat(state, slot, "drained", _current_message=row, _directive_user_origin=True)
+        )
     slot.task = turn
     await async_wait_until(lambda: entry.admission_pending("s1"))
     key = effective_session_key(slot)
@@ -388,6 +397,133 @@ async def test_a_session_stop_during_the_wait_keeps_the_turn_from_running(
     assert edge.prompts == []
     assert _error_rows(slot) == []
     assert edge.successors == ["sent while it waited"]
+
+
+def _carried(slot: Any) -> list[str]:
+    """The requests *slot* carries into its next turn (``dashboard.unread_requests``)."""
+    return [str(carried.row.get("content")) for carried in slot._unread_requests]
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(90)
+async def test_a_send_stopped_in_the_admission_wait_is_carried(service, state, edge):
+    """The real wait, cancel and revalidation: the press ends it as a person's cancel."""
+    release = asyncio.Event()
+    holder = await _hold_capacity(service, release)
+    try:
+        async with _client(state) as client:
+            work_id = await _send_queued(client, service, "hello")
+            slot = state._slots["s1"]
+            turn = slot.task
+            await asyncio.wait_for(_press_stop(client, state, slot), BOUND)
+            ended_before_release = await _ended(turn, BOUND)
+            release.set()
+            await asyncio.wait_for(holder, BOUND)
+            await async_wait_until(lambda: not slot.running, describe=lambda: slot.task)
+    finally:
+        release.set()
+    assert ended_before_release is True
+    record = service._store.get_sync(work_id)
+    assert (record.state, record.reason) == (S.CANCELLED, ReasonCode.CANCELLED_BY_USER)
+    assert edge.prompts == []
+    assert _carried(slot) == ["hello"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("path", ["send", "gate_turn"])
+async def test_a_session_stop_during_the_wait_carries_the_request(path, service, state, edge):
+    """Revalidation ends the wait on a Stop recorded on the session: no runner ran."""
+    from kiro_crew.dashboard.chat_utils import effective_session_key
+
+    release = asyncio.Event()
+    holder = await _hold_capacity(service, release)
+    try:
+        async with _client(state) as client:
+            if path == "send":
+                await _send_queued(client, service, "hello")
+                slot = state._slots["s1"]
+                turn = slot.task
+            else:
+                turn, _work_id = await _wait_in_gate_turn(state, service)
+                slot = state._slots["s1"]
+            assert state.sessions.note_stop(effective_session_key(slot)) is True
+            release.set()
+            await asyncio.wait_for(holder, BOUND)
+            await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), BOUND)
+            await async_wait_until(lambda: not slot.running, describe=lambda: slot.task)
+    finally:
+        release.set()
+    assert edge.prompts == []
+    assert _carried(slot) == (["hello"] if path == "send" else ["drained"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(90)
+async def test_a_stop_that_races_the_grant_carries_the_request(service, state, edge):
+    """The press's session record wins: revalidation ends the wait before the press cancels it."""
+    release = asyncio.Event()
+    holder = await _hold_capacity(service, release)
+    raced: list[bool] = []
+    try:
+        async with _client(state) as client:
+            work_id = await _send_queued(client, service, "hello")
+            slot = state._slots["s1"]
+            turn = slot.task
+
+            async def _stop_turn(key: str, **_kwargs: Any) -> str:
+                # The Stop is on the session; the grant lands before the press goes on.
+                edge.note_stop(key)
+                release.set()
+                await asyncio.wait_for(holder, BOUND)
+                await async_wait_until(
+                    lambda: "s1" not in entry._WAITING_SENDS, describe=lambda: entry._WAITING_SENDS
+                )
+                raced.append(True)
+                return "idle"
+
+            state.sessions.stop_turn = _stop_turn
+            await asyncio.wait_for(_press_stop(client, state, slot), BOUND)
+            await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), BOUND)
+            await async_wait_until(lambda: not slot.running, describe=lambda: slot.task)
+    finally:
+        release.set()
+    assert raced == [True]
+    record = service._store.get_sync(work_id)
+    assert (record.state, record.reason) == (S.CANCELLED, ReasonCode.CANCELLED_BY_USER)
+    assert edge.prompts == []
+    assert _carried(slot) == ["hello"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(90)
+async def test_a_stop_during_the_sends_hold_carries_the_request(service, state, edge, monkeypatch):
+    """The send's one await before dispatch (``maybe_auto_link_slack``) is where it is stopped."""
+    from kiro_crew.dashboard import chat_handlers
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _hold(_state: Any, _slot: Any) -> None:
+        entered.set()
+        await asyncio.wait_for(release.wait(), BOUND)
+
+    monkeypatch.setattr(chat_handlers, "maybe_auto_link_slack", _hold)
+    async with _client(state) as client:
+        post = asyncio.ensure_future(
+            client.post("/api/chat?ws=1", json={"slot": "s1", "message": "hello"})
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), BOUND)
+            slot = state._slots["s1"]
+            await asyncio.wait_for(_press_stop(client, state, slot), BOUND)
+        finally:
+            release.set()
+        resp = await asyncio.wait_for(post, BOUND)
+        assert resp.status == 200, await resp.text()
+        assert (await resp.json()).get("stopped") is True
+    assert edge.prompts == []
+    assert _carried(slot) == ["hello"]
 
 
 @pytest.mark.asyncio

@@ -841,7 +841,7 @@ async def api_chat_slot_edit_resend(request: web.Request) -> web.Response:
             prospective_slot.event.set()
         prospective_slot._dirty = True
         prospective_slot._resumed_count = 0
-        prospective_slot.append("user", _bc, "msg msg-u")
+        _edited_row = prospective_slot.append("user", _bc, "msg msg-u")
         msgs_snapshot = list(prospective_slot.messages)
         # Which question cards the prospective append retired. Announced at
         # commit time instead, through the LIVE callback the copy was denied.
@@ -907,16 +907,24 @@ async def api_chat_slot_edit_resend(request: web.Request) -> web.Response:
         async def _edit_resend_dispatch() -> None:
             await dispatch_ready.wait()
             if dispatch_commit:
-                await _run_chat(
-                    state,
-                    slot,
-                    _bc,
-                    _directive_user_origin=not bool(request_app),
-                    _directive_owner_origin=_owner_sent,
-                    # See ``api_chat``: an observed app must be NAMED, because the
-                    # actor resolver's fallback is ``user``. ``""`` is the
-                    # parameter's own default and reads as "not named".
-                    _turn_actor="app" if request_app else "",
+                from kiro_crew.dashboard import unread_requests
+
+                # The edited row opens the turn: a Stop before the model read it
+                # carries that row when a person sent the edit (``unread_requests``).
+                await unread_requests.opened_by(
+                    _edited_row,
+                    _run_chat(
+                        state,
+                        slot,
+                        _bc,
+                        _directive_user_origin=not bool(request_app),
+                        _directive_owner_origin=_owner_sent,
+                        # See ``api_chat``: an observed app must be NAMED, because the
+                        # actor resolver's fallback is ``user``. ``""`` is the
+                        # parameter's own default and reads as "not named".
+                        _turn_actor="app" if request_app else "",
+                    ),
+                    person=not bool(request_app),
                 )
                 return
             # Edit rejected. A send diverted to the queue by this reservation

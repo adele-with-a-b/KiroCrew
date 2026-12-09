@@ -15,9 +15,11 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 
 from kiro_crew.context_assembly import budget as _budgets
+from kiro_crew.context_assembly import markers as _markers
 
 # Message roles included in session replay, thread-history compression, and the
 # context-builder recent-message path. "inject" is included so cron results and
@@ -748,17 +750,95 @@ def cancelled_turn_preamble(
     )
     if len(user_text) > user_cap:
         user_text = user_text[:user_cap] + "… [truncated]"
-    lines = [
+    sections = [("Cancelled user request:", user_text)]
+    if assistant_text:
+        sections.append(("Partial assistant response before cancel:", assistant_text))
+    return _stop_restore(
         "[PREVIOUS TURN WAS CANCELLED BY THE USER — context restore]",
         "The following user request was interrupted mid-response. "
         "Do not emit any standalone acknowledgment of the cancellation. "
         "Use this restored context silently and respond only to the current "
         "user request, referencing the interrupted work only when the "
         "current request depends on it.",
-        "",
-        f"Cancelled user request:\n{user_text}",
-    ]
-    if assistant_text:
-        lines += ["", f"Partial assistant response before cancel:\n{assistant_text}"]
-    lines.append("[END PREVIOUS TURN]")
+        sections,
+        "[END PREVIOUS TURN]",
+    )
+
+
+def _stop_restore_section(label: str, body: str, lead: str = "", note: str = "") -> str:
+    """One labelled payload of a stop restore: *lead*, then *body* scrubbed, then *note*.
+
+    *body* is the payload: ``markers.neutralize_stop_restore_payload`` takes the
+    frame's own lines out of it, so it can neither close its block nor open a
+    section. *lead* (a sender line) and *note* are minted here and kept as written.
+    """
+    return f"{label}\n{lead}{_markers.neutralize_stop_restore_payload(body)}{note}"
+
+
+def _stop_restore(
+    header: str, instruction: str, sections: Sequence[tuple[str, ...]], end: str
+) -> str:
+    """The one builder of both stop restores: a header, the instruction, payloads, the end line."""
+    lines = [header, instruction]
+    for section in sections:
+        lines += ["", _stop_restore_section(*section)]
+    lines.append(end)
     return "\n".join(lines)
+
+
+#: The line after a stopped request that names a picture.
+_STOPPED_PICTURES_NOTE = (
+    "\nPictures were sent with this request and are not included here, only their paths."
+)
+
+
+def stopped_unread_preamble(
+    requests: list[str],
+    *,
+    senders: list[str] | None = None,
+    replay: str = "",
+    message: str = "",
+) -> str:
+    """The restore for requests a Stop ended before the model read them, or ``""``.
+
+    The not-read form of :func:`cancelled_turn_preamble`: the same frame and the same
+    instruction, but no provider ever saw these requests, so the block says so and
+    carries no partial output. Each request's text goes uncut, oldest first, since no
+    earlier copy of it reached the model to make a cut safe, after its *senders*
+    line (``attribution.sender_line``, ``""`` for none). A file the request names
+    stays a path in that text, as in any request; a picture becomes an image block
+    only from the current request's own text (``acp.prompt_blocks``), so a request
+    that names one is followed by :data:`_STOPPED_PICTURES_NOTE`. A request the
+    history *replay* already holds as a ``User:`` row is left out, by the same guard,
+    and so is one whose block *message* already carries.
+    """
+    from kiro_crew.image_refs import strip_image_refs
+
+    label = "Stopped user request:"
+    sections = [
+        (
+            label,
+            t.strip(),
+            senders[i] if senders and i < len(senders) else "",
+            _STOPPED_PICTURES_NOTE if strip_image_refs(t) != t else "",
+        )
+        for i, t in enumerate(requests)
+        if t.strip() and not (replay and _replay_holds_user_row(replay, t))
+    ]
+    sections = [s for s in sections if not (message and _stop_restore_section(*s) in message)]
+    if not sections:
+        return ""
+    return _stop_restore(
+        "[PREVIOUS REQUEST WAS STOPPED BEFORE YOU READ IT — context restore]",
+        (
+            "The user request below was stopped before it reached you, so you have not seen it."
+            if len(sections) == 1
+            else "The user requests below were stopped before they reached you, "
+            "so you have not seen them."
+        )
+        + " Do not emit any standalone acknowledgment of the stop. Use this restored "
+        "context silently and respond only to the current user request, referencing "
+        "the stopped request only when the current request depends on it.",
+        sections,
+        "[END PREVIOUS REQUEST]",
+    )

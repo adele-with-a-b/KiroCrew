@@ -680,23 +680,30 @@ async def _turn_slash_gate(turn: _ChatTurn) -> _Flow | None:
                 from kiro_crew.tracing import inbound as trace_inbound
 
                 trace_inbound.hand_back(turn._recovery_turn_id)
-                await _run_chat(
-                    state,
-                    slot,
-                    expanded,
-                    _prompt_depth=1,
-                    _responsive_human=_responsive_human,
-                    _responsive_protected=_responsive_protected,
-                    _directive_user_origin=_directive_user_origin,
-                    _directive_self_wake=_directive_self_wake,
-                    _directive_loop_id=_directive_loop_id,
-                    _directive_loop_gen=_directive_loop_gen,
-                    _directive_channel_origin=_directive_channel_origin,
-                    _directive_source_channels=getattr(turn, "_directive_source_channels", ()),
-                    _card_origin=turn._card_origin,
-                    _prompt_on_channel=turn._prompt_on_channel,
-                    _slack_voice=turn._slack_voice,
-                    _turn_actor=_turn_actor,
+                from kiro_crew.dashboard import unread_requests
+
+                # The nested turn runs as this turn's opener: a Stop before the model
+                # read it carries the row the person sent (``unread_requests``).
+                await unread_requests.opened_by(
+                    turn_exit.opener,
+                    _run_chat(
+                        state,
+                        slot,
+                        expanded,
+                        _prompt_depth=1,
+                        _responsive_human=_responsive_human,
+                        _responsive_protected=_responsive_protected,
+                        _directive_user_origin=_directive_user_origin,
+                        _directive_self_wake=_directive_self_wake,
+                        _directive_loop_id=_directive_loop_id,
+                        _directive_loop_gen=_directive_loop_gen,
+                        _directive_channel_origin=_directive_channel_origin,
+                        _directive_source_channels=getattr(turn, "_directive_source_channels", ()),
+                        _card_origin=turn._card_origin,
+                        _prompt_on_channel=turn._prompt_on_channel,
+                        _slack_voice=turn._slack_voice,
+                        _turn_actor=_turn_actor,
+                    ),
                 )
             elif status == "blocked":
                 sel().log_tool_invocation(

@@ -416,7 +416,7 @@ async def api_chat_slot_rewind(request: web.Request) -> web.Response:
         # reach it -- the sole question left is whether an app drives the edit.
         _user_origin = not bool(request_app)
         redacted_content = queued_text_for_display(content, user_origin=_user_origin)
-        prospective_slot.append("user", redacted_content, "msg msg-u")
+        _rewound_row = prospective_slot.append("user", redacted_content, "msg msg-u")
         msgs_snapshot = list(prospective_slot.messages)
         # The frozen-prefix boundary this snapshot must be written against. An
         # ``append`` at the window cap credits trimmed rows to this counter, so a
@@ -488,16 +488,24 @@ async def api_chat_slot_rewind(request: web.Request) -> web.Response:
             if request_app and state._slots.get(name) is not slot:
                 return
             if dispatch_commit:
-                await _run_chat(
-                    state,
-                    slot,
-                    redacted_content,
-                    _directive_user_origin=not bool(request_app),
-                    _directive_owner_origin=_owner_sent,
-                    # See ``api_chat``: an observed app must be NAMED, because the
-                    # actor resolver's fallback is ``user``. ``""`` is the
-                    # parameter's own default and reads as "not named".
-                    _turn_actor="app" if request_app else "",
+                from kiro_crew.dashboard import unread_requests
+
+                # The rewound row opens the turn: a Stop before the model read it
+                # carries that row when a person sent it (``unread_requests``).
+                await unread_requests.opened_by(
+                    _rewound_row,
+                    _run_chat(
+                        state,
+                        slot,
+                        redacted_content,
+                        _directive_user_origin=not bool(request_app),
+                        _directive_owner_origin=_owner_sent,
+                        # See ``api_chat``: an observed app must be NAMED, because the
+                        # actor resolver's fallback is ``user``. ``""`` is the
+                        # parameter's own default and reads as "not named".
+                        _turn_actor="app" if request_app else "",
+                    ),
+                    person=_user_origin,
                 )
                 return
             # Rewind rejected. A send diverted to the queue by this

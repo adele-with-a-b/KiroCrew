@@ -362,11 +362,18 @@ def admitted_or_direct(
     still_live: Callable[[], bool],
     on_ended: Callable[[], Any],
     stop_count: Callable[[], int] | None = None,
+    opener: Any = None,
 ) -> Coroutine[Any, Any, Any]:
     """*turn* itself when *admission* is a pass-through, else :func:`admitted_chat_turn`.
 
     The dashboard send path: its runner has not started, so the wait is stoppable.
+    *opener* is the row the send wrote, which the turn runs as
+    (``unread_requests.opened_by``): a Stop that ends it unread carries that row.
     """
+    if opener is not None:
+        from kiro_crew.dashboard import unread_requests
+
+        turn = unread_requests.opened_by(opener, turn)
     if admission.passthrough:
         return turn
     return admitted_chat_turn(

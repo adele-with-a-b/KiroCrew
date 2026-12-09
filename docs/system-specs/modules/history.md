@@ -3833,6 +3833,14 @@ same log, so when it already holds the stopped request as a `User:` row the rest
 is `""` and the request reaches the model once (see
 `docs/system-specs/modules/session.md`).
 
+A dashboard request whose turn a Stop ended before any provider read it is not read
+from this log. The periodic flush writes the slot's live window here, and a successor
+the stop's hand-off starts can build its prompt before that. So the stop keeps the
+row the turn opened with on the slot (`dashboard/unread_requests.py`), and the next prompt carries
+its text uncut in the restore's not-read form, `[PREVIOUS REQUEST WAS STOPPED BEFORE YOU
+READ IT — context restore]`, under the same replay guard (see "Cancelled-turn context
+restore" in `docs/system-specs/modules/session.md`).
+
 ## Session Lifecycle
 
 Cold-start prompt replay merges the on-disk chained transcript with a frozen

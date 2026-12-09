@@ -1706,7 +1706,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             _actor,
             prior_user_turns=sum(1 for m in slot.messages if m.get("role") == "user"),
         )
-        from kiro_crew.dashboard import slot_buffers
+        from kiro_crew.dashboard import slot_buffers, unread_requests
 
         # A hold a restart restored into this idle slot is owed to this turn.
         # Its rows reach an SSE reader through `_pending`, which the stale-frame
@@ -1801,8 +1801,8 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                     logger.warning("crew pause: could not record the turn owed to %s", slot.key)
                 held = held or crew_pause.holds_slot(slot)
             if slot._stop_generation != _stop_gen_before_hold or held:
-                # Release capacity before the drain tries to admit its next turn.
-                await turn_admission.abandon()
+                unread_requests.note_held_send(slot, _user_row, _stop_gen_before_hold)
+                await turn_admission.abandon()  # Capacity first: the drain admits its next turn.
                 # The reservation stays up across the drain's awaits (the
                 # `finally` below drops it), so a send arriving meanwhile queues
                 # instead of dispatching a second turn beside the drained one.
@@ -1863,15 +1863,14 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
             _turn_kwargs["_attachments"] = _accepted_attachments
             # Typed form for the refusal replay: keeps ``dirs`` entries as folders.
             _turn_kwargs["_attachment_meta"] = _accepted_attachment_meta
-        # The turn task inherits its sender as initiator, so a turn running
-        # outside admitted work is still found and stopped when the owner
-        # removes that person (``access_set.stop_work``).
+        # The turn task inherits its sender as initiator, so a turn running outside admitted
+        # work is still found and stopped when the owner removes that person (``stop_work``).
         from kiro_crew.shared_crew import turn_gate as _turn_gate
         from kiro_crew.shared_crew.admission_gate import actor_budget as _turn_actor_budget
 
         def _admission_ended() -> None:
-            # Expired or refused before it ran: end the cycle and hand off the queue.
-            _turn_gate.note_admission_ended(slot, turn_admission)
+            # Expired, refused or stopped before it ran: end the cycle, hand off the queue.
+            _turn_gate.note_admission_ended(slot, turn_admission, _user_row)
             state.push_slots_update()
 
         # Opened here so the turn task's copied context carries the record.
@@ -1890,6 +1889,7 @@ async def _api_chat_send(request: web.Request) -> web.StreamResponse:
                     still_live=lambda: slot_is_live(state, slot),
                     on_ended=_admission_ended,
                     stop_count=_turn_gate.session_stop_count(state, slot),
+                    opener=_user_row,
                 ),
             )
         turn_dispatched = True
