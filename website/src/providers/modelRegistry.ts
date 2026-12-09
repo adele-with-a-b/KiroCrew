@@ -12,7 +12,8 @@ import registryRaw from '../model_registry.json'
 type Entry = {
   display: string
   description?: string
-  window: number
+  /** Absent where the registry does not know the model's window. */
+  window?: number
   default?: boolean
   supports_effort?: boolean
   supports_image?: boolean
@@ -147,8 +148,9 @@ export function releasedAt(name: string): string | null {
   return (key !== null && REGISTRY[key].released_at) || null
 }
 
-/** Dropdown rows (canonical key + display + window), default first. */
-export function displayModels(): { name: string; description: string; contextWindow: number }[] {
+/** Dropdown rows (canonical key + display + window), default first. A row whose
+ *  registry entry declares no window has no `contextWindow`. */
+export function displayModels(): { name: string; description: string; contextWindow?: number }[] {
   return Object.entries(REGISTRY)
     .filter(([, e]) => PROVIDER in e.providers)
     .sort(([, a], [, b]) => (b.default ? 1 : 0) - (a.default ? 1 : 0))

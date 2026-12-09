@@ -135,7 +135,6 @@
   "fable-5.2": {
     "display": "Fable 5.2",
     "description": "Demanding reasoning and agentic work",
-    "window": 1000000,
     "supports_effort": true,
     "providers": { "claude_code": "us.anthropic.claude-fable-5-2" }
   },

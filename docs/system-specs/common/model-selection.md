@@ -1227,7 +1227,9 @@ the Claude backend accepts its ids and key as a model setting. The Fable 5.2
 rows (`fable-5.2`, `fable-5.2-1m`) are such rows: nothing in the registry says
 kiro-cli serves that model, so with no live catalog the kiro and KAS backends
 refuse `us.anthropic.claude-fable-5-2`, its `[1m]` id and both keys as a model
-setting.
+setting. The plain row declares no `window`, so `model_window` finds none for
+its id and `/api/models` serves that row with no `context_window`, as for an id
+the registry does not list; the `[1m]` row declares 1M.
 
 ## The one allowed concrete fallback
 

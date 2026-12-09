@@ -662,6 +662,17 @@ class TestAHarnessNameThatIsOnlyTheBareId:
         assert rows["us.anthropic.claude-fable-5-2[1m]"] == "Fable 5.2 (1M context)"
         assert rows["global.anthropic.claude-opus-5-5[1m]"] == "Opus 5.5 (1M context)"
 
+    def test_the_plain_fable_5_2_row_carries_no_window_the_harness_did_not_send(self):
+        prov = _FakeProvider(
+            [
+                {"modelId": mid, "name": mid, "description": ""}
+                for mid in ("us.anthropic.claude-fable-5-2", "us.anthropic.claude-fable-5-2[1m]")
+            ]
+        )
+        rows = {r["model_name"]: r for r in _cc_models(_request_with_providers({"s": prov}))}
+        assert "context_window" not in rows["us.anthropic.claude-fable-5-2"]
+        assert rows["us.anthropic.claude-fable-5-2[1m]"]["context_window"] == 1_000_000
+
     def test_a_bare_id_name_the_registry_does_not_name_is_shown_as_sent(self):
         prov = _FakeProvider(
             [

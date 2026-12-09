@@ -385,6 +385,13 @@ class TestModelRegistry:
     def test_fable_5_window(self):
         assert mr.window("fable-5-1m") == 1_000_000
 
+    def test_the_plain_fable_5_2_id_has_no_registry_window(self):
+        assert mr.model_window("us.anthropic.claude-fable-5-2") is None
+        assert mr.window_source("us.anthropic.claude-fable-5-2") == "unknown"
+        assert mr.has_known_window("us.anthropic.claude-fable-5-2") is False
+        assert mr.model_window("us.anthropic.claude-fable-5-2[1m]") == 1_000_000
+        assert mr.window_source("us.anthropic.claude-fable-5-2[1m]") == "registry"
+
     def test_fable_5_supports_effort(self):
         assert mr.supports_effort("fable-5-1m") is True
 

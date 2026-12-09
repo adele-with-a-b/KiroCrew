@@ -21,7 +21,13 @@ import { BARE_ID_PAGE_LABELS, BARE_ID_SERVED_ROWS } from './bareIdModelRows'
 
 /** The /api/models rows these fixtures feed the adapter. The adapter's own
  *  RawModel is module-private, so mirror only the fields set here. */
-type ModelRow = { model_name: string; display_name?: string; description?: string; cold?: boolean }
+type ModelRow = {
+  model_name: string
+  display_name?: string
+  description?: string
+  cold?: boolean
+  context_window?: number
+}
 
 /** `api.models` as replaced by vi.mock above. The resolved type is a union
  *  because the endpoint has both shapes: rows on success, and the error object
@@ -410,6 +416,21 @@ describe('AcpAdapter row labels: each row shows the label the gateway served', (
     ])
     const models = await new AcpAdapter().fetchAvailableModels()
     expect(models.map(m => m.displayName)).toEqual(['claude-opus-4-8[1m]'])
+  })
+
+  it('gives a served row with no window none, as for a model the registry does not list', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      { model_name: 'us.anthropic.claude-fable-5-2', display_name: 'Fable 5.2' },
+      { model_name: 'us.anthropic.claude-fable-5-2[1m]', display_name: 'Fable 5.2 (1M context)', context_window: 1_000_000 },
+      { model_name: 'us.anthropic.claude-not-in-the-registry-9', display_name: 'claude-not-in-the-registry-9' },
+    ])
+    const adapter = new AcpAdapter()
+    const models = await adapter.fetchAvailableModels()
+    expect(models.map(m => m.contextWindow)).toEqual([undefined, 1_000_000, undefined])
+    expect(adapter.getContextWindow('us.anthropic.claude-fable-5-2')).toBe(0)
+    expect(adapter.getContextWindow('us.anthropic.claude-fable-5-2')).toBe(
+      adapter.getContextWindow('us.anthropic.claude-not-in-the-registry-9'),
+    )
   })
 
   it("shows another harness's list as it was sent", async () => {

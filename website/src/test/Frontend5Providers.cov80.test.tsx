@@ -17,6 +17,7 @@ import { SlotProvider, useSlotId, useIsPaneScoped } from '../providers/SlotConte
 import { ProviderProvider, useProvider } from '../providers/context'
 import { getAdapter } from '../providers/registry'
 import { displayModels, releasedAt } from '../providers/modelRegistry'
+import registryRaw from '../model_registry.json'
 import { setActiveSlot } from '../store/chatSlice'
 import { createTestStore } from './helpers'
 
@@ -95,15 +96,38 @@ describe('providers/context', () => {
 })
 
 describe('providers/modelRegistry', () => {
-  it('lists the canonical rows with the default first', () => {
+  it('lists the canonical rows with the default first, each with the window its row declares', () => {
+    const declared = new Map(
+      Object.entries(registryRaw as Record<string, unknown>)
+        .filter(([key]) => !key.startsWith('_'))
+        .map(([key, entry]) => [key, (entry as { window?: number }).window]),
+    )
+    // The one registry row that declares no window; any other row losing its
+    // window fails here.
+    expect([...declared].filter(([, window]) => window === undefined).map(([key]) => key)).toEqual([
+      'fable-5.2',
+    ])
     const rows = displayModels()
     expect(rows.length).toBeGreaterThan(0)
     for (const r of rows) {
       expect(typeof r.name).toBe('string')
       expect(r.name.startsWith('_')).toBe(false)
       expect(typeof r.description).toBe('string')
-      expect(r.contextWindow).toBeGreaterThan(0)
+      const window = declared.get(r.name)
+      if (window === undefined) {
+        expect(r.contextWindow).toBeUndefined()
+      } else {
+        expect(r.contextWindow).toBe(window)
+        expect(r.contextWindow).toBeGreaterThan(0)
+      }
     }
+  })
+
+  it('the plain Fable 5.2 row has no window and its 1M row keeps its own', () => {
+    const rows = new Map(displayModels().map((r) => [r.name, r]))
+    expect(rows.has('fable-5.2')).toBe(true)
+    expect(rows.get('fable-5.2')?.contextWindow).toBeUndefined()
+    expect(rows.get('fable-5.2-1m')?.contextWindow).toBe(1_000_000)
   })
 
   it('is stable across calls and drops the metadata keys', () => {
