@@ -385,6 +385,13 @@ class TestModelRegistry:
     def test_fable_5_window(self):
         assert mr.window("fable-5-1m") == 1_000_000
 
+    def test_the_plain_fable_5_2_id_has_no_registry_window(self):
+        assert mr.model_window("us.anthropic.claude-fable-5-2") is None
+        assert mr.window_source("us.anthropic.claude-fable-5-2") == "unknown"
+        assert mr.has_known_window("us.anthropic.claude-fable-5-2") is False
+        assert mr.model_window("us.anthropic.claude-fable-5-2[1m]") == 1_000_000
+        assert mr.window_source("us.anthropic.claude-fable-5-2[1m]") == "registry"
+
     def test_fable_5_supports_effort(self):
         assert mr.supports_effort("fable-5-1m") is True
 
@@ -1093,6 +1100,12 @@ class TestClaude55Rows:
                     "claude-fable-5-1[1m]",
                     "global.anthropic.claude-fable-5-1[1m]",
                 )
+            ),
+            # The bare Fable 5.2 spellings are no registry alias, so a kiro pin of one
+            # passes through as an unregistered id.
+            *(
+                pytest.param(pin, id=f"no_bare_fable_5_2_spelling_lacks_an_acp_id-{pin}")
+                for pin in ("claude-fable-5-2", "claude-fable-5-2[1m]", "claude-fable-5.2")
             ),
             *(
                 pytest.param(

@@ -781,9 +781,21 @@ its own once the cache refreshes with a list that carries it.
   model namespace: their live session's model ids, then their persisted
   namespace cache (`_advertised_cc_models`), so "no session is up" is never read
   as "nothing advertised". Claude labels each advertised row with the backend's
-  own name; a row the backend sent without a name of its own shows the
-  registry's display name or, for a bare family alias such as `opus`, its own
-  id. Live and cached rows pass the same admission: an id over 256 characters,
+  own name. No name or the id itself is not a name of its own
+  (`agents_cc_model_rows.is_own_model_name`), and neither is the id without its
+  provider prefix (`claude-fable-5-2` for `us.anthropic.claude-fable-5-2`) when
+  the id is the slot row's own model: the two ids are equal once their provider
+  prefixes are stripped. When such an id takes a registry row's slot, the row
+  shows the registry's display name or, for a bare family alias such as `opus`,
+  its own id; a plain id that only folds onto a 1M row
+  (`global.anthropic.claude-opus-5-5` onto Opus 5.5 (1M context)) keeps the text
+  it was sent, so does a second spelling of a model whose slot an earlier id
+  took, and any other row shows what the backend sent, else its id. The gateway
+  alone decides a row's label: the page (`fetchAvailableModels` in
+  `providers/adapters/acp.ts`) shows the label `/api/models` served whenever it
+  differs from the id, for every harness's list, and otherwise the id (the
+  `auto` row keeps its catalog label). Live and cached rows pass the same
+  admission: an id over 256 characters,
   or past the 512th, is refused, and a label's name and description are cut to
   400 characters (`ADVERTISED_LABEL_MAX_CHARS`). Claude shows the registry
   unfiltered only when the cache is empty too. When the user's Claude settings
@@ -1209,6 +1221,15 @@ pin if it advertises it. So a registry row for a model kiro-cli advertises must
 carry that id in `providers.acp` (Fable 5.1's row carries `claude-fable-5.1`):
 a row without one makes every kiro or KAS pin of that model fail whenever no
 live session has advertised a list, after a gateway restart for example.
+A row whose model has no kiro-cli id still lists in the Claude picker when
+nothing has been advertised, since the registry is then shown unfiltered, and
+the Claude backend accepts its ids and key as a model setting. The Fable 5.2
+rows (`fable-5.2`, `fable-5.2-1m`) are such rows: nothing in the registry says
+kiro-cli serves that model, so with no live catalog the kiro and KAS backends
+refuse `us.anthropic.claude-fable-5-2`, its `[1m]` id and both keys as a model
+setting. The plain row declares no `window`, so `model_window` finds none for
+its id and `/api/models` serves that row with no `context_window`, as for an id
+the registry does not list; the `[1m]` row declares 1M.
 
 ## The one allowed concrete fallback
 

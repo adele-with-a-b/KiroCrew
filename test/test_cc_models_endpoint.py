@@ -21,6 +21,7 @@ from kiro_crew.dashboard.handlers.agents import (
     _cc_models,
     _normalize_model_key,
 )
+from kiro_crew.dashboard.handlers.agents_cc_model_rows import with_extra_models
 
 # Canonical registry rows now lead the dropdown (replaces _CC_CURATED_MODELS).
 _REGISTRY_NAMES = [r["model_name"] for r in model_registry.display_list("claude_code")]
@@ -533,3 +534,204 @@ class TestNormalizeModelKey:
         assert _normalize_model_key("GPT-5.6") == "gpt-5-6"
         assert _normalize_model_key("deepseek-3.2") == "deepseek-3-2"
         assert _normalize_model_key("claude-opus-5") == "claude-opus-5"
+
+
+# A made-up advertised list: 20 ids, the names the harness sent beside them (an id
+# missing here was sent with its own id as its name), and two operator extras.
+_ARN = "arn:aws:bedrock:xx-example-1:111122223333:example-kind/example-router:1"
+_BARE_ID_IDS = [
+    "default",
+    "claude-opus-4-6[1m]",
+    "claude-opus-4-6",
+    "global.anthropic.claude-opus-4-7[1m]",
+    "global.anthropic.claude-opus-4-7",
+    _ARN + "[1m]",
+    _ARN,
+    "global.anthropic.claude-opus-5[1m]",
+    "global.anthropic.claude-opus-5",
+    "global.anthropic.claude-sonnet-4-6",
+    "global.anthropic.claude-sonnet-4-6[1m]",
+    "global.anthropic.claude-sonnet-5",
+    "global.anthropic.claude-fable-5[1m]",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "us.anthropic.claude-fable-5-2",
+    "us.anthropic.claude-fable-5-2[1m]",
+    "global.anthropic.claude-opus-4-8[1m]",
+    "global.anthropic.claude-opus-5-5[1m]",
+    "global.anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-opus-5-5",
+]
+_BARE_ID_NAMES = {
+    "default": "Default",
+    "global.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]",
+    "global.anthropic.claude-opus-4-7": "claude-opus-4-7",
+    _ARN + "[1m]": "Opus 4.8 (1M context)",
+    _ARN: "Opus 4.8 (1M context)",
+    "global.anthropic.claude-opus-5[1m]": "Opus 5 (1M context)",
+    "global.anthropic.claude-opus-5": "Opus 5 (1M context)",
+    "global.anthropic.claude-sonnet-4-6": "claude-sonnet-4-6",
+    "global.anthropic.claude-sonnet-4-6[1m]": "claude-sonnet-4-6[1m]",
+    "global.anthropic.claude-sonnet-5": "claude-sonnet-5",
+    "global.anthropic.claude-fable-5[1m]": "Fable 5",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0": "claude-haiku-4-5",
+    "us.anthropic.claude-fable-5-2": "claude-fable-5-2",
+    "us.anthropic.claude-fable-5-2[1m]": "claude-fable-5-2[1m]",
+    "global.anthropic.claude-opus-4-8[1m]": "Opus 4.8 (1M context)",
+    "global.anthropic.claude-sonnet-5-5": "Sonnet 5.5",
+    "global.anthropic.claude-opus-5-5": "claude-opus-5-5",
+}
+_BARE_ID_EXTRAS = ["us.anthropic.claude-fable-5-2", "us.anthropic.claude-opus-5-5"]
+
+# Every row of that list, in picker order, with the label the picker shows. A
+# harness name that is only the id without its provider prefix gives way to the
+# registry's display name where the registry has one for the row's slot; every
+# other name is kept as the harness sent it.
+_BARE_ID_ROWS = [
+    ("auto", "Auto"),
+    ("global.anthropic.claude-opus-4-8[1m]", "Opus 4.8 (1M context)"),
+    ("global.anthropic.claude-fable-5[1m]", "Fable 5"),
+    ("global.anthropic.claude-opus-4-7[1m]", "Opus 4.7 (1M context)"),
+    ("global.anthropic.claude-sonnet-4-6[1m]", "Sonnet 4.6 (1M context)"),
+    ("global.anthropic.claude-opus-5-5[1m]", "Opus 5.5 (1M context)"),
+    ("global.anthropic.claude-sonnet-5-5", "Sonnet 5.5"),
+    ("us.anthropic.claude-fable-5-2", "Fable 5.2"),
+    ("us.anthropic.claude-fable-5-2[1m]", "Fable 5.2 (1M context)"),
+    ("claude-opus-4-6[1m]", "claude-opus-4-6[1m]"),
+    ("claude-opus-4-6", "claude-opus-4-6"),
+    ("global.anthropic.claude-opus-4-7", "claude-opus-4-7"),
+    (_ARN + "[1m]", "Opus 4.8 (1M context)"),
+    (_ARN, "Opus 4.8 (1M context)"),
+    ("global.anthropic.claude-opus-5[1m]", "Opus 5 (1M context)"),
+    ("global.anthropic.claude-opus-5", "Opus 5 (1M context)"),
+    ("global.anthropic.claude-sonnet-4-6", "claude-sonnet-4-6"),
+    ("global.anthropic.claude-sonnet-5", "claude-sonnet-5"),
+    ("global.anthropic.claude-haiku-4-5-20251001-v1:0", "claude-haiku-4-5"),
+    ("global.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "us.anthropic.claude-opus-5-5"),
+]
+
+
+def _picker_rows(request) -> list[tuple[str, str]]:
+    rows = with_extra_models(_cc_models(request), _BARE_ID_EXTRAS, _normalize_model_key)
+    return [(r["model_name"], r["display_name"]) for r in rows]
+
+
+class TestAHarnessNameThatIsOnlyTheBareId:
+    """A name that only repeats the id minus its provider prefix is not a name.
+
+    The registry's display name applies to such a row where the registry holds
+    one; a real name the harness sent is kept, and a row the registry does not
+    name shows what the harness sent.
+    """
+
+    @staticmethod
+    def _live() -> list[tuple[str, str]]:
+        prov = _FakeProvider(
+            [
+                {"modelId": mid, "name": _BARE_ID_NAMES.get(mid, mid), "description": ""}
+                for mid in _BARE_ID_IDS
+            ]
+        )
+        return _picker_rows(_request_with_providers({"s": prov}))
+
+    def test_the_live_list_shows_every_row_by_its_name(self):
+        assert self._live() == _BARE_ID_ROWS
+
+    def test_the_saved_list_shows_the_same_rows(self, monkeypatch):
+        monkeypatch.setattr(model_registry, "_ADVERTISED_MODELS", {"claude_code": _BARE_ID_IDS})
+        monkeypatch.setattr(
+            model_registry,
+            "_ADVERTISED_META",
+            {
+                "claude_code": {
+                    mid: {"name": name, "description": ""} for mid, name in _BARE_ID_NAMES.items()
+                }
+            },
+        )
+        assert _picker_rows(_request_with_providers({})) == _BARE_ID_ROWS
+
+    def test_one_row_is_named_fable_5_2_and_sends_its_plain_id(self):
+        rows = self._live()
+        assert [mid for mid, label in rows if label == "Fable 5.2"] == [
+            "us.anthropic.claude-fable-5-2"
+        ]
+        assert [mid for mid, _ in rows].count("us.anthropic.claude-fable-5-2") == 1
+
+    def test_the_1m_twin_keeps_its_own_row_in_the_1m_name_pattern(self):
+        rows = dict(self._live())
+        assert rows["us.anthropic.claude-fable-5-2[1m]"] == "Fable 5.2 (1M context)"
+        assert rows["global.anthropic.claude-opus-5-5[1m]"] == "Opus 5.5 (1M context)"
+
+    def test_the_plain_fable_5_2_row_carries_no_window_the_harness_did_not_send(self):
+        prov = _FakeProvider(
+            [
+                {"modelId": mid, "name": mid, "description": ""}
+                for mid in ("us.anthropic.claude-fable-5-2", "us.anthropic.claude-fable-5-2[1m]")
+            ]
+        )
+        rows = {r["model_name"]: r for r in _cc_models(_request_with_providers({"s": prov}))}
+        assert "context_window" not in rows["us.anthropic.claude-fable-5-2"]
+        assert rows["us.anthropic.claude-fable-5-2[1m]"]["context_window"] == 1_000_000
+
+    def test_a_bare_id_name_the_registry_does_not_name_is_shown_as_sent(self):
+        prov = _FakeProvider(
+            [
+                {
+                    "modelId": "us.anthropic.claude-not-in-the-registry-9",
+                    "name": "claude-not-in-the-registry-9",
+                    "description": "",
+                }
+            ]
+        )
+        rows = dict(_picker_rows(_request_with_providers({"s": prov})))
+        assert rows["us.anthropic.claude-not-in-the-registry-9"] == "claude-not-in-the-registry-9"
+
+    @staticmethod
+    def _rows_for(names: dict[str, str]) -> list[tuple[str, str]]:
+        prov = _FakeProvider(
+            [{"modelId": mid, "name": name, "description": ""} for mid, name in names.items()]
+        )
+        return [
+            (r["model_name"], r["display_name"])
+            for r in _cc_models(_request_with_providers({"s": prov}))
+        ]
+
+    def test_a_plain_id_ahead_of_its_1m_twin_keeps_its_name(self):
+        # The plain id folds onto the 1M row's slot; that row's name describes the
+        # [1m] model, so the plain row keeps the name it was sent.
+        rows = self._rows_for(
+            {
+                "global.anthropic.claude-opus-5-5": "claude-opus-5-5",
+                "global.anthropic.claude-opus-5-5[1m]": "Opus 5.5 (1M context)",
+            }
+        )
+        assert rows[1:] == [
+            ("global.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+            ("global.anthropic.claude-opus-5-5[1m]", "Opus 5.5 (1M context)"),
+        ]
+
+    def test_a_plain_id_alone_on_a_1m_slot_keeps_its_name(self):
+        rows = self._rows_for({"global.anthropic.claude-opus-5-5": "claude-opus-5-5"})
+        assert rows[1:] == [("global.anthropic.claude-opus-5-5", "claude-opus-5-5")]
+
+    def test_another_provider_spelling_of_the_slot_model_takes_its_name(self):
+        # The registry row's own id is the global. spelling of this model.
+        rows = self._rows_for({"us.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]"})
+        assert rows[1:] == [("us.anthropic.claude-opus-4-7[1m]", "Opus 4.7 (1M context)")]
+
+    def test_two_spellings_of_one_model_name_only_the_row_that_takes_the_slot(self):
+        # AcpAdapter.models.test.ts feeds these served rows to the page.
+        rows = self._rows_for(
+            {
+                "global.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]",
+                "us.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]",
+            }
+        )
+        assert rows[1:] == [
+            ("global.anthropic.claude-opus-4-7[1m]", "Opus 4.7 (1M context)"),
+            ("us.anthropic.claude-opus-4-7[1m]", "claude-opus-4-7[1m]"),
+        ]
+
+    def test_a_prefix_outside_the_provider_prefixes_keeps_its_name(self):
+        rows = self._rows_for({"bedrock.claude-opus-4-8[1m]": "claude-opus-4-8[1m]"})
+        assert rows[1:] == [("bedrock.claude-opus-4-8[1m]", "claude-opus-4-8[1m]")]

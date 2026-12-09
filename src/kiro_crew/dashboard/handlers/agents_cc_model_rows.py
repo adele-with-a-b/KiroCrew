@@ -44,6 +44,26 @@ def with_extra_models(
     return [*rows, *added]
 
 
+def is_own_model_name(model_id: str, label: str, slot_model_id: str) -> bool:
+    """True when *label* is a name of its own for the advertised *model_id*.
+
+    *slot_model_id* is the ``claude_code`` id of the registry row *model_id*
+    lands on, ``""`` when it lands on none. An empty label and the id itself
+    (the id-fallback ``_advertised_cc_models`` fills in) are not names, so the
+    row keeps the registry's display name. The id without its provider prefix
+    (``claude-fable-5-2`` for ``us.anthropic.claude-fable-5-2``) is not a name
+    either when *model_id* is that row's own model: both ids are equal once
+    their provider prefixes are stripped, so a ``us.`` and a ``global.``
+    spelling of one model both qualify. On any other row (the plain
+    ``global.anthropic.claude-opus-5-5`` folds onto the 1M Opus 5.5 row, whose
+    name describes its ``[1m]`` twin) that text is kept as the row's name.
+    """
+    if not label or label == model_id:
+        return False
+    bare = model_registry.strip_provider_id_prefix(model_id)
+    return label != bare or bare != model_registry.strip_provider_id_prefix(slot_model_id)
+
+
 def merge_advertised_rows(
     registry_rows: list[dict], advertised: list[dict], key_of: Callable[[str], str]
 ) -> list[dict]:
@@ -61,24 +81,29 @@ def merge_advertised_rows(
     # registry entry it folds onto, so a versioned id claims that entry first.
     aliases = model_registry.CLAUDE_CODE_PASSTHROUGH_ALIASES
     advertised = sorted(advertised, key=lambda e: e.get("model_name", "") in aliases)
-    # Advertised ids that carry a NATIVE label (``display_name`` differs from the
-    # id -- i.e. the backend sent a real name, not the id-fallback
-    # ``_advertised_cc_models`` fills in). Claude Code is authoritative for its
-    # OWN picker text, so on a collision its label wins over the registry's,
-    # which pins a stale version (bare ``opus`` -> "Opus 4.8 (1M context)" when
-    # the backend calls it "Opus 5.5"). The wire id is always the advertised one.
+    # Advertised ids that carry a NATIVE label (see :func:`is_own_model_name`).
+    # Claude Code is authoritative for its OWN picker text, so on a collision its
+    # label wins over the registry's, which pins a stale version (bare ``opus``
+    # -> "Opus 4.8 (1M context)" when the backend calls it "Opus 5.5"). The wire
+    # id is always the advertised one.
     advertised_label: dict[str, dict] = {}
     labelled_keys: set[str] = set()
+    # The claude_code id of each registry row, by the key its slot is found under.
+    slot_ids: dict[str, str] = {}
+    for row in registry_rows:
+        row_name = row.get("model_name", "")
+        slot_ids.setdefault(
+            key_of(row_name), model_registry.to_provider_id(row_name, "claude_code")
+        )
     for e in advertised:
         mid = e.get("model_name", "")
         key = key_of(mid)
-        disp = e.get("display_name", "")
         # Only the first advertised id per key claims a registry slot, so only its
         # label may apply to that slot.
         if not key or key == "auto" or key in labelled_keys:
             continue
         labelled_keys.add(key)
-        if disp and disp != mid:
+        if is_own_model_name(mid, e.get("display_name", ""), slot_ids.get(key, "")):
             advertised_label[key] = e
     # Slots whose row is an advertised id, and the advertised names already seen.
     advertised_slots: set[int] = set()

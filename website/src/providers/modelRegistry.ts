@@ -1,8 +1,9 @@
-// SLIM static fallback source for AcpAdapter.fetchAvailableModels
-// (gateway-restart / kiro-cli cold-start timeout on /api/models).
-// displayModels() is the only consumer-backed export — there is no full
-// registry reader (defaultModel / modelLabel / modelSupportsAuto /
-// contextWindow and their indexes).
+// The page's per-id view of the model registry. The app reads canonicalKey,
+// isFamilyAliasOf, supportsEffort and ROUTING_PREFIX_RE; supportsImage,
+// releasedAt and displayModels() are read by tests only. No row label comes from
+// here: a /api/models row shows the label the gateway served. There is no full
+// registry reader (defaultModel / modelLabel / modelSupportsAuto / contextWindow
+// and their indexes).
 // Imports the SAME data file the Python backend uses (model_registry.json,
 // parity-guarded by test_model_registry_parity.py) so canonical keys,
 // display names, and context windows agree without an API round-trip.
@@ -11,7 +12,8 @@ import registryRaw from '../model_registry.json'
 type Entry = {
   display: string
   description?: string
-  window: number
+  /** Absent where the registry does not know the model's window. */
+  window?: number
   default?: boolean
   supports_effort?: boolean
   supports_image?: boolean
@@ -146,8 +148,9 @@ export function releasedAt(name: string): string | null {
   return (key !== null && REGISTRY[key].released_at) || null
 }
 
-/** Dropdown rows (canonical key + display + window), default first. */
-export function displayModels(): { name: string; description: string; contextWindow: number }[] {
+/** Dropdown rows (canonical key + display + window), default first. A row whose
+ *  registry entry declares no window has no `contextWindow`. */
+export function displayModels(): { name: string; description: string; contextWindow?: number }[] {
   return Object.entries(REGISTRY)
     .filter(([, e]) => PROVIDER in e.providers)
     .sort(([, a], [, b]) => (b.default ? 1 : 0) - (a.default ? 1 : 0))

@@ -6,9 +6,15 @@
  * only: a native label renders in the sans font.
  */
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import type { Mock } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 
+vi.mock('../api/client', () => ({ api: { models: vi.fn() } }))
+
+import { api } from '../api/client'
 import ModelDropdownList from '../components/ModelDropdownList'
+import { AcpAdapter } from '../providers/adapters/acp'
+import { BARE_ID_SERVED_ROWS } from './bareIdModelRows'
 
 describe('ModelDropdownList — displayName rows keep their id visible', () => {
   it('shows the backend label in sans font, with the id as a mono hint', () => {
@@ -85,5 +91,19 @@ describe('ModelDropdownList — displayName rows keep their id visible', () => {
     const label = screen.getByText('global.anthropic.claude-sonnet-4-6[1m]')
     expect(label.className).not.toContain('truncate')
     expect(label.className).toContain('break-all')
+  })
+
+  it('picks the plain id from the row the registry names Fable 5.2', async () => {
+    ;(api.models as Mock).mockResolvedValue(BARE_ID_SERVED_ROWS)
+    localStorage.clear()
+    const models = await new AcpAdapter().fetchAvailableModels()
+    localStorage.clear()
+    const onSelect = vi.fn()
+    render(<ModelDropdownList models={models} activeModel="" onSelect={onSelect} />)
+    expect(screen.getByText('Fable 5.2 (1M context)').closest('button')?.textContent)
+      .toContain('us.anthropic.claude-fable-5-2[1m]')
+    fireEvent.click(screen.getByText('Fable 5.2'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith('us.anthropic.claude-fable-5-2')
   })
 })
