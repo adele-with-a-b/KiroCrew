@@ -789,10 +789,13 @@ its own once the cache refreshes with a list that carries it.
   shows the registry's display name or, for a bare family alias such as `opus`,
   its own id; a plain id that only folds onto a 1M row
   (`global.anthropic.claude-opus-5-5` onto Opus 5.5 (1M context)) keeps the text
-  it was sent, and any other row shows what the backend sent, else its id. The
-  page applies the same test (`rowDisplayName` in `providers/adapters/acp.ts`,
-  `registryDisplayName` in `providers/modelRegistry.ts`), else keeps the text as
-  served. Live and cached rows pass the same admission: an id over 256 characters,
+  it was sent, so does a second spelling of a model whose slot an earlier id
+  took, and any other row shows what the backend sent, else its id. The gateway
+  alone decides a row's label: the page (`fetchAvailableModels` in
+  `providers/adapters/acp.ts`) shows the label `/api/models` served whenever it
+  differs from the id, for every harness's list, and otherwise the id (the
+  `auto` row keeps its catalog label). Live and cached rows pass the same
+  admission: an id over 256 characters,
   or past the 512th, is refused, and a label's name and description are cut to
   400 characters (`ADVERTISED_LABEL_MAX_CHARS`). Claude shows the registry
   unfiltered only when the cache is empty too. When the user's Claude settings
@@ -1218,6 +1221,13 @@ pin if it advertises it. So a registry row for a model kiro-cli advertises must
 carry that id in `providers.acp` (Fable 5.1's row carries `claude-fable-5.1`):
 a row without one makes every kiro or KAS pin of that model fail whenever no
 live session has advertised a list, after a gateway restart for example.
+A row whose model has no kiro-cli id still lists in the Claude picker when
+nothing has been advertised, since the registry is then shown unfiltered, and
+the Claude backend accepts its ids and key as a model setting. The Fable 5.2
+rows (`fable-5.2`, `fable-5.2-1m`) are such rows: nothing in the registry says
+kiro-cli serves that model, so with no live catalog the kiro and KAS backends
+refuse `us.anthropic.claude-fable-5-2`, its `[1m]` id and both keys as a model
+setting.
 
 ## The one allowed concrete fallback
 

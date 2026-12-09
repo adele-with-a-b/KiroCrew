@@ -538,10 +538,7 @@ class TestNormalizeModelKey:
 
 # A made-up advertised list: 20 ids, the names the harness sent beside them (an id
 # missing here was sent with its own id as its name), and two operator extras.
-_ARN = (
-    "arn:aws:bedrock:us-west-2:111122223333:default-prompt-router/"
-    "anthropic-claude-balanced-shadow:1"
-)
+_ARN = "arn:aws:bedrock:us-east-1:111122223333:default-prompt-router/example-router:1"
 _BARE_ID_IDS = [
     "default",
     "claude-opus-4-6[1m]",
@@ -710,3 +707,20 @@ class TestAHarnessNameThatIsOnlyTheBareId:
         # The registry row's own id is the global. spelling of this model.
         rows = self._rows_for({"us.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]"})
         assert rows[1:] == [("us.anthropic.claude-opus-4-7[1m]", "Opus 4.7 (1M context)")]
+
+    def test_two_spellings_of_one_model_name_only_the_row_that_takes_the_slot(self):
+        # AcpAdapter.models.test.ts feeds these served rows to the page.
+        rows = self._rows_for(
+            {
+                "global.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]",
+                "us.anthropic.claude-opus-4-7[1m]": "claude-opus-4-7[1m]",
+            }
+        )
+        assert rows[1:] == [
+            ("global.anthropic.claude-opus-4-7[1m]", "Opus 4.7 (1M context)"),
+            ("us.anthropic.claude-opus-4-7[1m]", "claude-opus-4-7[1m]"),
+        ]
+
+    def test_a_prefix_outside_the_provider_prefixes_keeps_its_name(self):
+        rows = self._rows_for({"bedrock.claude-opus-4-8[1m]": "claude-opus-4-8[1m]"})
+        assert rows[1:] == [("bedrock.claude-opus-4-8[1m]", "claude-opus-4-8[1m]")]

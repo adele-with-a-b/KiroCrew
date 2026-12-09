@@ -1038,3 +1038,22 @@ class TestCrewmateCreateCardModelPin:
         )
         assert status == 400 and body["code"] == "invalid_model"
         assert "broken" not in KiroCrewConfig.load().agents
+
+
+class TestFable52SettingOnTheClaudeBackend:
+    """The Fable 5.2 registry rows carry no kiro-cli id; the Claude backend takes each spelling."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "us.anthropic.claude-fable-5-2",
+            "us.anthropic.claude-fable-5-2[1m]",
+            "fable-5.2",
+            "fable-5.2-1m",
+        ],
+    )
+    def test_the_claude_backend_accepts_it_as_a_model_setting(self, value):
+        from kiro_crew.dashboard.handlers.core import _validate_role_model
+
+        request = SimpleNamespace(app={})
+        assert _validate_role_model(value, request, backend=ACP_BACKEND_CLAUDE) is None

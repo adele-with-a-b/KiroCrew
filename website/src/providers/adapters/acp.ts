@@ -4,7 +4,6 @@ import { apiErrorCode } from '../../api/apiError'
 import modelTokensRaw from '../../model_tokens.json'
 import { markModelsDegraded, markModelsAuthRequired, markModelsCold, modelHealthKey } from '../modelListHealth'
 import { isPricedMultiplier } from '../modelList'
-import { ROUTING_PREFIX_RE, registryDisplayName } from '../modelRegistry'
 import { i18nT } from '../../i18n/t'
 import type {
   ProviderAdapter,
@@ -368,21 +367,6 @@ function rowWindow(m: RawModel): number {
   return 0
 }
 
-/** The label a /api/models row shows, or undefined to show its id. The auto row
- *  keeps its catalog label, and a label equal to the id is no name. A label
- *  that is only the id without its provider prefix is no name either when the
- *  id is a registry row's own model, so the row shows that row's display name
- *  (`registryDisplayName`); otherwise it shows the label as served. Mirrors the gateway's
- *  `agents_cc_model_rows.is_own_model_name`. */
-function rowDisplayName(m: RawModel): string | undefined {
-  const label = m.display_name
-  if (m.model_name === 'auto' || !label || label === m.model_name) return undefined
-  if (label === m.model_name.replace(ROUTING_PREFIX_RE, '')) {
-    return registryDisplayName(m.model_name) ?? label
-  }
-  return label
-}
-
 /** The credit multiplier a /api/models row reports, or undefined when it
  *  reports none (or reports something that is not a price — see
  *  isPricedMultiplier). */
@@ -638,8 +622,14 @@ export class AcpAdapter implements ProviderAdapter {
         learnWindow(m.model_name, reported)
         return {
           name: m.model_name,
-          // The render site falls back to `name` when this is absent.
-          displayName: rowDisplayName(m),
+          // The backend's native label, kept only when it is a REAL name (not
+          // the id-fallback the gateway fills in when a harness advertised no
+          // name). The auto row keeps its catalog label. The render site falls
+          // back to `name` when this is absent.
+          displayName:
+            m.model_name !== 'auto' && m.display_name && m.display_name !== m.model_name
+              ? m.display_name
+              : undefined,
           description: m.description || '',
           // No default: this row is persisted and seeds the window lookup above,
           // so a made-up figure would come back as the model's real window.

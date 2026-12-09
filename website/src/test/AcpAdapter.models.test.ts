@@ -358,13 +358,13 @@ describe('model-list liveness (self-heal signal)', () => {
   })
 })
 
-describe('AcpAdapter row labels when a name is only the bare id', () => {
+describe('AcpAdapter row labels: each row shows the label the gateway served', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
   })
 
-  it('shows the registry name for such a row, and every other name as served', async () => {
+  it('shows every row by its served label, and by its id where that label is the id', async () => {
     ;(api.models as ModelsMock).mockResolvedValue(BARE_ID_SERVED_ROWS)
     const models = await new AcpAdapter().fetchAvailableModels()
     expect(models.map(m => [m.name, m.displayName ?? m.name])).toEqual(BARE_ID_PAGE_LABELS)
@@ -393,12 +393,31 @@ describe('AcpAdapter row labels when a name is only the bare id', () => {
     expect(models.map(m => m.displayName)).toEqual(['claude-opus-5-5', 'Opus 5.5 (1M context)'])
   })
 
-  it('names another provider spelling of a registry row by that row', async () => {
+  // The rows the gateway serves for two spellings of one registered model, both
+  // advertised with the bare id as their name (test_cc_models_endpoint.py pins them).
+  it('shows two spellings of one registered model as the gateway served them', async () => {
     ;(api.models as ModelsMock).mockResolvedValue([
-      // The registry row's own id is the global. spelling of this model.
+      { model_name: 'global.anthropic.claude-opus-4-7[1m]', display_name: 'Opus 4.7 (1M context)' },
       { model_name: 'us.anthropic.claude-opus-4-7[1m]', display_name: 'claude-opus-4-7[1m]' },
     ])
     const models = await new AcpAdapter().fetchAvailableModels()
-    expect(models.map(m => m.displayName)).toEqual(['Opus 4.7 (1M context)'])
+    expect(models.map(m => m.displayName)).toEqual(['Opus 4.7 (1M context)', 'claude-opus-4-7[1m]'])
+  })
+
+  it('keeps a label that is the id without a prefix the gateway does not strip', async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      { model_name: 'bedrock.claude-opus-4-8[1m]', display_name: 'claude-opus-4-8[1m]' },
+    ])
+    const models = await new AcpAdapter().fetchAvailableModels()
+    expect(models.map(m => m.displayName)).toEqual(['claude-opus-4-8[1m]'])
+  })
+
+  it("shows another harness's list as it was sent", async () => {
+    ;(api.models as ModelsMock).mockResolvedValue([
+      { model_name: 'global.anthropic.claude-sonnet-4-6[1m]', display_name: 'claude-sonnet-4-6[1m]' },
+    ])
+    const models = await new AcpAdapter().fetchAvailableModels('opencode')
+    expect(api.models).toHaveBeenCalledWith('opencode')
+    expect(models.map(m => m.displayName)).toEqual(['claude-sonnet-4-6[1m]'])
   })
 })
