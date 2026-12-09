@@ -538,7 +538,7 @@ class TestNormalizeModelKey:
 
 # A made-up advertised list: 20 ids, the names the harness sent beside them (an id
 # missing here was sent with its own id as its name), and two operator extras.
-_ARN = "arn:aws:bedrock:us-east-1:111122223333:default-prompt-router/example-router:1"
+_ARN = "arn:aws:bedrock:xx-example-1:111122223333:example-kind/example-router:1"
 _BARE_ID_IDS = [
     "default",
     "claude-opus-4-6[1m]",

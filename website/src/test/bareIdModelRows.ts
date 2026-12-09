@@ -2,7 +2,7 @@
  *  with its labels, for the made-up harness list of `test_cc_models_endpoint.py`
  *  (`_BARE_ID_ROWS`), and the label the page shows for each row. */
 
-const ARN = 'arn:aws:bedrock:us-east-1:111122223333:default-prompt-router/example-router:1'
+const ARN = 'arn:aws:bedrock:xx-example-1:111122223333:example-kind/example-router:1'
 
 /** [id, the label the row is served with, the label the page shows]. A row
  *  served with its own id as its label shows that id, and so does the auto row. */
