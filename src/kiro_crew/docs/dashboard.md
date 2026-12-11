@@ -176,4 +176,4 @@ Toggle via the theme button in the topbar. Persists across sessions.
 
 ## Self-Update
 
-The topbar shows the current version. When a newer version is available, a dot appears on Settings in the navigation, and Settings › About shows the version with its release notes and the button that updates.
+Settings › About shows the current version and checks for a newer one. When a newer version is available, a dot appears on Settings in the navigation, and Settings › About shows that version with its release notes and the button that updates.
