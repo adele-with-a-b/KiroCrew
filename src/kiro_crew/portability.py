@@ -333,6 +333,8 @@ def _vet_archive_settings(snap: Path, summary: dict) -> dict[str, object]:
                     raise _SettingsRefused(f"the archive's {name} is {exc}") from None
                 except OSError as exc:
                     raise _SettingsRefused(f"the archive's {name} is unreadable ({exc})") from None
+                # The import is the newest choice of the sound value its pages date.
+                patch = ui_prefs.date_imported_sound_choice(patch)
                 # Staged as the store's own bytes, so what a Replace installs is the
                 # exact document the parse just held to the store's size bound.
                 atomic_write(

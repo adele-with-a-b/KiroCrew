@@ -1565,7 +1565,10 @@ Contract:
   The backup sync never uploads such a key, a first restore or reconcile fills
   it only when the profile holds no value (the failed-restore rule below does
   not hand a held value to the host), and the settings import's adoption
-  leaves a mark the owner reads on the next load to take the host copy.
+  leaves a mark the owner reads on the next load to take the host copy. The
+  import also dates the sound value it installs as chosen at the import
+  (`ui_prefs.date_imported_sound_choice`), so every browser's owner takes it
+  as the newest choice; a snapshot restore installs its file as it is.
 - When the restore actually wrote something the page RELOADS instead of
   rendering. Restoring before the first render is not sufficient on its own:
   static imports are evaluated before the entry module's first statement, so a
@@ -1811,7 +1814,10 @@ audits as a `partial` import. `ui-prefs.json` and `notification_settings.json`
 are rewritten to their filtered form (`ui_prefs.parse_imported_ui_prefs`,
 `notifications.settings.parse_imported_settings`: a credential-shaped key, an
 unstorable value, a mute or lowered priority on `system.approval`, an unknown
-field is dropped and counted).
+field is dropped and counted). The notification sound value in `ui-prefs.json`
+is also dated as chosen at the import, every part with this host's clock
+(`ui_prefs.date_imported_sound_choice`; see
+[app-notifications](app-notifications.md) "Settings follow the person").
 
 The import's **Merge** (the dashboard default) never overwrites, like every
 other merge in the product, and it is honest about it
