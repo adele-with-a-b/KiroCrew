@@ -445,20 +445,34 @@ path:
   `postNativeNotification` posts `silent: true` while the answer is no, whatever
   its caller asked, and the Instances hub's `postRelayedNativeNotification`
   does the same with its own settings for a note a pane relays. The banner
-  itself still shows.
+  itself still shows;
+- the OS sound of a web push banner, which the service worker shows whenever
+  no visible, connected dashboard answers the push (the dashboard closed, or
+  open only in a hidden tab): `public/sw.js` asks the same four-part answer
+  of the stored value and shows the banner with `silent: true` while it is
+  no. The worker cannot read `localStorage`, so it reads two copies: the one
+  this browser's pages leave in Cache Storage (`kirocrew-sound-choice`,
+  written by `lib/soundSettingsSync.ts` whenever the value changes here, and
+  kept when the worker updates), and the host's `/api/ui-prefs` copy, read
+  at push time with a 1.5 s limit, which carries a choice made in another
+  browser while this one was closed. For each part the copy chosen later
+  wins, and this browser's on a tie. With neither copy readable the banner
+  keeps the OS's sound. Nothing in the push payload is read for this. A
+  browser that renders the declarative push itself without waking the worker
+  (iOS and Safari, see "Web Push (closed app)") is not covered and keeps the
+  OS's sound.
 
 Volume 0 counts as no sound because the in-page tone plays nothing at 0. With
 the volume at 0 no theme pack sound plays either, and the theme's ambient bed
 comes back when the volume is raised. A Test
 button still plays: it is the user asking for a sound. The desktop shell's own
-notices (an update found or ready, the close-to-tray notice) are posted by the
-main process, which cannot read this browser setting, and keep the OS's sound;
-so does a web push banner, which the service worker shows whenever no visible,
-connected dashboard answers it (the dashboard closed, or open only in a hidden
-tab).
+notices (an update found, ready or not installed, the Windows installer
+hand-off, the close-to-tray notice) are posted by the main process with no
+`silent` option, since it cannot read this browser setting, and keep the OS's
+sound.
 `useNotificationSound.test.ts`, `ThemeExperienceLayer.test.tsx`,
-`chatCompleteNotify.test.ts` and `lib/nativeNotify.test.ts` pin the answer and
-each path.
+`chatCompleteNotify.test.ts`, `lib/nativeNotify.test.ts` and
+`serviceWorkerPushSound.test.ts` pin the answer and each path.
 
 ### Settings follow the person
 

@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import {
   loadSoundSettings, saveSoundSettings, soundMayPlay, type SoundSettings,
 } from '../hooks/useNotificationSound'
 import { MC_SOUND_SETTINGS_CHANGED_EVENT } from '../hooks/notificationEvent'
 import {
-  SYNC_INTERVAL_MS, __resetSoundSettingsSyncForTests, startSoundSettingsSync, syncSoundSettingsNow,
+  SW_SOUND_CACHE, SW_SOUND_URL, SYNC_INTERVAL_MS,
+  __resetSoundSettingsSyncForTests, startSoundSettingsSync, syncSoundSettingsNow,
 } from '../lib/soundSettingsSync'
 import {
   __resetUiPrefsSyncForTests, adoptHostUiPrefsOnNextLoad, hydrateUiPrefs,
@@ -285,4 +288,49 @@ describe('with the host unreachable a browser keeps the value it holds', () => {
       expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.2 })
     })
   }
+})
+
+describe('the page leaves its copy where the service worker reads it', () => {
+  it('makes a pushed banner silent after the switch is turned off here', async () => {
+    const stores = new Map<string, Map<string, string>>()
+    const caches = {
+      open: async (name: string) => {
+        if (!stores.has(name)) stores.set(name, new Map())
+        const store = stores.get(name)!
+        return {
+          addAll: async () => {},
+          match: async (url: string) => (store.has(url) ? { text: async () => store.get(url)! } : undefined),
+          put: async (url: string, resp: Response) => { store.set(url, await resp.text()) },
+          delete: async (url: string) => store.delete(url),
+        }
+      },
+      keys: async () => [...stores.keys()],
+      delete: async (name: string) => stores.delete(name),
+    }
+    vi.stubGlobal('caches', caches)
+    openBrowser('laptop')
+    startSoundSettingsSync()
+    save(T0, s => ({ ...s, enabled: false }))
+    await vi.waitFor(() => expect(stores.get(SW_SOUND_CACHE)?.get(SW_SOUND_URL)).toBe(localStorage.getItem(KEY)))
+
+    reachable = 'no'
+    const listeners: Record<string, (e: unknown) => void> = {}
+    const showNotification = vi.fn((_t: string, _o: Record<string, unknown>) => Promise.resolve())
+    const fakeSelf = {
+      addEventListener: (kind: string, fn: (e: unknown) => void) => { listeners[kind] = fn },
+      location: { origin: 'https://dash.example' },
+      skipWaiting: () => {},
+      clients: { claim: () => {}, matchAll: async () => [] },
+      registration: { showNotification },
+    }
+    const swPath = path.resolve(__dirname, '..', '..', 'public', 'sw.js')
+    new Function('self', 'caches', 'fetch', readFileSync(swPath, 'utf8'))(fakeSelf, caches, fetch)
+    let pending: Promise<unknown> = Promise.resolve()
+    listeners.push({
+      data: { json: () => ({ web_push: 8030, notification: { title: 'Build finished', body: 'b', tag: 't' } }) },
+      waitUntil: (p: Promise<unknown>) => { pending = p },
+    })
+    await pending
+    expect(showNotification.mock.calls[0][1].silent).toBe(true)
+  })
 })

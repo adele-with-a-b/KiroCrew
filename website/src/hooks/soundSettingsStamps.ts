@@ -14,7 +14,8 @@
  * so a browser keeps its own; its stamp decides only which browser's copy the
  * host backup holds, the copy a new profile starts from.
  *
- * Pure: no storage, no network. lib/soundSettingsSync.ts applies it.
+ * Pure: no storage, no network. `soundSettingsSync.ts` and the service worker
+ * apply it; the worker repeats the four-part pick in plain JS (public/sw.js).
  */
 
 export const SOUND_SETTINGS_KEY = 'mc-notification-sound'

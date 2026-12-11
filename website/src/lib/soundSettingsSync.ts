@@ -1,6 +1,6 @@
 /**
  * Keeps the sound settings the same in every browser the person opens this
- * dashboard in.
+ * dashboard in, and leaves a copy where the service worker can read it.
  *
  * The value (`SOUND_SETTINGS_KEY`) is on the host backup's list, but the
  * backup is read only by a profile that has never synced (uiPrefs.ts, design
@@ -31,6 +31,12 @@ const READ_TIMEOUT_MS = 3000
 /** A save is sent this long after it lands, so a dragged slider sends once. */
 const SAVE_DEBOUNCE_MS = 500
 
+/** Where the service worker reads this browser's copy (public/sw.js holds the
+ *  same two names). Cache Storage is per origin and shared by the pages and
+ *  the worker of that origin, and nothing else can write it. */
+export const SW_SOUND_CACHE = 'kirocrew-sound-choice'
+export const SW_SOUND_URL = '/__kirocrew/sound-choice'
+
 /** Set by a settings import that restored the host copy: the next pass takes
  *  the host's value whole, as the newest choice. */
 const ADOPT_HOST_KEY = 'mc-notification-sound-adopt-host'
@@ -45,6 +51,19 @@ let inFlight: Promise<void> | null = null
 let again = false
 let pollTimer: ReturnType<typeof setInterval> | undefined
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Leave this browser's current value where the service worker reads it. */
+export async function writeWorkerCopy(): Promise<void> {
+  if (typeof caches === 'undefined') return
+  try {
+    const raw = safeGetItem(SOUND_SETTINGS_KEY)
+    const cache = await caches.open(SW_SOUND_CACHE)
+    if (raw === null) await cache.delete(SW_SOUND_URL)
+    else await cache.put(SW_SOUND_URL, new Response(raw, { headers: { 'Content-Type': 'application/json' } }))
+  } catch {
+    /* no Cache Storage here (an insecure origin): a push keeps the system sound */
+  }
+}
 
 async function readHostValue(): Promise<{ ok: boolean; raw: string | null }> {
   const controller = new AbortController()
@@ -126,12 +145,16 @@ export async function syncSoundSettingsNow(): Promise<void> {
 }
 
 const onSettingsChanged = (e: Event) => {
+  void writeWorkerCopy()
   if ((e as CustomEvent<SoundSettingsChangedDetail | null>).detail?.fromHost) return
   if (saveTimer !== undefined) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
     saveTimer = undefined
     void syncSoundSettingsNow()
   }, SAVE_DEBOUNCE_MS)
+}
+const onStorage = (e: StorageEvent) => {
+  if (e.key === null || e.key === SOUND_SETTINGS_KEY) void writeWorkerCopy()
 }
 const onShown = () => {
   if (document.visibilityState === 'visible') void syncSoundSettingsNow()
@@ -143,10 +166,12 @@ export function startSoundSettingsSync(): void {
   if (started) return
   started = true
   window.addEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+  window.addEventListener('storage', onStorage)
   window.addEventListener('focus', onWake)
   window.addEventListener('online', onWake)
   document.addEventListener('visibilitychange', onShown)
   pollTimer = setInterval(onWake, SYNC_INTERVAL_MS)
+  void writeWorkerCopy()
   void syncSoundSettingsNow()
 }
 
@@ -188,6 +213,7 @@ export function __resetSoundSettingsSyncForTests(): void {
   pollTimer = undefined
   saveTimer = undefined
   window.removeEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onSettingsChanged)
+  window.removeEventListener('storage', onStorage)
   window.removeEventListener('focus', onWake)
   window.removeEventListener('online', onWake)
   document.removeEventListener('visibilitychange', onShown)
