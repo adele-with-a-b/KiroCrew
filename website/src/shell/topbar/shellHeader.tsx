@@ -40,9 +40,6 @@ import { isEmbeddedPane } from '../../lib/embedded'
 import { useAppSelector } from '../../store'
 import { relayHeaderInFront } from '../../store/instancesSlice'
 
-// Lazy, like App.tsx's update-found popup: the pill renders nothing without an update,
-// so its code rides the on-demand chunk instead of the app core.
-const UpdatePill = lazy(() => import('../../components/UpdatePill'))
 // The crew switcher's Remote Crews window: lazy, since it is closed almost always.
 const RemoteCrewsWindow = lazy(() => import('../../components/remoteCrewsWindow'))
 // The switcher with its Team Crews group, lazy so the relay list's code stays
@@ -181,11 +178,11 @@ function NotificationsBellButton({ hidden = false }: { hidden?: boolean }) {
  */
 export function ShellHeader({ shell }: { shell: AppShell }) {
   const {
-    connected, gatewayConnecting, updateAvailable, authRequired, gatewayStatusMsg, gatewayStatusAnnounce, relayRetrying, focusModeChord, focusModeExitMsgVisible, focusChromeInert, dispatch, colorTheme, resolvedMode, branding, avatar, isMobile, focusMode,
+    connected, gatewayConnecting, authRequired, gatewayStatusMsg, gatewayStatusAnnounce, relayRetrying, focusModeChord, focusModeExitMsgVisible, focusChromeInert, dispatch, colorTheme, resolvedMode, branding, avatar, isMobile, focusMode,
     toggleFocusMode, focusModeOffered, focusActive, topPeek, topPeekSurface, topChromeShown, quickSearchLauncher, commandPalette,
     setKiroUsageOpen, kiroUsageState, usageSegmentHidden, kiroSignInPrompt, openKiroSignIn, metrics, capsuleCollapsed, setCapsuleCollapsed,
     capsuleLayoutPulse, pulseCapsuleLayout, sysMetrics, metricsProbeRef, metricsGroupRef, setReportProblemOpen,
-    requestFeature, toggleNav, mobileSingle, membersRoute, membersBarPending, mobileNavOpen, topbarSearch,
+    requestFeature, toggleNav, mobileSingle, membersBarPending, mobileNavOpen, topbarSearch,
     relayPaneHeader,
   } = shell
   // The two forms a relay Crew tab gives this bar (#42922). Each is decided
@@ -569,19 +566,12 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
             </ErrorBoundary>
           ) : null
         })()}
-        {/* `tb-has-update` shifts the collapse ladder's rungs (index.css): the
-            update pill is a conditional, non-shrinking sibling of the ladder,
-            so while it is mounted the group's fixed content is wider by the
-            pill's footprint and the ≥640px rungs fire that much earlier. Below
-            640px no rung shifts (#7698): a phone hands the group ≤240px
-            routinely, so a shifted terminal rung blanked the readouts for the
-            whole time an update was pending; the nowrap backstop clips the
-            squeeze instead. The class keys off the same selector the pill
-            itself reads, so they move together; during the pill's lazy-chunk
-            fetch the class can lead the pill by a moment, which costs readout
-            room briefly and harms nothing. */}
+        {/* The bar mounts no update pill, so the group never carries
+            `tb-has-update` and the collapse ladder keeps its base rungs while
+            an update exists. The update is shown by the Settings nav dot,
+            Settings › About and the phone chat page's overflow menu. */}
         {!mobileSingle && (
-        <div ref={metricsGroupRef} className={`tb-right relative${updateAvailable ? ' tb-has-update' : ''}`}>
+        <div ref={metricsGroupRef} className="tb-right relative">
           <div className="tb-measure">
           {/* Zero-footprint probe for the metrics rung. It carries the readings'
               own class, so JS reads the LADDER's verdict rather than a copy of
@@ -791,16 +781,6 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
               <w.component />
             </ErrorBoundary>
           ))}
-          {/* Update pill — present only while an update exists; deep-links to
-              Settings › About. NOT gated on viewport: it is the download's
-              only progress home, and hiding it on narrow windows would make
-              "Download" consent produce zero visible feedback until the
-              staged-build modal fires minutes later. */}
-          {updateAvailable && (
-            <Suspense fallback={null}>
-              <UpdatePill />
-            </Suspense>
-          )}
           {/* Feedback — "Request a Feature" plus, on a prerelease build, a
               channel chip that opens the same Report a Problem flow. Its own
               bordered pill (28px tall, 12px radius), separated from the readout
@@ -817,10 +797,9 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
               (The activity-panel open toggle now lives in the session header,
               beside the pop-out control — see ChatPage — so opening the panel
               no longer narrows this full-width header.) On a phone, which has
-              no readout capsule, the Explore ring sits just before it; with the
-              update pill up the group would hold three controls, so it stands
-              down (the chat page's ⋯ menu carries an Explore row). */}
-          {explore && isMobile && !updateAvailable && !tabStripOnly && <MilestonesIndicator compact />}
+              no readout capsule, the Explore ring sits just before it (the
+              chat page's ⋯ menu carries an Explore row). */}
+          {explore && isMobile && !tabStripOnly && <MilestonesIndicator compact />}
           <NotificationsBellButton hidden={tabStripOnly} />
           </div>
         </div>
@@ -835,15 +814,9 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
             leading cell. */}
         {mobileSingle && (
           <div className="tb-trail relative h-full flex items-center gap-1.5 shrink-0">
-            {/* The Crewmates page has no overflow menu to carry the update,
-                and this cell holds only the bell there, so the pill itself
-                goes first: still two controls. It keeps its text on the
-                phone, since a bare download glyph does not say "update". */}
-            {membersRoute && updateAvailable && (
-              <Suspense fallback={null}>
-                <UpdatePill showLabel />
-              </Suspense>
-            )}
+            {/* The Crewmates page has no overflow menu, and no update entry
+                in this cell either: there the update is shown by the Settings
+                dot in the nav drawer and by Settings › About. */}
             <NotificationsBellButton hidden={tabStripOnly} />
             <div id="mobile-topbar-trail-slot" data-testid="mobile-topbar-trail-slot" className="flex items-center empty:hidden" style={tabStripOnly ? { display: 'none' } : undefined} />
           </div>

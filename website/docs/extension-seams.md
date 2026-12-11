@@ -511,21 +511,17 @@ make room, while the component itself never collapses with the measured level.
 The narrowest desktop width leaves the group about 206px, of which the built-in
 dot, metric icon, credit icon and bell already claim roughly 139px. At the last
 rungs the capsule is reduced to its connection glyph, which hides registered
-segments along with the core readouts, and the measured ladder folds the update
-pill to its icon. A group that still overflows clips instead of overflowing the
-header: on desktop from its far end, the bell first and the connection glyph last;
+segments along with the core readouts. A group that still overflows clips
+instead of overflowing the header: on desktop from its far end, the bell first and the connection glyph last;
 on phones from its leading edge.
 
-**An update pending takes room from the readouts.** While an update is pending,
-the top bar mounts the update pill — a non-shrinking sibling of the ladder — and
-the actions group carries `tb-has-update`, which shifts the container rungs by
-the pill's footprint at ≥640px (up to 208px for the widest shipped-locale label,
-including the group gap). The desktop measured ladder also counts the pill and
-its last rung folds the label to its icon. A registered component's ~40px budget
-therefore holds only in the no-update state; with an update pending the same
-window width leaves that much less. Below 640px the pill is icon-only and the
-container ladder takes no shift; a phone renders no readouts to give back, so its
-actions group clips from the leading edge.
+**An update pending takes no room from the readouts.** The top bar mounts no
+update pill, so the actions group never carries `tb-has-update` and the container
+rungs keep their base thresholds while an update is pending: a registered
+component's ~40px budget holds in every update state. The shifted `tb-has-update`
+rungs in `src/styles/shell-chrome.css` stay defined for a bar that sets the class.
+A pending update is shown by the Settings nav dot, Settings › About and, on the
+phone chat page, the first row of the overflow menu.
 
 **Overview status cards.** `registerOverviewStatCards([{ id, order?, component }])`
 adds a self-contained `StatCard` (owning its own query and state, like the core

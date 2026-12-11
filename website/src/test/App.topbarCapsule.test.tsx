@@ -8,10 +8,11 @@
  * the top bar — see ChatPage.responsivePanel.test.tsx for its coverage.)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, screen, fireEvent } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 import { safeSetItem } from '../utils/safeStorage'
-import { setDesktopUpdateAvailable } from '../store/dashboardSlice'
+import { setDesktopUpdateAvailable, setUpdateProgress, sseStatus } from '../store/dashboardSlice'
+import type { StatusData } from '../types'
 import { MAC_FULLSCREEN_TOP_RESERVE_PX } from '../lib/electron'
 import { api } from '../api/client'
 import { namedCeiling } from './namedCeiling'
@@ -123,35 +124,57 @@ describe('App top bar — readout capsule collapse', () => {
   })
 })
 
-describe('App top bar — update pill shifts the collapse-ladder budget', () => {
+describe('App top bar — no update pill', () => {
   beforeEach(() => {
     localStorage.clear()
     setWindowWidth(1400)
   })
 
-  it('puts tb-has-update on the actions group exactly while an update exists', async () => {
-    // The class is what arms the shifted @container rungs in index.css: the
-    // update pill is a non-shrinking sibling of the ladder, so while it is
-    // mounted the group's fixed content is wider by the pill's footprint and
-    // every rung must fire earlier. Class and pill must move together — a class
-    // without the pill evicts readouts for nothing, a pill without the class is
-    // the two-line clipped-wrap defect this guards against — and the two
-    // conditions are computed independently (App.tsx vs UpdatePill.tsx), so the
-    // pill's own mount is asserted alongside the class at every step.
-    const { container, store } = renderWithProviders(<App />, { route: '/chat' })
-    await screen.findByLabelText(/Gateway connected/i)
-    const group = container.querySelector('.tb-right') as HTMLElement
-    expect(group).toBeTruthy()
-    expect(group.classList.contains('tb-has-update')).toBe(false)
-    expect(screen.queryByTestId('update-pill')).toBeNull()
-
-    act(() => { store.dispatch(setDesktopUpdateAvailable(true)) })
-    expect(group.classList.contains('tb-has-update')).toBe(true)
-    expect(await screen.findByTestId('update-pill')).toBeTruthy()
-
-    act(() => { store.dispatch(setDesktopUpdateAvailable(false)) })
-    expect(group.classList.contains('tb-has-update')).toBe(false)
-    expect(screen.queryByTestId('update-pill')).toBeNull()
+  it('mounts no update pill and keeps the base ladder in every update state, while the Settings nav dot still lights', async () => {
+    // The update is shown by the Settings nav dot and Settings › About, never
+    // by the bar: the actions group carries no pill and so no `tb-has-update`,
+    // whose shifted rungs would evict readouts for a pill that is not there.
+    const status = vi.mocked(api.status)
+    const plain = { uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }
+    status.mockResolvedValue({ ...plain, update_available: true } as Awaited<ReturnType<typeof api.status>>)
+    try {
+      const { container, store, queryClient } = renderWithProviders(<App />, { route: '/chat' })
+      await screen.findByLabelText(/Gateway connected/i)
+      // The update has reached the shell: the nav dot reads it from the same
+      // selector the bar's mount read.
+      await waitFor(() => expect(container.querySelector('[role="status"][aria-label="update available"]')).not.toBeNull())
+      const header = container.querySelector('header.topbar') as HTMLElement
+      const group = container.querySelector('.tb-right') as HTMLElement
+      expect(group).toBeTruthy()
+      const settled = async () => {
+        // Resolve the pill's chunk before looking, so an absence is not a
+        // chunk that has yet to load.
+        await act(async () => { await import('../components/UpdatePill') })
+        expect(within(header).queryByTestId('update-pill')).toBeNull()
+        expect(group.classList.contains('tb-has-update')).toBe(false)
+        expect(container.querySelector('[role="status"][aria-label="update available"]')).not.toBeNull()
+      }
+      // Available.
+      await settled()
+      // Downloading, on the desktop app.
+      act(() => {
+        store.dispatch(setDesktopUpdateAvailable(true))
+        queryClient.setQueryData(['update-state'], { state: 'downloading', percent: 40, version: '99.0.0' })
+      })
+      await settled()
+      // Ready, installing and armed for the next start.
+      act(() => { store.dispatch(sseStatus({ ...plain, update_available: true, update_restart_ready: true } as unknown as StatusData)) })
+      await settled()
+      act(() => { store.dispatch(setUpdateProgress({ step: 'installing', detail: '' })) })
+      await settled()
+      act(() => {
+        store.dispatch(setUpdateProgress(null))
+        store.dispatch(sseStatus({ ...plain, update_available: true, update_armed_version: '99.0.0' } as unknown as StatusData))
+      })
+      await settled()
+    } finally {
+      status.mockResolvedValue(plain as Awaited<ReturnType<typeof api.status>>)
+    }
   })
 
   it('keeps the nowrap backstop on the capsule segments', async () => {

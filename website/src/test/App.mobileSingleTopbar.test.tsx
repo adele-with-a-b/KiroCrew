@@ -23,10 +23,12 @@ import { useLayoutEffect, useState } from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useLocation } from 'react-router-dom'
-import { sseConnected, sseDisconnected } from '../store/dashboardSlice'
-import { renderWithProviders } from './helpers'
+import { sseConnected, sseDisconnected, sseStatus } from '../store/dashboardSlice'
+import { createTestStore, renderWithProviders } from './helpers'
 import App from '../App'
 import { api } from '../api/client'
+import { PREVIEW_EXPLORE, setPreviewFlag } from '../utils/previewFlags'
+import type { StatusData } from '../types'
 import { useMobileNavRail, useMobileRosterBar } from '../components/MobileNavRailContext'
 import { NavigationLeaveGuardProvider, useRegisterNavigationLeaveGuard } from '../components/NavigationLeaveGuard'
 
@@ -67,6 +69,12 @@ function MembersPageStub() {
   )
 }
 vi.mock('../pages/members/MembersPage', () => ({ default: MembersPageStub }))
+// The phone bar's Explore ring, as a marker: what it draws is pinned in
+// components/milestones/milestones.test.tsx. Here only whether the bar holds it.
+vi.mock('../components/milestones/MilestonesIndicator', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../components/milestones/MilestonesIndicator')>()),
+  default: () => <span data-testid="explore-ring" />,
+}))
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => ({ subscribeLogs: () => {} }) }))
 vi.mock('../hooks/useAgents', () => ({ useAgents: vi.fn(() => ({ agents: [{ name: 'kirocrew' }], defaultAgent: 'kirocrew' })) }))
 vi.mock('../providers/context', () => ({ useProvider: () => ({ id: 'acp' }) }))
@@ -341,24 +349,51 @@ describe('phone chat page: one top bar', () => {
     expect(screen.queryByTestId('mobile-topbar-nav-toggle')).toBeNull()
   })
 
-  it('shows the update pill, with its text, beside the bell on the Mates single bar, which has no overflow menu', async () => {
+  it('puts no update pill on the Mates single bar while an update is available; the drawer rail\'s Settings dot still lights', async () => {
     localStorage.setItem('mc-onboarded', '1')
     const status = vi.mocked(api.status)
     status.mockResolvedValue({ uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0, update_available: true } as Awaited<ReturnType<typeof api.status>>)
     try {
       renderWithProviders(<NavigationLeaveGuardProvider><App /></NavigationLeaveGuardProvider>, { route: '/members?member=alpha' })
-      await screen.findByTestId('members-page-stub', undefined, LAZY_ROUTE)
+      const page = await screen.findByTestId('members-page-stub', undefined, LAZY_ROUTE)
       expect(header()).toHaveClass('topbar-single')
-      const pill = await within(header()).findByTestId('update-pill', undefined, LAZY_ROUTE)
-      // In the trailing cell, before the bell: two controls, not three.
-      const trail = pill.closest('.tb-trail') as HTMLElement
-      expect(trail).not.toBeNull()
+      // The update has reached the shell: the rail the page is handed carries
+      // the Settings dot, as before.
+      await waitFor(() => expect(page.querySelector('[role="status"][aria-label="update available"]')).not.toBeNull(), LAZY_ROUTE)
+      // Resolve the pill's chunk before looking, so an absence is not a chunk
+      // that has yet to load.
+      await act(async () => { await import('../components/UpdatePill') })
+      expect(within(header()).queryByTestId('update-pill')).toBeNull()
+      // The trailing cell holds the bell and the page's (empty) menu slot only.
+      const trail = header().querySelector('.tb-trail') as HTMLElement
+      expect([...trail.children]).toHaveLength(2)
       expect(within(trail).getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
-      // A bare download glyph did not say "update": the label stays visible.
-      const label = within(pill).getByText('Update available')
-      expect(label.className).not.toMatch(/(^|\s)hidden(\s|$)/)
     } finally {
       status.mockResolvedValue({ uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 } as Awaited<ReturnType<typeof api.status>>)
+    }
+  })
+
+  it('keeps the Explore ring and puts no update pill on other phone pages while an update is available', async () => {
+    localStorage.setItem('mc-onboarded', '1')
+    const plain = { uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }
+    const status = vi.mocked(api.status)
+    status.mockResolvedValue({ ...plain, update_available: true } as Awaited<ReturnType<typeof api.status>>)
+    // The update is in the store from the first render, so the ring is read
+    // only while an update exists.
+    const store = createTestStore()
+    store.dispatch(sseStatus({ ...plain, update_available: true } as unknown as StatusData))
+    setPreviewFlag(PREVIEW_EXPLORE, true)
+    try {
+      renderWithProviders(<App />, { route: '/settings', store })
+      await screen.findByTestId('settings-page')
+      expect(header()).not.toHaveClass('topbar-single')
+      expect(await within(header()).findByTestId('explore-ring')).toBeInTheDocument()
+      await act(async () => { await import('../components/UpdatePill') })
+      expect(store.getState().dashboard.status?.update_available).toBe(true)
+      expect(within(header()).queryByTestId('update-pill')).toBeNull()
+    } finally {
+      setPreviewFlag(PREVIEW_EXPLORE, false)
+      status.mockResolvedValue(plain as Awaited<ReturnType<typeof api.status>>)
     }
   })
 

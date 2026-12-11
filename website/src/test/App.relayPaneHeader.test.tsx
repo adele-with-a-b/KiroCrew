@@ -9,7 +9,7 @@
  *    token alone (an older desktop app) it draws none, as before.
  *  - The desktop app's own page. Its bar stays whole until the shell says that
  *    the pane in front drew a header (a `header` pane event carrying `true`),
- *    then keeps the tab strip and the update pill only, and is whole again the
+ *    then keeps the tab strip only, and is whole again the
  *    moment the tab changes, the page reloads without a header, or the pane closes.
  *    The bell's button goes; the sheet's hook, the banner and the dock badge stay.
  */
@@ -318,22 +318,21 @@ describe('the desktop app\'s own bar above a relay Crew tab', () => {
     expect(screen.getByTestId('focus-mode-toggle')).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('keeps the update pill beside the tab strip, and a click on it brings the local Crew forward', async () => {
+  it('puts no update pill beside the tab strip or in the whole bar while an update is available', async () => {
     const status = vi.mocked(api.status)
     const plain = { uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }
     status.mockResolvedValue({ ...plain, update_available: true } as Awaited<ReturnType<typeof api.status>>)
     try {
       const { emit, store } = await localWithRelayTab()
-      // Wait for ShellHeader's lazy UpdatePill boundary after status reports an update.
-      expect(await screen.findByTestId('update-pill', undefined, SHELL_SETTLED)).toBeInTheDocument()
+      // The update has reached the shell before the bar is read.
+      await waitFor(() => expect(store.getState().dashboard.status?.update_available).toBe(true), SHELL_SETTLED)
+      // Resolve the pill's chunk before looking, so an absence is not a chunk
+      // that has yet to load.
+      await act(async () => { await import('../components/UpdatePill') })
+      expect(within(header() as HTMLElement).queryByTestId('update-pill')).toBeNull()
       emit('header', 'r1', { header: true })
       tabStripOnly()
-      const pill = within(header() as HTMLElement).getByTestId('update-pill')
-      // Settings is the local Crew's page, under the pane: the pill brings that Crew
-      // forward, as a rail row does, so the click is not lost behind the relay Crew.
-      fireEvent.click(pill)
-      expect(store.getState().instances.relayActive).toBeNull()
-      whole()
+      expect(within(header() as HTMLElement).queryByTestId('update-pill')).toBeNull()
     } finally {
       status.mockResolvedValue(plain as Awaited<ReturnType<typeof api.status>>)
     }

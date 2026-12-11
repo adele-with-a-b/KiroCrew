@@ -176,4 +176,4 @@ Toggle via the theme button in the topbar. Persists across sessions.
 
 ## Self-Update
 
-The topbar shows the current version. When a newer version is available, a badge appears. Click to view the changelog and update with one click.
+The topbar shows the current version. When a newer version is available, a dot appears on Settings in the navigation, and Settings › About shows the version with its release notes and the button that updates.

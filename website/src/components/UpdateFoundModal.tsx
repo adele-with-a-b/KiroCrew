@@ -529,7 +529,7 @@ export default function UpdateFoundModal({ held = false }: { held?: boolean } = 
   const primary = () => {
     if (candidate.source === 'desktop') {
       // Consent to download. Progress rides the shared ['update-state'] cache
-      // (top-bar pill), and the existing UpdateModal interrupts at
+      // (Settings › About's update card), and the existing UpdateModal interrupts at
       // `downloaded` — the state change also closes this modal by itself.
       getUpdateApi()?.download?.()
       setDismissedVersion(candidate.version)
