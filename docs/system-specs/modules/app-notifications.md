@@ -400,7 +400,9 @@ gated on catch-up, only the frame's live banner is (see Trigger below).
 ### Settings and resolution
 
 Settings persist in `localStorage` under `mc-notification-sound`
-(`{ enabled, volume, perCategory, customTones?, customFiles?, mutedUntil?, schedule? }`). `presetForKind(kind, settings)` resolves
+(`{ enabled, volume, perCategory, customTones?, customFiles?, mutedUntil?, schedule?, changedAt? }`),
+and follow the person between the browsers and addresses of one Crew (see
+"Settings follow the person" below). `presetForKind(kind, settings)` resolves
 the preset for a kind, in order:
 
 1. `enabled === false` → `'none'` (primary switch; WebAudio never plays).
@@ -457,6 +459,57 @@ tab).
 `useNotificationSound.test.ts`, `ThemeExperienceLayer.test.tsx`,
 `chatCompleteNotify.test.ts` and `lib/nativeNotify.test.ts` pin the answer and
 each path.
+
+### Settings follow the person
+
+A sound choice saved in one browser becomes the choice in every other
+browser and address of the same Crew that the person uses, by
+`lib/soundSettingsSync.ts`. The value is on the host backup's list
+(`ui-prefs.json`, see [config](config.md) "Browser UI preferences"), but that
+backup is read only by a profile that has never synced, so this module reads
+the host copy live: once at boot, every 30 s while a page is open (a browser
+may stretch that for a background tab), at once when a page is shown again,
+gets focus or comes back online, and 0.5 s after a save. It is the only
+writer of the key to the host: the backup sync never uploads it
+(`SELF_SYNCED_PREF_KEYS` in `lib/uiPrefsKeys.ts`), and its first restore
+fills it only when this browser holds no value.
+
+Each save stamps the parts it changed in `changedAt`
+(`hooks/soundSettingsStamps.ts`): `enabled`, `volume`, `mutedUntil`,
+`schedule` and `sounds` (`perCategory`, `customTones`, `customFiles`). A
+stamp is the browser's clock at the save, or one past the part's previous
+stamp when that is not earlier, so a choice made after seeing another
+browser's always outranks it, even on a clock that runs behind; between two
+choices neither browser saw from the other, the clocks decide. A part with
+no stamp counts as 0, and two copies that tie at 0 are left as they are.
+
+- The four parts that decide whether a sound may play (the switch, the
+  volume, a timed mute, the sound hours) follow the person: in each browser
+  and on the host the copy with the later stamp wins, part by part, so a
+  change to one part never brings back an older copy of another.
+- `sounds` says which sound plays and names sounds that may exist in one
+  browser only (an uploaded file's bytes live in that browser's IndexedDB,
+  and the Custom sounds pane drops a record whose bytes are missing), so
+  each browser keeps its own. Its stamp decides only which copy the host
+  holds, the one a new profile starts from.
+- A browser that cannot reach the host, or gets an error or no answer within
+  3 s, keeps the value it holds and changes nothing; its newer parts go to
+  the host on the first pass that reaches it.
+- A browser holding no value takes the host's whole, as a first restore does.
+- The host stores what each PUT sends, so two browsers sending at the same
+  moment can leave it holding the older copy of a part; the browser holding
+  the newer copy sends it again on its next pass, since its stamp still
+  outranks the host's. No browser takes the older copy meanwhile unless it
+  never saw the newer one.
+- A settings import that restored the host copy (`adoptHostUiPrefsOnNextLoad`)
+  leaves a mark; the next load takes the host value whole and stamps every
+  part as chosen then, so the other browsers take the imported value too.
+  The import's pause (`pauseUiPrefsSync`) stops this module's passes as well.
+
+A value taken from the host fires `MC_SOUND_SETTINGS_CHANGED_EVENT` with
+`detail.fromHost`, so every reader reloads it and an open Settings panel
+shows it. `soundSettingsFollow.test.ts` and `uiPrefs.selfSynced.test.ts`
+pin this.
 
 ### Timed mute
 

@@ -17,6 +17,8 @@ import {
   type SoundHours, MINUTES_PER_DAY,
 } from '../../hooks/useNotificationSound'
 import { putSoundFile, getSoundFile, deleteSoundFile, newSoundFileKey } from '../../hooks/customSoundFiles'
+import { MC_SOUND_SETTINGS_CHANGED_EVENT } from '../../hooks/notificationEvent'
+import type { SoundSettingsChangedDetail } from '../../lib/soundSettingsSync'
 import { CustomSoundsSection, type UndoResult } from './CustomSoundsSection'
 import { PushSection } from './NotificationsPushSection'
 import { NeedsYouSection } from './NotificationsNeedsYouSection'
@@ -595,8 +597,23 @@ export function NotificationsPanel({ basePath }: { basePath?: string } = {}) {
       lastPerCategory.current = next.perCategory
       setSettings(next)
     }
+    // A newer choice taken from the host copy (lib/soundSettingsSync.ts) lands
+    // in this window's own storage, so no `storage` event announces it here.
+    // This window's own saves fire the same event without `fromHost` and are
+    // already in state.
+    const onFromHost = (e: Event) => {
+      if (!(e as CustomEvent<SoundSettingsChangedDetail | null>).detail?.fromHost) return
+      const next = loadSoundSettings()
+      countCategoryChanges(categoryEdits.current, lastPerCategory.current, next.perCategory)
+      lastPerCategory.current = next.perCategory
+      setSettings(next)
+    }
     window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
+    window.addEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onFromHost)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, onFromHost)
+    }
   }, [])
 
   // Every write derives its next value from a FRESH persisted snapshot, not from

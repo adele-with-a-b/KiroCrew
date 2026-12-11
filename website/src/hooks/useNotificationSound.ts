@@ -1,13 +1,16 @@
 /**
  * Notification sound system. Built-in and custom tone sounds are synthesized
  * with the Web Audio API; uploaded sound files are played from IndexedDB.
- * Settings persist in localStorage under 'mc-notification-sound'.
+ * Settings persist in localStorage under 'mc-notification-sound', each part
+ * stamped with when it was chosen (soundSettingsStamps.ts), and follow the
+ * person between browsers through lib/soundSettingsSync.ts.
  */
 import { useEffect } from 'react'
 import { MC_NOTIFICATION_EVENT, MC_SOUND_SETTINGS_CHANGED_EVENT, type McNotificationDetail } from './notificationEvent'
-import { safeSetItem } from '../utils/safeStorage'
+import { safeGetItem, safeSetItem } from '../utils/safeStorage'
 import { CUSTOM_FILE_LIMITS, SOUND_FILE_KEY_RE, getSoundFile } from './customSoundFiles'
 import { activeThemeSoundTriggers } from './themeSound'
+import { SOUND_SETTINGS_KEY, STAMPS_FIELD, parseSoundValue, readSoundStamps, stampSave } from './soundSettingsStamps'
 
 export const SOUND_PRESETS = ['chime', 'ding', 'blip', 'pop', 'pulse'] as const
 export type SoundPreset = typeof SOUND_PRESETS[number] | 'none'
@@ -257,7 +260,7 @@ function loadSchedule(raw: unknown): SoundSchedule | undefined {
   return { on, days: out }
 }
 
-const STORAGE_KEY = 'mc-notification-sound'
+const STORAGE_KEY = SOUND_SETTINGS_KEY
 
 const DEFAULTS: SoundSettings = {
   enabled: true,
@@ -322,7 +325,11 @@ export function saveSoundSettings(s: SoundSettings): boolean {
   // making the running session diverge from what the user just chose. Callers
   // (NotificationsPanel) branch on the return to update local state only on
   // success, so a failed save leaves the UI showing the persisted truth.
-  const persisted = safeSetItem(STORAGE_KEY, JSON.stringify(s))
+  // Each part this save changed is stamped, so the choice outranks older
+  // copies of that part in other browsers and on the host.
+  const previous = readSoundStamps(parseSoundValue(safeGetItem(STORAGE_KEY)))
+  const changedAt = stampSave(loadSoundSettings(), s, previous, Date.now())
+  const persisted = safeSetItem(STORAGE_KEY, JSON.stringify({ ...s, [STAMPS_FIELD]: changedAt }))
   if (persisted) {
     window.dispatchEvent(new CustomEvent(MC_SOUND_SETTINGS_CHANGED_EVENT))
   }

@@ -210,7 +210,9 @@ describe('saveSoundSettings', () => {
     window.addEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, listener)
     const s: SoundSettings = { enabled: true, volume: 0.5, perCategory: { all: 'ding' } }
     expect(saveSoundSettings(s)).toBe(true)
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual(s)
+    // The stored value also carries when each part was chosen (soundSettingsStamps.ts).
+    const { changedAt: _stamps, ...stored } = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+    expect(stored).toEqual(s)
     expect(listener).toHaveBeenCalledTimes(1)
     window.removeEventListener(MC_SOUND_SETTINGS_CHANGED_EVENT, listener)
   })

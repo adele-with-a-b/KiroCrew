@@ -115,6 +115,7 @@ export const DURABLE_PREF_KEYS: readonly string[] = [
   'mc-kb-graph-physics',
   // Notification sound settings (enabled/volume/per-category presets, a timed mute) --
   // hooks/useNotificationSound.ts. JSON blob, written only on an explicit save.
+  // Kept in step between browsers by its own owner (SELF_SYNCED_PREF_KEYS).
   'mc-notification-sound',
   'mc:notif:activeKinds:v2',
   'kirocrew:account-email-hidden',
@@ -188,6 +189,18 @@ export const DURABLE_PREF_KEYS: readonly string[] = [
   'mdnb-sync-shortcut',
   'ste_rail_w',
 ]
+
+/**
+ * Durable keys whose host copy another module keeps in step with this
+ * browser's, by rules of its own, instead of the backup sync in uiPrefs.ts.
+ * That sync never uploads one, and a first restore fills one only when this
+ * browser holds no value; a held value is left for the owner to combine with
+ * the host's. The owner is the only writer of the key to the host.
+ *
+ * `mc-notification-sound`: lib/soundSettingsSync.ts, by when each part was
+ * chosen (hooks/soundSettingsStamps.ts).
+ */
+export const SELF_SYNCED_PREF_KEYS: readonly string[] = ['mc-notification-sound']
 
 /**
  * The allowlist as it stood BEFORE the reconcile mechanism shipped, frozen

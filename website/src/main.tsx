@@ -63,6 +63,7 @@ import {
   reconcileNewDurableKeys,
   startUiPrefsSync,
 } from './lib/uiPrefs'
+import { startSoundSettingsSync } from './lib/soundSettingsSync'
 import './index.css'
 import './styles/cli-mode.css'
 import './styles/message-font-size.css'
@@ -357,6 +358,9 @@ function boot(startSync: boolean): void {
     // so the only visible effect is that this render no longer blocks input.
     startTransition(() => { root.render(<AppMotionConfig>{rootTree}</AppMotionConfig>) })
     if (startSync) startUiPrefsSync()
+    // Runs after a failed restore too: it combines by when each part was
+    // chosen, so a value held here is never replaced by an older one.
+    startSoundSettingsSync()
   })
 }
 

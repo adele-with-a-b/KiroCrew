@@ -1077,13 +1077,13 @@ describe('uiPrefs', () => {
 
     it('a warm origin seeds the backup for a new key the host does not hold', async () => {
       await warmLegacyProfile()
-      localStorage.setItem('mc-notification-sound', '{"enabled":false}')
+      localStorage.setItem('mc-reading-width', 'full')
       mockFetch(() => okJson({ prefs: {} }))
       expect(await reconcileNewDurableKeys()).toBe(0)
 
       const spy = mockFetch(() => okJson({ prefs: {} }))
       await flushUiPrefs()
-      expect(lastPatch(spy)).toEqual({ 'mc-notification-sound': '{"enabled":false}' })
+      expect(lastPatch(spy)).toEqual({ 'mc-reading-width': 'full' })
     })
 
     it('records the roster, so the pass runs once per allowlist growth, not per boot', async () => {

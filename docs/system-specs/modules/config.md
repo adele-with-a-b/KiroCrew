@@ -1558,6 +1558,14 @@ Contract:
   never-synced rather than no-settings-present so a boot whose fetch failed
   retries on the next one instead of forfeiting the restore. Otherwise the client
   is write-only: the backup is a backup, not a live cross-tab sync channel.
+- One exception: a key in `SELF_SYNCED_PREF_KEYS` (`lib/uiPrefsKeys.ts`) has an
+  owner that reads the host copy live and decides by rules of its own; today
+  that is the notification sound value, `lib/soundSettingsSync.ts`
+  ([app-notifications](app-notifications.md) "Settings follow the person").
+  The backup sync never uploads such a key, a first restore or reconcile fills
+  it only when the profile holds no value (the failed-restore rule below does
+  not hand a held value to the host), and the settings import's adoption
+  leaves a mark the owner reads on the next load to take the host copy.
 - When the restore actually wrote something the page RELOADS instead of
   rendering. Restoring before the first render is not sufficient on its own:
   static imports are evaluated before the entry module's first statement, so a
