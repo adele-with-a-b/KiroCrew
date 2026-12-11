@@ -385,6 +385,7 @@ def build_message(
             provider_type=provider_type,
             dispatch_mounted=member_dispatch_mounted,
             briefing_out=_briefing,
+            session_key=session_key,
         )
     if _essentials and not is_new_session:
         parts.append(_essentials)

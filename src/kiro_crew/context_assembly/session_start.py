@@ -216,6 +216,7 @@ def build_session_context(
             desk_withheld=ctx._desk_withheld(execution_context, desk_member),
             provider_type=provider_type,
             dispatch_mounted=member_dispatch_mounted,
+            session_key=session_key,
         )
 
     # Minimal V1 is date/time + agent identity (~30-50k tokens less per cron

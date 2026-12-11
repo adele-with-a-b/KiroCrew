@@ -1145,6 +1145,7 @@ def documents_for_member(
     core_sources_out: set[str] | None = None,
     template_dir: str | None = None,
     drive_uri_resources: bool = True,
+    member_folder: str | None = None,
 ) -> list[tuple[str, str]]:
     """Read actual project instructions and the owner's declared template sources.
 
@@ -1172,6 +1173,12 @@ def documents_for_member(
     *drive_uri_resources* ``False`` leaves out every resource declared in the
     Windows ``file:///C:/...`` spelling (:func:`is_windows_drive_uri`), which
     kiro-cli does not load.
+
+    *member_folder*, when given, is the Bot's own folder: ``SOUL.md`` and the
+    ``.kiro/steering`` tree are read from it, and ``AGENTS.md`` stays the
+    project's. Only a Bot's own chat and a chat that chat opened pass it, while
+    their project is one of the Bot's worktrees
+    (``context_assembly.member._own_folder_in_worktree``).
     """
     documents: list[tuple[str, str]] = []
     seen: set[Path] = set()
@@ -1397,25 +1404,29 @@ def documents_for_member(
             add(path, Path.home(), steering=True)
 
     if project_root is not None and include_project and not native_only:
+        # The Bot's own files (SOUL.md and its steering) come from its folder when
+        # the caller names one; AGENTS.md is always the project's.
+        own_root = _admitted_project_root(member_folder) or project_root
         # SOUL.md is Crew's own member file, not a kiro-cli default resource, so
         # the opt-out leaves it in place.
         for name in ("AGENTS.md", "SOUL.md") if inherits else ("SOUL.md",):
-            path = project_root / name
+            root = own_root if name == "SOUL.md" else project_root
+            path = root / name
             if path.exists() or path.is_symlink():
-                body = _read_implicit_guide(path, project_root)
+                body = _read_implicit_guide(path, root)
                 if body is None:
                     _make_room(path, refuse=False)
-                    documents.append(_omitted_guide(path, project_root))
+                    documents.append(_omitted_guide(path, root))
                     _mark_core(documents[-1][0])
                 else:
-                    add(path, project_root, body=body)
+                    add(path, root, body=body)
                     if name == "SOUL.md":
                         _mark_core(str(path))
         if inherits:
             for path in _matches(
-                project_root, ".kiro/steering/**/*.md", skipped, linked, over_cap=over_cap
+                own_root, ".kiro/steering/**/*.md", skipped, linked, over_cap=over_cap
             ):
-                add(path, project_root, steering=True)
+                add(path, own_root, steering=True)
 
     template_root = project or template_dir
     template_spec = read_template_spec(
