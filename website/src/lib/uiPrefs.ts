@@ -1220,7 +1220,7 @@ function buildPatch(current: Map<string, string>): {
   // default" from "a hook mounted the default", which the stored blob cannot.
   const dirty = dirtyWireKeys()
   for (const wireKey of dirty) withheld.delete(wireKey)
-  // Their owner is the only writer of these to the host (SELF_SYNCED_PREF_KEYS).
+  // Never sent from here: their owner sends them (SELF_SYNCED_PREF_KEYS).
   for (const key of SELF_SYNCED_PREF_KEYS) withheld.add(key)
   for (const [key, value] of current) {
     if (withheld.has(key)) continue

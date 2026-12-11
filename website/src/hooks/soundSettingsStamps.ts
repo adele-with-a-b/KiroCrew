@@ -4,7 +4,11 @@
  *
  * The value under `SOUND_SETTINGS_KEY` carries a `changedAt` record: one epoch
  * ms per part, written by `saveSoundSettings` for the parts a save changed. A
- * part with no stamp (a value written before stamps existed) counts as 0.
+ * part with no stamp (a value written before stamps existed, or by a tab of an
+ * older build) counts as 0, and so does a stamp more than `MAX_STAMP_AHEAD_MS`
+ * past the reader's clock: no later save could outrank it. `restoreStamps`
+ * turns an unstamped part back into a dated one when the browser remembers
+ * the value it last wrote or saw.
  *
  * The four parts that decide WHETHER a sound may play (`FOLLOWING_PARTS`: the
  * switch, the volume, a timed mute, the sound hours) follow the person: a copy
@@ -19,6 +23,10 @@
  */
 
 export const SOUND_SETTINGS_KEY = 'mc-notification-sound'
+/** The value as this build last wrote it to `SOUND_SETTINGS_KEY` in this
+ *  browser, stamps included: the record `restoreStamps` reads when a tab of an
+ *  older build has rewritten the value without them. */
+export const SOUND_KEPT_KEY = 'mc-notification-sound-kept'
 
 export const SOUND_PARTS = ['enabled', 'volume', 'mutedUntil', 'schedule', 'sounds'] as const
 export type SoundPart = typeof SOUND_PARTS[number]
@@ -38,6 +46,12 @@ const PART_FIELDS: Record<SoundPart, readonly string[]> = {
 
 export const STAMPS_FIELD = 'changedAt'
 
+/** How far past the reader's clock a stamp may lie and still count. Two
+ *  browsers' clocks may differ by this much without a choice made after seeing
+ *  the other's losing to it; a stamp further ahead (a mangled or hand-written
+ *  copy) counts as no stamp, so the next save outranks it. */
+export const MAX_STAMP_AHEAD_MS = 24 * 60 * 60 * 1000
+
 type RawValue = Record<string, unknown>
 
 /** The stored value as an object, or null when absent or not a JSON object. */
@@ -51,14 +65,15 @@ export function parseSoundValue(raw: string | null): RawValue | null {
   }
 }
 
-/** The stamps a stored value carries; a missing or malformed stamp is 0. */
-export function readSoundStamps(value: RawValue | null): SoundStamps {
+/** The stamps a stored value carries, read at `now`; a missing or malformed
+ *  stamp, or one more than `MAX_STAMP_AHEAD_MS` past `now`, is 0. */
+export function readSoundStamps(value: RawValue | null, now: number): SoundStamps {
   const rec = value?.[STAMPS_FIELD]
   const src = rec && typeof rec === 'object' && !Array.isArray(rec) ? (rec as Record<string, unknown>) : {}
   const out = {} as SoundStamps
   for (const part of SOUND_PARTS) {
     const v = src[part]
-    out[part] = typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0
+    out[part] = typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= now + MAX_STAMP_AHEAD_MS ? v : 0
   }
   return out
 }
@@ -98,11 +113,35 @@ function copyPart(target: RawValue, source: RawValue, part: SoundPart): void {
 
 /** Whether `a` holds a newer copy of `part` than `b`. Equal unstamped copies
  *  never outrank each other; two equal nonzero stamps fall to the copy whose
- *  part sorts higher, so every browser settles on the same one. */
+ *  part sorts lower, so every browser settles on the same one and, for the
+ *  switch, off wins a tie with on. */
 function outranks(a: RawValue, as: SoundStamps, b: RawValue, bs: SoundStamps, part: SoundPart): boolean {
   if (as[part] !== bs[part]) return as[part] > bs[part]
   if (as[part] === 0) return false
-  return partJson(a, part) > partJson(b, part)
+  return partJson(a, part) < partJson(b, part)
+}
+
+/**
+ * `value` with a stamp put back on each part that carries none, from `record`:
+ * the copy of the same value this browser last wrote or saw, stamps and all. A
+ * part equal to the record's takes the record's stamp; a part that differs was
+ * chosen since, by something that writes no stamps (a tab of an older build),
+ * so it counts as chosen `now`. Without a record the value is left as it is.
+ */
+export function restoreStamps(value: RawValue | null, record: RawValue | null, now: number): RawValue | null {
+  if (value === null || record === null) return value
+  const vs = readSoundStamps(value, now)
+  const rs = readSoundStamps(record, now)
+  const stamps = { ...vs }
+  let changed = false
+  for (const part of SOUND_PARTS) {
+    if (vs[part] !== 0) continue
+    if (partJson(value, part) !== partJson(record, part)) stamps[part] = Math.max(now, rs[part] + 1)
+    else if (rs[part] !== 0) stamps[part] = rs[part]
+    else continue
+    changed = true
+  }
+  return changed ? { ...value, [STAMPS_FIELD]: stamps } : value
 }
 
 export interface SoundMerge {
@@ -113,20 +152,22 @@ export interface SoundMerge {
 }
 
 /**
- * Combine this browser's stored value with the host's copy.
+ * Combine this browser's stored value with the host's copy, reading stamps at
+ * `now`.
  *
- * Each following part takes whichever copy holds the newer stamp; this
- * browser keeps its own `sounds`. The host is sent the newest copy of every
- * part, `sounds` included. A browser holding no value takes the host's whole,
- * as a first restore does; a host holding none is sent this browser's.
+ * Each following part (`FOLLOWING_PARTS`) takes whichever copy holds the newer
+ * stamp; this browser keeps its own `sounds`. The host is sent the newest copy
+ * of every part, `sounds` included. A browser holding no value takes the
+ * host's whole, as a first restore does; a host holding none is sent this
+ * browser's.
  */
-export function mergeSoundValues(localRaw: string | null, hostRaw: string | null): SoundMerge {
+export function mergeSoundValues(localRaw: string | null, hostRaw: string | null, now: number): SoundMerge {
   const local = parseSoundValue(localRaw)
   const host = parseSoundValue(hostRaw)
   if (host === null) return { local: null, upload: local === null ? null : localRaw }
   if (local === null) return { local: hostRaw, upload: null }
-  const ls = readSoundStamps(local)
-  const hs = readSoundStamps(host)
+  const ls = readSoundStamps(local, now)
+  const hs = readSoundStamps(host, now)
   const nextLocal: RawValue = { ...local }
   const nextHost: RawValue = { ...host }
   const localStamps = { ...ls }
@@ -138,7 +179,7 @@ export function mergeSoundValues(localRaw: string | null, hostRaw: string | null
       copyPart(nextHost, local, part)
       hostStamps[part] = ls[part]
       hostChanged = true
-    } else if (part !== 'sounds' && outranks(host, hs, local, ls, part)) {
+    } else if (FOLLOWING_PARTS.includes(part) && outranks(host, hs, local, ls, part)) {
       copyPart(nextLocal, host, part)
       localStamps[part] = hs[part]
       localChanged = true
@@ -153,17 +194,32 @@ export function mergeSoundValues(localRaw: string | null, hostRaw: string | null
 }
 
 /**
- * The host's copy taken whole, every part stamped as chosen `now`: what a
- * settings import that restored the host copy makes of it, so every other
- * browser takes the imported value too instead of outranking it with its own
- * older choices.
+ * What a settings import that restored the host copy makes of it on the first
+ * pass after it, `since` being when the import was made. Every part is taken
+ * from the host, `sounds` included, and dated no earlier than `since`, so the
+ * other browsers take the imported value too; a part this browser saved after
+ * `since` is a later choice, so it is kept and dated past the imported one.
+ * Null when the host holds no value.
  */
-export function adoptSoundValue(hostRaw: string, localRaw: string | null, now: number): string | null {
+export function adoptSoundValue(hostRaw: string, localRaw: string | null, since: number, now: number): SoundMerge | null {
   const host = parseSoundValue(hostRaw)
   if (host === null) return null
-  const seen = readSoundStamps(parseSoundValue(localRaw))
-  const hs = readSoundStamps(host)
-  const stamps = {} as SoundStamps
-  for (const part of SOUND_PARTS) stamps[part] = Math.max(now, seen[part] + 1, hs[part] + 1)
-  return JSON.stringify({ ...host, [STAMPS_FIELD]: stamps })
+  const local = parseSoundValue(localRaw)
+  const ls = readSoundStamps(local, now)
+  const hs = readSoundStamps(host, now)
+  const next: RawValue = { ...host }
+  const stamps = { ...hs }
+  let hostChanged = false
+  for (const part of SOUND_PARTS) {
+    if (local !== null && ls[part] > since) {
+      copyPart(next, local, part)
+      stamps[part] = Math.max(ls[part], hs[part] + 1)
+    } else {
+      stamps[part] = Math.max(hs[part], since)
+    }
+    if (stamps[part] !== hs[part]) hostChanged = true
+  }
+  next[STAMPS_FIELD] = stamps
+  const raw = JSON.stringify(next)
+  return { local: raw, upload: hostChanged ? raw : null }
 }

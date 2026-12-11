@@ -195,7 +195,7 @@ export const DURABLE_PREF_KEYS: readonly string[] = [
  * browser's, by rules of its own, instead of the backup sync in uiPrefs.ts.
  * That sync never uploads one, and a first restore fills one only when this
  * browser holds no value; a held value is left for the owner to combine with
- * the host's. The owner is the only writer of the key to the host.
+ * the host's, and to send to the host.
  *
  * `mc-notification-sound`: lib/soundSettingsSync.ts, by when each part was
  * chosen (hooks/soundSettingsStamps.ts).

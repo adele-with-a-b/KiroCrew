@@ -424,9 +424,10 @@ whose built-in `pulse` default the naive form did not show.
 ### May a sound play now
 
 `soundMayPlay(settings)` is the one answer every sound path asks before it
-makes a sound: the Sounds switch (`enabled`) is on, `volume` is above 0, no
-timed mute runs and the time is inside the sound hours (both below). No path
-keeps its own copy of the test. With the switch off, Crew makes no sound by any
+makes a sound: the page is not still waiting for the host's copy of the
+settings (see "Settings follow the person" below), the Sounds switch
+(`enabled`) is on, `volume` is above 0, no timed mute runs and the time is
+inside the sound hours (both below). No path keeps its own copy of the test. With the switch off, Crew makes no sound by any
 path:
 
 - the in-page tone (the `MC_NOTIFICATION_EVENT` listener in
@@ -455,9 +456,13 @@ path:
   written by `lib/soundSettingsSync.ts` whenever the value changes here, and
   kept when the worker updates), and the host's `/api/ui-prefs` copy, read
   at push time with a 1.5 s limit, which carries a choice made in another
-  browser while this one was closed. For each part the copy chosen later
-  wins, and this browser's on a tie. With neither copy readable the banner
-  keeps the OS's sound. Nothing in the push payload is read for this. A
+  browser while this one was closed. Each part is picked by the pages' rules
+  (see "Settings follow the person"): the copy chosen later wins, a stamp
+  more than a day past the worker's clock counts as none, a host part with
+  no stamp is dated from the host copy the pages last saw (the same cache
+  holds it), equal stamps fall to the part that sorts lower, and with
+  neither dated this browser's copy decides. With neither copy readable the
+  banner keeps the OS's sound. Nothing in the push payload is read for this. A
   browser that renders the declarative push itself without waking the worker
   (iOS and Safari, see "Web Push (closed app)") is not covered and keeps the
   OS's sound.
@@ -483,10 +488,13 @@ browser and address of the same Crew that the person uses, by
 backup is read only by a profile that has never synced, so this module reads
 the host copy live: once at boot, every 30 s while a page is open (a browser
 may stretch that for a background tab), at once when a page is shown again,
-gets focus or comes back online, and 0.5 s after a save. It is the only
-writer of the key to the host: the backup sync never uploads it
+gets focus or comes back online, when the dashboard's connection to the Crew
+comes back, and 0.5 s after a save. The backup sync never uploads the key
 (`SELF_SYNCED_PREF_KEYS` in `lib/uiPrefsKeys.ts`), and its first restore
-fills it only when this browser holds no value.
+fills it only when this browser holds no value; this module is its writer
+from this build's pages. Other writers remain: a tab still open from an
+older build, the settings import and a snapshot restore (below), and
+anything that can write the data home.
 
 Each save stamps the parts it changed in `changedAt`
 (`hooks/soundSettingsStamps.ts`): `enabled`, `volume`, `mutedUntil`,
@@ -494,8 +502,22 @@ Each save stamps the parts it changed in `changedAt`
 stamp is the browser's clock at the save, or one past the part's previous
 stamp when that is not earlier, so a choice made after seeing another
 browser's always outranks it, even on a clock that runs behind; between two
-choices neither browser saw from the other, the clocks decide. A part with
-no stamp counts as 0, and two copies that tie at 0 are left as they are.
+choices neither browser saw from the other, the clocks decide. A stamp more
+than a day past the reader's clock (`MAX_STAMP_AHEAD_MS`) counts as none,
+so no copy can carry a stamp a later save cannot outrank. Two equal nonzero
+stamps fall to the part that sorts lower, so every browser settles on the
+same one and, for the switch, off wins a tie with on.
+
+A part with no stamp (a value written before stamps existed, or by a tab of
+an older build, which rewrites the value without them) is dated from a
+record of the same value this browser last wrote (`SOUND_KEPT_KEY`) or last
+saw on the host (`mc-notification-sound-host`): equal to the record, it takes
+the record's stamp; different, it was chosen since and counts as chosen now,
+so a stamped copy elsewhere does not undo it. With no record, as on the first
+load of this build, it counts as 0, and two copies that tie at 0 are left as
+they are. After a move back to an older build and forward again, each part
+changed meanwhile counts as chosen when the newer build first reads it in a
+browser.
 
 - The four parts that decide whether a sound may play (the switch, the
   volume, a timed mute, the sound hours) follow the person: in each browser
@@ -506,24 +528,61 @@ no stamp counts as 0, and two copies that tie at 0 are left as they are.
   and the Custom sounds pane drops a record whose bytes are missing), so
   each browser keeps its own. Its stamp decides only which copy the host
   holds, the one a new profile starts from.
-- A browser that cannot reach the host, or gets an error or no answer within
-  3 s, keeps the value it holds and changes nothing; its newer parts go to
-  the host on the first pass that reaches it.
+- A read that fails, is refused or gets no answer within 3 s leaves this
+  browser's copy of the value as it is; its newer parts go to the host on the
+  first pass that reaches it. The 3 s count from the request, so they
+  include any wait for one of the page's read slots (`api/readGate.ts`). An
+  upload is given up after 3 s too, so a stalled one never stops the
+  following.
+- A refused read (401 or 403: signed out, or not the owner) stops the 30 s
+  reads; a focus, a shown page, the browser coming back online or the
+  connection to the Crew coming back still starts one.
+- A page that closes sends, as it goes (`pagehide`, a `keepalive` PUT), the
+  parts the host did not hold when the page last saw it, so a choice made
+  just before closing is not left in a storage that may never load again.
+- No sound plays, by any path, from the start of this module until its first
+  read lands or the host answers it, and again from the moment the
+  connection to the Crew comes back until the next read lands
+  (`holdSoundUntilHostCopyRead`): the stored value may be older than the
+  host's, or a default nobody chose. A read that cannot reach the host ends
+  that wait only while the dashboard reports no connection to the Crew, when
+  nothing from it can arrive. The Settings panel shows the stored value in
+  that time: on a profile holding none, the switch reads on until the read
+  lands.
 - A browser holding no value takes the host's whole, as a first restore does.
+- The host holds a mark naming its Crew (`mc-notification-sound-crew`,
+  written by the first page that finds none), and each browser keeps the
+  mark it last saw there. A value kept in step with another Crew (a pane
+  address that passed from one Crew to another, or a host copy replaced from
+  another Crew's archive) is not merged into this Crew's copy: the host's
+  value is taken whole, and with none there nothing is sent until a choice is
+  saved here.
 - The host stores what each PUT sends, so two browsers sending at the same
   moment can leave it holding the older copy of a part; the browser holding
   the newer copy sends it again on its next pass, since its stamp still
   outranks the host's. No browser takes the older copy meanwhile unless it
   never saw the newer one.
-- A settings import that restored the host copy (`adoptHostUiPrefsOnNextLoad`)
-  leaves a mark; the next load takes the host value whole and stamps every
-  part as chosen then, so the other browsers take the imported value too.
-  The import's pause (`pauseUiPrefsSync`) stops this module's passes as well.
+- A settings import (`portability.apply_import_zip`) dates every part of the
+  sound value it installs with the host's clock
+  (`ui_prefs.date_imported_sound_choice`), so every browser takes it as the
+  newest choice. The importing page also leaves a mark
+  (`adoptHostUiPrefsOnNextLoad`), and its next pass takes the host value
+  whole, `sounds` included, except a part saved in that browser after the
+  import, which is kept. The import's pause (`pauseUiPrefsSync`) stops this
+  module's passes in the importing page as well. A snapshot restore from the
+  command line installs the snapshot's file as it is, stamps and mark
+  included. With this Crew's current mark, each part takes the restored value
+  only where no browser holds a later stamp for it; a browser that does sends
+  its own part back over it. Without that mark (a snapshot from before the
+  host held one, or from another Crew), every browser takes the restored
+  value whole, as from another Crew.
 
 A value taken from the host fires `MC_SOUND_SETTINGS_CHANGED_EVENT` with
 `detail.fromHost`, so every reader reloads it and an open Settings panel
-shows it. `soundSettingsFollow.test.ts` and `uiPrefs.selfSynced.test.ts`
-pin this.
+shows it; the end of the wait above fires it too.
+`soundSettingsFollow.test.ts`, `soundSettingsFirstLoad.test.tsx`,
+`uiPrefs.selfSynced.test.ts`, `serviceWorkerPushSound.test.ts` and
+`test_settings_travel.py` pin this.
 
 ### Timed mute
 
@@ -540,8 +599,11 @@ nothing, as with the Sounds switch off; a bed already playing stops when the
 mute is set. The feed, badges and banners are
 untouched (a banner only loses its OS sound), and a Test button still plays:
 it is the user asking for a sound. A web push banner the service worker shows
-(whenever no visible, connected dashboard answers it) cannot read this
-browser setting, so its sound stays the OS's.
+(whenever no visible, connected dashboard answers it) is shown silent too
+while the mute runs (see "May a sound play now"), except where the browser
+renders the push without the worker (iOS and Safari). A mute set in one
+browser follows the person to the others (see "Settings follow the person"),
+so it applies, and runs out, in every browser at once.
 
 ### Sound hours
 
@@ -558,9 +620,11 @@ hours, so the same paths stay silent, and so does the OS sound of the
 opt-in finished-chat toast (`postNativeNotification` posts it `silent`; the
 toast itself still shows). A theme's ambient bed stops when the day's hours end
 and starts when they begin, by the theme layer's one timer, with nothing saved.
-The same exceptions hold: the feed, badges and banners are untouched, a Test
-button still plays, and a web push banner the service worker shows (whenever no
-visible, connected dashboard answers it) keeps the OS's sound. The check reads the clock when a sound would play, so a computer that slept
+The same exceptions hold: the feed, badges and banners are untouched, and a
+Test button still plays. A web push banner the service worker shows (whenever
+no visible, connected dashboard answers it) is shown silent outside the hours,
+by the worker's own clock, except where the browser renders the push without
+the worker (iOS and Safari). The check reads the clock when a sound would play, so a computer that slept
 plays nothing while asleep and nothing on a wake outside the hours.
 `loadSoundSettings` keeps a stored schedule only when it is seven days of `null`
 or whole minutes with `0 <= from < to <= 1440`; anything else is dropped whole,

@@ -18,9 +18,10 @@ const CACHE_VERSION = '%%SW_BUILD_HASH%%'
 const CACHE = 'kirocrew-shell-' + CACHE_VERSION
 const SHELL = ['/', '/index.html']
 // Written by the dashboard's pages (lib/soundSettingsSync.ts holds the same
-// two names). Kept across worker updates: it is not a build's shell.
+// names). Kept across worker updates: it is not a build's shell.
 const SOUND_CACHE = 'kirocrew-sound-choice'
 const SOUND_URL = '/__kirocrew/sound-choice'
+const SOUND_HOST_SEEN_URL = '/__kirocrew/sound-choice-host'
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)))
@@ -164,14 +165,19 @@ function closeSettled(n) {
 // runs and the local time is inside the sound hours. The worker cannot read
 // the page's localStorage, so it reads two copies: the one this browser's
 // pages leave in SOUND_CACHE, and the host's (/api/ui-prefs), which holds a
-// choice made in another browser while this one was closed. For each part the
-// copy chosen later wins (hooks/soundSettingsStamps.ts); equal, this
+// choice made in another browser while this one was closed. Each part is
+// picked by the rules of hooks/soundSettingsStamps.ts: the copy chosen later
+// wins; a stamp more than a day past this clock counts as none; a host part
+// with no stamp takes the stamp of the host copy the pages last saw
+// (SOUND_HOST_SEEN_URL) when equal to it, and counts as chosen now when not;
+// equal stamps fall to the part that sorts lower; neither dated, this
 // browser's. Neither copy, or neither readable: the banner sounds as before.
 // Nothing in the push payload is read for this.
 const SOUND_KEY = 'mc-notification-sound'
 const SOUND_HOST_TIMEOUT_MS = 1500
 const SOUND_PARTS = ['enabled', 'volume', 'mutedUntil', 'schedule']
 const SOUND_DEFAULT_VOLUME = 0.35
+const SOUND_MAX_STAMP_AHEAD_MS = 24 * 60 * 60 * 1000
 const MINUTES_PER_DAY = 24 * 60
 
 function parseSoundValue(text) {
@@ -183,15 +189,45 @@ function parseSoundValue(text) {
   }
 }
 
-function soundStamp(value, part) {
+function soundStamp(value, part, now) {
   const rec = value && value.changedAt
   const v = rec && typeof rec === 'object' ? rec[part] : undefined
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= now + SOUND_MAX_STAMP_AHEAD_MS ? v : 0
 }
 
-function workerSoundCopy() {
+// JSON with object keys sorted, as the pages compare parts.
+function stableJson(v) {
+  if (v === undefined) return 'undefined'
+  if (v === null || typeof v !== 'object') return JSON.stringify(v)
+  if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']'
+  const keys = Object.keys(v).filter(k => v[k] !== undefined).sort()
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}'
+}
+
+function soundPartJson(value, part) {
+  return stableJson([value[part]])
+}
+
+function hostSoundStamp(host, seen, part, now) {
+  const stamp = soundStamp(host, part, now)
+  if (stamp !== 0 || !seen) return stamp
+  const seenStamp = soundStamp(seen, part, now)
+  return soundPartJson(host, part) === soundPartJson(seen, part) ? seenStamp : Math.max(now, seenStamp + 1)
+}
+
+function pickSoundPart(mine, host, seen, part, now) {
+  if (!host) return mine
+  if (!mine) return host
+  const mineStamp = soundStamp(mine, part, now)
+  const hostStamp = hostSoundStamp(host, seen, part, now)
+  if (mineStamp !== hostStamp) return mineStamp > hostStamp ? mine : host
+  if (mineStamp === 0) return mine
+  return soundPartJson(host, part) < soundPartJson(mine, part) ? host : mine
+}
+
+function cachedSoundCopy(url) {
   return caches.open(SOUND_CACHE)
-    .then(cache => cache.match(SOUND_URL))
+    .then(cache => cache.match(url))
     .then(resp => (resp ? resp.text() : null))
     .then(text => (text === null ? null : parseSoundValue(text)))
     .catch(() => null)
@@ -240,15 +276,17 @@ function soundMayPlay(settings, now) {
 
 // Resolves false only when a copy says no sound may play now.
 function pushMayMakeSound() {
-  return Promise.all([workerSoundCopy(), hostSoundCopy()]).then(([mine, host]) => {
-    if (!mine && !host) return true
-    const settings = {}
-    for (const part of SOUND_PARTS) {
-      const from = !host || (mine && soundStamp(mine, part) >= soundStamp(host, part)) ? mine : host
-      if (Object.prototype.hasOwnProperty.call(from, part)) settings[part] = from[part]
-    }
-    return soundMayPlay(settings, Date.now())
-  }).catch(() => true)
+  return Promise.all([cachedSoundCopy(SOUND_URL), cachedSoundCopy(SOUND_HOST_SEEN_URL), hostSoundCopy()])
+    .then(([mine, seen, host]) => {
+      if (!mine && !host) return true
+      const now = Date.now()
+      const settings = {}
+      for (const part of SOUND_PARTS) {
+        const from = pickSoundPart(mine, host, seen, part, now)
+        if (Object.prototype.hasOwnProperty.call(from, part)) settings[part] = from[part]
+      }
+      return soundMayPlay(settings, now)
+    }).catch(() => true)
 }
 
 self.addEventListener('push', e => {

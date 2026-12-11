@@ -13,6 +13,7 @@ const SW_PATH = path.resolve(__dirname, '..', '..', 'public', 'sw.js')
 const ORIGIN = 'https://dash.example'
 const SOUND_CACHE = 'kirocrew-sound-choice'
 const SOUND_URL = '/__kirocrew/sound-choice'
+const SOUND_HOST_SEEN_URL = '/__kirocrew/sound-choice-host'
 const SOUND_KEY = 'mc-notification-sound'
 // Thursday 2026-12-10 12:00 local time.
 const NOON = new Date(2026, 11, 10, 12, 0).getTime()
@@ -42,14 +43,16 @@ function fakeCaches(seed: Record<string, Record<string, string>> = {}) {
   }
 }
 
-type HostAnswer = Stored | 'unreachable' | 'refused' | 'none'
+type HostAnswer = Stored | 'unreachable' | 'refused' | 'none' | 'hangs'
 
 /** Run sw.js's push handler once, with no visible tab, and return the options
- *  of the banner it shows. `mine` is this browser's copy, `host` the host's. */
+ *  of the banner it shows. `mine` is this browser's copy, `host` the host's,
+ *  `seen` the host's copy as this browser's pages last saw it. */
 async function pushOptions(
   mine: Stored | null,
   host: HostAnswer,
   payloadExtra: Record<string, unknown> = {},
+  seen: Stored | null = null,
 ): Promise<Record<string, unknown>> {
   const listeners: Record<string, (e: unknown) => void> = {}
   const showNotification = vi.fn((_title: string, _opts: Record<string, unknown>) => Promise.resolve())
@@ -60,10 +63,18 @@ async function pushOptions(
     clients: { claim: () => {}, matchAll: async () => [] },
     registration: { showNotification },
   }
-  const caches = fakeCaches(mine ? { [SOUND_CACHE]: { [SOUND_URL]: JSON.stringify(mine) } } : {})
-  const fetchSpy = vi.fn(async (url: string) => {
+  const cached: Record<string, string> = {}
+  if (mine) cached[SOUND_URL] = JSON.stringify(mine)
+  if (seen) cached[SOUND_HOST_SEEN_URL] = JSON.stringify(seen)
+  const caches = fakeCaches(Object.keys(cached).length ? { [SOUND_CACHE]: cached } : {})
+  const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
     if (url !== '/api/ui-prefs') throw new Error(`unexpected fetch ${url}`)
     if (host === 'unreachable') throw new TypeError('network down')
+    if (host === 'hangs') {
+      return new Promise<never>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    }
     if (host === 'refused') return { ok: false, status: 401, json: async () => ({}) }
     const prefs = host === 'none' ? {} : { [SOUND_KEY]: JSON.stringify(host) }
     return { ok: true, status: 200, json: async () => ({ prefs }) }
@@ -167,6 +178,39 @@ describe('a pushed banner obeys the sound settings', () => {
       vi.useRealTimers()
     }
     localStorage.removeItem(SOUND_KEY)
+  })
+})
+
+describe('the worker picks each part by the pages\' rules', () => {
+  it('does not let a host stamp past every clock decide the banner', async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ['Date'] })
+    const mine = { ...OFF, changedAt: { enabled: NOON - 3_600_000 } }
+    const host = { ...ON, changedAt: { enabled: 2 ** 53 } }
+    expect((await pushOptions(mine, host)).silent).toBe(true)
+  })
+
+  it('settles two equal stamps on off, as the pages do', async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ['Date'] })
+    const at = NOON - 3_600_000
+    const mine = { ...ON, changedAt: { enabled: at } }
+    const host = { ...OFF, changedAt: { enabled: at } }
+    expect((await pushOptions(mine, host)).silent).toBe(true)
+  })
+
+  it('follows a switch an older build sent to the host without stamps', async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ['Date'] })
+    const at = NOON - 3_600_000
+    const mine = { ...ON, changedAt: { enabled: at } }
+    expect((await pushOptions(mine, OFF, {}, mine)).silent).toBe(true)
+    // The same unstamped copy, unchanged since the pages saw it, decides nothing.
+    expect((await pushOptions(mine, ON, {}, { ...ON, changedAt: { enabled: at - 1 } })).silent).toBeUndefined()
+  })
+
+  it('shows the banner by this browser\'s copy once the host has not answered in 1.5 s', async () => {
+    vi.useFakeTimers({ now: NOON })
+    const done = pushOptions(OFF, 'hangs')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect((await done).silent).toBe(true)
   })
 })
 

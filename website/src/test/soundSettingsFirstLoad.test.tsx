@@ -27,16 +27,20 @@ vi.mock('../hooks/usePushSubscription', () => ({
 const KEY = 'mc-notification-sound'
 let crew: Record<string, string> = {}
 let reachable = true
+/** While set, a read of the Crew's copy waits for it. */
+let answerAfter: Promise<void> | null = null
 
 beforeEach(() => {
   crew = {}
   reachable = true
+  answerAfter = null
   localStorage.clear()
-  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-    if (url !== '/api/ui-prefs') return Promise.reject(new Error(`unexpected ${url}`))
-    if (!reachable) return Promise.reject(new TypeError('offline'))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== '/api/ui-prefs') throw new Error(`unexpected ${url}`)
+    if (!reachable) throw new TypeError('offline')
     if (init?.method === 'PUT') Object.assign(crew, JSON.parse(init.body as string).prefs)
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ prefs: { ...crew } }) })
+    else if (answerAfter) await answerAfter
+    return { ok: true, status: 200, json: async () => ({ prefs: { ...crew } }) }
   }) as unknown as typeof fetch)
 })
 
@@ -108,6 +112,44 @@ describe('a sound choice saved under one address of a Crew', () => {
     reachable = true
     act(() => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(soundSwitch().getAttribute('aria-checked')).toBe('false'))
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+  })
+})
+
+describe('a first load before the Crew has answered', () => {
+  it('plays nothing on a profile holding no choice until the Crew answers', async () => {
+    await switchOffUnderFirstAddress()
+    openOtherAddress()
+    let answer!: () => void
+    answerAfter = new Promise<void>(resolve => { answer = resolve })
+    drawPage()
+    act(() => { startSoundSettingsSync() })
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    await act(async () => {
+      answer()
+      await syncSoundSettingsNow()
+    })
+    expect(soundSwitch().getAttribute('aria-checked')).toBe('false')
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+  })
+
+  it('plays nothing on a page holding an older choice, and reads off once the Crew answers', async () => {
+    // This address holds the switch on; another address turned it off since.
+    expect(saveSoundSettings({ ...loadSoundSettings(), volume: 0.5 })).toBe(true)
+    const held = JSON.parse(localStorage.getItem(KEY)!) as { changedAt: Record<string, number> }
+    const later = held.changedAt.volume + 1000
+    crew[KEY] = JSON.stringify({ ...held, enabled: false, changedAt: { ...held.changedAt, enabled: later } })
+    let answer!: () => void
+    answerAfter = new Promise<void>(resolve => { answer = resolve })
+    drawPage()
+    act(() => { startSoundSettingsSync() })
+    expect(soundSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    await act(async () => {
+      answer()
+      await syncSoundSettingsNow()
+    })
+    expect(soundSwitch().getAttribute('aria-checked')).toBe('false')
     expect(soundMayPlay(loadSoundSettings())).toBe(false)
   })
 })

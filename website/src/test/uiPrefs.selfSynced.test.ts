@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { __resetUiPrefsSyncForTests, flushUiPrefs, hydrateUiPrefs } from '../lib/uiPrefs'
+import {
+  DURABLE_PREF_KEYS, __resetUiPrefsSyncForTests, flushUiPrefs, hydrateUiPrefs, reconcileNewDurableKeys,
+} from '../lib/uiPrefs'
 import { loadSoundSettings, saveSoundSettings } from '../hooks/useNotificationSound'
-import { lastPatch, mockFetch, okJson } from './uiPrefsTestUtils'
+import { ROSTER_ENTRY, SYNCED_KEYS_KEY, lastPatch, mockFetch, okJson } from './uiPrefsTestUtils'
 
 // The settings backup leaves the sound value to its own owner
 // (lib/soundSettingsSync.ts), which decides by when each part was chosen. The
@@ -59,6 +61,37 @@ describe('the backup sync and the sound value', () => {
     await hydrateUiPrefs()
     expect(loadSoundSettings().enabled).toBe(false)
     expect(localStorage.getItem('mc-ui')).toBe('cli')
+  })
+
+  it('keeps a sound choice made after a failed reconcile, and lets the host win for another new key', async () => {
+    // A profile that synced before the sound key and mc-reading-width joined the list.
+    localStorage.setItem('mc-crews-view', 'list')
+    mockFetch(() => okJson({ prefs: {} }))
+    await flushUiPrefs()
+    __resetUiPrefsSyncForTests()
+    const doc = JSON.parse(localStorage.getItem(SYNCED_KEYS_KEY)!) as Record<string, string>
+    doc[ROSTER_ENTRY] = JSON.stringify(DURABLE_PREF_KEYS.filter(k => k !== SOUND && k !== 'mc-reading-width'))
+    localStorage.setItem(SYNCED_KEYS_KEY, JSON.stringify(doc))
+
+    // The reconcile fails while this profile holds neither key.
+    mockFetch(() => ({ ok: false, status: 503, json: () => Promise.resolve({}) }))
+    expect(await reconcileNewDurableKeys()).toBe(-1)
+
+    // The person turns the sound off; a page writes a default for the other key.
+    vi.setSystemTime(T0 + 60_000)
+    expect(saveSoundSettings({ ...loadSoundSettings(), enabled: false })).toBe(true)
+    localStorage.setItem('mc-reading-width', 'narrow')
+
+    // The retry reaches a host holding older copies of both.
+    mockFetch(() => okJson({
+      prefs: {
+        [SOUND]: JSON.stringify({ enabled: true, volume: 0.35, perCategory: { all: 'chime' } }),
+        'mc-reading-width': 'full',
+      },
+    }))
+    await reconcileNewDurableKeys()
+    expect(loadSoundSettings().enabled).toBe(false)
+    expect(localStorage.getItem('mc-reading-width')).toBe('full')
   })
 
   it('still fills an absent sound value from the host on a first restore', async () => {

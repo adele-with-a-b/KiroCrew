@@ -10,8 +10,9 @@ import {
   __resetSoundSettingsSyncForTests, startSoundSettingsSync, syncSoundSettingsNow,
 } from '../lib/soundSettingsSync'
 import {
-  __resetUiPrefsSyncForTests, adoptHostUiPrefsOnNextLoad, hydrateUiPrefs,
+  __resetUiPrefsSyncForTests, adoptHostUiPrefsOnNextLoad, hydrateUiPrefs, pauseUiPrefsSync, resumeUiPrefsSync,
 } from '../lib/uiPrefs'
+import { __resetGatewayConnectedForTests, setGatewayConnected } from '../utils/errorReport'
 
 // The sound settings follow the person: a choice saved in one browser becomes
 // the choice in the others they use, the newest choice of each part wins, and
@@ -23,7 +24,8 @@ const T0 = new Date(2026, 11, 10, 9, 0).getTime()
 const MIN = 60_000
 
 let host: Record<string, string> = {}
-let reachable: 'yes' | 'no' | 'refuses' | 'hangs' = 'yes'
+let reachable: 'yes' | 'no' | 'refuses' | 'hangs' | 'signed-out' | 'not-owner' | 'upload-hangs' = 'yes'
+let fetchSpy: ReturnType<typeof stubHost>
 const browsers = new Map<string, Record<string, string>>()
 let current = ''
 
@@ -36,7 +38,16 @@ function stubHost() {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
       })
     }
-    if (reachable === 'refuses') return Promise.resolve({ ok: false, status: 503, json: async () => ({}) })
+    // A refusal whose body still carries a document: a page that read it
+    // anyway would take the host's newer value.
+    if (reachable === 'refuses') return Promise.resolve({ ok: false, status: 503, json: async () => ({ prefs: { ...host } }) })
+    if (reachable === 'signed-out') return Promise.resolve({ ok: false, status: 401, json: async () => ({}) })
+    if (reachable === 'not-owner') return Promise.resolve({ ok: false, status: 403, json: async () => ({}) })
+    if (reachable === 'upload-hangs' && init?.method === 'PUT') {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    }
     if (init?.method === 'PUT') {
       const patch = JSON.parse(init.body as string).prefs as Record<string, string | null>
       for (const [k, v] of Object.entries(patch)) {
@@ -78,6 +89,14 @@ async function pass(at: number) {
 }
 
 const hostValue = () => JSON.parse(host[KEY]) as Record<string, unknown>
+const reads = () => fetchSpy.mock.calls.filter(([, init]) => !init?.method).length
+const DAY = 24 * 60 * MIN
+
+/** The stored value with its stamps dropped, as a tab of an older build writes it. */
+function unstamped(raw: string): Record<string, unknown> {
+  const { changedAt: _stamps, ...value } = JSON.parse(raw) as Record<string, unknown>
+  return value
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 })
@@ -86,12 +105,14 @@ beforeEach(() => {
   browsers.clear()
   current = ''
   localStorage.clear()
-  stubHost()
+  __resetGatewayConnectedForTests()
+  fetchSpy = stubHost()
 })
 
 afterEach(() => {
   __resetSoundSettingsSyncForTests()
   __resetUiPrefsSyncForTests()
+  __resetGatewayConnectedForTests()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   localStorage.clear()
@@ -279,7 +300,13 @@ describe('with the host unreachable a browser keeps the value it holds', () => {
       openBrowser('laptop')
       save(T0, s => ({ ...s, enabled: false, volume: 0.2 }))
       const held = localStorage.getItem(KEY)
-      host[KEY] = JSON.stringify({ enabled: true, volume: 0.35, perCategory: { all: 'chime' } })
+      // Newer than this browser's in every part: a read that went through
+      // would turn the sound back on here.
+      const later = T0 + MIN / 2
+      host[KEY] = JSON.stringify({
+        enabled: true, volume: 0.35, perCategory: { all: 'chime' },
+        changedAt: { enabled: later, volume: later, mutedUntil: later, schedule: later, sounds: later },
+      })
       reachable = mode
       const done = pass(T0 + MIN)
       await vi.advanceTimersByTimeAsync(5000)
@@ -332,5 +359,286 @@ describe('the page leaves its copy where the service worker reads it', () => {
     })
     await pending
     expect(showNotification.mock.calls[0][1].silent).toBe(true)
+  })
+})
+
+describe('a later save always outranks what a copy holds', () => {
+  it('outranks a host stamp past what a later save can count to', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, enabled: false }))
+    await pass(T0)
+    host[KEY] = JSON.stringify({ ...hostValue(), enabled: true, changedAt: { enabled: 2 ** 53 } })
+    await pass(T0 + MIN)
+    save(T0 + 2 * MIN, s => ({ ...s, enabled: false }))
+    await pass(T0 + 2 * MIN)
+    await pass(T0 + 3 * MIN)
+    expect(loadSoundSettings().enabled).toBe(false)
+    expect(hostValue().enabled).toBe(false)
+  })
+
+  it('does not let a stamp far ahead of every clock win over a save made before it was read', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.5 }))
+    await pass(T0)
+    const stamps = hostValue().changedAt as Record<string, number>
+    host[KEY] = JSON.stringify({ ...hostValue(), changedAt: { ...stamps, enabled: T0 + 365 * DAY } })
+    save(T0 + MIN, s => ({ ...s, enabled: false }))
+    await pass(T0 + 2 * MIN)
+    expect(loadSoundSettings().enabled).toBe(false)
+    expect(hostValue().enabled).toBe(false)
+  })
+
+  it('settles two equal stamps on off, here and on the host', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, enabled: false }))
+    await pass(T0)
+    host[KEY] = JSON.stringify({ ...hostValue(), enabled: true })
+    await pass(T0 + MIN)
+    expect(loadSoundSettings().enabled).toBe(false)
+    expect(hostValue().enabled).toBe(false)
+  })
+})
+
+describe('a choice that arrives without stamps counts as a new choice', () => {
+  it('keeps a switch turned off in a tab of an older build that shares this storage', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, enabled: false, volume: 0.5 }))
+    save(T0 + 1000, s => ({ ...s, enabled: true }))
+    await pass(T0 + 1000)
+    openBrowser('desktop')
+    await pass(T0 + 1000)
+
+    // The older tab writes the whole value back without its stamps.
+    openBrowser('laptop')
+    localStorage.setItem(KEY, JSON.stringify({ ...unstamped(localStorage.getItem(KEY)!), enabled: false }))
+    await pass(T0 + MIN)
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.5 })
+    expect(hostValue()).toMatchObject({ enabled: false, volume: 0.5 })
+
+    openBrowser('desktop')
+    await pass(T0 + 2 * MIN)
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.5 })
+  })
+
+  it('keeps a switch an older build sent to the host, over a stamped copy in another browser', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, enabled: false, volume: 0.5 }))
+    save(T0 + 1000, s => ({ ...s, enabled: true }))
+    await pass(T0 + 1000)
+    openBrowser('desktop')
+    await pass(T0 + 1000)
+
+    // Elsewhere, an older build's tab turns it off; its backup sends the value without stamps.
+    host[KEY] = JSON.stringify({ ...unstamped(host[KEY]), enabled: false })
+    await pass(T0 + MIN)
+    expect(loadSoundSettings().enabled).toBe(false)
+    expect(hostValue().enabled).toBe(false)
+
+    openBrowser('laptop')
+    await pass(T0 + 2 * MIN)
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.5 })
+    expect(hostValue()).toMatchObject({ enabled: false, volume: 0.5 })
+  })
+})
+
+describe('the page sends and reads within bounds', () => {
+  it('sends a choice made just before the page closes', async () => {
+    openBrowser('laptop')
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    save(T0 + MIN, s => ({ ...s, enabled: false }))
+    window.dispatchEvent(new Event('pagehide'))
+    const sent = fetchSpy.mock.calls.filter(([, init]) => init?.method === 'PUT' && init.keepalive === true)
+    expect(sent).toHaveLength(1)
+    const prefs = JSON.parse(sent[0][1]!.body as string).prefs as Record<string, string>
+    expect(JSON.parse(prefs[KEY]).enabled).toBe(false)
+  })
+
+  it('goes on following the host after an upload that never answers', async () => {
+    openBrowser('laptop')
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    reachable = 'upload-hangs'
+    save(T0 + MIN, s => ({ ...s, enabled: false }))
+    await vi.advanceTimersByTimeAsync(500 + 3000 + 100)
+    reachable = 'yes'
+    const before = reads()
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(hostValue().enabled).toBe(false))
+    expect(reads()).toBeGreaterThan(before)
+  })
+
+  it('does not hold a settings import behind an upload that never answers', async () => {
+    openBrowser('laptop')
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    reachable = 'upload-hangs'
+    save(T0 + MIN, s => ({ ...s, enabled: false }))
+    await vi.advanceTimersByTimeAsync(600)
+    let pausedNow = false
+    void pauseUiPrefsSync().then(() => { pausedNow = true })
+    await vi.advanceTimersByTimeAsync(3000)
+    await vi.waitFor(() => expect(pausedNow).toBe(true))
+    resumeUiPrefsSync()
+  })
+
+  for (const mode of ['signed-out', 'not-owner'] as const) {
+    it(`stops reading on every tick once the host refuses the page (${mode})`, async () => {
+      openBrowser('laptop')
+      reachable = mode
+      startSoundSettingsSync()
+      await syncSoundSettingsNow()
+      const first = reads()
+      await vi.advanceTimersByTimeAsync(SYNC_INTERVAL_MS * 4)
+      expect(reads()).toBe(first)
+      // The person's own action still asks again.
+      window.dispatchEvent(new Event('focus'))
+      await vi.waitFor(() => expect(reads()).toBe(first + 1))
+    })
+  }
+
+  it('stops its passes while a settings import runs, and runs one when it is resumed', async () => {
+    openBrowser('laptop')
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    await pauseUiPrefsSync()
+    const paused = reads()
+    await vi.advanceTimersByTimeAsync(SYNC_INTERVAL_MS * 2)
+    window.dispatchEvent(new Event('focus'))
+    expect(reads()).toBe(paused)
+    resumeUiPrefsSync()
+    await vi.waitFor(() => expect(reads()).toBe(paused + 1))
+  })
+})
+
+describe('no sound plays before the host copy is read', () => {
+  it('plays nothing on a first load until the first read lands', async () => {
+    openBrowser('laptop')
+    host[KEY] = JSON.stringify({ enabled: true, volume: 0.5, perCategory: { all: 'chime' } })
+    reachable = 'hangs'
+    startSoundSettingsSync()
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    // The read gives up while the connection to the Crew is up: still nothing.
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    reachable = 'yes'
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(soundMayPlay(loadSoundSettings())).toBe(true))
+  })
+
+  it('uses the choice it holds once the connection to the Crew is down', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.5 }))
+    reachable = 'no'
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    setGatewayConnected(false)
+    expect(soundMayPlay(loadSoundSettings())).toBe(true)
+  })
+
+  it('takes the host copy before a sound plays when the connection comes back', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.5 }))
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    expect(soundMayPlay(loadSoundSettings())).toBe(true)
+    setGatewayConnected(false)
+    // Meanwhile another browser turns the switch off.
+    host[KEY] = JSON.stringify({ ...hostValue(), enabled: false, changedAt: { enabled: T0 + MIN } })
+    vi.setSystemTime(T0 + 2 * MIN)
+    setGatewayConnected(true)
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    await vi.waitFor(() => expect(loadSoundSettings().enabled).toBe(false))
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+  })
+})
+
+describe('a Crew\'s choice stays with that Crew', () => {
+  const crewOf = new Map<string, Record<string, string>>()
+  beforeEach(() => { crewOf.clear() })
+  const useCrew = (name: string) => {
+    if (!crewOf.has(name)) crewOf.set(name, {})
+    host = crewOf.get(name)!
+  }
+
+  /** Crew W turns the switch off; then a pane address used by Crew A, whose
+   *  switch was turned on later, holds A's value. */
+  async function paneHeldByCrewA() {
+    useCrew('W')
+    openBrowser('w-laptop')
+    save(T0 + MIN, s => ({ ...s, enabled: false }))
+    await pass(T0 + MIN)
+    useCrew('A')
+    openBrowser('pane')
+    save(T0, s => ({ ...s, enabled: false }))
+    save(T0 + 2 * MIN, s => ({ ...s, enabled: true }))
+    await pass(T0 + 2 * MIN)
+    await pass(T0 + 2 * MIN + 1000)
+  }
+
+  it('does not merge a value kept for one Crew into another Crew\'s copy', async () => {
+    await paneHeldByCrewA()
+    // The address now serves Crew W.
+    useCrew('W')
+    await pass(T0 + 3 * MIN)
+    expect(hostValue().enabled).toBe(false)
+    expect(loadSoundSettings().enabled).toBe(false)
+  })
+
+  it('sends nothing of another Crew\'s to a Crew that holds no value, until a choice is saved there', async () => {
+    await paneHeldByCrewA()
+    useCrew('N')
+    await pass(T0 + 3 * MIN)
+    expect(host[KEY]).toBeUndefined()
+    startSoundSettingsSync()
+    save(T0 + 4 * MIN, s => ({ ...s, volume: 0.9 }))
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.waitFor(() => expect(hostValue().volume).toBe(0.9))
+  })
+})
+
+describe('a settings import is the newest choice, and only until a later one', () => {
+  it('lets another browser take an import the host dated, instead of sending its own parts back', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.3 }))
+    await pass(T0)
+    openBrowser('desktop')
+    await pass(T0)
+    save(T0 + 5 * MIN, s => ({ ...s, volume: 0.4 }))
+    await pass(T0 + 5 * MIN)
+    // The import installs an archive's older choice, dated by the host at the import.
+    const at = T0 + 10 * MIN
+    host[KEY] = JSON.stringify({
+      enabled: false, volume: 0.7, perCategory: { all: 'blip' },
+      changedAt: { enabled: at, volume: at, mutedUntil: at, schedule: at, sounds: at },
+    })
+    await pass(at + 1000)
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.7 })
+    expect(hostValue()).toMatchObject({ enabled: false, volume: 0.7 })
+  })
+
+  it('keeps a choice made after the import when the first read after it failed', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.3 }))
+    await pass(T0)
+    const at = T0 + MIN
+    host[KEY] = JSON.stringify({
+      enabled: true, volume: 0.7, perCategory: { all: 'blip' },
+      changedAt: { enabled: at, volume: at, mutedUntil: at, schedule: at, sounds: at },
+    })
+    vi.setSystemTime(at)
+    expect(await adoptHostUiPrefsOnNextLoad()).toBe(true)
+    // The reload: the Crew cannot be reached for its first read.
+    __resetUiPrefsSyncForTests()
+    __resetSoundSettingsSyncForTests()
+    reachable = 'no'
+    await hydrateUiPrefs().catch(() => 0)
+    await pass(T0 + 2 * MIN)
+    save(T0 + 3 * MIN, s => ({ ...s, enabled: false }))
+    reachable = 'yes'
+    await pass(T0 + 4 * MIN)
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.7, perCategory: { all: 'blip' } })
+    expect(hostValue()).toMatchObject({ enabled: false, volume: 0.7 })
   })
 })
