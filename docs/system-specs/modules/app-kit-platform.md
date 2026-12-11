@@ -5616,6 +5616,38 @@ changes nothing.
 The boot-time adoption swap (§33) sends no frame: it runs
 before any route is registered, so no dashboard socket is open to hear one.
 
+**A side-panel tab on a reload.** A restored `contributes.panelTabs` tab starts its
+bundle import before `GET /api/apps` answers. Every answer of `api.listApps`
+(`website/src/api/client/apps.ts`, which every `['apps']` read goes through) keeps a
+projection of the list in the browser's storage (`kc-panel-tab-apps`,
+`website/src/hooks/panelTabKeptApps.ts`): per enabled, available app that declares
+panel tabs, its `name`, `enabled` and each tab's `id`, `title`, `menuLabel`,
+`menuDescription`, `icon` and `entry`, and nothing else (no grant, trust or startup
+field, no token). An answer that names no such app, or a permission refusal of the
+list, removes it. Until the shared `['apps']` query has its first answer,
+`usePanelTabDescriptors` resolves the panel tabs from those rows, so the tab is in
+the strip, and its body (`AppPanelTabBody`) records the import
+(`noteAppBundleImport`) and starts `importAppBundle` for the same
+`/apps/<app>/ui/<entry>` URL `AppHost` builds, with `demanded: false`, behind the
+app's loading placeholder. The rows never feed the `['apps']` cache, so the rail,
+link previews, message actions, grant readers and startup modules still wait for the
+fresh list, and `AppHost` mounts only with the fresh row: the app's declared API
+paths, provenance and grants come from it alone. The fresh answer wins: a tab whose
+app it lacks or names disabled closes, an entry it changed mounts from the new path,
+and new files announced between the early import and the mount take the reload
+above. A failed first load resolves no tab, as with no rows. Every app can read and
+write this key, since its code runs in the page, so each read re-projects the rows
+field by field, ignores a value that does not parse or is of another version, and
+drops a name or entry that is not a plain path inside the app's `ui/` directory (no
+`..` segment, no leading `/`, no `\`, no `:`); a planted row can at most start an
+import of a file the gateway serves to the page anyway. The key is kept like the
+panel-tab buckets, in this browser only, and is not in the host backup
+(`website/src/lib/uiPrefs.ts`). Four User Timing marks time this path, each set once
+per page load and sent nowhere (`website/src/lib/loadMarks.ts`):
+`kc:apps-list:asked` and `kc:apps-list:answered` around the first list read,
+`kc:app-tab:import` when a side-panel tab's import starts, from either row, and
+`kc:app-tab:drawn` after that tab's app first commits.
+
 **Kept pages.** Every routed installed-app page, `AppPage` and an adopted former
 built-in in `InstalledAppSurface` alike, renders through one shell layer
 (`website/src/components/KeptAppPages.tsx`): the route lends only a slot, and the

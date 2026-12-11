@@ -16,7 +16,9 @@ import {
 } from '../../components/appstore/types'
 import { i18nT } from '../../i18n/t'
 import { SESSION_CONTROL_STATUS_PATH_RE } from '../../lib/sessionControlStatusPath'
-import { ApiError, toApiError } from '../apiError'
+import { ApiError, isPermissionRefusal, toApiError } from '../apiError'
+import { forgetKeptPanelTabApps, keepPanelTabApps } from '../../hooks/panelTabKeptApps'
+import { markOnce } from '../../lib/loadMarks'
 import { asFrontRead } from '../readGate'
 import type { ClientTransport } from './transport'
 
@@ -118,8 +120,24 @@ export function createAppsEndpoints({ get, post, put, del, j, jApps, jfetch: fet
   // A front read (`api/readGate.ts`): an app tab, page or rail row restored with
   // the page cannot mount until this list answers, so it does not wait behind the
   // thirty-odd reads the dashboard queues at boot. It still waits for a free place.
-  const listApps = (): Promise<ReturnType<typeof normalizeInstalledApps>> =>
-    asFrontRead(() => fetch('/api/apps')).then(jApps).then(normalizeInstalledApps)
+  // Every `['apps']` read comes through here, so this is where each fresh answer
+  // rewrites the panel tabs' kept rows (`hooks/panelTabKeptApps.ts`), and where a
+  // refused caller's are dropped. The two load marks are set once per page load
+  // (`lib/loadMarks.ts`).
+  const listApps = (): Promise<ReturnType<typeof normalizeInstalledApps>> => {
+    markOnce('kc:apps-list:asked')
+    return asFrontRead(() => fetch('/api/apps')).then(jApps).then(normalizeInstalledApps).then(
+      (apps) => {
+        markOnce('kc:apps-list:answered')
+        keepPanelTabApps(apps)
+        return apps
+      },
+      (e: unknown) => {
+        if (isPermissionRefusal(e)) forgetKeptPanelTabApps()
+        throw e
+      },
+    )
+  }
   const platform = {
     // --- Apps ---
     // Installed-app payloads are normalized HERE rather than in a queryFn. The

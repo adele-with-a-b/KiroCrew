@@ -23,6 +23,7 @@ import AppLoadingFallback from './AppLoadingFallback'
 import { importAppBundle } from './appBundleImport'
 import { appBundleReplacedSinceImport, noteAppBundleImport } from './appBundleFreshness'
 import { refusedDeclaredOrigin } from './appFrameSources'
+import { markOnce, type LoadMark } from '../lib/loadMarks'
 import ErrorNotice from './ErrorNotice'
 import { errMessage } from '../utils/thunkError'
 
@@ -116,6 +117,17 @@ export interface AppHostProps {
    *  owner re-approves anyway. The mount instead remounts or unmounts through
    *  its key (name, version, entry, digest) and the next `/api/apps` refresh. */
   suppressReload?: boolean
+  /** Set the side-panel app tab's two load marks (`lib/loadMarks.ts`, once per page
+   *  load): `kc:app-tab:import` as the bundle import starts and `kc:app-tab:drawn`
+   *  after the app's first commit. Only the side-panel tab body passes it. */
+  marksAppTabLoad?: boolean
+}
+
+/** Sets *name* once this commits: as a sibling of the app inside its Suspense
+ *  boundary, that is the app's own first commit. */
+function MarkOnCommit({ name }: { name: LoadMark }) {
+  useEffect(() => { markOnce(name) }, [name])
+  return null
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +307,7 @@ function ReplacedBundleNotice() {
 // AppHost
 // ---------------------------------------------------------------------------
 
-function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onCrash, sessionKey, onFailure, suppressReload = false }: AppHostProps) {
+function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onCrash, sessionKey, onFailure, suppressReload = false, marksAppTabLoad = false }: AppHostProps) {
   const navigate = useNavigate()
   const [resetKey, setResetKey] = useState(0)
   // Another app's page is kept running, hidden (`keptAppReloadHold.ts`): a window
@@ -378,6 +390,7 @@ function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onC
   const LazyApp = useMemo(
     () => lazy(() => {
       noteAppBundleImport(app.name)
+      if (marksAppTabLoad) markOnce('kc:app-tab:import')
       // A startup mount never reloads the page, so a missing registry chunk must
       // not either: it fails here instead and `onFailure` contains it.
       return importAppBundle(bundlePath, { demanded: !suppressReload }).catch(err => {
@@ -485,6 +498,7 @@ function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onC
           {bundleReplaced || replacedWhileHeld ? <ReplacedBundleNotice /> : (
             <KeepAliveContext.Provider value={keepAlive ?? null}>
               <AppFileOpenRoot granted={app.openFilesGrant?.approved === true}><LazyApp /></AppFileOpenRoot>
+              {marksAppTabLoad && <MarkOnCommit name="kc:app-tab:drawn" />}
             </KeepAliveContext.Provider>
           )}
         </Suspense>
@@ -493,7 +507,7 @@ function AppHostInner({ app, entry: entryOverride, active = true, keepAlive, onC
   )
 }
 
-export default function AppHost({ app, entry, active, keepAlive, onCrash, sessionKey, requestedName, onFailure, suppressReload }: AppHostProps) {
+export default function AppHost({ app, entry, active, keepAlive, onCrash, sessionKey, requestedName, onFailure, suppressReload, marksAppTabLoad }: AppHostProps) {
   // Guard: not installed
   if (!app) return <AppNotFound name={requestedName || 'unknown'} />
   // Guard: disabled
@@ -504,5 +518,5 @@ export default function AppHost({ app, entry, active, keepAlive, onCrash, sessio
   // bundle, so it does not require the app to also declare a routed `ui.entry`.
   if (!entry && !app.manifest?.ui?.entry) return <AppNoUI app={app} />
 
-  return <AppHostInner app={app} entry={entry} active={active} keepAlive={keepAlive} onCrash={onCrash} sessionKey={sessionKey} onFailure={onFailure} suppressReload={suppressReload} />
+  return <AppHostInner app={app} entry={entry} active={active} keepAlive={keepAlive} onCrash={onCrash} sessionKey={sessionKey} onFailure={onFailure} suppressReload={suppressReload} marksAppTabLoad={marksAppTabLoad} />
 }
