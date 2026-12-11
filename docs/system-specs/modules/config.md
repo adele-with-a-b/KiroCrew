@@ -4100,6 +4100,7 @@ class DashboardConfig:
     theme_color: str = ""          # color-theme slug (e.g. "kiro", "emerald", "monokai"); empty = unset
     instance_label: str = ""       # a short name for this gateway: the browser tab title (`<detail> — <label> — <bot>`), a favicon of its initial on the theme accent, and the `origin` of a session transferred to another instance. Run through the bot-name sanitizer at load (letters, digits, space, `_-.`; 50 code points); empty = unset (title and favicon as before, a transfer names the host). Set it in `config.json` or with `kirocrew config set dashboard.instance_label` (not dashboard-editable); the SPA reads it from the authenticated GET /api/dashboard/branding, never /api/theme/boot, so a change shows on the next page load. A pod seed drops it.
     translucent_panels: str = ""   # the Translucent panels (Liquid Glass) switch: "on" | "off"; empty = never chosen on this workspace (the browser's own stored choice holds). See "Dashboard theme persistence" below.
+    show_thinking_inline: str = "" # the Show Thinking Inline switch (Settings -> Chat): "on" | "off"; empty = never chosen on this workspace (the browser's own `mc-chat-config.collapseAllSteps` holds). Read/written via GET/PUT /api/dashboard/config (rejects anything else, `invalid_show_thinking_inline`); not in /api/theme/boot. See "Show Thinking Inline follows the workspace" below.
     language: str = ""             # dashboard UI language, BCP-47 (e.g. "en", "zh-CN"); empty = auto-detect from the browser. See "Dashboard UI language" below.
     show_unread_dot: bool = True   # the per-row unread dot on sidebar session cards (Settings → Notifications → Needs you, the Unread dot row's Off; Display → Sidebar links there); only a literal false hides it. Folder and aggregate unread counts are unaffected. PATCH-able via /api/config/kirocrew
     needs_you_group: bool = True   # Needs you keys: see "Needs you keys" below. Gather the sessions that wait on the person into one group at the top of the list
@@ -4747,6 +4748,35 @@ site storage blocked the cache write fails silently, and a listener that re-read
 the store would answer the solid default and undo the flip. A failed workspace
 write is not surfaced, the same as a failed theme-mode write: the browser copy
 holds for the session and nothing the user can act on has happened.
+
+### Show Thinking Inline follows the workspace
+
+`DashboardConfig.show_thinking_inline` is the "Show Thinking Inline" switch
+(Settings -> Chat -> Group steps). It is a display choice kept in `config.json`
+the way `translucent_panels` is, not a renderer layout key (see the ui-prefs
+section above), and the same `""` / `"on"` / `"off"` string for the same reason:
+the browser copy, `collapseAllSteps` in the `mc-chat-config` localStorage object,
+is per origin, so another browser, port, the desktop app or the phone folded the
+turn's steps while the owner's first browser showed them. The browser copy stays
+the render cache every reader follows. It rides the Chat panel's own route,
+`GET`/`PUT /api/dashboard/config` (owner-gated PUT), never the unauthenticated
+`/api/theme/boot`. The switch writes the browser copy and sends `"on"` or
+`"off"`; a failed send keeps the browser copy and shows the panel's save error.
+`useConfigShowThinkingInline` (mounted in the app shell, so every window runs
+it) reads the shared `['dashboardConfig']` query: a served `"on"` / `"off"` that
+is new to it (its first read included) and differs from the browser copy is
+saved into the copy with `saveChatConfig`; its effect runs only when the served
+value changes, so a refetch serving the same value cannot undo a flip just made
+in the tab. A read older than 30 s is fetched again when the tab is shown (the
+query library's `visibilitychange`) and on a window `focus` event (the hook's own
+listener, for a window that stayed visible behind another one). Settings ->
+Chat reads its copy again on `mc-config-changed`, as `ChatPane` does, so its
+rows show an adopted value and its next save keeps it. On `""` it publishes `"on"` once, and only when the RAW stored object holds
+`collapseAllSteps: false`: a stored `true` is not proof of a choice, because an
+earlier save wrote the whole default-filled object. It never writes anything
+else, and a failed read keeps the browser copy. The loader
+(`show_thinking_inline_from`) reads anything outside
+`SHOW_THINKING_INLINE_VALUES` as `""`.
 
 ### Sidebar folder order
 

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
         MODEL_PICKER_HIDDEN_MODELS_MAX,
         PREFERRED_LANGUAGES,
         SESSION_FOLDER_ROOT_MAX_CHARS,
+        SHOW_THINKING_INLINE_VALUES,
         VALID_MEMORY_MODES,
         _body_err_code,
         _sel,
@@ -101,6 +102,7 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
             "side_panel_always_open",
             "side_panel_pin_summary",
             "file_links_open_default_app",
+            "show_thinking_inline",
             "show_bot_sessions_in_list",
             "auto_open_conductor_board",
             "folder_suggestions_enabled",
@@ -553,6 +555,20 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
                     status=400,
                 )
             updates["file_links_open_default_app"] = val
+        if "show_thinking_inline" in body:
+            val = body["show_thinking_inline"]
+            if not isinstance(val, str) or val not in SHOW_THINKING_INLINE_VALUES:
+                _sel().log_tool_invocation(
+                    session_key="dashboard", tool_name="dashboard_config_write", outcome="failure"
+                )
+                return web.json_response(
+                    {
+                        "error": "show_thinking_inline must be '', 'on' or 'off'",
+                        "code": "invalid_show_thinking_inline",
+                    },
+                    status=400,
+                )
+            updates["show_thinking_inline"] = val
         if "show_bot_sessions_in_list" in body:
             val = body["show_bot_sessions_in_list"]
             if not isinstance(val, bool):
@@ -866,6 +882,7 @@ async def api_dashboard_config(request: web.Request) -> web.Response:
             "side_panel_always_open": cfg.dashboard.side_panel_always_open,
             "side_panel_pin_summary": cfg.dashboard.side_panel_pin_summary,
             "file_links_open_default_app": cfg.dashboard.file_links_open_default_app,
+            "show_thinking_inline": cfg.dashboard.show_thinking_inline,
             "show_bot_sessions_in_list": cfg.dashboard.show_bot_sessions_in_list,
             "auto_open_conductor_board": cfg.dashboard.auto_open_conductor_board,
             "session_card_source_links": cfg.dashboard.session_card_source_links,

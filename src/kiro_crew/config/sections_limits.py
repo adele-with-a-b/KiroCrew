@@ -267,6 +267,20 @@ SESSION_SORT_MODES: tuple[str, ...] = (
 # loader normalizes to this set, ``PUT /api/config/theme`` accepts exactly it, and
 # the frontend's ``liquidGlass.ts`` mirrors the two non-empty values.
 TRANSLUCENT_PANELS_VALUES: tuple[str, ...] = ("", "on", "off")
+# The "Show Thinking Inline" switch (Settings > Chat) as the workspace stores it,
+# the same shape and for the same reason as the Translucent panels set above:
+# ``""`` is "never chosen here", so the browser's own stored choice holds. The
+# loader normalizes to this set and ``PUT /api/dashboard/config`` accepts exactly
+# it. Kept here, with the help text, so the dashboard DTO stays under its budget.
+SHOW_THINKING_INLINE_VALUES: tuple[str, ...] = ("", "on", "off")
+SHOW_THINKING_INLINE_HELP = (
+    "Show the agent's text between its tool calls in the chat instead of folding "
+    "a turn's steps under one line: 'on', or 'off' to fold them. Empty = never "
+    "chosen on this workspace (each browser's own stored choice holds, as before "
+    "the setting was server-backed). A display choice kept here like "
+    "dashboard.translucent_panels, so it follows the user across ports, browsers, "
+    "the desktop app and the phone; each browser keeps a copy for its first paint."
+)
 # The ``dashboard`` keys behind Settings > Notifications > Needs you. Each field's
 # ``enum`` is its list here, so validation drops a word off the list and the PATCH
 # route's schema-derived rule accepts exactly it; the readers below take anything
@@ -426,6 +440,11 @@ def tab_title_count_from(raw: object, default: str) -> str:
 def unread_dot_style_from(raw: object, default: str) -> str:
     """``dashboard.unread_dot_style`` as stored; anything off its list is *default*."""
     return raw if isinstance(raw, str) and raw in UNREAD_DOT_STYLES else default
+
+
+def show_thinking_inline_from(raw: object, default: str) -> str:
+    """``dashboard.show_thinking_inline`` as stored; anything off its list is *default*, ``""``."""
+    return raw if isinstance(raw, str) and raw in SHOW_THINKING_INLINE_VALUES else default
 
 
 # Keys whose out-of-domain value has already been reported, so a knob read once

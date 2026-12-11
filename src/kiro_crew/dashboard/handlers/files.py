@@ -89,6 +89,7 @@ from kiro_crew.config.sections import (  # noqa: F401
     LINK_PATTERN_URL_MAX_LEN,
     LINK_PATTERNS_MAX,
     PREFERRED_LANGUAGES,
+    SHOW_THINKING_INLINE_VALUES,
     link_pattern_url_ok,
 )
 from kiro_crew.constants import WINDOWS_DEVICE_STEMS  # noqa: F401

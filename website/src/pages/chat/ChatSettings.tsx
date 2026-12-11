@@ -280,6 +280,17 @@ export function loadChatConfig(): ChatConfig {
   catch { return { ...DEFAULTS } }
 }
 
+/** One field as this browser's stored object carries it, or undefined: unlike
+ *  `loadChatConfig()`, no default is filled in, so an absent field reads absent. */
+export function storedChatConfigField(field: keyof ChatConfig): unknown {
+  try {
+    const stored: unknown = JSON.parse(safeGetItem(LS_KEY) || '{}')
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return undefined
+    return (stored as Record<string, unknown>)[field]
+  }
+  catch { return undefined }
+}
+
 /**
  * Persist the chat config. The marker rollback keeps the stored blob and its
  * dirty markers consistent on a quota-exhausted write (a stored-but-unmarked
@@ -457,6 +468,9 @@ export interface DashboardConfig {
   auto_open_conductor_board?: boolean
   /** A chat file link opens in the default app (true) or the side panel. */
   file_links_open_default_app?: boolean
+  /** Show Thinking Inline as the workspace keeps it (`dashboard.show_thinking_inline`);
+   *  '' = never chosen, so this browser's `collapseAllSteps` holds. */
+  show_thinking_inline?: '' | 'on' | 'off'
   session_card_source_links: boolean
   /** Directory each new chat gets its own fresh folder under; '' = off. */
   session_folder_root?: string

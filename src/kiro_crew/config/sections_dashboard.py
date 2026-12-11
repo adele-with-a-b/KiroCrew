@@ -13,6 +13,8 @@ from kiro_crew.config.sections_limits import (
     CHAT_ENTRY_CACHE_BYTES_DEFAULT,
     CHAT_ENTRY_CACHE_ENTRIES_DEFAULT,
     NEEDS_YOU_HELP,
+    SHOW_THINKING_INLINE_HELP,
+    SHOW_THINKING_INLINE_VALUES,
     TAB_TITLE_COUNT_MODES,
     UNREAD_DOT_STYLES,
     WARM_TASK_BRIEF_AWAY_MINUTES_DEFAULT,
@@ -1399,6 +1401,14 @@ class DashboardConfig:
             "across ports, browsers and the desktop app; the browser keeps a copy "
             "only so the first paint already matches.",
             enum=["", "on", "off"],
+        ),
+    )
+    show_thinking_inline: str = field(
+        default="",
+        metadata=_meta(
+            "Show Thinking Inline",
+            SHOW_THINKING_INLINE_HELP,
+            enum=list(SHOW_THINKING_INLINE_VALUES),
         ),
     )
     onboarded: bool = field(

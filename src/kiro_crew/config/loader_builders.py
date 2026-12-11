@@ -1629,6 +1629,9 @@ def _build_dashboard_config(_degraded: set[str], dashboard_data: dict) -> Dashbo
             else section.default("remote_editor")
         ),
         translucent_panels=_translucent_panels_from(section.get("translucent_panels")),
+        show_thinking_inline=section.read(
+            "show_thinking_inline", _sections.show_thinking_inline_from
+        ),
         onboarded=bool(section.get("onboarded")),
         import_onboarded=_safe_bool(
             dashboard_data.get("import_onboarded"),
