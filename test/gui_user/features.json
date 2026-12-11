@@ -1845,7 +1845,7 @@
       "rationale": "Read-only once staged: the dialog, the nav dot and the About entry render from the staged check offline in Chromium, and the lane never arms the update.",
       "source": [
         "website/src/App.tsx",
-        "website/src/components/UpdatePill.tsx",
+        "website/src/shell/nav/settingsNavDot.ts",
         "website/src/components/UpdateFoundModal.tsx",
         "src/kiro_crew/platform/update_provider.py"
       ],
@@ -1853,7 +1853,7 @@
       "merged_from": [
         "shell-update-overlay-and-pill"
       ],
-      "component": "website/src/components/UpdatePill.tsx"
+      "component": "website/src/components/UpdateFoundModal.tsx"
     },
     {
       "id": "topbar-feedback-pill-request-feature",

@@ -12,18 +12,21 @@ import { useGuardedLeave } from './NavigationLeaveGuard'
 import HoverTip from './HoverTip'
 
 /**
- * Top-bar update pill: the persistent, passive home for update state.
+ * Update entry: a passive home for update state, in two forms. The one that
+ * is mounted is `variant="menu-item"`, the first row of the phone chat page's
+ * overflow menu (pages/chat/page/MobileTopBar.tsx). The top bar mounts neither
+ * form, and nothing mounts the `pill` form.
  *
  * Absent while there is nothing to say — it renders only when an update
  * exists (the same combined desktop-or-gateway fact the nav dot uses), so its
- * mere presence is the signal, the way a browser's update pill works. It then
- * carries the lifecycle so the modal does not have to stay open for it:
- * "Update" while one is available, live percent while the desktop build
- * downloads, "Restart to update" once it is staged.
+ * mere presence is the signal. It then carries the lifecycle so the modal
+ * does not have to stay open for it: "Update" while one is available, live
+ * percent while the desktop build downloads, "Restart to update" once it is
+ * staged.
  *
  * Clicking always deep-links to Settings → About — the one surface with every
- * update action — rather than performing anything itself: a top-bar control
- * that installs software on a single click is a misclick hazard.
+ * update action — rather than performing anything itself: a control that
+ * installs software on a single click is a misclick hazard.
  *
  * Deliberately NOT muted by a snooze or skip: those silence the proactive
  * interruption, and a user who skipped a version still deserves a quiet,
@@ -41,27 +44,27 @@ export function selectUpdateInstalling(s: RootState): boolean {
 }
 
 /**
- * `variant="menu-item"`: the same update lifecycle (available → downloading N%
- * → ready) as a row inside a DropdownMenu, for a bar that has no room for the
- * pill — the phone chat page's single top bar holds two controls on its right
- * and the update lands as the first item of its overflow menu. Same label
- * source, same destination (Settings › About), so the two forms cannot drift.
+ * `variant="menu-item"`: the update lifecycle (available → downloading N%
+ * → ready) as a row inside a DropdownMenu, the first item of the phone chat
+ * page's overflow menu. Same label source, same destination (Settings ›
+ * About) as the pill form, so the two forms cannot drift.
  */
 /**
- * `showLabel`: keep the text at every width. The phone Crewmates bar sets it:
- * there the pill sits alone beside the bell, and a bare download glyph did not
- * say it was an update.
+ * `showLabel` (pill form): keep the text at every width, so a bare download
+ * glyph is never all there is to say it is an update. No caller sets it.
  */
 export default function UpdatePill({ variant = 'pill', showLabel = false }: { variant?: 'pill' | 'menu-item'; showLabel?: boolean } = {}) {
   const navigate = useNavigate()
   // Settings › About unmounts the page on screen, so ask it first: a tap on
-  // the pill must not drop an unsaved draft (a New crewmate card, a Schedules
+  // the entry must not drop an unsaved draft (a New crewmate card, a Schedules
   // form) without the same confirm every other leave gets.
   const guardedLeave = useGuardedLeave()
   const target = settingsPath({ tab: 'about' })
-  // The pill stays in the bar above a relay Crew tab, and Settings is the local
-  // Crew's page under that pane: bring the local Crew forward first, as a rail
-  // row does (shell/nav/navRow.tsx), so the click is not a navigation nobody sees.
+  // Settings is the local Crew's page, which a relay Crew tab in front covers:
+  // bring the local Crew forward first, as a rail row does (shell/nav/navRow.tsx),
+  // so the click is not a navigation nobody sees. The menu row cannot be chosen
+  // while a relay tab is in front: its menu belongs to the local page, which is
+  // off screen then (App.tsx's OffScreenOverlayScope), and closes.
   const dispatch = useAppDispatch()
   const relayCovered = useAppSelector(s => s.instances?.relayActive != null)
   const openAbout = () => guardedLeave(() => {
@@ -136,25 +139,25 @@ export default function UpdatePill({ variant = 'pill', showLabel = false }: { va
   }
 
   return (
-    // An in-page hint, not a native `title`: the pill sits in the desktop
-    // window's drag band, where a `title` never paints.
+    // An in-page hint, not a native `title`: in the desktop window's drag
+    // band a `title` never paints.
     <HoverTip label={showLabel ? label : i18nT('components.updatePill.open_update_settings')}>
     <button
       type="button"
       data-testid="update-pill"
       // `showLabel` caps the pill at 88px (icon plus about one word) so a
-      // long label or locale truncates instead of taking the room the phone
-      // Crewmates header needs beside it, even on a 320px bar.
+      // long label or locale truncates instead of taking the room of the
+      // controls beside it, even on a 320px bar.
       className={`flex items-center gap-1.5 h-7 px-2.5 rounded-xl shrink-0 cursor-pointer text-[12px] whitespace-nowrap border border-accent/30 bg-accent-subtle text-accent hover:opacity-90 transition-opacity${showLabel ? ' min-w-0 max-w-[88px]' : ''}`}
       onClick={openAbout}
       aria-label={i18nT('components.updatePill.open_update_settings')}
     >
       <Icon size={13} className="lucide-inline shrink-0" />
       {/* The text label yields at narrow widths (the icon + aria-label carry
-          the meaning) so the pill cannot push the notification control out of
-          a 320px top bar. On desktop the actions group's last collapse rung
-          hides it for the same reason (`tb-drop-update-label`, index.css).
-          With `showLabel` it stays, truncated to the capped pill. */}
+          the meaning) so the pill cannot push a neighbour out of a 320px bar.
+          The desktop actions group's last collapse rung hides
+          `tb-drop-update-label` too (styles/shell-chrome.css). With
+          `showLabel` it stays, truncated to the capped pill. */}
       <span className={showLabel ? 'min-w-0 truncate' : 'tb-drop-update-label hidden sm:inline'}>{label}</span>
     </button>
     </HoverTip>

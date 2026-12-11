@@ -770,7 +770,8 @@ take the hold in `cli.main` after argument parsing.
   staged version is never newer than the offer, and a staged version newer than
   the offer was staged from another lane (an insider `0.14.1rc2` staged, then
   Stable picked with its feed at `0.14.0rc5`), where a restart would start it
-  and skip the switch. The update pill reads "Update ready", and the update
+  and skip the switch. The phone chat page's update menu row reads "Update
+  ready", and the update
   dialog's primary action becomes "Restart to update" when the note carries no
   version or names the raw offer itself (`stagedConsumesOffer` in
   `releaseVersion.ts`, equality by `compareVersions`, read by

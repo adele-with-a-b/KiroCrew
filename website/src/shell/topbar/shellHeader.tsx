@@ -58,8 +58,7 @@ function CrewSwitcher() {
 
 // Corner radius, in px, of the top bar's Liquid Glass pills (the search
 // trigger, the readout capsule; components/FeedbackPill.tsx carries the same
-// number): `rounded-xl`, which the update pill already wears, so the row reads
-// as one family of boxes.
+// number): `rounded-xl`, so the row reads as one family of boxes.
 const TOPBAR_PILL_RADIUS = 12
 
 // The top-bar search is laid out by CSS, not measured here: `.topbar` in
@@ -195,8 +194,8 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
   const paneForm = relayPaneHeader
   // `tabStripOnly`: this is the desktop app's own bar and the relay Crew in
   // front drew a header of its own, as the shell confirmed for that pane. The
-  // bar keeps the tab strip, the window's own menu and controls clearance, and
-  // the update pill; every control that reads or opens the LOCAL Crew goes, so
+  // bar keeps the tab strip and the window's own menu and controls clearance;
+  // every control that reads or opens the LOCAL Crew goes, so
   // the window shows one bell and one set of readouts, the relay Crew's.
   // Until the shell confirms it, and for any other tab, the bar is whole.
   const tabStripOnly = useAppSelector(relayHeaderInFront)

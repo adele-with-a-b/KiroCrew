@@ -147,8 +147,9 @@ describe('phone chat page: one top bar', () => {
     const bell = within(h).getByRole('button', { name: 'Notifications' })
     expect(bell.compareDocumentPosition(trail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // The trailing cell holds exactly two things: the bell and the page's
-    // menu slot. The update pill and extension widgets live in the leading
-    // cell, so a pending update cannot make this a three-control group.
+    // menu slot. Extension widgets live in the leading cell, and a pending
+    // update is a row of the page's menu, so neither makes this a
+    // three-control group.
     expect([...trail.parentElement!.children]).toHaveLength(2)
     expect(trail.parentElement).toHaveClass('tb-trail')
     // Gone from the bar: the nav-drawer logo (the rail is the page's nav now),

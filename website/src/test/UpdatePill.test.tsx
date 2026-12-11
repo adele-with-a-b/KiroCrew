@@ -174,14 +174,14 @@ describe('UpdatePill leave guard and phone label', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  it('keeps its text at every width when showLabel is set (the phone Crewmates bar)', async () => {
+  it('keeps its text at every width when showLabel is set', async () => {
     const store = createTestStore()
     store.dispatch(sseStatus({ update_available: true } as StatusData))
     renderWithProviders(<UpdatePill showLabel />, { store })
     expect(pill()!.querySelector('.tb-drop-update-label')).toBeNull()
     expect(pill()).toHaveTextContent('Update available')
     // Bounded, so a long label or locale truncates instead of crowding the
-    // crewmate header out of a 320px bar; the full label stays in the hint.
+    // controls beside it out of a 320px bar; the full label stays in the hint.
     expect(pill()!.className).toMatch(/(^|\s)max-w-\[88px\](\s|$)/)
     expect(pill()!.className).toMatch(/(^|\s)min-w-0(\s|$)/)
     expect(pill()!.querySelector('span')!.className).toMatch(/(^|\s)truncate(\s|$)/)

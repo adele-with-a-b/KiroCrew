@@ -25,8 +25,8 @@ import MilestonesMenuItem from '../../../components/milestones/MilestonesMenuIte
 import { useExplorePreview } from '../../../hooks/usePreviewFlag'
 import StatusGoBackCrumb from './StatusGoBackCrumb'
 
-// Lazy for the same reason App.tsx lazy-loads the pill: the update chunk is
-// off the app-core budget, and the phone menu needs it only while an update exists.
+// Lazy because the update chunk is off the app-core budget, and the phone menu
+// needs it only while an update exists.
 // A chunk that fails to load stays inside the menu: this menu is the update's
 // only phone home, so it says so, with Try Again, Reload page and the hand-off as
 // menu items. Settings › About still checks for updates.
@@ -237,11 +237,10 @@ export default function MobileTopBar({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-[220px]">
-          {/* A pending update leads the menu (accent row, same lifecycle label
-              as the desktop pill: available → downloading N% → ready). The
-              phone bar has no cell with room for the pill without making a
-              three-control group, so this is its phone home. Renders nothing
-              when no update exists. */}
+          {/* A pending update leads the menu (accent row, with its lifecycle
+              label: available → downloading N% → ready). The top bar mounts no
+              update pill, so this row is the update's place on this page.
+              Renders nothing when no update exists. */}
           <MobileUpdateMenuItem variant="menu-item" />
           {/* The concurrency cut, after an update and ahead of the window
               actions: renders nothing while no cut is in force. */}

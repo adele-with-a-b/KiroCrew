@@ -489,7 +489,8 @@ through `registerTopBarWidgets` instead.
 `.topbar`'s ladder (`src/styles/shell-chrome.css`) are the measured content width of each
 readout tier plus a margin, taken through
 `website/capture/topbar-search-variants.tsx`. The base rungs are measured in one
-locale; the update-pill shift (below) is measured across every shipped locale. A
+locale; the shifted `tb-has-update` rungs, which no bar sets (below), are sized
+for an update-pill label measured across every shipped locale. A
 wider-than-measured tier squeezes or truncates its text before the rung fires —
 graceful, but it means the constants are an approximation, not a guarantee.
 Re-measure with that harness when readout content or the catalogs change
@@ -519,7 +520,7 @@ on phones from its leading edge.
 update pill, so the actions group never carries `tb-has-update` and the container
 rungs keep their base thresholds while an update is pending: a registered
 component's ~40px budget holds in every update state. The shifted `tb-has-update`
-rungs in `src/styles/shell-chrome.css` stay defined for a bar that sets the class.
+rungs in `src/styles/shell-chrome.css` stay defined; no code sets the class.
 A pending update is shown by the Settings nav dot, Settings › About and, on the
 phone chat page, the first row of the overflow menu.
 

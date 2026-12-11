@@ -5,8 +5,7 @@
  * containers, so the search remains centred and the container-query rungs still
  * respond to each group's width. The measured ladders add folds wherever those
  * rungs leave a group's contents overflowing, including content their fixed
- * thresholds did not count (an extension segment, an update pill or a longer
- * locale).
+ * thresholds did not count (an extension segment or a longer locale).
  *
  * The level is chosen by trial: apply a candidate level, read the contents'
  * max-content width through the group's `.tb-measure` wrapper, and keep the
@@ -40,8 +39,8 @@ export type TopbarSide = 'left' | 'right'
  *  - Actions group (`tbr`): 1 metrics numbers -> waveform icon, 2 feedback
  *    labels -> icons, 3 credits counter -> coin icon, 4 the feedback pill,
  *    5 readout capsule -> connection dot and the metrics notice -> its icons,
- *    6 the update pill's label, so the pill cannot push the bell out, and the
- *    offline notice's text beside the connection dot.
+ *    6 the offline notice's text beside the connection dot (and an update
+ *    pill's label, though the bar mounts no update pill).
  *  A group that still does not fit at its last level holds content no rung can
  *  hide (the open Windows menu, an extension widget), and clips its own tail
  *  inside its track. */
@@ -161,8 +160,8 @@ export interface TopbarLevels { left: number; right: number }
  *
  * Re-settles when the header or a group resizes (window width, window-control
  * insets), when a group gains or loses an element (a pill mounting or
- * unmounting), when text inside a group changes (a reading ticking over, an
- * update pill's progress, a language switch), when a group's own class changes
+ * unmounting), when text inside a group changes (a reading ticking over, a
+ * language switch), when a group's own class changes
  * (`tb-has-update` shifts its container rungs), when `<html>`'s font family or
  * theme changes, and when a late font load changes text widths. A size-contained
  * group's box is fixed by its track, while each read gives its `.tb-measure`
@@ -199,9 +198,9 @@ export function useTopbarCollapse(header: RefObject<HTMLElement | null>, enabled
     if (!ro) run()
     ro?.observe(el)
     // Not `attributes` in the subtree: each read writes the measurement wrapper's
-    // inline style. A group's own class is watched on its own: `tb-has-update`
-    // moves the container rungs' thresholds, and so the floor, without any
-    // mutation inside the group while the pill's chunk is still loading.
+    // inline style. A group's own class is watched on its own: a class such as
+    // `tb-has-update` moves the container rungs' thresholds, and so the floor,
+    // without any mutation inside the group.
     // Mutations are delivered as a microtask of the task that made them, which
     // is often a React commit: settling there forces a layout of the page in
     // that task. The next frame's animation callback runs before it paints.
