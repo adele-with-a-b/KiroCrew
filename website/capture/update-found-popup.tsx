@@ -1,6 +1,6 @@
 /**
  * Isolated capture entry for the proactive "update found" popup and the
- * top-bar update pill.
+ * update entry's pill form (`UpdatePill`), which no shipped bar mounts.
  *
  * WHY ISOLATED: the popup only opens off a live update event plus a config
  * read, which in the real shell needs Electron's preload or a gateway whose
@@ -16,7 +16,7 @@
  *   apply    — gateway git checkout → Update now primary action
  *   required — mandatory update (feed floor): no dismissal affordances
  *   required-command — mandatory update on a wheel install
- *   pill / pill-downloading / pill-downloaded — the top-bar pill states
+ *   pill / pill-downloading / pill-downloaded — the pill form's states
  * Plus ?theme=dark|light and ?lang=en|zh-CN.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

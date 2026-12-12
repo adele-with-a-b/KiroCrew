@@ -21,10 +21,11 @@
  *
  * ?theme=dark   ?form=mobile|desktop
  * ?count=11     the unread count to render in the badge
- * ?update=on    render the top-bar update pill (its presence is conditional in
- *               the shipped header, so the rung budget has TWO bases: with it
- *               and without it) and put `tb-has-update` on the actions group,
- *               exactly as App.tsx does
+ * ?update=on    render a lookalike of UpdatePill's pill form and put
+ *               `tb-has-update` on the actions group: the layout the shifted
+ *               rungs in styles/shell-chrome.css are sized for (the rung budget
+ *               has TWO bases, with the pill and without it). The shipped
+ *               header mounts no update pill and never sets that class
  * ?updatelabel=…  override the pill's label, to measure locale variants. The
  *               default is the zh-CN label, NOT the widest shipped form — the
  *               rung budget in index.css is derived from de downloading_percent

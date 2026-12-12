@@ -15,14 +15,16 @@ import HoverTip from './HoverTip'
  * Update entry: a passive home for update state, in two forms. The one that
  * is mounted is `variant="menu-item"`, the first row of the phone chat page's
  * overflow menu (pages/chat/page/MobileTopBar.tsx). The top bar mounts neither
- * form, and nothing mounts the `pill` form.
+ * form; the `pill` form is mounted only by a dev capture harness
+ * (website/capture/update-found-popup.tsx).
  *
  * Absent while there is nothing to say — it renders only when an update
  * exists (the same combined desktop-or-gateway fact the nav dot uses), so its
  * mere presence is the signal. It then carries the lifecycle so the modal
- * does not have to stay open for it: "Update" while one is available, live
- * percent while the desktop build downloads, "Restart to update" once it is
- * staged.
+ * does not have to stay open for it: "Update available" while one is
+ * available, live percent while the desktop build downloads, "Update ready"
+ * once it is staged, "Installing update…" while the gateway builds one and
+ * "Update when I restart" once one is armed.
  *
  * Clicking always deep-links to Settings → About — the one surface with every
  * update action — rather than performing anything itself: a control that

@@ -1,5 +1,6 @@
 /**
- * Screenshots of the proactive "update found" popup and the top-bar update pill.
+ * Screenshots of the proactive "update found" popup and the update entry's pill
+ * form (`UpdatePill`), which no shipped bar mounts.
  *
  * Drives website/capture/update-found-popup.html. SELF-CHECKING: each modal
  * frame is taken only after the dialog is open AND shows the expected primary
