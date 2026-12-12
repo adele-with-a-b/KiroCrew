@@ -50,6 +50,7 @@ import logging
 import os
 import stat
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -452,3 +453,46 @@ def install_imported_ui_prefs(patch: Mapping[str, str]) -> bool:
             return False
         _merge_locked(cleaned)
         return True
+
+
+#: The dashboard's notification sound value, and the parts its pages date by
+#: when each was chosen (``website/src/hooks/soundSettingsStamps.ts``).
+SOUND_SETTINGS_KEY = "mc-notification-sound"
+_SOUND_PARTS = ("enabled", "volume", "mutedUntil", "schedule", "sounds")
+
+
+def _stamp_now() -> int:
+    return int(time.time() * 1000)
+
+
+def date_imported_sound_choice(patch: Mapping[str, str]) -> dict[str, str]:
+    """*patch* with its notification sound value dated as chosen now.
+
+    The dashboard's pages keep that one value the same in every browser by a
+    per-part ``changedAt`` stamp, the newest winning. An archive's stamps are
+    as old as the archive, so a restored copy left with them loses to every
+    open page that holds a later choice, and those pages send their own parts
+    back over it. A settings import is the person's newest choice, so every
+    part is stamped with this host's clock. A value that is not a JSON object
+    is left as it is, and so is one the stamps would push past a bound
+    (``MAX_VALUE_BYTES``, or the whole document's in :func:`render_document`).
+    """
+    out = dict(patch)
+    raw = out.get(SOUND_SETTINGS_KEY)
+    if raw is None:
+        return out
+    try:
+        value: Any = json.loads(raw)
+    except (ValueError, RecursionError):
+        return out
+    if not isinstance(value, dict):
+        return out
+    now = _stamp_now()
+    value["changedAt"] = {part: now for part in _SOUND_PARTS}
+    dated = {**out, SOUND_SETTINGS_KEY: json.dumps(value, separators=(",", ":"))}
+    try:
+        _validate_patch({SOUND_SETTINGS_KEY: dated[SOUND_SETTINGS_KEY]})
+        render_document(dated)
+    except UiPrefsError:
+        return out
+    return dated

@@ -408,6 +408,63 @@ class TestReplaceRestoresEverySettingsDocument:
             assert mode == 0o600, (name, oct(mode))
 
 
+_SOUND_KEY = "mc-notification-sound"
+_SOUND_PARTS = ("enabled", "volume", "mutedUntil", "schedule", "sounds")
+
+
+class TestTheImportIsTheNewestSoundChoice:
+    """The dashboard's pages keep the notification sound value the same in every
+    browser by a per-part ``changedAt`` stamp, the newest winning. An archive keeps
+    the stamps of the day it was made, which every open page holding a later
+    choice would outrank, sending its own parts back over the imported copy."""
+
+    _AT_IMPORT = 1_900_000_000_000
+    _CHOSEN = {"enabled": False, "volume": 0.2, "perCategory": {"all": "ding"}}
+
+    def _archive(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        home = _source_home(tmp_path)
+        doc = json.loads((home / "ui-prefs.json").read_text(encoding="utf-8"))
+        old = {"enabled": 1_700_000_000_000, "volume": 1_700_000_000_000}
+        doc["prefs"][_SOUND_KEY] = json.dumps({**self._CHOSEN, "changedAt": old})
+        (home / "ui-prefs.json").write_text(json.dumps(doc), encoding="utf-8")
+        return _export(home, monkeypatch, tmp_path)
+
+    @pytest.mark.parametrize("mode", ["merge", "replace"])
+    def test_every_part_is_dated_at_the_import(self, tmp_path, monkeypatch, mode):
+        from kiro_crew import ui_prefs
+
+        zip_path = self._archive(tmp_path, monkeypatch)
+        if mode == "merge":
+            _empty_home(tmp_path, monkeypatch)
+        else:
+            _fresh_install(tmp_path, monkeypatch)
+        monkeypatch.setattr(ui_prefs, "_stamp_now", lambda: self._AT_IMPORT, raising=False)
+
+        summary = portability.apply_import_zip(
+            zip_path, mode=mode, channel_settings=ChannelSettings()
+        )
+
+        assert summary["ui_prefs_restored"] is True
+        # Read as the dashboard reads it, so the dated value passes the read filter.
+        value = json.loads(ui_prefs.load_ui_prefs()[_SOUND_KEY])
+        assert value["changedAt"] == {part: self._AT_IMPORT for part in _SOUND_PARTS}
+        assert {k: value[k] for k in self._CHOSEN} == self._CHOSEN
+
+    def test_a_value_that_is_not_an_object_is_imported_as_it_is(self, tmp_path, monkeypatch):
+        from kiro_crew import ui_prefs
+
+        home = _source_home(tmp_path)
+        doc = json.loads((home / "ui-prefs.json").read_text(encoding="utf-8"))
+        doc["prefs"][_SOUND_KEY] = "[1, 2]"
+        (home / "ui-prefs.json").write_text(json.dumps(doc), encoding="utf-8")
+        zip_path = _export(home, monkeypatch, tmp_path)
+        _empty_home(tmp_path, monkeypatch)
+
+        portability.apply_import_zip(zip_path, mode="merge")
+
+        assert ui_prefs.load_ui_prefs()[_SOUND_KEY] == "[1, 2]"
+
+
 class TestTheSnapshotConfigComponent:
     def test_it_carries_every_settings_document(self):
         for name in _SETTINGS_FILES:

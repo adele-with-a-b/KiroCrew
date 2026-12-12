@@ -1,13 +1,18 @@
 /**
  * Notification sound system. Built-in and custom tone sounds are synthesized
  * with the Web Audio API; uploaded sound files are played from IndexedDB.
- * Settings persist in localStorage under 'mc-notification-sound'.
+ * Settings persist in localStorage under 'mc-notification-sound', each part
+ * stamped with when it was chosen (soundSettingsStamps.ts), and follow the
+ * person between browsers through lib/soundSettingsSync.ts.
  */
 import { useEffect } from 'react'
 import { MC_NOTIFICATION_EVENT, MC_SOUND_SETTINGS_CHANGED_EVENT, type McNotificationDetail } from './notificationEvent'
-import { safeSetItem } from '../utils/safeStorage'
+import { safeGetItem, safeSetItem } from '../utils/safeStorage'
 import { CUSTOM_FILE_LIMITS, SOUND_FILE_KEY_RE, getSoundFile } from './customSoundFiles'
 import { activeThemeSoundTriggers } from './themeSound'
+import {
+  SOUND_KEPT_KEY, SOUND_SETTINGS_KEY, STAMPS_FIELD, parseSoundValue, readSoundStamps, restoreStamps, stampSave,
+} from './soundSettingsStamps'
 
 export const SOUND_PRESETS = ['chime', 'ding', 'blip', 'pop', 'pulse'] as const
 export type SoundPreset = typeof SOUND_PRESETS[number] | 'none'
@@ -207,12 +212,33 @@ function isOutsideSoundHours(s: SoundSettings, now: number): boolean {
   return !hours || minute < hours.from || minute >= hours.to
 }
 
-/** Whether Crew may make a sound now, by any path: the Sounds switch is on,
- *  the volume is above 0, no timed mute is running and the local time is
- *  inside the weekly sound hours. Every sound and every OS notification's own
- *  sound asks this one answer; a Test button the user presses does not. */
+// True from the moment this page starts following the host's copy of the
+// settings, and again when the connection to the Crew comes back, until that
+// copy has been read (lib/soundSettingsSync.ts decides both).
+let heldForHostCopy = false
+
+/** Make no sound by any path until `releaseSoundHold`: the stored value may be
+ *  older than the host's copy, or a default nobody chose. */
+export function holdSoundUntilHostCopyRead(): void {
+  heldForHostCopy = true
+}
+
+/** End `holdSoundUntilHostCopyRead`, and tell every reader the answer may
+ *  have changed (the same event a value taken from the host fires). */
+export function releaseSoundHold(): void {
+  if (!heldForHostCopy) return
+  heldForHostCopy = false
+  window.dispatchEvent(new CustomEvent(MC_SOUND_SETTINGS_CHANGED_EVENT, { detail: { fromHost: true } }))
+}
+
+/** Whether Crew may make a sound now, by any path: the host's copy of the
+ *  settings is not still awaited (`holdSoundUntilHostCopyRead`), the Sounds
+ *  switch is on, the volume is above 0, no timed mute is running and the local
+ *  time is inside the weekly sound hours. Every sound and every OS
+ *  notification's own sound asks this one answer; a Test button the user
+ *  presses does not. */
 export const soundMayPlay = (s: SoundSettings, now = Date.now()): boolean =>
-  s.enabled && s.volume > 0 && !isTimedMuteRunning(s, now) && !isOutsideSoundHours(s, now)
+  !heldForHostCopy && s.enabled && s.volume > 0 && !isTimedMuteRunning(s, now) && !isOutsideSoundHours(s, now)
 
 /** The next moment after `now` at which the clock alone may change
  *  `soundMayPlay`'s answer: a running timed mute ends, or a day's sound hours
@@ -257,7 +283,7 @@ function loadSchedule(raw: unknown): SoundSchedule | undefined {
   return { on, days: out }
 }
 
-const STORAGE_KEY = 'mc-notification-sound'
+const STORAGE_KEY = SOUND_SETTINGS_KEY
 
 const DEFAULTS: SoundSettings = {
   enabled: true,
@@ -322,8 +348,19 @@ export function saveSoundSettings(s: SoundSettings): boolean {
   // making the running session diverge from what the user just chose. Callers
   // (NotificationsPanel) branch on the return to update local state only on
   // success, so a failed save leaves the UI showing the persisted truth.
-  const persisted = safeSetItem(STORAGE_KEY, JSON.stringify(s))
+  // Each part this save changed is stamped, so the choice outranks older
+  // copies of that part in other browsers and on the host. A stored value a
+  // tab of an older build wrote carries no stamps; they are put back from the
+  // copy this build last wrote (SOUND_KEPT_KEY) before this save adds its own.
+  const now = Date.now()
+  const stored = restoreStamps(
+    parseSoundValue(safeGetItem(STORAGE_KEY)), parseSoundValue(safeGetItem(SOUND_KEPT_KEY)), now,
+  )
+  const changedAt = stampSave(loadSoundSettings(), s, readSoundStamps(stored, now), now)
+  const raw = JSON.stringify({ ...s, [STAMPS_FIELD]: changedAt })
+  const persisted = safeSetItem(STORAGE_KEY, raw)
   if (persisted) {
+    safeSetItem(SOUND_KEPT_KEY, raw)
     window.dispatchEvent(new CustomEvent(MC_SOUND_SETTINGS_CHANGED_EVENT))
   }
   return persisted
@@ -343,6 +380,7 @@ const MAX_CLOSED_RECOVERIES = 3
 export function __resetForTests(): void {
   ctxSingleton = null
   closedRecoveryCount = 0
+  heldForHostCopy = false
 }
 
 function getCtx(): AudioContext | null {

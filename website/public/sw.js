@@ -5,7 +5,9 @@
 //
 // Cache contains ONLY the shell (/ and /index.html). No other responses are
 // cached — hashed assets rely on HTTP immutable caching, and app/API routes
-// must never be served from SW storage.
+// must never be served from SW storage. The one other cache holds the page's
+// copy of the sound settings for the push handler (SOUND_CACHE below); no
+// request is ever answered from it.
 
 // CACHE_VERSION: a stable identifier per build. In production this file is
 // post-processed by the swVersionPlugin (vite.config.ts) which replaces the
@@ -15,6 +17,11 @@
 const CACHE_VERSION = '%%SW_BUILD_HASH%%'
 const CACHE = 'kirocrew-shell-' + CACHE_VERSION
 const SHELL = ['/', '/index.html']
+// Written by the dashboard's pages (lib/soundSettingsSync.ts holds the same
+// names). Kept across worker updates: it is not a build's shell.
+const SOUND_CACHE = 'kirocrew-sound-choice'
+const SOUND_URL = '/__kirocrew/sound-choice'
+const SOUND_HOST_SEEN_URL = '/__kirocrew/sound-choice-host'
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)))
@@ -25,7 +32,7 @@ self.addEventListener('activate', e => {
   // Purge every cache except the current shell cache
   e.waitUntil(
     caches.keys().then(keys => Promise.all(
-      keys.filter(k => k !== CACHE).map(k => caches.delete(k))
+      keys.filter(k => k !== CACHE && k !== SOUND_CACHE).map(k => caches.delete(k))
     ))
   )
   self.clients.claim()
@@ -152,6 +159,136 @@ function closeSettled(n) {
     .catch(() => {})
 }
 
+// ── Whether a pushed banner may make a sound ────────────────────────────
+// The same answer as soundMayPlay in hooks/useNotificationSound.ts, from the
+// same stored value: the switch is on, the volume is above 0, no timed mute
+// runs and the local time is inside the sound hours. The worker cannot read
+// the page's localStorage, so it reads two copies: the one this browser's
+// pages leave in SOUND_CACHE, and the host's (/api/ui-prefs), which holds a
+// choice made in another browser while this one was closed. Each part is
+// picked by the rules of hooks/soundSettingsStamps.ts: the copy chosen later
+// wins; a stamp more than 10,000 years past this clock counts as none; a host part
+// with no stamp takes the stamp of the host copy the pages last saw
+// (SOUND_HOST_SEEN_URL) when equal to it, and counts as chosen now when not;
+// equal stamps fall to the part that sorts lower; neither dated, this
+// browser's. Neither copy, or neither readable: the banner sounds as before.
+// Nothing in the push payload is read for this.
+const SOUND_KEY = 'mc-notification-sound'
+const SOUND_HOST_TIMEOUT_MS = 1500
+const SOUND_PARTS = ['enabled', 'volume', 'mutedUntil', 'schedule']
+const SOUND_DEFAULT_VOLUME = 0.35
+const SOUND_MAX_STAMP_AHEAD_MS = 10000 * 365 * 24 * 60 * 60 * 1000
+const MINUTES_PER_DAY = 24 * 60
+
+function parseSoundValue(text) {
+  try {
+    const v = JSON.parse(text)
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+function soundStamp(value, part, now) {
+  const rec = value && value.changedAt
+  const v = rec && typeof rec === 'object' ? rec[part] : undefined
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= now + SOUND_MAX_STAMP_AHEAD_MS ? v : 0
+}
+
+// JSON with object keys sorted, as the pages compare parts.
+function stableJson(v) {
+  if (v === undefined) return 'undefined'
+  if (v === null || typeof v !== 'object') return JSON.stringify(v)
+  if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']'
+  const keys = Object.keys(v).filter(k => v[k] !== undefined).sort()
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}'
+}
+
+function soundPartJson(value, part) {
+  return stableJson([value[part]])
+}
+
+function hostSoundStamp(host, seen, part, now) {
+  const stamp = soundStamp(host, part, now)
+  if (stamp !== 0 || !seen) return stamp
+  const seenStamp = soundStamp(seen, part, now)
+  return soundPartJson(host, part) === soundPartJson(seen, part) ? seenStamp : Math.max(now, seenStamp + 1)
+}
+
+function pickSoundPart(mine, host, seen, part, now) {
+  if (!host) return mine
+  if (!mine) return host
+  const mineStamp = soundStamp(mine, part, now)
+  const hostStamp = hostSoundStamp(host, seen, part, now)
+  if (mineStamp !== hostStamp) return mineStamp > hostStamp ? mine : host
+  if (mineStamp === 0) return mine
+  return soundPartJson(host, part) < soundPartJson(mine, part) ? host : mine
+}
+
+function cachedSoundCopy(url) {
+  return caches.open(SOUND_CACHE)
+    .then(cache => cache.match(url))
+    .then(resp => (resp ? resp.text() : null))
+    .then(text => (text === null ? null : parseSoundValue(text)))
+    .catch(() => null)
+}
+
+function hostSoundCopy() {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), SOUND_HOST_TIMEOUT_MS)
+  return Promise.resolve()
+    .then(() => fetch('/api/ui-prefs', { credentials: 'same-origin', signal: controller.signal }))
+    .then(resp => (resp && resp.ok ? resp.json() : null))
+    .then(body => {
+      const raw = body && body.prefs && body.prefs[SOUND_KEY]
+      return typeof raw === 'string' ? parseSoundValue(raw) : null
+    })
+    .catch(() => null)
+    .finally(() => clearTimeout(timer))
+}
+
+// A stored schedule, or null for anything loadSchedule would drop.
+function soundSchedule(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.on !== 'boolean') return null
+  if (!Array.isArray(raw.days) || raw.days.length !== 7) return null
+  for (const day of raw.days) {
+    if (day === null) continue
+    if (typeof day !== 'object' || !Number.isInteger(day.from) || !Number.isInteger(day.to)) return null
+    if (day.from < 0 || day.from >= day.to || day.to > MINUTES_PER_DAY) return null
+  }
+  return raw
+}
+
+function soundMayPlay(settings, now) {
+  if (settings.enabled === false) return false
+  const volume = typeof settings.volume === 'number' ? Math.max(0, Math.min(1, settings.volume)) : SOUND_DEFAULT_VOLUME
+  if (!(volume > 0)) return false
+  if (typeof settings.mutedUntil === 'number' && settings.mutedUntil > now) return false
+  const schedule = soundSchedule(settings.schedule)
+  if (schedule && schedule.on) {
+    const at = new Date(now)
+    const hours = schedule.days[(at.getDay() + 6) % 7]
+    const minute = at.getHours() * 60 + at.getMinutes()
+    if (!hours || minute < hours.from || minute >= hours.to) return false
+  }
+  return true
+}
+
+// Resolves false only when a copy says no sound may play now.
+function pushMayMakeSound() {
+  return Promise.all([cachedSoundCopy(SOUND_URL), cachedSoundCopy(SOUND_HOST_SEEN_URL), hostSoundCopy()])
+    .then(([mine, seen, host]) => {
+      if (!mine && !host) return true
+      const now = Date.now()
+      const settings = {}
+      for (const part of SOUND_PARTS) {
+        const from = pickSoundPart(mine, host, seen, part, now)
+        if (Object.prototype.hasOwnProperty.call(from, part)) settings[part] = from[part]
+      }
+      return soundMayPlay(settings, now)
+    }).catch(() => true)
+}
+
 self.addEventListener('push', e => {
   if (!e.data) return
   let payload
@@ -170,6 +307,8 @@ self.addEventListener('push', e => {
   // other outcome (no visible dashboard, no answer, a timeout, an older page
   // without the listener) shows the banner. Only dashboard documents are asked:
   // a standalone app window does not render general notes.
+  // Asked at once, beside the tab probe, so the banner waits for neither twice.
+  const soundAllowed = pushMayMakeSound()
   e.waitUntil(
     closeSettled(n).then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true })).then(clients => {
       // A keyed note asks to alert again (`renotify`), because its banner reuses
@@ -195,7 +334,11 @@ self.addEventListener('push', e => {
         badge: '/icon-192.png',
       }
       if (renotify) options.renotify = true
-      return self.registration.showNotification(n.title, options)
+      // The banner still shows; only its system sound follows the settings.
+      return soundAllowed.then(allowed => {
+        if (!allowed) options.silent = true
+        return self.registration.showNotification(n.title, options)
+      })
     })
   )
 })

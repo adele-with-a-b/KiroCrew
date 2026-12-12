@@ -83,6 +83,19 @@ describe('NotificationsPanel', () => {
     expect(saved.enabled).toBe(false)
   })
 
+  it('shows a switch turned off in another browser once this window takes it from the host', () => {
+    render(<NotificationsPanel />)
+    const toggle = () => screen.getByRole('switch', { name: /Play sound on new notifications/i })
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    // What lib/soundSettingsSync.ts does when the host holds a newer choice:
+    // it writes this window's storage and says the value came from the host.
+    act(() => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ enabled: false, volume: 0.35, perCategory: { all: 'chime' } }))
+      window.dispatchEvent(new CustomEvent('mc-notification-sound-changed', { detail: { fromHost: true } }))
+    })
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+  })
+
   it('mutes sounds until a chosen time, reads Off once the mute runs out, and Off ends one early', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     onTestFinished(() => { vi.useRealTimers() })

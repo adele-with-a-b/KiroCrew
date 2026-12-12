@@ -20,7 +20,10 @@
  *    cross-tab sync channel. If any durable key exists locally, that copy wins
  *    and the server is only written to. Reading on every boot would let a stale
  *    backup fight a tab the user just changed, and would make two browsers on
- *    one host tug settings back and forth.
+ *    one host tug settings back and forth. The keys in `SELF_SYNCED_PREF_KEYS`
+ *    are the exception: their owner reads the host copy live and decides by
+ *    rules of its own, so this module never uploads them and leaves a value
+ *    held locally to that owner.
  * 2. **Snapshot-diff, not write interception.** ~300 call sites write
  *    `localStorage` directly. Rather than route them all through one writer (a
  *    migration that would go stale the next time someone adds a raw call), this
@@ -40,7 +43,12 @@
 import { safeGetItem, safeSetItem } from '../utils/safeStorage'
 import { bottomTerminalPrefsSnapshot } from '../hooks/useBottomTerminal'
 import { adoptBoardFolderCollapse, boardFolderCollapseBackup } from '../utils/boardFolderCollapse'
-import { DURABLE_PREF_KEYS, PRE_ROSTER_KEYS } from './uiPrefsKeys'
+import { DURABLE_PREF_KEYS, PRE_ROSTER_KEYS, SELF_SYNCED_PREF_KEYS } from './uiPrefsKeys'
+import {
+  adoptHostSoundSettingsOnNextLoad,
+  pauseSoundSettingsSync,
+  resumeSoundSettingsSync,
+} from './soundSettingsSync'
 import { apiTransport } from '../api/apiTransport'
 
 export { DURABLE_PREF_KEYS } from './uiPrefsKeys'
@@ -86,8 +94,8 @@ function writePreference(key: string, value: string): boolean {
  * fingerprints, deletion and the growth-gap reconcile all operate on the child
  * keys as ordinary durable keys.
  *
- * One composite exists today. Sibling blobs (`mc-notification-sound`,
- * `kc:file-explorer:state:v2`) share the shape and could join, but this change
+ * One composite exists today. A sibling blob (`kc:file-explorer:state:v2`)
+ * shares the shape and could join, but this change
  * ships only the key the issue is about; the helpers take the single key
  * directly rather than iterating a registry built for members that do not exist.
  */
@@ -910,7 +918,8 @@ export async function reconcileNewDurableKeys(): Promise<number> {
       const isOwned =
         dirty.has(key) ||
         (owned !== null && (field === null ? owned.has(key) : compositeChildOwned(owned, key)))
-      const keepLocal = local !== null && (owned === null || isOwned)
+      const keepLocal =
+        local !== null && (owned === null || isOwned || SELF_SYNCED_PREF_KEYS.includes(key))
       if (keepLocal) {
         updates.set(key, local)
         continue
@@ -1211,6 +1220,8 @@ function buildPatch(current: Map<string, string>): {
   // default" from "a hook mounted the default", which the stored blob cannot.
   const dirty = dirtyWireKeys()
   for (const wireKey of dirty) withheld.delete(wireKey)
+  // Never sent from here: their owner sends them (SELF_SYNCED_PREF_KEYS).
+  for (const key of SELF_SYNCED_PREF_KEYS) withheld.add(key)
   for (const [key, value] of current) {
     if (withheld.has(key)) continue
     // A dirty child is always sent: its value may equal the baseline/default,
@@ -1398,10 +1409,12 @@ function restoreHostValues(
     if (field === null) {
       // Plain key: restore the host string only when local is absent or holds
       // an untrusted post-failure default. A post-failure value the user saved
-      // explicitly (PLAIN_DIRTY_KEY) is owned, not a default.
+      // explicitly (PLAIN_DIRTY_KEY) is owned, not a default. A held value of
+      // a self-synced key is left to its owner (SELF_SYNCED_PREF_KEYS).
       const local = readPreference(wireKey)
       if (local === raw) continue
-      if (local !== null && (owned === null || owned.has(wireKey) || dirty.has(wireKey))) continue
+      const kept = owned === null || owned.has(wireKey) || dirty.has(wireKey)
+      if (local !== null && (kept || SELF_SYNCED_PREF_KEYS.includes(wireKey))) continue
       if (writePreference(wireKey, raw)) restored += 1
       continue
     }
@@ -1685,6 +1698,7 @@ async function settleInFlight(): Promise<void> {
  * flush leaves it.
  */
 export async function pauseUiPrefsSync(): Promise<void> {
+  await pauseSoundSettingsSync()
   if (flushTimer !== undefined) {
     clearTimeout(flushTimer)
     flushTimer = undefined
@@ -1711,6 +1725,7 @@ export async function pauseUiPrefsSync(): Promise<void> {
 
 /** Undo `pauseUiPrefsSync`: the host copy was left alone, so syncing resumes. */
 export function resumeUiPrefsSync(): void {
+  resumeSoundSettingsSync()
   if (!paused) return
   paused = false
   if (started) scheduleFlush()
@@ -1768,6 +1783,7 @@ export async function adoptHostUiPrefsOnNextLoad(): Promise<boolean> {
   } catch {
     /* storage blocked: adoption still proceeds; a stale marker is the old risk */
   }
+  adoptHostSoundSettingsOnNextLoad()
   lastSent = null
   return true
 }
