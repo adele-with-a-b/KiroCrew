@@ -461,7 +461,7 @@ SOUND_SETTINGS_KEY = "mc-notification-sound"
 _SOUND_PARTS = ("enabled", "volume", "mutedUntil", "schedule", "sounds")
 
 
-def _now_ms() -> int:
+def _stamp_now() -> int:
     return int(time.time() * 1000)
 
 
@@ -487,7 +487,7 @@ def date_imported_sound_choice(patch: Mapping[str, str]) -> dict[str, str]:
         return out
     if not isinstance(value, dict):
         return out
-    now = _now_ms()
+    now = _stamp_now()
     value["changedAt"] = {part: now for part in _SOUND_PARTS}
     dated = {**out, SOUND_SETTINGS_KEY: json.dumps(value, separators=(",", ":"))}
     try:

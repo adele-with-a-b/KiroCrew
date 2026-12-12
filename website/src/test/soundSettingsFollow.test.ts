@@ -564,7 +564,7 @@ describe('no sound plays before the host copy is read', () => {
 describe('a Crew\'s choice stays with that Crew', () => {
   const crewOf = new Map<string, Record<string, string>>()
   beforeEach(() => { crewOf.clear() })
-  const useCrew = (name: string) => {
+  const serveCrew = (name: string) => {
     if (!crewOf.has(name)) crewOf.set(name, {})
     host = crewOf.get(name)!
   }
@@ -572,11 +572,11 @@ describe('a Crew\'s choice stays with that Crew', () => {
   /** Crew W turns the switch off; then a pane address used by Crew A, whose
    *  switch was turned on later, holds A's value. */
   async function paneHeldByCrewA() {
-    useCrew('W')
+    serveCrew('W')
     openBrowser('w-laptop')
     save(T0 + MIN, s => ({ ...s, enabled: false }))
     await pass(T0 + MIN)
-    useCrew('A')
+    serveCrew('A')
     openBrowser('pane')
     save(T0, s => ({ ...s, enabled: false }))
     save(T0 + 2 * MIN, s => ({ ...s, enabled: true }))
@@ -587,7 +587,7 @@ describe('a Crew\'s choice stays with that Crew', () => {
   it('does not merge a value kept for one Crew into another Crew\'s copy', async () => {
     await paneHeldByCrewA()
     // The address now serves Crew W.
-    useCrew('W')
+    serveCrew('W')
     await pass(T0 + 3 * MIN)
     expect(hostValue().enabled).toBe(false)
     expect(loadSoundSettings().enabled).toBe(false)
@@ -604,7 +604,7 @@ describe('a Crew\'s choice stays with that Crew', () => {
 
   it('sends nothing of another Crew\'s to a Crew that holds no value, until a choice is saved there', async () => {
     await paneHeldByCrewA()
-    useCrew('N')
+    serveCrew('N')
     await pass(T0 + 3 * MIN)
     expect(host[KEY]).toBeUndefined()
     startSoundSettingsSync()

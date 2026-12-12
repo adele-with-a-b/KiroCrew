@@ -438,7 +438,7 @@ class TestTheImportIsTheNewestSoundChoice:
             _empty_home(tmp_path, monkeypatch)
         else:
             _fresh_install(tmp_path, monkeypatch)
-        monkeypatch.setattr(ui_prefs, "_now_ms", lambda: self._AT_IMPORT, raising=False)
+        monkeypatch.setattr(ui_prefs, "_stamp_now", lambda: self._AT_IMPORT, raising=False)
 
         summary = portability.apply_import_zip(
             zip_path, mode=mode, channel_settings=ChannelSettings()
