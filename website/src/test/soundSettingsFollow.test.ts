@@ -388,7 +388,7 @@ describe('a later save always outranks what a copy holds', () => {
     save(T0, s => ({ ...s, volume: 0.5 }))
     await pass(T0)
     const stamps = hostValue().changedAt as Record<string, number>
-    host[KEY] = JSON.stringify({ ...hostValue(), changedAt: { ...stamps, enabled: T0 + 365 * DAY } })
+    host[KEY] = JSON.stringify({ ...hostValue(), changedAt: { ...stamps, enabled: T0 + 20_000 * 365 * DAY } })
     save(T0 + MIN, s => ({ ...s, enabled: false }))
     await pass(T0 + 2 * MIN)
     expect(loadSoundSettings().enabled).toBe(false)
@@ -402,6 +402,73 @@ describe('a later save always outranks what a copy holds', () => {
     host[KEY] = JSON.stringify({ ...hostValue(), enabled: true })
     await pass(T0 + MIN)
     expect(loadSoundSettings().enabled).toBe(false)
+    expect(hostValue().enabled).toBe(false)
+  })
+})
+
+describe('a browser whose clock is wrong by days keeps and follows choices', () => {
+  const soundPuts = () => fetchSpy.mock.calls.filter(([, init]) =>
+    init?.method === 'PUT' && KEY in (JSON.parse(init.body as string).prefs as Record<string, unknown>)).length
+
+  /** The laptop's clock is right; the fast browser's runs two days ahead and
+   *  turns the switch off there; the laptop then reads that. */
+  async function offFromAClockTwoDaysAhead() {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.5 }))
+    await pass(T0)
+    openBrowser('fast')
+    await pass(T0 + 2 * DAY)
+    save(T0 + 2 * DAY + MIN, s => ({ ...s, enabled: false }))
+    await pass(T0 + 2 * DAY + MIN)
+    openBrowser('laptop')
+    await pass(T0 + 2 * MIN)
+    expect(loadSoundSettings().enabled).toBe(false)
+  }
+
+  it('keeps a choice made on a clock two days behind, and the other browser follows it', async () => {
+    openBrowser('laptop')
+    save(T0 + 2 * DAY, s => ({ ...s, enabled: false }))
+    await pass(T0 + 2 * DAY)
+    // The desktop's clock is two days behind the laptop's.
+    openBrowser('desktop')
+    await pass(T0)
+    expect(loadSoundSettings().enabled).toBe(false)
+    save(T0 + MIN, s => ({ ...s, enabled: true }))
+    await pass(T0 + MIN)
+
+    openBrowser('laptop')
+    await pass(T0 + 2 * DAY + 2 * MIN)
+    expect(loadSoundSettings().enabled).toBe(true)
+    openBrowser('desktop')
+    await pass(T0 + 3 * MIN)
+    expect(loadSoundSettings().enabled).toBe(true)
+    expect(hostValue().enabled).toBe(true)
+  })
+
+  it('lets a later choice elsewhere win over one made on a clock two days ahead', async () => {
+    await offFromAClockTwoDaysAhead()
+    save(T0 + 3 * MIN, s => ({ ...s, enabled: true }))
+    await pass(T0 + 3 * MIN)
+
+    openBrowser('fast')
+    await pass(T0 + 2 * DAY + 4 * MIN)
+    expect(loadSoundSettings().enabled).toBe(true)
+    openBrowser('laptop')
+    await pass(T0 + 5 * MIN)
+    expect(loadSoundSettings().enabled).toBe(true)
+    expect(hostValue().enabled).toBe(true)
+  })
+
+  it('sends nothing more once two browsers whose clocks differ by days agree', async () => {
+    await offFromAClockTwoDaysAhead()
+    openBrowser('fast')
+    await pass(T0 + 2 * DAY + 3 * MIN)
+    const settled = soundPuts()
+    for (let i = 4; i < 8; i++) {
+      openBrowser(i % 2 === 0 ? 'fast' : 'laptop')
+      await pass((i % 2 === 0 ? T0 + 2 * DAY : T0) + i * MIN)
+    }
+    expect(soundPuts()).toBe(settled)
     expect(hostValue().enabled).toBe(false)
   })
 })

@@ -167,7 +167,7 @@ function closeSettled(n) {
 // pages leave in SOUND_CACHE, and the host's (/api/ui-prefs), which holds a
 // choice made in another browser while this one was closed. Each part is
 // picked by the rules of hooks/soundSettingsStamps.ts: the copy chosen later
-// wins; a stamp more than a day past this clock counts as none; a host part
+// wins; a stamp more than 10,000 years past this clock counts as none; a host part
 // with no stamp takes the stamp of the host copy the pages last saw
 // (SOUND_HOST_SEEN_URL) when equal to it, and counts as chosen now when not;
 // equal stamps fall to the part that sorts lower; neither dated, this
@@ -177,7 +177,7 @@ const SOUND_KEY = 'mc-notification-sound'
 const SOUND_HOST_TIMEOUT_MS = 1500
 const SOUND_PARTS = ['enabled', 'volume', 'mutedUntil', 'schedule']
 const SOUND_DEFAULT_VOLUME = 0.35
-const SOUND_MAX_STAMP_AHEAD_MS = 24 * 60 * 60 * 1000
+const SOUND_MAX_STAMP_AHEAD_MS = 10000 * 365 * 24 * 60 * 60 * 1000
 const MINUTES_PER_DAY = 24 * 60
 
 function parseSoundValue(text) {

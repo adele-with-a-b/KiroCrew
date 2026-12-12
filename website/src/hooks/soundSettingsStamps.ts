@@ -46,11 +46,14 @@ const PART_FIELDS: Record<SoundPart, readonly string[]> = {
 
 export const STAMPS_FIELD = 'changedAt'
 
-/** How far past the reader's clock a stamp may lie and still count. Two
- *  browsers' clocks may differ by this much without a choice made after seeing
- *  the other's losing to it; a stamp further ahead (a mangled or hand-written
- *  copy) counts as no stamp, so the next save outranks it. */
-export const MAX_STAMP_AHEAD_MS = 24 * 60 * 60 * 1000
+/** How far past the reader's clock a stamp may lie and still count: 10,000
+ *  years, further than any two clocks differ, so a stamp written by a browser
+ *  whose clock is wrong by days or years counts like any other and the next
+ *  save after reading it outranks it by one. `Date.now()` never passes
+ *  8.64e15 ms (the end of the Date range), so a stamp that counts stays below
+ *  2^53, where one more is always a larger number. A stamp further ahead (a
+ *  mangled or hand-written copy) counts as no stamp. */
+export const MAX_STAMP_AHEAD_MS = 10_000 * 365 * 24 * 60 * 60 * 1000
 
 type RawValue = Record<string, unknown>
 

@@ -458,7 +458,7 @@ path:
   at push time with a 1.5 s limit, which carries a choice made in another
   browser while this one was closed. Each part is picked by the pages' rules
   (see "Settings follow the person"): the copy chosen later wins, a stamp
-  more than a day past the worker's clock counts as none, a host part with
+  more than 10,000 years past the worker's clock counts as none, a host part with
   no stamp is dated from the host copy the pages last saw (the same cache
   holds it), equal stamps fall to the part that sorts lower, and with
   neither dated this browser's copy decides. With neither copy readable the
@@ -501,10 +501,16 @@ Each save stamps the parts it changed in `changedAt`
 `schedule` and `sounds` (`perCategory`, `customTones`, `customFiles`). A
 stamp is the browser's clock at the save, or one past the part's previous
 stamp when that is not earlier, so a choice made after seeing another
-browser's always outranks it, even on a clock that runs behind; between two
-choices neither browser saw from the other, the clocks decide. A stamp more
-than a day past the reader's clock (`MAX_STAMP_AHEAD_MS`) counts as none,
-so no copy can carry a stamp a later save cannot outrank. Two equal nonzero
+browser's always outranks it, whether either clock runs behind or ahead;
+between two choices neither browser saw from the other, the stamps decide,
+and a stamp from a clock that runs ahead wins those until a choice made
+after seeing it. A stamp more than 10,000 years past the reader's clock
+(`MAX_STAMP_AHEAD_MS`), further than any two clocks differ, counts as none;
+`Date.now()` never passes 8.64e15 ms, so every stamp that counts stays below
+2^53, where one more is always larger, and no copy can carry a stamp a later
+save cannot outrank. Below that bound a stamp reads the same in every
+browser and in the worker whatever their clocks say, so two browsers whose
+clocks differ settle on one copy and send nothing more. Two equal nonzero
 stamps fall to the part that sorts lower, so every browser settles on the
 same one and, for the switch, off wins a tie with on.
 

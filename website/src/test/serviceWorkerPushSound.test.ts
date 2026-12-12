@@ -189,6 +189,13 @@ describe('the worker picks each part by the pages\' rules', () => {
     expect((await pushOptions(mine, host)).silent).toBe(true)
   })
 
+  it('reads a host stamp from a clock two days ahead like any other', async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ['Date'] })
+    const mine = { ...ON, changedAt: { enabled: NOON - 3_600_000 } }
+    const host = { ...OFF, changedAt: { enabled: NOON + 2 * 86_400_000 } }
+    expect((await pushOptions(mine, host)).silent).toBe(true)
+  })
+
   it('settles two equal stamps on off, as the pages do', async () => {
     vi.useFakeTimers({ now: NOON, toFake: ['Date'] })
     const at = NOON - 3_600_000
