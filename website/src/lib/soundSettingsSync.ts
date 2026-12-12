@@ -79,6 +79,9 @@ let savesSent = 0
 /** The host refused this page the copy (signed out, or not the owner): the
  *  interval stops reading until something else starts a pass. */
 let refused = false
+/** A read of the host's copy has landed since this page loaded, so the copy
+ *  last seen there is one the closing send may build on. */
+let hostReadThisLoad = false
 
 /** This browser's value with any stamp an older build's tab dropped put back. */
 function localValue(now: number): { raw: string | null; restored: string | null } {
@@ -249,6 +252,7 @@ async function runPass(): Promise<void> {
   // Read after the request: a save that landed while it was out is combined.
   const counted = saves
   if (await takeHost(host.raw, host.mark, counted !== savesSent)) savesSent = counted
+  hostReadThisLoad = true
   releaseSoundHold()
 }
 
@@ -304,9 +308,13 @@ const onGatewayChange = () => {
   void syncSoundSettingsNow()
 }
 /** A page closing sends what the host does not hold yet, by the copy it last
- *  saw there; a send left to the next pass would never run. */
+ *  saw there; a send left to the next pass would never run. A page that has
+ *  not read the host's copy since it loaded sends nothing: a PUT replaces the
+ *  whole value, and it would carry parts nobody chose there (a default, or a
+ *  copy seen on an earlier load) as if they were new. A choice saved there
+ *  stays in this browser, stamped, and goes up at the next read that lands. */
 const onPageHide = () => {
-  if (paused) return
+  if (paused || !hostReadThisLoad) return
   const seen = safeGetItem(HOST_SEEN_KEY)
   if (seen === null && saves === savesSent) return
   const now = Date.now()
@@ -368,6 +376,7 @@ export function __resetSoundSettingsSyncForTests(): void {
   saves = 0
   savesSent = 0
   refused = false
+  hostReadThisLoad = false
   if (pollTimer !== undefined) clearInterval(pollTimer)
   if (saveTimer !== undefined) clearTimeout(saveTimer)
   pollTimer = undefined

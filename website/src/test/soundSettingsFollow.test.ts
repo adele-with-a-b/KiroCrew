@@ -528,6 +528,33 @@ describe('the page sends and reads within bounds', () => {
     expect(JSON.parse(prefs[KEY]).enabled).toBe(false)
   })
 
+  it('sends nothing as it closes before it has read the host copy, and the choice goes up at the next read', async () => {
+    openBrowser('desktop')
+    save(T0, s => ({ ...s, enabled: false }))
+    await pass(T0)
+    // A page whose reads of the host time out while a PUT would still land.
+    openBrowser('laptop')
+    const serve = fetchSpy.getMockImplementation()!
+    fetchSpy.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') return serve(url, init)
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    })
+    startSoundSettingsSync()
+    save(T0 + MIN, s => ({ ...s, volume: 0.8 }))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'PUT' && init.keepalive === true)).toHaveLength(0)
+    expect(hostValue().enabled).toBe(false)
+
+    // The next load of that browser reaches the host.
+    fetchSpy.mockImplementation(serve)
+    openBrowser('laptop')
+    await pass(T0 + 2 * MIN)
+    expect(hostValue()).toMatchObject({ enabled: false, volume: 0.8 })
+    expect(loadSoundSettings()).toMatchObject({ enabled: false, volume: 0.8 })
+  })
+
   it('goes on following the host after an upload that never answers', async () => {
     openBrowser('laptop')
     startSoundSettingsSync()

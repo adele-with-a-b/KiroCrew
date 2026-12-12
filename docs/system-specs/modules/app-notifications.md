@@ -545,7 +545,13 @@ browser.
   connection to the Crew coming back still starts one.
 - A page that closes sends, as it goes (`pagehide`, a `keepalive` PUT), the
   parts the host did not hold when the page last saw it, so a choice made
-  just before closing is not left in a storage that may never load again.
+  just before closing is not left in a storage that may never load again. A
+  page that has not read the host's copy since it loaded sends nothing as it
+  closes: a PUT replaces the whole value, and without that read it would
+  carry parts nobody chose there (a default, or a copy seen on an earlier
+  load) over the host's, and other browsers date an unstamped one as chosen
+  now. A choice saved on such a page stays in that browser, stamped, and
+  reaches the host at the next read that lands there.
 - No sound plays, by any path, from the start of this module until its first
   read lands (a success carrying the host's prefs, with or without a sound
   value) or the host refuses the page (401 or 403), and again from the
