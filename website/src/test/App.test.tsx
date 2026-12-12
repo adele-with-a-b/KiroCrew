@@ -4,7 +4,7 @@
 // App.tsx source contracts.
 import { afterAll, afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react'
-import { renderWithProviders as renderBare, createTestStore } from './helpers'
+import { renderWithProviders as renderBare, createTestStore, createConnectedTestStore, renderHookWithProviders } from './helpers'
 import { namedCeiling } from './namedCeiling'
 import { readIndexCss } from './indexCssSource'
 import App, { NavBadge } from '../App'
@@ -14,6 +14,7 @@ import { SHORTCUTS_ENABLED_KEY } from '../hooks/useKeyboardShortcuts'
 import SegmentedControl from '../components/SegmentedControl'
 import { safeSetItem } from '../utils/safeStorage'
 import { FEATURE_REQUEST_PROMPT_FALLBACK } from '../prompts/featureRequest'
+import { useRequestFeature } from '../shell/topbar/requestFeature'
 import { consumeChatHandoff } from '../utils/errorReport'
 import { MORE_BELOW_MASK } from '../components/ModelEffortDropdown'
 
@@ -1528,19 +1529,18 @@ describe('App routing', () => {
     return shellSettled()
   })
 
-  it('keeps Request a Feature visible in the header actions cluster in both sidebar states', () => {
+  it('draws no Request a Feature button in the header in either sidebar state', () => {
     safeSetItem('mc-nav', '1')
     renderWithProviders(<App />, { route: '/chat' })
 
-    // Request a Feature moved out of the brand region into its own pill in the
-    // header's right-side actions cluster; it stays visible regardless of the
-    // sidebar's collapsed/expanded state.
-    expect(screen.getByRole('button', { name: 'Request a Feature' })).toBeInTheDocument()
+    // The header's actions cluster mounts no feedback pill, whether the
+    // sidebar is collapsed or expanded.
+    expect(screen.queryByRole('button', { name: 'Request a Feature' })).toBeNull()
 
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Expand sidebar' }))
     expect(within(nav).getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Request a Feature' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request a Feature' })).toBeNull()
     expect(localStorage.getItem('mc-nav')).toBe('0')
     localStorage.removeItem('mc-nav')
     return shellSettled()
@@ -1551,9 +1551,10 @@ describe('App routing', () => {
     vi.mocked(api.createChatSlot).mockClear()
     vi.mocked(api.chatSlotContext).mockClear()
     vi.mocked(api.sendChat).mockClear()
-    renderWithProviders(<App />, { route: '/chat' })
+    // No control of the app mounts the flow, so the test starts it itself.
+    const { result } = renderHookWithProviders(() => useRequestFeature('dark'), { store: createConnectedTestStore(), route: '/chat' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Request a Feature' }))
+    act(() => { void result.current() })
 
     await waitFor(() => {
       expect(api.chatSlotContext).toHaveBeenCalledWith(
