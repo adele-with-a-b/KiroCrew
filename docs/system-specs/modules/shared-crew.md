@@ -2322,6 +2322,11 @@ from before this section: the local bar whole, and no header in the pane.
   over the relay tab as before (a critical card hides the pane; any other card
   does not), and a tap on it still brings the local Crew forward and opens its
   sheet on that note.
+- **The update entry.** `UpdatePill`, in either form, brings the local Crew
+  forward before it opens Settings › About when a relay tab is in front. The
+  one form that is mounted, the first row of the phone chat page's overflow
+  menu, belongs to the local page: its menu closes while a relay tab is in
+  front (`OffScreenOverlayScope` in `App.tsx`), so that row is not chosen then.
 - **Not covered.** The local side panel that stays open beside a relay tab, and
   the local nav rail under the pane, are unchanged. While a local menu or dialog
   hides the pane, the bar stays as it was.

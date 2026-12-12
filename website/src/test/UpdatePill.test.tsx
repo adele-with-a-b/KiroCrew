@@ -3,6 +3,7 @@ import { screen, fireEvent, act, waitFor } from '@testing-library/react'
 
 import { renderWithProviders, createTestStore } from '../test/helpers'
 import { sseStatus, setDesktopUpdateAvailable, setUpdateProgress } from '../store/dashboardSlice'
+import { relayPaneOpened } from '../store/instancesSlice'
 import { i18nT } from '../i18n/t'
 import UpdatePill from '../components/UpdatePill'
 import { handleUpdateProgress } from '../hooks/useWebSocket'
@@ -98,10 +99,10 @@ describe('UpdatePill', () => {
     await waitFor(() => expect(pill()).toHaveTextContent('42'))
   })
 
-  it('marks its label for the desktop top bar to fold it, keeping the pill named', async () => {
-    // index.css's last actions-group rung (`tb-drop-update-label`) hides the
-    // label so the pill cannot push the bell out; the icon and the
-    // aria-label still carry the meaning.
+  it('marks its label for the actions group\'s last rung to fold it, keeping the pill named', async () => {
+    // styles/shell-chrome.css's last actions-group rung hides
+    // `tb-drop-update-label`, for a pill form placed in that group (the top
+    // bar mounts none); the icon and the aria-label still carry the meaning.
     await mount({ status: { update_available: true } })
     const label = pill()!.querySelector('.tb-drop-update-label')
     expect(label).not.toBeNull()
@@ -186,5 +187,38 @@ describe('UpdatePill leave guard and phone label', () => {
     expect(pill()!.className).toMatch(/(^|\s)min-w-0(\s|$)/)
     expect(pill()!.querySelector('span')!.className).toMatch(/(^|\s)truncate(\s|$)/)
     expect(pill()).toHaveAccessibleDescription('Update available')
+  })
+})
+
+describe('UpdatePill with a relay Crew tab in front', () => {
+  // Settings is the local Crew's page, which the relay tab covers: the entry
+  // brings the local Crew forward before it opens Settings › About, so the
+  // navigation is not one nobody sees.
+  function mountUnderRelay(element = <UpdatePill />) {
+    const store = createTestStore()
+    store.dispatch(sseStatus({ update_available: true } as StatusData))
+    store.dispatch(relayPaneOpened({ id: 'r1', name: 'Shared' }))
+    renderWithProviders(element, { store })
+    expect(store.getState().instances.relayActive).toBe('r1')
+    return store
+  }
+
+  it('the pill brings the local Crew forward, then opens Settings › About', () => {
+    const store = mountUnderRelay()
+    fireEvent.click(pill()!)
+    expect(store.getState().instances.relayActive).toBeNull()
+    expect(navigate).toHaveBeenCalledWith('/settings/about')
+  })
+
+  it('the overflow-menu row does the same', async () => {
+    const store = mountUnderRelay(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>menu</DropdownMenuTrigger>
+        <DropdownMenuContent><UpdatePill variant="menu-item" /></DropdownMenuContent>
+      </DropdownMenu>
+    )
+    fireEvent.click(await screen.findByTestId('update-menu-item'))
+    expect(store.getState().instances.relayActive).toBeNull()
+    expect(navigate).toHaveBeenCalledWith('/settings/about')
   })
 })
