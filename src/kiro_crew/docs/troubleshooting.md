@@ -45,8 +45,8 @@ zip into that issue. The link fills in the version and the release channel from
 the build's own release record. When the build cannot prove its channel, the
 channel field reads `Not sure` and no `channel:` label is attached, so a human
 sets it. The link printed in the terminal leaves out the free-text fields; the
-dashboard's **Report problem** button uses the same collector and fills those in
-too.
+dashboard's **Report issue** link in the nav rail and **Report a Problem** button
+in Settings › About use the same collector and fill those in too.
 
 ## Common Issues
 

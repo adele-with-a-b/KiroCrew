@@ -20,8 +20,7 @@ export function settledKiroUsage(state: QueryState<KiroUsageState> | undefined):
 /**
  * The Kiro credit reading one derivation serves: the capsule's credits segment,
  * the account modal it opens, and the Credits section of Settings -> Kiro
- * account. Reads only; the modal's open state and the sign-in prompt are
- * {@link useKiroUsageReadout}'s.
+ * account. Reads only; the modal's open state is {@link useKiroUsageReadout}'s.
  */
 export function useKiroAccountReading() {
   // Kiro CLI monthly credit usage. /api/sessions/usage TRIGGERS the background
