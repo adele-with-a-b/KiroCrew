@@ -1,11 +1,10 @@
 // A Bot's own chat has no session menu, so its channel link needs a control
 // of its own on the Bot thread header (#34978): the session menu's channel
 // rows, under a chip that shows while the Bot's slot has a link or a channel
-// it can connect to (how an Unlink is undone), and a link to the channel
-// settings while there is neither.
+// it can connect to (how an Unlink is undone). While there is neither, the
+// header keeps its Search fallback and draws no channel control.
 import { act, screen, fireEvent, waitFor } from '@testing-library/react'
-import { Route, Routes } from 'react-router-dom'
-import { NavigationLeaveGuardProvider, useRegisterNavigationLeaveGuard } from '../../components/NavigationLeaveGuard'
+import type { QueryClient } from '@tanstack/react-query'
 import { createTestStore, renderWithProviders } from '../../test/helpers'
 import BotLinkedChannels from './BotLinkedChannels'
 import { sseSlots } from '../../store/dashboardSlice'
@@ -80,6 +79,15 @@ function storeWith(links: SessionLink[]) {
 
 const row = (k: string, vars?: Record<string, unknown>) => i18nT(`components.linkedSurfacesSection.${k}`, vars)
 
+/** The English words of a settings button this control does not draw: no
+ *  catalog key holds them. */
+const OPEN_MESSAGING_CHANNELS = 'Open Messaging Channels'
+
+/** Wait until the read of what can be connected has answered. */
+async function settleTargets(queryClient: QueryClient) {
+  await waitFor(() => expect(queryClient.getQueryState(['channel-targets'])?.status).toBe('success'))
+}
+
 describe('BotLinkedChannels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -87,57 +95,22 @@ describe('BotLinkedChannels', () => {
     unlinkMirror.mockResolvedValue({ ok: true, was_linked: true } as never)
   })
 
-  it('with no link and nothing to connect to, links to the channel settings once the read answers', async () => {
-    const { container } = renderWithProviders(
-      <Routes>
-        <Route path="/" element={<BotLinkedChannels slotKey={BOT_SLOT} inBar={false} />} />
-        <Route path="/settings/channels" element={<p>zzq-channel-settings</p>} />
-      </Routes>,
-      { store: storeWith([]) },
-    )
-    // Before the read answers nothing is shown, so a crew with a channel sees no flash.
-    expect(container.firstChild).toBeNull()
-    const setUp = await screen.findByRole('button', { name: i18nT('pages.membersPage.open_messaging_channels') })
-    // The label is on the button as text, not only in a tooltip.
-    expect(setUp).toHaveTextContent(i18nT('pages.membersPage.open_messaging_channels'))
-    expect(screen.queryByTestId('member-linked-channels')).toBeNull()
-    expect(screen.queryByText('zzq-channel-settings')).toBeNull()
-    fireEvent.click(setUp)
-    expect(await screen.findByText('zzq-channel-settings')).toBeInTheDocument()
-  })
-
-  it('the settings button asks the leave guard, and stays put when it refuses', async () => {
-    const guard = vi.fn(() => false)
-    function Guarded() {
-      useRegisterNavigationLeaveGuard(guard)
-      return null
-    }
-    renderWithProviders(
-      <NavigationLeaveGuardProvider>
-        <Guarded />
-        <Routes>
-          <Route path="/" element={<BotLinkedChannels slotKey={BOT_SLOT} inBar={false} />} />
-          <Route path="/settings/channels" element={<p>zzq-channel-settings</p>} />
-        </Routes>
-      </NavigationLeaveGuardProvider>,
-      { store: storeWith([]) },
-    )
-    fireEvent.click(await screen.findByRole('button', { name: i18nT('pages.membersPage.open_messaging_channels') }))
-    expect(guard).toHaveBeenCalled()
-    expect(screen.queryByText('zzq-channel-settings')).toBeNull()
-  })
-
-  it('the phone top bar shows no settings button: it has no room beside the identity pill', async () => {
-    // The header copy beside it shares the read, so once it shows the read has answered.
-    renderWithProviders(
+  it('with no link and nothing to connect to, draws no channel control at either width once the read answers', async () => {
+    const { container, queryClient } = renderWithProviders(
       <>
         <div data-testid="zzq-bar"><BotLinkedChannels slotKey={BOT_SLOT} inBar /></div>
-        <BotLinkedChannels slotKey={BOT_SLOT} inBar={false} />
+        <div data-testid="zzq-header"><BotLinkedChannels slotKey={BOT_SLOT} inBar={false} /></div>
       </>,
       { store: storeWith([]) },
     )
-    expect(await screen.findAllByTestId('member-set-up-channel')).toHaveLength(1)
+    await settleTargets(queryClient)
+    expect(screen.queryByRole('button', { name: OPEN_MESSAGING_CHANNELS })).toBeNull()
+    expect(screen.queryByText(OPEN_MESSAGING_CHANNELS)).toBeNull()
+    expect(screen.queryByTestId('member-set-up-channel')).toBeNull()
+    expect(screen.queryByTestId('member-linked-channels')).toBeNull()
     expect(screen.getByTestId('zzq-bar')).toBeEmptyDOMElement()
+    expect(screen.getByTestId('zzq-header')).toBeEmptyDOMElement()
+    expect(container.querySelectorAll('button')).toHaveLength(0)
   })
 
   it('an unlinked Bot chat with a channel to connect to keeps the chip, and its menu offers the connect', async () => {
@@ -188,15 +161,21 @@ describe('BotLinkedChannels', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('once the read answers nothing to connect, the set-up link takes the chip place and Search does not join it', async () => {
-    renderWithProviders(
-      <BotLinkedChannels slotKey={BOT_SLOT} inBar={false} onOpenSearch={vi.fn()} searchFallback={<span data-testid="search-fallback" />} />,
+  it('once the read answers nothing to connect, the header keeps the Search button in the chip place, at both widths', async () => {
+    const { queryClient } = renderWithProviders(
+      <>
+        <div data-testid="zzq-bar">
+          <BotLinkedChannels slotKey={BOT_SLOT} inBar onOpenSearch={vi.fn()} searchFallback={<span data-testid="search-fallback-bar" />} />
+        </div>
+        <BotLinkedChannels slotKey={BOT_SLOT} inBar={false} onOpenSearch={vi.fn()} searchFallback={<span data-testid="search-fallback" />} />
+      </>,
       { store: storeWith([]) },
     )
-    // Two peers in the header (`max-two-buttons-per-row`): this link and the
-    // panel opener. Search stays on the + menu and the shortcut.
-    expect(await screen.findByTestId('member-set-up-channel')).toBeInTheDocument()
-    expect(screen.queryByTestId('search-fallback')).toBeNull()
+    await settleTargets(queryClient)
+    expect(screen.getByTestId('search-fallback')).toBeInTheDocument()
+    expect(screen.getByTestId('search-fallback-bar')).toBeInTheDocument()
+    expect(screen.queryByTestId('member-set-up-channel')).toBeNull()
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('a paused link reads as paused with the menu closed', () => {
