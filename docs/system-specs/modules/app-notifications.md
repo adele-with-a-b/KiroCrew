@@ -547,13 +547,16 @@ browser.
   parts the host did not hold when the page last saw it, so a choice made
   just before closing is not left in a storage that may never load again.
 - No sound plays, by any path, from the start of this module until its first
-  read lands or the host answers it, and again from the moment the
-  connection to the Crew comes back until the next read lands
-  (`holdSoundUntilHostCopyRead`): the stored value may be older than the
-  host's, or a default nobody chose. The wait also ends when the dashboard
+  read lands (a success carrying the host's prefs, with or without a sound
+  value) or the host refuses the page (401 or 403), and again from the
+  moment the connection to the Crew comes back until the next read lands or
+  is refused (`holdSoundUntilHostCopyRead`): the stored value may be older
+  than the host's, or a default nobody chose. The wait also ends when the dashboard
   reports the connection to the Crew lost, since nothing from it can arrive
-  then; a read that cannot reach the host while the connection is up leaves
-  it until a later read lands. The Settings panel shows the stored value in
+  then. A read that cannot reach the host, or gets any other answer without
+  the host's prefs (a server error, a throttle), while the connection is up
+  leaves it until a later read lands, so a host that keeps answering with
+  errors keeps that page silent. The Settings panel shows the stored value in
   that time: on a profile holding none, the switch reads on until the read
   lands.
 - A browser holding no value takes the host's whole, as a first restore does.

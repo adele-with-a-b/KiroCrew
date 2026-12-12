@@ -237,10 +237,12 @@ async function runPass(): Promise<void> {
     return
   }
   if (host.kind === 'answered') {
-    // The host answered without a copy for this page; when it is a refusal
-    // (signed out, not the owner) the interval stops asking.
+    // The host answered without a copy for this page. A refusal (signed out,
+    // not the owner) is final for this page: the interval stops asking and
+    // the value held here decides. Any other answer (a server error, a
+    // throttle, a body with no prefs) is a read that has not landed.
     refused = host.status === 401 || host.status === 403
-    releaseSoundHold()
+    if (refused || !isGatewayConnected()) releaseSoundHold()
     return
   }
   refused = false

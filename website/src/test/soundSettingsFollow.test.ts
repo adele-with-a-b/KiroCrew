@@ -600,6 +600,32 @@ describe('no sound plays before the host copy is read', () => {
     await vi.waitFor(() => expect(soundMayPlay(loadSoundSettings())).toBe(true))
   })
 
+  it('plays nothing on a first load while the host answers without its copy', async () => {
+    openBrowser('laptop')
+    host[KEY] = JSON.stringify({ enabled: false, volume: 0.5, perCategory: { all: 'chime' }, changedAt: { enabled: T0 } })
+    // A server error: this profile holds no choice, so the default would sound.
+    reachable = 'refuses'
+    startSoundSettingsSync()
+    await syncSoundSettingsNow()
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    // A success whose body carries no prefs.
+    reachable = 'yes'
+    fetchSpy.mockImplementationOnce(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }))
+    await syncSoundSettingsNow()
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    // The read lands: the host's off is taken and the wait is over.
+    await syncSoundSettingsNow()
+    expect(loadSoundSettings().enabled).toBe(false)
+    save(T0 + MIN, s => ({ ...s, enabled: true }))
+    expect(soundMayPlay(loadSoundSettings())).toBe(true)
+    // A refusal is final for this page: the value it holds decides.
+    setGatewayConnected(false)
+    reachable = 'signed-out'
+    setGatewayConnected(true)
+    expect(soundMayPlay(loadSoundSettings())).toBe(false)
+    await vi.waitFor(() => expect(soundMayPlay(loadSoundSettings())).toBe(true))
+  })
+
   it('uses the choice it holds once the connection to the Crew is down', async () => {
     openBrowser('laptop')
     save(T0, s => ({ ...s, volume: 0.5 }))
