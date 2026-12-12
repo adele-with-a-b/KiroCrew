@@ -1,9 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Coins, Info, KeyRound, Loader2 } from 'lucide-react'
-import { api, type KasLoginStatus } from '../../api/client'
-import { useOpenKiroSignIn } from '../../pages/developer/useOpenKiroSignIn'
-import { useKiroSignInOffered } from '../../pages/developer/useKiroSignInOffered'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Coins, Info, Loader2 } from 'lucide-react'
 import { isAccountOnly } from '../../api/kiroUsage'
 import type { KiroAccountUsage } from '../../components/KiroAccountModal'
 import { fmtCompact } from '../../i18n/format'
@@ -11,44 +7,17 @@ import { i18nT } from '../../i18n/t'
 import { useKiroAccountReading } from '../../hooks/useKiroAccountReading'
 import HoverTip from '../../components/HoverTip'
 
-/** {@link useKiroAccountReading} plus the account modal's open state and the
- *  capsule's "Sign in to Kiro" segment. */
+/** {@link useKiroAccountReading} plus the account modal's open state. On a
+ *  harness with no balance here the capsule draws no Kiro segment at all: the
+ *  Kiro sign-in is offered on Settings > Kiro account, not from the top bar or
+ *  the phone menus. */
 export function useKiroUsageReadout() {
   const [kiroUsageOpen, setKiroUsageOpen] = useState(false)
   const { kiroUsageState, usageSegmentHidden, pillHidden, kiroAccountEntry } = useKiroAccountReading()
   useEffect(() => {
     if (pillHidden) setKiroUsageOpen(false)
   }, [pillHidden])
-  // On a harness with no balance here (settled: `pillHidden`), the Kiro sign-in
-  // still serves what runs as the Kiro account, so a build that offers it says
-  // when none is stored, quietly, in the balance's place. Read from Crew's own
-  // sign-in status, never from the usage read: off KAS that read goes through
-  // kiro-cli and says nothing about Crew's sign-in. A stored sign-in shows
-  // nothing here (no balance is read for it off KAS); a lapsed one is the
-  // app-level sign-in notice's to report.
-  const signInOffered = useKiroSignInOffered() === true
-  const { data: kasLogin } = useQuery<KasLoginStatus>({
-    queryKey: ['kas-login'],
-    queryFn: api.kasLoginStatus,
-    enabled: pillHidden && signInOffered,
-  })
-  const kiroSignInPrompt = pillHidden && signInOffered && kasLogin?.authenticated === false
-  const openSignIn = useOpenKiroSignIn()
-  const openKiroSignIn = useCallback(() => openSignIn(), [openSignIn])
-  return { kiroUsageOpen, setKiroUsageOpen, kiroUsageState, usageSegmentHidden, kiroAccountEntry, kiroSignInPrompt, openKiroSignIn }
-}
-
-/** The capsule's quiet "Sign in to Kiro" segment, shown in the balance's place
- *  while `kiroSignInPrompt` holds. It moves to the Kiro account tab; it signs
- *  nothing in by itself. */
-export function kiroSignInSegment(openKiroSignIn: () => void, seg: string, isMobile: boolean): ReactNode {
-  const label = i18nT('components.kasLogin.sign_in_to_kiro')
-  return (
-    <HoverTip key="usage" label={label}><button data-testid="kiro-sign-in-segment" className={`${seg} text-muted`} onClick={openKiroSignIn} aria-label={label}>
-      <KeyRound size={12} aria-hidden="true" />
-      {!isMobile && <span className="tb-drop-usage text-[11px] whitespace-nowrap">{label}</span>}
-    </button></HoverTip>
-  )
+  return { kiroUsageOpen, setKiroUsageOpen, kiroUsageState, usageSegmentHidden, kiroAccountEntry }
 }
 
 /** The capsule's credits segment for the current reading, or nothing on a harness with no balance. */

@@ -17,7 +17,7 @@ import { isFullScreenExitHint } from './utils/agentSwitchFeedback'
 import { ZoomProvider } from './hooks/ZoomProvider'
 import { api } from './api/client'
 import { MetricsCard } from './shell/topbar/metricsReadout'
-import { Rocket, RefreshCw, Package, Download, Hammer, XCircle, Check, Circle, AlertTriangle, Compass, KeyRound, LayoutGrid, SquareTerminal, Search as SearchIcon } from 'lucide-react'
+import { Rocket, RefreshCw, Package, Download, Hammer, XCircle, Check, Circle, AlertTriangle, Compass, LayoutGrid, SquareTerminal, Search as SearchIcon } from 'lucide-react'
 import { FirstRunChapters } from './shell/boot/firstRun'
 import { useFirstRunSignInHeld } from './components/FirstRunSignInHold'
 import ErrorNotice from './components/ErrorNotice'
@@ -105,7 +105,6 @@ import KiroAccountModal from './components/KiroAccountModal'
 import { AccountAvatar, ACCOUNT_AVATAR_TOUCH_PX } from './components/AccountAvatar'
 
 import { i18nT } from './i18n/t'
-import { KIRO_SIGN_IN_PATH } from './pages/developer/kiroSignInLink'
 import { useLanguageGeneration } from './i18n/useLanguageGeneration'
 import { isAppNavId } from './appNotificationBadges'
 import { lazyPage, ConnectionsRedirect, McpRedirect, TasksRedirect, ChatRedirect, OrchestratedRedirect, TerminalRoute } from './shell/routes'
@@ -456,7 +455,7 @@ export default function App() {
     localHeaderDragGaps, shellEntered, setShellEntered, shellRef, setMembersBar, advertisedNavItems,
     sortedAppGroup, slotOwners, commandBarOn, quickSearchLauncher, appBadges, discoverBadges, discoverInRail, railAppBadges, railAppRunStates, shortcutsOpen,
     setShortcutsOpen, toggleShortcutsModal, commandPalette, agentSwitchNotice, kiroUsageOpen, setKiroUsageOpen,
-    kiroUsageState, kiroSignInPrompt, metrics, subscribeLogs, subscribeSubagents, forceReconnect,
+    kiroUsageState, metrics, subscribeLogs, subscribeSubagents, forceReconnect,
     updateFlow, updating, setUpdating, showUpdateModal, setShowUpdateModal, showChangelog, updateError,
     setUpdateError, reportProblemOpen, setReportProblemOpen, effectiveCollapsed, activePath,
     libraryNavActive, discoverNavActive, isChat, needsFixedHeight, navRowActive, membersRoute, mobileSingle,
@@ -628,21 +627,6 @@ export default function App() {
               />
             )}
             {railRow(capabilitiesSurface)}
-            {/* The capsule's quiet "Sign in to Kiro" segment, for the phone. A
-                plain guarded route with `replace`, like Settings below: closing
-                the drawer first would pop history after this push lands. */}
-            {kiroSignInPrompt && (
-              <NavItem
-                navId="kiro-sign-in"
-                path={KIRO_SIGN_IN_PATH}
-                label={i18nT('components.kasLogin.sign_in_to_kiro')}
-                icon={<KeyRound size={16} />}
-                active={false}
-                collapsed
-                touch
-                replace
-              />
-            )}
           </>}
           bottom={<>
             <NavItem
