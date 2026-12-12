@@ -42,8 +42,9 @@ vi.mock('../api/client', () => ({
     chatSlots: vi.fn().mockResolvedValue([]),
     notifications: vi.fn().mockResolvedValue({ notifications: [] }),
     status: vi.fn().mockResolvedValue({ uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }),
-    // No Kiro reading on a non-Kiro harness: the credits segment is hidden.
-    sessionsUsage: vi.fn().mockResolvedValue({ usage: null }),
+    // Off a Kiro harness the usage read is refused (503 before kiro-cli is
+    // ready), which settles the credits segment as hidden.
+    sessionsUsage: vi.fn().mockRejectedValue(new Error('kiro_prerequisite_required')),
     viewerOwnerOk: vi.fn().mockResolvedValue(true),
     listApps: vi.fn().mockResolvedValue([]),
     kirocrewConfig: vi.fn().mockResolvedValue({ agent: { acp_backend: 'claude' }, dashboard: { command_bar_enabled: false } }),
@@ -95,7 +96,7 @@ const header = () => document.querySelector('header.topbar') as HTMLElement
  *  on that state would be on screen by now. */
 async function settleSignedOut(queryClient: QueryClient) {
   await waitFor(() => expect(queryClient.getQueryState(['kirocrewConfig'])?.status).toBe('success'))
-  await waitFor(() => expect(queryClient.getQueryState(['kiro-usage'])?.status).toBe('success'))
+  await waitFor(() => expect(queryClient.getQueryState(['kiro-usage'])?.status).toBe('error'))
   act(() => { queryClient.setQueryData(['kas-login'], { authenticated: false }) })
 }
 
