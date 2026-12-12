@@ -1,6 +1,6 @@
 import { useEffect, useState, lazy, Suspense, isValidElement, type ReactNode } from 'react'
 import { TOPBAR_FOCUS_Z, TOPBAR_Z } from '../../lib/themeDecorLayer'
-import { kiroSignInSegment, kiroUsageSegment } from './kiroUsageReadout'
+import { kiroUsageSegment } from './kiroUsageReadout'
 import { metricsSegment, MetricsErrorNotice } from './metricsReadout'
 import { ResourcePostureChip } from './resourcePostureChip'
 import AppStatusItems from './AppStatusItems'
@@ -21,7 +21,6 @@ import { useNavShortcutHint } from '../../hooks/useNavShortcutHint'
 import { usePaletteShortcutsEnabled } from '../../hooks/useCommandPalette'
 import { useQuickSearchShortcut } from '../../hooks/useQuickSearchShortcut'
 import { formatQuickSearchShortcut } from '../../lib/quickSearchShortcut'
-import FeedbackPill from '../../components/FeedbackPill'
 import HoverTip from '../../components/HoverTip'
 import { Glass } from '../../components/Glass'
 import WindowsTitlebarMenu from '../../components/WindowsTitlebarMenu'
@@ -57,8 +56,8 @@ function CrewSwitcher() {
 }
 
 // Corner radius, in px, of the top bar's Liquid Glass pills (the search
-// trigger, the readout capsule; components/FeedbackPill.tsx carries the same
-// number): `rounded-xl`, so the row reads as one family of boxes.
+// trigger, the readout capsule): `rounded-xl`, so the row reads as one family
+// of boxes.
 const TOPBAR_PILL_RADIUS = 12
 
 // The top-bar search is laid out by CSS, not measured here: `.topbar` in
@@ -179,9 +178,9 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
   const {
     connected, gatewayConnecting, authRequired, gatewayStatusMsg, gatewayStatusAnnounce, relayRetrying, focusModeChord, focusModeExitMsgVisible, focusChromeInert, dispatch, colorTheme, resolvedMode, branding, avatar, isMobile, focusMode,
     toggleFocusMode, focusModeOffered, focusActive, topPeek, topPeekSurface, topChromeShown, quickSearchLauncher, commandPalette,
-    setKiroUsageOpen, kiroUsageState, usageSegmentHidden, kiroSignInPrompt, openKiroSignIn, metrics, capsuleCollapsed, setCapsuleCollapsed,
-    capsuleLayoutPulse, pulseCapsuleLayout, sysMetrics, metricsProbeRef, metricsGroupRef, setReportProblemOpen,
-    requestFeature, toggleNav, mobileSingle, membersBarPending, mobileNavOpen, topbarSearch,
+    setKiroUsageOpen, kiroUsageState, usageSegmentHidden, metrics, capsuleCollapsed, setCapsuleCollapsed,
+    capsuleLayoutPulse, pulseCapsuleLayout, sysMetrics, metricsProbeRef, metricsGroupRef,
+    toggleNav, mobileSingle, membersBarPending, mobileNavOpen, topbarSearch,
     relayPaneHeader,
   } = shell
   // The two forms a relay Crew tab gives this bar (#42922). Each is decided
@@ -678,9 +677,7 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
             }
             if (!capsuleCollapsed) {
             if (!isMobile) segments.push(metricsSegment(metrics, seg))
-            const usage = kiroSignInPrompt
-              ? kiroSignInSegment(openKiroSignIn, seg, isMobile)
-              : kiroUsageSegment({ kiroUsageState, usageSegmentHidden, setKiroUsageOpen }, seg, isMobile)
+            const usage = kiroUsageSegment({ kiroUsageState, usageSegmentHidden, setKiroUsageOpen }, seg, isMobile)
             if (usage) segments.push(usage)
             }
             // Extension slot: downstream-registered capsule segments (e.g. an
@@ -780,18 +777,6 @@ export function ShellHeader({ shell }: { shell: AppShell }) {
               <w.component />
             </ErrorBoundary>
           ))}
-          {/* Feedback — "Request a Feature" plus, on a prerelease build, a
-              channel chip that opens the same Report a Problem flow. Its own
-              bordered pill (28px tall, 12px radius), separated from the readout
-              capsule (item 2.3). */}
-          {!isMobile && !tabStripOnly && (
-            <span className="tb-drop-feedback flex items-center">
-              <FeedbackPill
-                onRequestFeature={requestFeature}
-                onReportProblem={() => setReportProblemOpen(true)}
-              />
-            </span>
-          )}
           {/* Notifications bell — borderless icon button, rightmost control.
               (The activity-panel open toggle now lives in the session header,
               beside the pop-out control — see ChatPage — so opening the panel

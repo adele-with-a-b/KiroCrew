@@ -8,10 +8,10 @@ import { createTestStore } from './helpers'
 import { useKiroUsageReadout } from '../shell/topbar/kiroUsageReadout'
 
 /**
- * The capsule's quiet "Sign in to Kiro" segment: on a harness with no balance
- * here, a build that offers Kiro sign-in says when none is stored. It is read
- * from Crew's own sign-in status, never from the usage read, which off KAS goes
- * through kiro-cli and fails there by construction.
+ * The readout hands the top bar and the phone menus no "Sign in to Kiro"
+ * shortcut: on a harness with no balance here it reports the hidden credits
+ * segment and nothing else, and it never reads Crew's own sign-in status. The
+ * sign-in itself stays on Settings > Kiro account.
  */
 
 vi.mock('../api/client', () => ({
@@ -22,17 +22,16 @@ vi.mock('../api/client', () => ({
   },
 }))
 
-const offered = vi.hoisted(() => ({ value: true as boolean | undefined }))
 vi.mock('../pages/developer/useKiroSignInOffered', () => ({
-  useKiroSignInOffered: () => offered.value,
+  useKiroSignInOffered: () => true,
 }))
 
-async function mount(acp_backend: string, authenticated: boolean) {
+async function mount(acp_backend: string) {
   const { api } = await import('../api/client')
   vi.mocked(api).kirocrewConfig.mockResolvedValue({ agent: { acp_backend } } as never)
   // Off KAS the usage read is refused (503 before kiro-cli is ready).
   vi.mocked(api).sessionsUsage.mockRejectedValue(new Error('kiro_prerequisite_required'))
-  vi.mocked(api).kasLoginStatus.mockResolvedValue({ authenticated } as never)
+  vi.mocked(api).kasLoginStatus.mockResolvedValue({ authenticated: false } as never)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const store = createTestStore()
   function Wrapper({ children }: { children: React.ReactNode }) {
@@ -41,38 +40,27 @@ async function mount(acp_backend: string, authenticated: boolean) {
   const view = renderHook(() => useKiroUsageReadout(), { wrapper: Wrapper })
   await waitFor(() => expect(queryClient.getQueryState(['kirocrewConfig'])?.status).toBe('success'))
   await waitFor(() => expect(queryClient.getQueryState(['kiro-usage'])?.status).toBe('error'))
-  return { api, ...view }
+  return { api, queryClient, ...view }
 }
 
-describe('the capsule says "Sign in to Kiro" off the Kiro harnesses', () => {
+describe('the readout offers no Kiro sign-in shortcut', () => {
   afterEach(() => {
-    offered.value = true
     vi.clearAllMocks()
   })
 
-  it('shows on Claude when no Kiro sign-in is stored', async () => {
-    const { result } = await mount('claude', false)
-    await waitFor(() => expect(result.current.kiroSignInPrompt).toBe(true))
+  it('on a non-Kiro harness with no Kiro sign-in stored, hides the credits segment and offers nothing in its place', async () => {
+    const { result, api, queryClient } = await mount('claude')
     expect(result.current.usageSegmentHidden).toBe(true)
-  })
-
-  it('stays away once a Kiro sign-in is stored, and shows no balance', async () => {
-    const { result, api } = await mount('claude', true)
-    await waitFor(() => expect(vi.mocked(api).kasLoginStatus).toHaveBeenCalled())
-    await waitFor(() => expect(result.current.kiroSignInPrompt).toBe(false))
-    expect(result.current.usageSegmentHidden).toBe(true)
-  })
-
-  it('stays away on a build that offers no Kiro sign-in, and never reads it', async () => {
-    offered.value = false
-    const { result, api } = await mount('claude', false)
-    expect(result.current.kiroSignInPrompt).toBe(false)
+    expect(Object.keys(result.current).sort()).toEqual(
+      ['kiroAccountEntry', 'kiroUsageOpen', 'kiroUsageState', 'setKiroUsageOpen', 'usageSegmentHidden'],
+    )
     expect(vi.mocked(api).kasLoginStatus).not.toHaveBeenCalled()
+    expect(queryClient.getQueryState(['kas-login'])).toBeUndefined()
   })
 
   it('leaves a Kiro harness to its own credits segment', async () => {
-    const { result, api } = await mount('kiro', false)
-    expect(result.current.kiroSignInPrompt).toBe(false)
+    const { result, api } = await mount('kiro')
+    expect(result.current.usageSegmentHidden).toBe(false)
     expect(vi.mocked(api).kasLoginStatus).not.toHaveBeenCalled()
   })
 })

@@ -11,7 +11,8 @@ import { FEATURE_REQUEST_ROW_META_KEY } from '../../prompts/featureRequest'
 import { feedbackTracker } from '../../feedbackTracker'
 import { i18nT } from '../../i18n/t'
 
-/** The top bar's "Request a Feature": a new session that files the request as an agent turn. */
+/** "Request a Feature": a new session that files the request as an agent turn.
+ *  No control of the dashboard calls it: the top bar mounts no feedback pill. */
 export function useRequestFeature(colorTheme: string) {
   const dispatch = useAppDispatch()
   const navigate = useAskingNavigate()

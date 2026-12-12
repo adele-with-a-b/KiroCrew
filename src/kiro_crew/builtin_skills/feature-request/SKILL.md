@@ -11,10 +11,11 @@ on the Kiro Crew repository.
 
 **Trigger:** User says "report a bug", "report a problem", "feature request",
 "send feedback", "I have an idea", "something's broken", or names
-`$feature-request`. The dashboard's "Request a
-Feature" button does NOT load this skill: it seeds the self-contained prompt
-`FEATURE_REQUEST_PROMPT_FALLBACK` in `website/src/prompts/featureRequest.ts`,
-which must be kept in step with the workflow below.
+`$feature-request`. The "Request a Feature" flow (`useRequestFeature`, which
+no control of the dashboard mounts) does NOT load this skill: it seeds the
+self-contained prompt `FEATURE_REQUEST_PROMPT_FALLBACK` in
+`website/src/prompts/featureRequest.ts`, which must be kept in step with the
+workflow below.
 
 ## Repository
 

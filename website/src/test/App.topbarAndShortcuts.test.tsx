@@ -16,7 +16,6 @@ import { focusModeEnabled, __resetFocusMode } from '../hooks/useFocusMode'
 import { i18nT } from '../i18n/t'
 import { IS_MAC } from '../hooks/useKeyboardShortcuts'
 import { saveQuickSearchConfig } from '../lib/quickSearchShortcut'
-import { kiroSignInSegment } from '../shell/topbar/kiroUsageReadout'
 
 /** A failure `POST /api/chat/slots/{slot}/agent` really can return today. */
 const REAL_FAILURE = 'invalid agent name'
@@ -1308,11 +1307,6 @@ describe('top-bar hints render in the page, not as a native title', () => {
     vi.mocked(api.sessionsUsage).mockResolvedValueOnce({ usage: { credits_plan: 500 } } as never)
     renderWithProviders(<App />, { route: '/chat' })
     await expectInPageHint(await screen.findByRole('button', { name: i18nT('app.kiro_account_credits') }), i18nT('app.kiro_account_credits'))
-  })
-
-  it('gives the Sign in to Kiro segment an in-page hint', async () => {
-    renderWithProviders(<>{kiroSignInSegment(() => {}, '', false)}</>)
-    await expectInPageHint(screen.getByTestId('kiro-sign-in-segment'), i18nT('components.kasLogin.sign_in_to_kiro'))
   })
 
   it('names the click-to-hide action on the open metrics toggle before its first frame', async () => {

@@ -16,6 +16,7 @@ import type { StatusData } from '../types'
 import { MAC_FULLSCREEN_TOP_RESERVE_PX } from '../lib/electron'
 import { api } from '../api/client'
 import { namedCeiling } from './namedCeiling'
+import { i18nT } from '../i18n/t'
 
 vi.mock('../pages/ChatPage', () => ({ default: () => <div data-testid="chat-page">ChatPage</div> }))
 vi.mock('../pages/SystemPage', () => ({ default: () => null }))
@@ -187,6 +188,55 @@ describe('App top bar — no update pill', () => {
     renderWithProviders(<App />, { route: '/chat' })
     const metrics = await screen.findByLabelText('System metrics')
     expect(metrics.className).toContain('whitespace-nowrap')
+  })
+})
+
+describe('App top bar — no Request a Feature pill', () => {
+  // Every release channel the gateway reports, and the older gateway that
+  // reports none: the prerelease report chip rode the pill on nightly and
+  // insider builds.
+  const CHANNELS = [undefined, 'stable', 'nightly', 'insider'] as const
+  const plain = { uptime: '1h', sessions: 0, messages: 0, cron_jobs: 0, subagents: 0, lessons: 0 }
+
+  beforeEach(() => {
+    localStorage.clear()
+    setWindowWidth(1400)
+  })
+
+  it('mounts no feedback pill and no report chip on any build channel; the bell stays the last control', async () => {
+    const { container, store } = renderWithProviders(<App />, { route: '/chat' })
+    await screen.findByLabelText(/Gateway connected/i)
+    const header = container.querySelector('header.topbar') as HTMLElement
+    const group = container.querySelector('.tb-right') as HTMLElement
+    for (const release_channel of CHANNELS) {
+      act(() => { store.dispatch(sseStatus({ ...plain, release_channel } as unknown as StatusData)) })
+      expect(store.getState().dashboard.status?.release_channel).toBe(release_channel)
+      expect(within(header).queryByTestId('feedback-pill')).toBeNull()
+      expect(within(header).queryByTestId('prerelease-report-chip')).toBeNull()
+      expect(within(header).queryByRole('button', { name: i18nT('app.request_a_feature_2') })).toBeNull()
+      expect(header.querySelector('.tb-drop-feedback')).toBeNull()
+      // The readout capsule and the bell keep their places in the actions
+      // group, and nothing sits in the pill's place before the bell.
+      expect(group.querySelector('.tb-capsule')).not.toBeNull()
+      const bellHost = group.querySelector('.tb-measure')?.lastElementChild as HTMLElement
+      expect(bellHost).toHaveAttribute('data-testid', 'notifications-bell-host')
+      expect(within(bellHost).getByRole('button', { name: i18nT('app.notifications') })).toBeInTheDocument()
+      expect(bellHost.previousElementSibling?.classList.contains('tb-drop-feedback')).not.toBe(true)
+    }
+  })
+
+  it('keeps Report a Problem in the nav rail on every build channel', async () => {
+    const { container, store } = renderWithProviders(<App />, { route: '/chat' })
+    await screen.findByLabelText(/Gateway connected/i)
+    for (const release_channel of CHANNELS) {
+      act(() => { store.dispatch(sseStatus({ ...plain, release_channel } as unknown as StatusData)) })
+      const report = container.querySelector('[data-ui-location="shell.report-problem"]') as HTMLElement
+      expect(report).not.toBeNull()
+      expect(container.querySelector('header.topbar')?.contains(report)).toBe(false)
+      expect(report).toHaveAccessibleName(i18nT('app.report_a_problem_with_diagnostics'))
+    }
+    fireEvent.click(container.querySelector('[data-ui-location="shell.report-problem"]') as HTMLElement)
+    expect(await screen.findByRole('dialog', { name: i18nT('components.reportProblemModal.report_a_problem') })).toBeInTheDocument()
   })
 })
 

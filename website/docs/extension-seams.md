@@ -742,8 +742,9 @@ bot display name stays `dashboard.bot_name`.
 ## Feedback tracker: exported setter, not a registry
 
 Three surfaces send a user to the project's issue tracker, and the stock build
-points every one of them at the public GitHub repository: the top bar's **Request
-a Feature** (the hidden prompt it seeds, which tells the agent to search, label
+points every one of them at the public GitHub repository: the **Request a
+Feature** flow, which no control of the dashboard mounts (the hidden prompt it
+seeds, which tells the agent to search, label
 and file with `gh`; the copy/paste route that prompt offers; and the
 non-inference form link the `usage_limit` row shows when the plan is spent),
 the prerelease **report it** link in Settings › About, and the

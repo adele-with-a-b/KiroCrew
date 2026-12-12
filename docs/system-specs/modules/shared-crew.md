@@ -2309,8 +2309,8 @@ from before this section: the local bar whole, and no header in the pane.
   tab strip, the window's own application menu (Windows and frameless Linux) and
   window-controls clearance, and the theme's backdrop; the bar mounts no update
   pill in any state. The history arrows, search and command bar, focus-mode
-  toggle, readout capsule (connection, resource chip, metrics, Kiro usage and sign-in), offline and
-  metrics notices, Explore, extension widgets, the feedback pill and the phone
+  toggle, readout capsule (connection, resource chip, metrics, Kiro usage), offline and
+  metrics notices, Explore, extension widgets and the phone
   bar's menu button and chat title slot are left out. The local gateway's state
   is still spoken, by a visually hidden status region. The flag decides that and
   nothing else: not which tab is in front, not what a pane may load, no trust.
