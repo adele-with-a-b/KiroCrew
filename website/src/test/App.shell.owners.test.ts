@@ -67,7 +67,6 @@ describe('app shell composition', () => {
       'useDashboardHealthProbe(forceReconnect)',
       'useUpdateFlow()',
       'useNativeNotification(botName, avatar, openNoteLink)',
-      'useRequestFeature(colorTheme)',
       'useRouteActiveModel(',
     ]
     const at = order.map(call => {

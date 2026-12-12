@@ -26,13 +26,13 @@ under `scenarios/` says how the lane checks it.
 
 | | Total | smoke | nightly | native-only | needs-secret | excluded |
 |---|---|---|---|---|---|---|
-| **All features** | 267 | 42 | 163 | 13 | 25 | 24 |
+| **All features** | 267 | 42 | 162 | 13 | 25 | 25 |
 | Chat sessions (`chat`) | 26 | 3 | 19 | 0 | 2 | 2 |
 | Side panel tabs (`side-panel`) | 4 | 1 | 3 | 0 | 0 | 0 |
 | Terminal panel (`terminal`) | 3 | 0 | 3 | 0 | 0 | 0 |
 | Sessions sidebar & folders (`sidebar`) | 16 | 5 | 9 | 0 | 1 | 1 |
 | Routing & redirects (`navigation`) | 10 | 0 | 10 | 0 | 0 | 0 |
-| Top bar (`topbar`) | 3 | 0 | 3 | 0 | 0 | 0 |
+| Top bar (`topbar`) | 3 | 0 | 2 | 0 | 0 | 1 |
 | Search everywhere & command palette (`search`) | 1 | 1 | 0 | 0 | 0 | 0 |
 | Crew Members (`members`) | 4 | 0 | 4 | 0 | 0 | 0 |
 | Customize (crews, templates, skills, prompts, steering, hooks, workflows) (`capabilities`) | 14 | 2 | 12 | 0 | 0 | 0 |
@@ -147,7 +147,6 @@ Priorities: P0 10 · P1 37 · P2 158 · P3 62. Deduped from 387 raw records.
 | Priority | Id | User story | Start URL | Seed | Runnable | Steps |
 |---|---|---|---|---|---|---|
 | P2 | `shell-update-overlay-and-pill` | As a user, I want clear update progress, so that I know when the gateway is restarting. | `/chat` | minimal | nightly | 3 |
-| P2 | `topbar-feedback-pill-request-feature` | As a user, I want a one-click feature request, so that the agent files it for me. | `/chat` | minimal | nightly | 2 |
 | P2 | `topbar-readout-capsule-metrics-usage` | As a user, I want CPU/mem/disk and credit usage in the header, so that I can watch resource pressure while working. | `/chat` | minimal | nightly | 4 |
 
 ## Search everywhere & command palette (`search`)
@@ -481,6 +480,7 @@ Features the lane cannot drive on its target. Listed so the gap is a decision, n
 | excluded | `chat-mcp-app-inline-render` | chat | An MCP App renders inline in chat as a sandboxed iframe with a live bridge | Not reachable on the fake backend/no-network target. |
 | excluded | `chat-workflow-launch-and-completion-cards` | chat | workflow_run shows a launch card and later a completion card in chat | Depends on real MCP tool execution by a model, absent on the fake ACP target. |
 | excluded | `sidebar-workspace-switcher-three-workspaces` | sidebar | Switch between default, review and research workspaces and see distinct memory and pinned sessions | Excluded: no workspace switcher exists on main. Named workspaces are edited in Developer > Config and picked per mate; the sidebar has no control that changes the active workspace. |
+| excluded | `topbar-feedback-pill-request-feature` | topbar | Request a feature from the topbar feedback pill | Excluded: the top bar mounts no FeedbackPill, so no control starts the Request a Feature flow. The feature-request skill can still be started by name in a chat. |
 | excluded | `knowledge-fetch-url-source` | knowledge | Add a URL source that is fetched and ingested | No external account is involved, the blocker is outbound network, which the target does not have, so the fetch fails by construction and the flow is unobservable here. |
 | excluded | `artifacts-widget-auto-registration-from-chat` | artifacts | A chat-rendered mcwidget is auto-registered as an artifact | Not reachable on the fake backend; requires a model that emits widget markup. |
 | excluded | `browser-panel-load-dev-server-preview` | browser-panel | Load a locally served dev-server URL into the Browser tab iframe | The target's managed browser policy (URLBlocklist * with only the gateway origin allowed) makes any dev-server iframe fail by construction, so the behaviour cannot be observed on this harness; it is web-capable elsewher… |

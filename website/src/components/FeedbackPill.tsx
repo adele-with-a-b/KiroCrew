@@ -12,9 +12,10 @@ import { bytesAreTheStableRelease as followedLanePublishesRunningBytes } from '.
 const PILL_RADIUS = 12
 
 /**
- * Top-bar feedback control: "Request a Feature" on the left, and — only on a
+ * Feedback control: "Request a Feature" on the left, and — only on a
  * prerelease build — a channel chip on the right that opens the SAME "Report a
- * Problem" flow the nav rail and Settings › About already use.
+ * Problem" flow the nav rail and Settings › About already use. No view mounts
+ * it: the top bar draws no feedback pill.
  *
  * WHY A SPLIT PILL rather than a second free-standing button. The two actions
  * are one intent ("tell the maintainers something"), and the header already

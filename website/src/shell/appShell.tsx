@@ -79,7 +79,6 @@ import { useBottomTerminalOpen, useTerminalPosition } from '../hooks/useBottomTe
 import { useTerminalRestoreProbe } from './boot/terminalRestore'
 import { useTerminalPoppedOut } from '../utils/terminalPopout'
 import { getBuiltinIcon } from '../apps/builtinIcons'
-import { useRequestFeature } from './topbar/requestFeature'
 import { useShellKeyboard } from './shortcuts/shellKeyboard'
 import { formatShortcut, shortcutDefFromChord, useShortcutBindings } from '../hooks/useKeyboardShortcuts'
 import { shortcutEntry } from '../lib/shortcutRegistry'
@@ -1060,8 +1059,6 @@ export function useAppShell() {
   // (not in the rail) so the modal is not unmounted when the rail collapses.
   const [reportProblemOpen, setReportProblemOpen] = useState(false)
 
-  const requestFeature = useRequestFeature(colorTheme)
-
   const toggleNav = () => {
     if (isMobile) { if (mobileNavPhaseRef.current === 'open') closeMobileNavDrawer(); else openMobileNav() }
     else {
@@ -1165,7 +1162,7 @@ export function useAppShell() {
     capsuleLayoutPulse, pulseCapsuleLayout, sysMetrics, metricsProbeRef, metricsGroupRef,
     subscribeLogs, subscribeSubagents, forceReconnect, updateFlow, updating, setUpdating, showUpdateModal,
     setShowUpdateModal, showChangelog, updateError, setUpdateError, reportProblemOpen,
-    setReportProblemOpen, requestFeature, toggleNav, effectiveCollapsed, closeMobileNav, activePath,
+    setReportProblemOpen, toggleNav, effectiveCollapsed, closeMobileNav, activePath,
     libraryNavActive, discoverNavActive, isChat, needsFixedHeight, navRowActive, membersRoute, mobileSingle,
     membersBarPending, mobileNavOpen, topbarSearch,
   }

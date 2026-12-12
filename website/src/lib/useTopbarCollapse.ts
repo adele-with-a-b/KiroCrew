@@ -36,8 +36,10 @@ export type TopbarSide = 'left' | 'right'
  *  is never below the last step they have folded (TOPBAR_CONTAINER_FOLDS).
  *  - Identity group (`tbl`): 1 Back/Forward, 2 crew chip names, 3 the active
  *    crew chip.
- *  - Actions group (`tbr`): 1 metrics numbers -> waveform icon, 2 feedback
- *    labels -> icons, 3 credits counter -> coin icon, 4 the feedback pill,
+ *  - Actions group (`tbr`): 1 metrics numbers -> waveform icon, 2 the Explore
+ *    pill's streak label (`tb-drop-feedback-label`), 3 credits counter -> coin
+ *    icon, 4 `.tb-drop-feedback` (no element of the bar carries it: the bar
+ *    mounts no feedback pill),
  *    5 readout capsule -> connection dot and the metrics notice -> its icons,
  *    6 the offline notice's text beside the connection dot (and an update
  *    pill's label, though the bar mounts no update pill).

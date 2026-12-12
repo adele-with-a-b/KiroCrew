@@ -3,10 +3,10 @@
   "raw_record_count": 387,
   "counts": {
     "smoke": 42,
-    "nightly": 163,
+    "nightly": 162,
     "native-only": 13,
     "needs-secret": 25,
-    "excluded": 24,
+    "excluded": 25,
     "total": 267
   },
   "priorities": {
@@ -53,10 +53,10 @@
     },
     "topbar": {
       "smoke": 0,
-      "nightly": 3,
+      "nightly": 2,
       "native-only": 0,
       "needs-secret": 0,
-      "excluded": 0
+      "excluded": 1
     },
     "search": {
       "smoke": 1,
@@ -1861,26 +1861,26 @@
       "title": "Request a feature from the topbar feedback pill",
       "user_story": "As a user, I want a one-click feature request, so that the agent files it for me.",
       "start_url": "/chat",
-      "entry_path": "Topbar FeedbackPill > Request a Feature > new session created with seeded prompt",
+      "entry_path": "None: the top bar draws no feedback pill",
       "preconditions": {
         "seed": "minimal",
         "members": [],
         "feature_flags": [],
-        "notes": "requestFeature() creates a slot, seeds hidden context, sends canned message via sendTurn; error row on refused send."
+        "notes": "requestFeature() creates a slot, seeds hidden context, sends canned message via sendTurn; error row on refused send. No control of the dashboard calls it."
       },
-      "runnable": "nightly",
+      "runnable": "excluded",
       "estimated_steps": 2,
-      "rationale": "Creates a session against the fake backend; web-only.",
+      "rationale": "Excluded: the top bar mounts no FeedbackPill, so no control starts the Request a Feature flow. The feature-request skill can still be started by name in a chat.",
       "source": [
-        "website/src/App.tsx",
-        "website/src/components/FeedbackPill.tsx",
+        "website/src/shell/topbar/shellHeader.tsx",
+        "website/src/shell/topbar/requestFeature.ts",
         "website/src/prompts/featureRequest.ts"
       ],
       "priority": "P2",
       "merged_from": [
         "topbar-feedback-pill-request-feature"
       ],
-      "component": "website/src/components/FeedbackPill.tsx"
+      "component": ""
     },
     {
       "id": "topbar-readout-capsule-metrics-usage",

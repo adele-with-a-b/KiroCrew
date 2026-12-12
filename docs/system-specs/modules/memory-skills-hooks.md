@@ -5662,7 +5662,8 @@ install goes to the Report a Problem dialog, or `kirocrew doctor --bundle` witho
 the dashboard, both of which build the redacted diagnostics bundle and link to
 the tracker the edition's `FeedbackTrackerProvider` names; a question or early
 idea goes to Discussions; anything else continues to the skill's GitHub filing
-workflow. The "Request a Feature" button does not load the skill but seeds
+workflow. The "Request a Feature" flow (`useRequestFeature`, which no control
+of the dashboard mounts) does not load the skill but seeds
 `FEATURE_REQUEST_PROMPT_FALLBACK`, which carries the same three routes ahead of
 its own filing workflow. `website/src/test/featureRequestRouting.test.ts` holds
 both copies to these checks: each `issues/new?template=` form they name exists

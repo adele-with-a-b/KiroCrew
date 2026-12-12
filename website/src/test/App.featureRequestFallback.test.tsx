@@ -7,24 +7,25 @@
  * monthly usage limit the backend refuses that turn and the transcript gets a
  * terminal error row -- which used to be the end of the road, precisely when a
  * user with no credits left wanted to report something. The fix has three
- * halves, and this file pins the App-level one: the flow RECORDS which slot it
+ * halves, and this file pins the flow's own one: the flow RECORDS which slot it
  * created, so the transcript can later recognise a `usage_limit` error row in
  * that slot and offer the repo's feature-request form on it (the card and the
  * renderer are pinned in ErrorCard.test.tsx and transcriptRenderers.test.tsx;
  * the wiring through ChatPage in ChatPage.featureRequestFallback.test.tsx).
  *
  * Same mocks as App.featureRequestFailure.test.tsx, so the two files drive the
- * same real flow: `createSlot` thunk, seed, `sendTurn`, receipt.
+ * same real flow: `createSlot` thunk, seed, `sendTurn`, receipt. No control in
+ * the app mounts the flow, so both start it by calling `useRequestFeature`.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, act, renderHook } from '@testing-library/react'
-import { renderWithProviders } from './helpers'
+import { act, renderHook } from '@testing-library/react'
+import { createTestStore, renderHookWithProviders } from './helpers'
 import { i18nT } from '../i18n/t'
 import { FEATURE_REQUEST_ROW_META_KEY } from '../prompts/featureRequest'
 import type { RootState } from '../store'
 import { setActiveSlot, selectPendingTurn, selectSlotStreamState, startLocalTurn } from '../store/chatSlice'
 import { useTranscriptAnnouncement } from '../hooks/useTranscriptAnnouncement'
-import App from '../App'
+import { useRequestFeature } from '../shell/topbar/requestFeature'
 
 vi.mock('../pages/ChatPage', () => ({ default: () => <div data-testid="chat-page">ChatPage</div> }))
 vi.mock('../pages/SystemPage', () => ({ default: () => null }))
@@ -85,16 +86,15 @@ const connectedState = {
   dashboard: { connected: true, status: { platform: 'darwin' }, slots: [], approvalMode: 'normal' } as unknown as RootState['dashboard'],
 }
 
-/** Mount, click the feedback pill's Request-a-Feature action, and settle. */
+/** Start the Request-a-Feature flow, and settle. */
 async function clickRequestFeature() {
-  const rendered = renderWithProviders(<App />, { route: '/chat', preloadedState: connectedState })
-  const button = await screen.findByRole('button', { name: i18nT('app.request_a_feature_2') })
+  const rendered = renderHookWithProviders(() => useRequestFeature('dark'), { store: createTestStore(connectedState), route: '/chat' })
   await act(async () => {
-    fireEvent.click(button)
+    void rendered.result.current()
     await new Promise(res => setTimeout(res, 0))
     for (let i = 0; i < 10; i++) await Promise.resolve()
   })
-  return { ...rendered, button }
+  return rendered
 }
 
 describe('Request a Feature — the non-inference exit is wired (#13342)', () => {
@@ -186,9 +186,8 @@ describe('Request a Feature — the non-inference exit is wired (#13342)', () =>
     let settleCreate!: (v: unknown) => void
     createChatSlotMock.mockImplementation(() => new Promise(resolve => { settleCreate = resolve }))
     sendChatMock.mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue({ ok: true }) })
-    const rendered = renderWithProviders(<App />, { route: '/chat', preloadedState: connectedState })
-    const button = await screen.findByRole('button', { name: i18nT('app.request_a_feature_2') })
-    await act(async () => { fireEvent.click(button); await Promise.resolve() })
+    const rendered = renderHookWithProviders(() => useRequestFeature('dark'), { store: createTestStore(connectedState), route: '/chat' })
+    await act(async () => { void rendered.result.current(); await Promise.resolve() })
     // While the create is in flight the user moves on and sends from another slot.
     act(() => {
       rendered.store.dispatch(setActiveSlot('elsewhere'))
@@ -208,17 +207,6 @@ describe('Request a Feature — the non-inference exit is wired (#13342)', () =>
     expect(selectSlotStreamState(rendered.store.getState(), 'fr-slot')).toBe('idle')
     // The request's own send is still awaiting confirmation on its own slot.
     expect(selectPendingTurn(rendered.store.getState(), 'fr-slot')).toBe(true)
-  })
-
-  it('says on the button itself that the action starts a chat and spends the plan\'s monthly usage', async () => {
-    sendChatMock.mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue({ ok: true }) })
-    const { button } = await clickRequestFeature()
-    // Real copy, not a hover-only `title`: the explanation is a described-by
-    // tooltip that shows on keyboard focus too (see FeedbackPill.test).
-    expect(button).toHaveAttribute('aria-describedby')
-    expect(button).not.toHaveAttribute('title')
-    // The visible label is still the action, so the accessible name is unchanged.
-    expect(button).toHaveAccessibleName(i18nT('app.request_a_feature_2'))
   })
 })
 

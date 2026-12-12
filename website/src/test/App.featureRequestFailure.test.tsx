@@ -2,6 +2,9 @@
  * Test: the "Request a Feature" flow reports a send the server never accepted
  * (#4198).
  *
+ * No control in the app mounts the flow, so these tests start it by calling
+ * `useRequestFeature` itself.
+ *
  * The flow dispatches an optimistic user bubble and `setSlotRunning(true)`,
  * then sends through the chat-core transport `sendTurn` — whose wire is
  * `api.sendChat`, mocked here, so these tests drive the REAL receipt
@@ -15,12 +18,12 @@
  * is undone. The accepted-receipt case pins that success stays untouched.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, fireEvent, act, waitFor } from '@testing-library/react'
-import { renderWithProviders } from './helpers'
+import { act, waitFor } from '@testing-library/react'
+import { createTestStore, renderHookWithProviders } from './helpers'
 import { i18nT } from '../i18n/t'
 import type { RootState } from '../store'
 import { sseChatMessage } from '../store/chatSlice'
-import App from '../App'
+import { useRequestFeature } from '../shell/topbar/requestFeature'
 
 vi.mock('../pages/ChatPage', () => ({ default: () => <div data-testid="chat-page">ChatPage</div> }))
 vi.mock('../pages/SystemPage', () => ({ default: () => null }))
@@ -81,12 +84,11 @@ const connectedState = {
   dashboard: { connected: true, status: { platform: 'darwin' }, slots: [], approvalMode: 'normal' } as unknown as RootState['dashboard'],
 }
 
-/** Mount, click the feedback pill's Request-a-Feature action, and settle. */
+/** Start the Request-a-Feature flow, and settle. */
 async function clickRequestFeature() {
-  const rendered = renderWithProviders(<App />, { route: '/chat', preloadedState: connectedState })
-  const button = await screen.findByRole('button', { name: i18nT('app.request_a_feature_2') })
+  const rendered = renderHookWithProviders(() => useRequestFeature('dark'), { store: createTestStore(connectedState), route: '/chat' })
   await act(async () => {
-    fireEvent.click(button)
+    void rendered.result.current()
     // Drain the flow's await chain: skills → createSlot thunk → sendChat →
     // receipt. Macrotask first so thunk middleware settles, then microtasks.
     await new Promise(res => setTimeout(res, 0))
@@ -168,7 +170,7 @@ describe('Request a Feature — failed send is reported (#4198)', () => {
 
     const chat = store.getState().chat
     expect(chat.messages.some(m => m.role === 'error')).toBe(false)
-    // Running is NOT undone either: the pill's own optimistic state is the only
+    // Running is NOT undone either: the flow's own optimistic state is the only
     // thing standing in for a turn whose stream is still to come.
     expect(chat.slotRunning).toBe(true)
   })
