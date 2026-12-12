@@ -544,15 +544,17 @@ browser.
   read lands or the host answers it, and again from the moment the
   connection to the Crew comes back until the next read lands
   (`holdSoundUntilHostCopyRead`): the stored value may be older than the
-  host's, or a default nobody chose. A read that cannot reach the host ends
-  that wait only while the dashboard reports no connection to the Crew, when
-  nothing from it can arrive. The Settings panel shows the stored value in
+  host's, or a default nobody chose. The wait also ends when the dashboard
+  reports the connection to the Crew lost, since nothing from it can arrive
+  then; a read that cannot reach the host while the connection is up leaves
+  it until a later read lands. The Settings panel shows the stored value in
   that time: on a profile holding none, the switch reads on until the read
   lands.
 - A browser holding no value takes the host's whole, as a first restore does.
 - The host holds a mark naming its Crew (`mc-notification-sound-crew`,
-  written by the first page that finds none), and each browser keeps the
-  mark it last saw there. A value kept in step with another Crew (a pane
+  written by the first page that finds none, in a request of its own so a
+  backup at its key bound still takes the sound value), and each browser
+  keeps the mark it last saw there. A value kept in step with another Crew (a pane
   address that passed from one Crew to another, or a host copy replaced from
   another Crew's archive) is not merged into this Crew's copy: the host's
   value is taken whole, and with none there nothing is sent until a choice is

@@ -26,6 +26,7 @@ const MIN = 60_000
 let host: Record<string, string> = {}
 let reachable: 'yes' | 'no' | 'refuses' | 'hangs' | 'signed-out' | 'not-owner' | 'upload-hangs' = 'yes'
 let fetchSpy: ReturnType<typeof stubHost>
+let atKeyBound = false
 const browsers = new Map<string, Record<string, string>>()
 let current = ''
 
@@ -47,6 +48,11 @@ function stubHost() {
       return new Promise((_resolve, reject) => {
         init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
       })
+    }
+    if (init?.method === 'PUT' && atKeyBound) {
+      // A backup holding as many keys as it may refuses a patch that adds one.
+      const keys = Object.keys(JSON.parse(init.body as string).prefs as Record<string, unknown>)
+      if (keys.some(k => !(k in host))) return Promise.resolve({ ok: false, status: 400, json: async () => ({}) })
     }
     if (init?.method === 'PUT') {
       const patch = JSON.parse(init.body as string).prefs as Record<string, string | null>
@@ -102,6 +108,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: T0 })
   host = {}
   reachable = 'yes'
+  atKeyBound = false
   browsers.clear()
   current = ''
   localStorage.clear()
@@ -584,6 +591,15 @@ describe('a Crew\'s choice stays with that Crew', () => {
     await pass(T0 + 3 * MIN)
     expect(hostValue().enabled).toBe(false)
     expect(loadSoundSettings().enabled).toBe(false)
+  })
+
+  it('backs up the sound value on a host that takes no new key', async () => {
+    openBrowser('laptop')
+    save(T0, s => ({ ...s, volume: 0.5 }))
+    host[KEY] = JSON.stringify({ enabled: true, volume: 0.35, perCategory: { all: 'chime' } })
+    atKeyBound = true
+    await pass(T0 + MIN)
+    expect(hostValue().volume).toBe(0.5)
   })
 
   it('sends nothing of another Crew\'s to a Crew that holds no value, until a choice is saved there', async () => {

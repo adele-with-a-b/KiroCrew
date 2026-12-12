@@ -218,12 +218,12 @@ async function takeHost(hostRaw: string | null, hostMark: string | null, savedHe
   // A host copy given its stamps back here is sent again, so every browser
   // reads the same stamps.
   const value = merge.upload ?? (host !== hostRaw ? host : null)
-  const patch: Record<string, string> = {}
-  if (value !== null) patch[SOUND_SETTINGS_KEY] = value
-  if (hostMark === null) patch[CREW_MARK_KEY] = newCrewMark()
-  else setOrRemove(CREW_MARK_KEY, hostMark)
-  const sent = Object.keys(patch).length > 0 && !paused && await upload(patch)
-  if (setOrRemove(HOST_SEEN_KEY, sent && value !== null ? value : host)) void writeWorkerCopy()
+  const sent = value !== null && !paused && await upload({ [SOUND_SETTINGS_KEY]: value })
+  if (setOrRemove(HOST_SEEN_KEY, sent ? value : host)) void writeWorkerCopy()
+  // The mark is sent on its own, so a backup already holding as many keys as
+  // it may still takes the value.
+  if (hostMark !== null) setOrRemove(CREW_MARK_KEY, hostMark)
+  else if (!paused) await upload({ [CREW_MARK_KEY]: newCrewMark() })
   return sent || value === null
 }
 
