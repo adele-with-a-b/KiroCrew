@@ -62,7 +62,7 @@ under `scenarios/` says how the lane checks it.
 | Security & governance (`security`) | 10 | 1 | 9 | 0 | 0 | 0 |
 | Developer tools (`developer`) | 11 | 0 | 11 | 0 | 0 | 0 |
 
-Priorities: P0 10 · P1 37 · P2 158 · P3 62. Deduped from 387 raw records.
+Priorities: P0 10 · P1 37 · P2 157 · P3 63. Deduped from 387 raw records.
 
 ## Chat sessions (`chat`)
 

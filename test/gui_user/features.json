@@ -12,8 +12,8 @@
   "priorities": {
     "P0": 10,
     "P1": 37,
-    "P2": 158,
-    "P3": 62
+    "P2": 157,
+    "P3": 63
   },
   "per_feature": {
     "chat": {
@@ -1856,33 +1856,6 @@
       "component": "website/src/components/UpdateFoundModal.tsx"
     },
     {
-      "id": "topbar-feedback-pill-request-feature",
-      "feature": "topbar",
-      "title": "Request a feature from the topbar feedback pill",
-      "user_story": "As a user, I want a one-click feature request, so that the agent files it for me.",
-      "start_url": "/chat",
-      "entry_path": "None: the top bar draws no feedback pill",
-      "preconditions": {
-        "seed": "minimal",
-        "members": [],
-        "feature_flags": [],
-        "notes": "requestFeature() creates a slot, seeds hidden context, sends canned message via sendTurn; error row on refused send. No control of the dashboard calls it."
-      },
-      "runnable": "excluded",
-      "estimated_steps": 2,
-      "rationale": "Excluded: the top bar mounts no FeedbackPill, so no control starts the Request a Feature flow. The feature-request skill can still be started by name in a chat.",
-      "source": [
-        "website/src/shell/topbar/shellHeader.tsx",
-        "website/src/shell/topbar/requestFeature.ts",
-        "website/src/prompts/featureRequest.ts"
-      ],
-      "priority": "P2",
-      "merged_from": [
-        "topbar-feedback-pill-request-feature"
-      ],
-      "component": ""
-    },
-    {
       "id": "topbar-readout-capsule-metrics-usage",
       "feature": "topbar",
       "title": "Toggle system metrics and open Kiro credit usage from the topbar capsule",
@@ -1907,6 +1880,33 @@
         "topbar-readout-capsule-metrics-usage"
       ],
       "component": "website/src/components/KiroAccountModal.tsx"
+    },
+    {
+      "id": "topbar-feedback-pill-request-feature",
+      "feature": "topbar",
+      "title": "Request a feature from the topbar feedback pill",
+      "user_story": "As a user, I want a one-click feature request, so that the agent files it for me.",
+      "start_url": "/chat",
+      "entry_path": "None: the top bar draws no feedback pill",
+      "preconditions": {
+        "seed": "minimal",
+        "members": [],
+        "feature_flags": [],
+        "notes": "requestFeature() creates a slot, seeds hidden context, sends canned message via sendTurn; error row on refused send. No control of the dashboard calls it."
+      },
+      "runnable": "excluded",
+      "estimated_steps": 2,
+      "rationale": "Excluded: the top bar mounts no FeedbackPill, so no control starts the Request a Feature flow. The feature-request skill can still be started by name in a chat.",
+      "source": [
+        "website/src/shell/topbar/shellHeader.tsx",
+        "website/src/shell/topbar/requestFeature.ts",
+        "website/src/prompts/featureRequest.ts"
+      ],
+      "priority": "P3",
+      "merged_from": [
+        "topbar-feedback-pill-request-feature"
+      ],
+      "component": ""
     },
     {
       "id": "search-everywhere-palette",
