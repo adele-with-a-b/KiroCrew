@@ -4224,9 +4224,11 @@ applies it as `kirocrew update`, whose git route refuses a diverged checkout
 git config that names a command git would run, each with the checkout untouched
 (see the Update Command above).
 
-- Topbar shows a `📦 v<version>` badge (the live `__version__`) — click to check and view changelog
-- If newer version found: badge turns into "📦 Update Available"
-- Clicking opens a dismissible changelog modal with rendered markdown and the
+- Settings › About shows the running version (the live `__version__`) and checks for a newer one; the top bar shows no version
+- If newer version found: the top bar mounts no update pill; the Settings nav dot lights and Settings › About offers the update
+- On the first load after the running version changes, when the changelog has a
+  section newer than the version last seen, a dismissible changelog modal opens
+  (`ChangelogModal`, `shell/updates/updateFlow.tsx`) with rendered markdown and the
   update switches (`components/WhatsNewAutoUpdateToggle.tsx`). When a policy
   command owns updates (`update_managed_by == "command"`, which the gateway
   publishes on every provider check, "already latest" included), the modal shows

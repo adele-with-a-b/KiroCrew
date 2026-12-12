@@ -2,8 +2,9 @@
  * Top-bar metrics control: what a click does depends on whether the collapse
  * ladder is currently rendering the inline readings.
  *
- * The ladder is a CSS container query (index.css), and its metrics rung shifts
- * while the update pill is mounted. In the shifted band the readings are
+ * The ladder is a CSS container query (styles/shell-chrome.css), and its
+ * metrics rung drops the readings when the actions group runs out of room. In
+ * that band the readings are
  * `display:none`, so the open/closed preference has nothing to render and the
  * old toggle was a visible no-op: the icon changed colour and nothing expanded.
  * The control now opens an anchored popover there instead.

@@ -8,8 +8,9 @@ wheel, or by another process such as ``kirocrew update``, which
 ``updates_check.note_installed_beside`` notices), or the running install's
 served assets are gone, and a person decides when
 to restart. The dashboard reads the note through
-the status frame (``update_restart_ready*``) and shows it on the update pill and
-in the update dialog, and a diagnostics bundle it collects compares the staged
+the status frame (``update_restart_ready*``) and shows it in Settings › About,
+on the update entry in the phone chat page's overflow menu and in the update
+dialog, and a diagnostics bundle it collects compares the staged
 version with the running one while a restart would still run it; the next user
 stop or restart, or a fresh start, is what brings the new version in.
 

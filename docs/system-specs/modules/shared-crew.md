@@ -2307,9 +2307,9 @@ from before this section: the local bar whole, and no header in the pane.
   whose page is older, and a pane that reloaded and has not been read again, the
   local bar is whole. While it is true `ShellHeader` keeps an allowlist: the Crew
   tab strip, the window's own application menu (Windows and frameless Linux) and
-  window-controls clearance, the theme's backdrop, and the update pill. The
-  history arrows, search and command bar, focus-mode toggle, readout capsule
-  (connection, resource chip, metrics, Kiro usage and sign-in), offline and
+  window-controls clearance, and the theme's backdrop; the bar mounts no update
+  pill in any state. The history arrows, search and command bar, focus-mode
+  toggle, readout capsule (connection, resource chip, metrics, Kiro usage and sign-in), offline and
   metrics notices, Explore, extension widgets, the feedback pill and the phone
   bar's menu button and chat title slot are left out. The local gateway's state
   is still spoken, by a visually hidden status region. The flag decides that and
@@ -2321,8 +2321,12 @@ from before this section: the local bar whole, and no header in the pane.
   effect keep working for the local Crew. A local note still raises a banner
   over the relay tab as before (a critical card hides the pane; any other card
   does not), and a tap on it still brings the local Crew forward and opens its
-  sheet on that note. The update pill does the same before it opens Settings,
-  above any relay tab.
+  sheet on that note.
+- **The update entry.** `UpdatePill`, in either form, brings the local Crew
+  forward before it opens Settings › About when a relay tab is in front. The
+  one form that is mounted, the first row of the phone chat page's overflow
+  menu, belongs to the local page: its menu closes while a relay tab is in
+  front (`OffScreenOverlayScope` in `App.tsx`), so that row is not chosen then.
 - **Not covered.** The local side panel that stays open beside a relay tab, and
   the local nav rail under the pane, are unchanged. While a local menu or dialog
   hides the pane, the bar stays as it was.

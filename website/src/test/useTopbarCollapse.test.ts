@@ -280,7 +280,7 @@ describe('useTopbarCollapse', () => {
     expect(result.current.right).toBe(3)
 
     // The group's own class: `tb-has-update` shifts the container rungs, and
-    // with them the floor, before the pill's chunk has mounted anything.
+    // with them the floor, with no mutation inside the group.
     await act(async () => {
       need = 540
       groups.right.classList.add('tb-has-update')
@@ -360,7 +360,7 @@ describe('index.css measured ladders', () => {
       // rung hides what follows the connection dot, as the container ladder's
       // terminal rung does.
       '.tb-right .tb-capsule > .tb-capsule-keep ~ *',
-      // Last, so the update pill's label cannot push the bell out of the group.
+      // Last: an update pill's label, which the bar does not mount.
       '.tb-right .tb-drop-update-label',
     ],
   }

@@ -30,8 +30,8 @@ import { reportForError } from '../utils/errorReport'
  * Proactive "update found" modal — the one interruption between an update
  * being discovered and the user deciding what to do with it.
  *
- * It fills the gap the passive surfaces leave: the nav dot and the top-bar
- * pill say an update exists, this modal says it ONCE, with the version, the
+ * It fills the gap the passive surfaces leave: the nav dot and Settings ›
+ * About say an update exists, this modal says it ONCE, with the version, the
  * notes, and an explicit action. Interruption policy lives in
  * `utils/updateNudge` and is per-version: "Remind me tomorrow" (also what a
  * plain dismissal writes, so closing the modal never means being re-asked on
@@ -42,7 +42,8 @@ import { reportForError } from '../utils/errorReport'
  * - Desktop (Electron): a live `found`/`available` payload in the shared
  *   ['update-state'] cache. Replayed payloads never open it — same contract
  *   as UpdateModal. Primary action = consent to download; progress then
- *   lives on the top-bar pill and UpdateModal takes over at `downloaded`.
+ *   shows in Settings › About's update card and the phone chat page's
+ *   overflow menu row, and UpdateModal takes over at `downloaded`.
  * - Gateway: `update_available === true` on the status frame. The primary
  *   action follows `updateAffordance`: in-process apply for a checkout,
  *   host-local arm/approve for a managed venv, and the installer command only
@@ -529,7 +530,7 @@ export default function UpdateFoundModal({ held = false }: { held?: boolean } = 
   const primary = () => {
     if (candidate.source === 'desktop') {
       // Consent to download. Progress rides the shared ['update-state'] cache
-      // (top-bar pill), and the existing UpdateModal interrupts at
+      // (Settings › About's update card), and the existing UpdateModal interrupts at
       // `downloaded` — the state change also closes this modal by itself.
       getUpdateApi()?.download?.()
       setDismissedVersion(candidate.version)

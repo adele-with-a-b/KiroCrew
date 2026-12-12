@@ -229,7 +229,7 @@ cannot. `kirocrew doctor --help` lists its options.
 kirocrew update
 ```
 
-For a source checkout this updates the checkout and rebuilds it. Restart the gateway with `kirocrew restart` to use the new version. Clicking "Update Available" in the dashboard topbar runs the same path.
+For a source checkout this updates the checkout and rebuilds it. Restart the gateway with `kirocrew restart` to use the new version. The update button in the dashboard's Settings › About runs the same path.
 
 ## Running in the Background
 

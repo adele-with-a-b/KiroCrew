@@ -7,7 +7,7 @@ import { InstantTip, useInstantTip } from './InstantTip'
 import { bytesAreTheStableRelease as followedLanePublishesRunningBytes } from '../utils/laneMembership'
 
 /** Corner radius of the pill, in px: the `rounded-xl` every other top-bar
- *  pill (readout capsule, update pill) already wears, so the row reads as one
+ *  pill (readout capsule, search trigger) already wears, so the row reads as one
  *  family of boxes. */
 const PILL_RADIUS = 12
 

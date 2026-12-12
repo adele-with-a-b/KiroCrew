@@ -73,8 +73,8 @@ export function readMetricsFrame(raw: SysMetricsFrame) {
 export function useMetricsReadout(isMobile: boolean, updateAvailable: boolean, actionsLevel: number) {
   const [metricsOpen, setMetricsOpen] = useState(() => safeGetItem('mc-topbar-metrics') === '1')
   // The inline metric readings are dropped by a CSS container-query rung when
-  // the actions group runs out of room (the ladder in index.css, whose rungs
-  // shift while the update pill is mounted). In that band the open/closed
+  // the actions group runs out of room (the ladder in styles/shell-chrome.css).
+  // In that band the open/closed
   // preference has nothing to render, so the click opens an anchored popover
   // instead of writing a setting that produces no visible change at all.
   // Whether the inline form fits is read FROM CSS through a zero-size probe
@@ -145,9 +145,9 @@ export function useMetricsReadout(isMobile: boolean, updateAvailable: boolean, a
   // "System metrics" twice.
   const metricsDescribedBy = metricsHoverAnchor && metricsCardRole === 'tooltip' ? metricsCardId : undefined
   // Re-read the rung's verdict on any resize of the group -- its width is what
-  // the container query measures -- and whenever the update pill mounts or
-  // unmounts, which moves the rung without resizing anything, or the actions
-  // group's desktop ladder changes level.
+  // the container query measures -- and whenever the actions group's desktop
+  // ladder changes level. An `updateAvailable` flip re-reads it too; the bar
+  // mounts no update pill, so that read returns the same verdict.
   useEffect(() => {
     const probe = metricsProbeRef.current
     const group = metricsGroupRef.current

@@ -167,11 +167,12 @@
 @container (max-width:530px){ .tb-drop-metrics{display:none} }
 @container (max-width:392px){ .tb-drop-usage{display:none} }
 @container (max-width:340px){ .tb-drop-feedback{display:none} }
-/* The update pill shifts the ladder. The pill is a conditional sibling of the
-   ladder (present only while an update exists) and it never shrinks, so while
-   it is mounted the group's fixed content is wider by the pill's footprint and
-   each rung has to fire that much earlier. `tb-has-update` is set on the group
-   by App.tsx alongside mounting the pill.
+/* The update pill's shifted ladder. No code sets `tb-has-update`: the top bar
+   mounts no update pill, so these rungs fire for no group and the base rungs
+   above are the whole ladder. They are sized for a pill that is a conditional
+   sibling of the ladder and never shrinks: on a group that carries the class,
+   the fixed content is wider by the pill's footprint and each rung fires that
+   much earlier.
 
    The footprint has TWO bases, keyed on the SAME viewport gate as the pill's
    own label (`hidden sm:inline`, 640px):
@@ -222,8 +223,8 @@
 @container (max-width:200px){ .tb-capsule > .tb-capsule-keep ~ *{display:none} }
 /* The counterpart: a form that exists ONLY on the narrow rungs (e.g. the metric
    readout's icon stand-in). Both forms ship in the DOM because the rung is a
-   container query — no JS branch here can observe the group's own width. With
-   the update pill the metrics rung fires at 738px, so the stand-in must stay
+   container query — no JS branch here can observe the group's own width. Under
+   `tb-has-update` the metrics rung fires at 738px, so the stand-in must stay
    visible through the shifted band; the descendant selector out-specifies the
    base hide rule. `block` matches what preflight gives the SVG, so the rule
    stays inert if the button ever stops blockifying its flex children. */
@@ -282,15 +283,17 @@
    header's centre line and the container rungs still respond to each group's
    width. The `.tbl-N` (identity) and `.tbr-N` (actions) classes add folds at the
    lowest level whose contents fit, so an item no fixed threshold counted (a
-   prerelease chip, an update pill, a longer locale) collapses something in its
+   prerelease chip, an extension widget, a longer locale) collapses something in its
    own group instead of clipping. The measured level never sits below the last
    step the container rungs have folded, so the two ladders fold in one order.
    The hook reads each group's contents through
    its `.tb-measure` wrapper, which gets a max-content flex box only for the read.
-   The actions group's last rung folds the update pill to its icon, so no built-in
-   item can push the bell out. The group aligns `safe` to its end: if it still
-   overflows there (an extension widget past its budget), it clips from its far
-   end, the bell first, so its first item, the connection dot, goes last.
+   The actions group's last rung hides the offline notice's text and glyph (and
+   an update pill's label, `tb-drop-update-label`, though the bar mounts no
+   update pill), so no built-in item can push the bell out. The group aligns
+   `safe` to its end: if it still overflows there (an extension widget past its
+   budget), it clips from its far end, the bell first, so its first item, the
+   connection dot, goes last.
 
    Pinned crews still give way first, as they do on a phone: the chip row adds
    nothing to the identity group's measured width (`width:0`), grows into whatever
@@ -372,8 +375,8 @@
 
      The two readout groups inside this header carry `container-type:
      inline-size`, which implies layout containment. When a capsule segment
-     mounts or unmounts inside one -- the metrics readout's frame arriving, the
-     update pill shifting the ladder -- the strip it vacated has to be
+     mounts or unmounts inside one -- the metrics readout's frame arriving, a
+     rung of the ladder firing -- the strip it vacated has to be
      re-sampled through the blur, and damage from a contained subtree did not
      always reach a backdrop sharing a layer with the content under it. The old
      blurred pixels stayed put: the reporter's "has something left in the
